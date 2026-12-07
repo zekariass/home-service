@@ -1,0 +1,18 @@
+# Each app has its own .gitignore; these rules apply repo-wide.
+
+# dependencies and build output
+node_modules/
+target/
+.next/
+
+# environment files and secrets
+.env
+.env.*
+!.env.example
+
+# logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

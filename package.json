@@ -1,0 +1,14 @@
+{
+  "name": "home-service",
+  "private": true,
+  "scripts": {
+    "install:all": "npm --prefix home-mobile install && npm --prefix home-website install",
+    "mobile": "npm --prefix home-mobile start",
+    "web": "npm --prefix home-website run dev",
+    "web:build": "npm --prefix home-website run build",
+    "web:lint": "npm --prefix home-website run lint",
+    "api": "node scripts/mvnw.mjs spring-boot:run",
+    "api:test": "node scripts/mvnw.mjs test",
+    "api:build": "node scripts/mvnw.mjs package"
+  }
+}
