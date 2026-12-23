@@ -19,7 +19,7 @@ import java.util.Objects;
  * positive multiple of the currency's minor unit, so 0.05 ETB is allowed and 0.5 UGX is not.</li>
  * </ul>
  * <p>
- * OPEN-QUESTION: (P0.05 pull request, "Open questions") Design §10.6 makes customer-facing rounding
+ * OPEN-QUESTION: (https://github.com/zekariass/home-service/pull/9, open question 1) Design §10.6 makes customer-facing rounding
  * configurable per market but does not set the increment or rounding mode for Ethiopia or Uganda,
  * and the market configuration has no rounding fields yet. Until the owner decides, callers must
  * pass both explicitly; nothing in the code base picks a business default.
