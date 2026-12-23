@@ -1,3 +1,113 @@
+# Shared settings for every profile. Profile sections below override them.
+# Profiles: local (developers), test (automated tests), staging, prod.
+# There is deliberately no default profile: without one, the connection placeholders
+# below have no values and the API refuses to start. `npm run api` passes `local`;
+# in an IDE, set the active profile to `local` in the run configuration.
+# Staging and production take every connection value from environment variables,
+# supplied by the deployment from a secrets manager. Never commit real values.
+
 spring:
   application:
     name: home-service-api
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema (Design §2.3). Hibernate only checks it.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+    # Optional overrides from home-service-api/.env (see .env.example). The path is
+    # relative to the working directory, so run the API from home-service-api/.
+    import: optional:file:.env[.properties]
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:55432/homeservice}
+    username: ${DB_USERNAME:homeservice}
+    password: ${DB_PASSWORD:homeservice}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:56379}
+  # Mail settings (Mailpit on port 51025) are added with the email adapter in P0.14.
+
+management:
+  endpoint:
+    health:
+      show-details: always
+      show-components: always
+
+---
+spring:
+  config:
+    activate:
+      on-profile: test
+  # Tests get PostgreSQL and Redis from Testcontainers (@ServiceConnection),
+  # which overrides these placeholders.
+  datasource:
+    url: jdbc:postgresql://placeholder/test
+    username: test
+    password: test
+  data:
+    redis:
+      host: localhost
+
+management:
+  endpoint:
+    health:
+      show-details: always
+      show-components: always
+
+---
+spring:
+  config:
+    activate:
+      on-profile: staging
+
+management:
+  endpoint:
+    health:
+      # P0.12 may change this to when-authorized once staff roles exist,
+      # restricted with management.endpoint.health.roles.
+      show-details: never
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+management:
+  endpoint:
+    health:
+      show-details: never
