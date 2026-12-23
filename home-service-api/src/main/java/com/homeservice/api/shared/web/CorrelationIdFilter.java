@@ -23,12 +23,14 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * MDC as {@value #MDC_KEY} for the duration of the request, echoed in the response header, and
  * removed from the MDC afterwards.
  * <p>
- * The filter has the highest precedence, so it runs before Spring Security and responses that
- * security rejects (401, 403) carry the header too. It also runs on error dispatches, reusing the
- * request's ID, so errors rendered by the container's error page are logged with it.
+ * The filter runs just after the highest precedence (leaving that slot to Spring Boot's
+ * character-encoding filter), well before Spring Security, so responses that security rejects
+ * (401, 403) carry the header too. It also runs on async and error dispatches, reusing the
+ * request's ID, so work resumed after a {@code Callable} or {@code DeferredResult}, and errors
+ * rendered by the container's error page, are logged with it.
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@Order(Ordered.HIGHEST_PRECEDENCE + 1)
 public class CorrelationIdFilter extends OncePerRequestFilter {
 
 	/** Request and response header carrying the correlation ID. */
@@ -37,7 +39,8 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
 	/** Logging MDC key holding the correlation ID. */
 	public static final String MDC_KEY = "correlationId";
 
-	private static final String ATTRIBUTE = CorrelationIdFilter.class.getName() + ".id";
+	/** Request attribute holding the correlation ID, for code running outside the MDC's thread. */
+	public static final String ATTRIBUTE = CorrelationIdFilter.class.getName() + ".id";
 
 	private static final Pattern SAFE_VALUE = Pattern.compile("[A-Za-z0-9-]{1,64}");
 
@@ -54,6 +57,11 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
 		finally {
 			MDC.remove(MDC_KEY);
 		}
+	}
+
+	@Override
+	protected boolean shouldNotFilterAsyncDispatch() {
+		return false;
 	}
 
 	@Override

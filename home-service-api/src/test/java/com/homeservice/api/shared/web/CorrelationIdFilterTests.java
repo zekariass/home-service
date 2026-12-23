@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.util.concurrent.atomic.AtomicReference;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.ServletException;
 
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,21 @@ class CorrelationIdFilterTests {
 				(req, res) -> seenInChain.set(MDC.get(CorrelationIdFilter.MDC_KEY)));
 
 		assertThat(seenInChain).hasValue("abc-123");
+		assertThat(MDC.get(CorrelationIdFilter.MDC_KEY)).isNull();
+	}
+
+	@Test
+	void asyncDispatchReusesTheRequestsCorrelationIdInTheMdc() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/actuator/health");
+		request.setDispatcherType(DispatcherType.ASYNC);
+		request.setAttribute(CorrelationIdFilter.ATTRIBUTE, "first-dispatch-id");
+		request.addHeader(CorrelationIdFilter.HEADER, "ignored-on-async");
+		AtomicReference<String> seenInChain = new AtomicReference<>();
+
+		filter.doFilter(request, new MockHttpServletResponse(),
+				(req, res) -> seenInChain.set(MDC.get(CorrelationIdFilter.MDC_KEY)));
+
+		assertThat(seenInChain).hasValue("first-dispatch-id");
 		assertThat(MDC.get(CorrelationIdFilter.MDC_KEY)).isNull();
 	}
 
