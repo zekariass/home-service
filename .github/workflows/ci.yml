@@ -17,6 +17,8 @@ concurrency:
 permissions:
   contents: read
 
+# In the website and mobile jobs every check runs once the install succeeded, even if an
+# earlier check failed, so one run reports all lint, type and build errors.
 env:
   NEXT_TELEMETRY_DISABLED: '1'
   EXPO_NO_TELEMETRY: '1'
@@ -61,16 +63,20 @@ jobs:
           cache: npm
           cache-dependency-path: home-website/package-lock.json
       - name: Install
+        id: install
         run: npm ci
       - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint
       # next typegen writes the route types (LayoutProps, PageProps) that tsc needs;
       # next build would write them too, but typecheck runs first.
       - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           npx next typegen
           npx tsc --noEmit
       - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build
 
   mobile:
@@ -90,12 +96,15 @@ jobs:
           cache: npm
           cache-dependency-path: home-mobile/package-lock.json
       - name: Install
+        id: install
         run: npm ci
       - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npx expo lint
       # expo-env.d.ts is git-ignored and normally written by `expo start`. It pulls in
       # expo/types (CSS modules, images); write the same content so tsc sees them.
       - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
           npx tsc --noEmit
