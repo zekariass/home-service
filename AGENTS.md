@@ -85,8 +85,8 @@ The backend is a modular monolith (Design §2.3, §15.2) in `home-service-api/`,
 | `training` | Training |
 | `catalogue` | Service catalogue |
 | `pricing` | Pricing |
-| `scheduling` | Scheduling |
-| `booking` | Booking and orders |
+| `scheduling` | Scheduling and agreements: one-time orders, recurring plans and placements, their schedules, occurrences and change requests |
+| `booking` | Booking: requests and offers |
 | `assignment` | Provider assignment |
 | `fulfilment` | Fulfilment |
 | `billing` | Billing and payments |
@@ -96,7 +96,7 @@ The backend is a modular monolith (Design §2.3, §15.2) in `home-service-api/`,
 | `communications` | Notifications and communications |
 | `administration` | Administration and audit |
 
-Open question for P0.04: the agreement records of Design §4.3 replace "orders". Decide whether they live in `scheduling` or `booking`, and update the design document's module list to match.
+**Decision (P0.04): agreements live in `scheduling`.** The agreement records of Design §4.3 (one-time orders, recurring plans and placements, their schedules, occurrences and change requests) belong to the `scheduling` module. `booking` holds requests and offers; accepting an offer creates the agreement through `scheduling`'s published API, never by writing its tables.
 
 **Building a backend module:** P0.05 adds a step-by-step guide here, pointing at the `markets` reference module. Until then, follow Design §15.3 to §15.5.
 
