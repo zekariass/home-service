@@ -3,6 +3,10 @@
   "private": true,
   "scripts": {
     "install:all": "npm --prefix home-mobile install && npm --prefix home-website install",
+    "infra:up": "docker compose up -d --wait",
+    "infra:down": "docker compose down",
+    "infra:reset": "docker compose down --volumes",
+    "dev:api": "npm run infra:up && npm run api",
     "mobile": "npm --prefix home-mobile start",
     "web": "npm --prefix home-website run dev",
     "web:build": "npm --prefix home-website run build",
