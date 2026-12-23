@@ -7,7 +7,7 @@ Managed home-services platform, kept in a single repository.
 | [`home-mobile/`](home-mobile/) | Customer mobile app | Expo, React Native, TypeScript |
 | [`home-website/`](home-website/) | Customer website | Next.js |
 | [`home-service-api/`](home-service-api/) | Backend REST API | Spring Boot, Java 25 |
-| [`docs/`](docs/) | Product and design requirements | |
+| [`docs/`](docs/) | Design requirements and implementation plan | |
 
 ## Prerequisites
 
