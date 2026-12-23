@@ -7,6 +7,7 @@ import {
   TabListProps,
 } from 'expo-router/ui';
 import { SymbolView } from 'expo-symbols';
+import type { ComponentRef, RefAttributes } from 'react';
 import { Pressable, useColorScheme, View, StyleSheet } from 'react-native';
 
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -33,7 +34,12 @@ export default function AppTabs() {
   );
 }
 
-export function TabButton({ children, isFocused, ...props }: TabTriggerSlotProps) {
+// expo-router types the slot's ref as RefAttributes<View>, which no longer matches the
+// instance type now that View is a function component (React Native 0.88). Type the ref
+// as the Pressable it is forwarded to; at runtime the props, ref included, are unchanged.
+type TabButtonProps = Omit<TabTriggerSlotProps, 'ref'> & RefAttributes<ComponentRef<typeof Pressable>>;
+
+export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
   return (
     <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
       <ThemedView
