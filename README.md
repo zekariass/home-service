@@ -51,5 +51,18 @@ Run these from the repository root.
 | `npm run api` | Run the API (the local services must be running) |
 | `npm run api:test` | Run the API tests (needs Docker; starts its own containers) |
 | `npm run api:build` | Package the API |
+| `npm run check:migrations` | Check the Flyway migrations against `origin/main` (or the ref given after `--`): no merged migration changed, new ones named `V<yyyyMMdd>_<HHmm>__<description>.sql` and later than every migration on the base |
+| `npm run scripts:test` | Test the repository scripts in `scripts/` |
 
 Each app manages its own dependencies and lockfile.
+
+## Continuous integration
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every pull request and every push to `main`. Each job is a required status check, so keep the job names stable:
+
+| Job | Runs |
+|---|---|
+| `api` | `./mvnw -B -ntp verify` in `home-service-api/` on JDK 25, including the Testcontainers integration tests |
+| `website` | `npm ci`, lint, typecheck (`next typegen` then `tsc --noEmit`) and build in `home-website/` |
+| `mobile` | `npm ci`, `npx expo lint` and `npx tsc --noEmit` in `home-mobile/` |
+| `migrations` | Pull requests only: the script tests, then `scripts/check-migrations.mjs` against the pull request's base branch |

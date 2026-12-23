@@ -1,0 +1,122 @@
+# CI for every pull request and every push to main (Plan P0.03).
+# The job names (api, website, mobile, migrations) are the required status checks on main:
+# renaming a job breaks branch protection, so change them together with the repository settings.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new push to a pull request cancels its older, still-running run. Runs on main are
+# never cancelled, so every merged commit gets a complete result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  api:
+    name: api
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: home-service-api
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: home-service-api/pom.xml
+      # Build, unit and integration tests. Integration tests start their own
+      # containers with Testcontainers, using the runner's Docker.
+      - name: Build and test
+        run: ./mvnw -B -ntp verify
+
+  website:
+    name: website
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: home-website
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: home-website/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      # next typegen writes the route types (LayoutProps, PageProps) that tsc needs;
+      # next build would write them too, but typecheck runs first.
+      - name: Typecheck
+        run: |
+          npx next typegen
+          npx tsc --noEmit
+      - name: Build
+        run: npm run build
+
+  mobile:
+    name: mobile
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: home-mobile
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: home-mobile/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Lint
+        run: npx expo lint
+      # expo-env.d.ts is git-ignored and normally written by `expo start`. It pulls in
+      # expo/types (CSS modules, images); write the same content so tsc sees them.
+      - name: Typecheck
+        run: |
+          printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
+          npx tsc --noEmit
+
+  migrations:
+    name: migrations
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Test the checker
+        run: node --test "scripts/*.test.mjs"
+      - name: Check migrations against the base branch
+        env:
+          MIGRATIONS_BASE_REF: origin/${{ github.base_ref }}
+        run: node scripts/check-migrations.mjs

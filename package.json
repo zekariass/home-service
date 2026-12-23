@@ -13,6 +13,8 @@
     "web:lint": "npm --prefix home-website run lint",
     "api": "node scripts/mvnw.mjs spring-boot:run -Dspring-boot.run.profiles=local",
     "api:test": "node scripts/mvnw.mjs test",
-    "api:build": "node scripts/mvnw.mjs package"
+    "api:build": "node scripts/mvnw.mjs package",
+    "check:migrations": "node scripts/check-migrations.mjs",
+    "scripts:test": "node --test \"scripts/*.test.mjs\""
   }
 }
