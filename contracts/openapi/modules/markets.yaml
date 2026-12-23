@@ -1,0 +1,228 @@
+# Contract of the markets module (market configuration). Owned by the markets module.
+# Implemented by com.homeservice.api.markets.web.MarketController.
+openapi: 3.1.1
+info:
+  title: home-service markets module
+  version: 0.1.0
+paths:
+  /api/v1/markets:
+    get:
+      operationId: listMarkets
+      tags: [markets]
+      summary: List the active markets
+      description: >-
+        Public reference data: every active market with its currency and supported languages,
+        ordered by code. Inactive (not yet launched) markets are not listed.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The active markets.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarketList'
+              example:
+                items:
+                  - code: ET
+                    name: Ethiopia
+                    defaultCurrency:
+                      code: ETB
+                      exponent: 2
+                      name: Ethiopian Birr
+                    languages:
+                      - code: am
+                        name: Amharic
+                        script: Ethi
+                      - code: en
+                        name: English
+                        script: Latn
+                    timeZone: Africa/Addis_Ababa
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+  /api/v1/markets/{code}:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+    get:
+      operationId: getMarket
+      tags: [markets]
+      summary: Get an active market
+      description: Public reference data. A code that is not an active market's code is answered with 404.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The market.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Market'
+              example:
+                code: ET
+                name: Ethiopia
+                defaultCurrency:
+                  code: ETB
+                  exponent: 2
+                  name: Ethiopian Birr
+                languages:
+                  - code: am
+                    name: Amharic
+                    script: Ethi
+                  - code: en
+                    name: English
+                    script: Latn
+                timeZone: Africa/Addis_Ababa
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/markets/{code}/cities:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+    get:
+      operationId: listCities
+      tags: [markets]
+      summary: List the active cities of an active market
+      description: >-
+        Public reference data: the cities the market serves, ordered by name. A code that is not
+        an active market's code is answered with 404.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The market's active cities.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CityList'
+              example:
+                items:
+                  - id: 01a2a257-e902-720c-ae6b-21560f08ddbf
+                    name: Addis Ababa
+                    timeZone: Africa/Addis_Ababa
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+components:
+  parameters:
+    MarketCode:
+      name: code
+      in: path
+      required: true
+      description: The market's ISO 3166-1 alpha-2 code.
+      schema:
+        type: string
+        pattern: '^[A-Z]{2}$'
+      example: ET
+  schemas:
+    Currency:
+      type: object
+      required: [code, exponent, name]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: ISO 4217 code.
+          example: ETB
+        exponent:
+          type: integer
+          minimum: 0
+          maximum: 4
+          description: >-
+            Decimal places of the currency's amounts (ETB 2, UGX 0). Show amounts with exactly
+            this many decimals; UGX amounts never show minor units.
+          example: 2
+        name:
+          type: string
+          description: English reference name. Clients show a translated name keyed by `code`.
+          example: Ethiopian Birr
+    Language:
+      type: object
+      required: [code, name, script]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: BCP 47 language tag.
+          example: am
+        name:
+          type: string
+          description: English reference name.
+          example: Amharic
+        script:
+          type: string
+          pattern: '^[A-Z][a-z]{3}$'
+          description: ISO 15924 script code, for example `Ethi` for Ethiopic.
+          example: Ethi
+    Market:
+      type: object
+      required: [code, name, defaultCurrency, languages, timeZone]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          description: ISO 3166-1 alpha-2 code.
+          example: ET
+        name:
+          type: string
+          description: English reference name. Clients show a translated name keyed by `code`.
+          example: Ethiopia
+        defaultCurrency:
+          $ref: '#/components/schemas/Currency'
+        languages:
+          type: array
+          description: Supported languages, ordered by code.
+          items:
+            $ref: '#/components/schemas/Language'
+        timeZone:
+          type: string
+          description: IANA time zone.
+          example: Africa/Addis_Ababa
+    MarketList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Market'
+    City:
+      type: object
+      required: [id, name, timeZone]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Addis Ababa
+        timeZone:
+          type: string
+          description: IANA time zone.
+          example: Africa/Addis_Ababa
+    CityList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/City'

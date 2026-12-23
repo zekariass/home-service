@@ -5,6 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 import org.springframework.modulith.core.ApplicationModule;
 import org.springframework.modulith.core.ApplicationModules;
+import org.springframework.modulith.core.NamedInterface;
+
+import com.homeservice.api.markets.MarketService;
+import com.homeservice.api.markets.persistence.CityEntity;
 
 /**
  * The module boundary test (Design §15.2, AGENTS.md section 6). {@code verify()} fails the build
@@ -32,6 +36,24 @@ class ModularityTests {
 	void sharedIsASharedModule() {
 		assertThat(modules.getSharedModules()).extracting(module -> module.getIdentifier().toString())
 			.containsExactly("shared");
+	}
+
+	@Test
+	void theSharedKernelIsPublishedAsNamedInterfaces() {
+		ApplicationModule shared = modules.getModuleByName("shared").orElseThrow();
+
+		assertThat(shared.getNamedInterfaces().stream().map(NamedInterface::getName))
+			.contains("money", "id", "time", "market", "persistence", "reference")
+			.doesNotContain("web");
+	}
+
+	@Test
+	void theMarketsModuleKeepsItsEntitiesAndControllersInternal() {
+		ApplicationModule markets = modules.getModuleByName("markets").orElseThrow();
+
+		assertThat(markets.getNamedInterfaces().stream().map(NamedInterface::getName)).containsOnly("<<UNNAMED>>");
+		assertThat(markets.isExposed(MarketService.class)).isTrue();
+		assertThat(markets.isExposed(CityEntity.class)).isFalse();
 	}
 
 }

@@ -1,0 +1,33 @@
+# Root of the home-service API contract (Design §15.1, Plan §1.4).
+#
+# Each module keeps its paths and schemas in its own file under modules/ (AGENTS.md section 3),
+# and this root file only lists the paths. A task edits only its own module's file, plus one line
+# per new path here. Components shared by every module (problem details, common headers) are in
+# modules/shared.yaml.
+#
+# Path references use JSON pointers: "/" is escaped as "~1" and "{" "}" as "%7B" "%7D".
+openapi: 3.1.1
+info:
+  title: home-service API
+  version: 0.1.0
+  summary: REST API of the home-service platform, versioned under /api/v1.
+  description: |
+    Errors are RFC 9457 problem details (`application/problem+json`) and carry the request's
+    `correlationId`. Every response carries the `X-Correlation-Id` header; a caller may send its
+    own (1 to 64 letters, digits or hyphens).
+
+    Until identity and access is built (P0.12) only the operations marked public here are
+    reachable; every other request is denied.
+servers:
+  - url: http://localhost:8080
+    description: Local development (`npm run dev:api`)
+tags:
+  - name: markets
+    description: Market configuration reference data (markets module)
+paths:
+  /api/v1/markets:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
+  /api/v1/markets/{code}:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D'
+  /api/v1/markets/{code}/cities:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1cities'

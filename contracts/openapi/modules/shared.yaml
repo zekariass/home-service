@@ -1,0 +1,96 @@
+# Components every module's contract uses: problem details and the common headers.
+# Owned by the shared module.
+openapi: 3.1.1
+info:
+  title: home-service shared components
+  version: 0.1.0
+paths: {}
+components:
+  headers:
+    CorrelationId:
+      description: >-
+        The request's correlation ID: the caller's own if it sent a safe value, otherwise a new
+        UUID. Quote it to support.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9-]{1,64}$'
+      example: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+  parameters:
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: >-
+        Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to
+        64 letters, digits or hyphens are replaced by a generated one.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9-]{1,64}$'
+    Market:
+      name: X-Market
+      in: header
+      required: false
+      description: >-
+        Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). Provisional:
+        P0.12 replaces it with the market the signed-in user is permitted to act in. A value that
+        is not a known market's code is answered with 400.
+      schema:
+        type: string
+        pattern: '^[A-Z]{2}$'
+  schemas:
+    Problem:
+      type: object
+      description: >-
+        RFC 9457 problem details. `title` and `detail` are developer-facing English texts; clients
+        show their own translated message based on `status` (and `type`, once problem types are
+        defined).
+      required: [status, title]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: Problem type. Omitted when it is `about:blank`.
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+        correlationId:
+          type: string
+          description: The request's correlation ID, as in the `X-Correlation-Id` header.
+      additionalProperties: true
+  responses:
+    BadRequest:
+      description: The request is malformed, for example an `X-Market` header that names no known market.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            title: Bad Request
+            status: 400
+            detail: The X-Market header does not name a known market.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    NotFound:
+      description: The resource does not exist, or is not available to the caller.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            title: Not Found
+            status: 404
+            detail: No active market has this code.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e

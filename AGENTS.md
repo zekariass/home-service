@@ -41,7 +41,7 @@ Several agents work at the same time, each on its own branch and git worktree. T
 | Translations | One message file per feature namespace and language, for example `packages/i18n/am/checkout.json`. |
 | Admin and website routes | Add your own route folder. The shared navigation list is append-only: add one line, never reorder. |
 | `pom.xml` and `package.json` | You may add a dependency your task needs. Never remove or upgrade another module's dependency. Resolve conflicts by rebasing. |
-| Seed data | One file per module and market, for example `seed/et/catalogue.sql`. |
+| Seed data | Platform reference data and launch market configuration are Flyway migrations in the owning module's folder: one for platform-wide data and one per market, for example `markets/V20261223_1002__markets_ethiopia.sql`, with fixed UUIDv7 IDs. Every environment, tests included, then has the same configuration, and its history is versioned and reviewed like the schema. To change seeded data, add a migration; never edit a merged one. Label illustrative values (Design §5.2) in the migration. |
 
 Some of these folders don't exist yet. The Phase 0 task that creates each one is listed in Plan §4.
 
@@ -98,7 +98,51 @@ The backend is a modular monolith (Design §2.3, §15.2) in `home-service-api/`,
 
 **Decision (P0.04): agreements live in `scheduling`.** The agreement records of Design §4.3 (one-time orders, recurring plans and placements, their schedules, occurrences and change requests) belong to the `scheduling` module. `booking` holds requests and offers; accepting an offer creates the agreement through `scheduling`'s published API, never by writing its tables.
 
-**Building a backend module:** P0.05 adds a step-by-step guide here, pointing at the `markets` reference module. Until then, follow Design §15.3 to §15.5.
+### Building a backend module
+
+Copy the `markets` module (`home-service-api/src/main/java/com/homeservice/api/markets/`) and its tests. Design §15.3 to §15.5 and §15.9 are the rules behind these steps.
+
+1. **Package layout.** Only the base package is visible to other modules. Sub-packages are internal, and `ModularityTests` fails the build if another module uses them. Other modules call your service; they never touch your repositories or tables.
+
+   ```
+   <module>/package-info.java    @ApplicationModule and @NullMarked; says what is published
+   <module>/<Thing>Service       published API: the application service (public)
+   <module>/<Thing>View          published records the service returns (never entities)
+   <module>/<Thing>NotFoundException  published exceptions, with @ResponseStatus
+   <module>/<Thing>Views         package-private entity-to-view mapping
+   <module>/persistence/         internal: <Thing>Entity classes and Spring Data repositories
+   <module>/web/                 internal: @RestController and its request/response records
+   ```
+
+2. **Contract first** (rule 4). Write the paths, schemas, examples and problem responses in `contracts/openapi/modules/<module>.yaml`, and add one `$ref` line per path to `contracts/openapi/openapi.yaml`. Shared problem responses and headers are in `modules/shared.yaml`. `ApiContractIntegrationTest` fails when an implemented `/api` endpoint and the contract differ. Add a `<Module>ContractIntegrationTest` like `MarketsContractIntegrationTest`, which checks real responses against the schemas.
+
+3. **Migrations.** Use `db/migration/<module>/V<yyyyMMdd>_<HHmm>__<module>_<what>.sql`, with plural snake_case table names. A business table has `id uuid` primary key, `market_id uuid NOT NULL REFERENCES markets (id)`, `version bigint`, and `created_at`/`updated_at timestamptz`. Store money as `<name>_amount numeric(19,4)` plus `<name>_currency char(3) REFERENCES currencies (code)`. Give a reference code the column `reference varchar(16)` with `UNIQUE (market_id, reference)`. Foreign keys stay within one market, except to platform reference data (currencies, languages, markets). Hibernate validates the schema at start-up. Test-only tables go in `src/test/resources/db/test-migration/`.
+
+4. **Entities.** A business entity extends `shared.persistence.MarketScopedEntity`. Only platform reference data extends `BaseEntity` directly. Both give a UUIDv7 ID, an optimistic-lock version, and created and updated times from the `Clock`. Give each entity a protected no-argument constructor for JPA and a public constructor with the required fields, never the market. Use named mutators (`rename`), not setters. Keep associations lazy and fetch them with `@EntityGraph`. Map time zones as `ZoneId`. Embed `Money` with an `@AttributeOverride` for each of its two columns (see `PricedTestItem` in the tests).
+
+5. **Market scoping.** `market_id` is Hibernate's `@TenantId`, with `shared.market.MarketScope` as the current market. Every JPA query, load by ID and bulk update is restricted to that market, and an insert gets it automatically. Repository methods therefore take no market parameter. Without a current market, scoped queries return nothing and inserts throw `MarketScopeRequiredException`.
+   - API requests get their market from the `X-Market` header. This is provisional: P0.12 ties it to the signed-in user's permissions.
+   - Jobs, event handlers and tests call `MarketScope.run(marketId, ...)` or `MarketScope.call(...)` **before** the transaction starts. Entering a different market inside a transaction throws. Other threads do not inherit the scope.
+   - **jOOQ, `JdbcClient` and native queries are not scoped.** Add `market_id = :market` yourself, with `MarketScope.require()` as the value. `CityScopingIntegrationTest` proves the scoping and documents this gap.
+
+6. **Money, IDs, time and references** (all in `shared`).
+   - `Money`: never `double`. Arithmetic is exact, mixing currencies throws, and rounding is explicit through `MoneyRounding` (a rounding mode plus the currency's minor unit or an increment). Get exponents from the injected `CurrencyDefinitions`, never from `java.util.Currency`. Call `toCurrencyPrecision` before showing or sending an amount. No module has a default rounding mode or increment (open question).
+   - IDs: UUIDv7, from `BaseEntity` or `UuidV7.next()`.
+   - Time: inject `Clock`; `ClockUsageTests` fails the build on `Instant.now()` and similar.
+   - References: `ReferenceCodeFormat.withPrefix("XX")` plus `ReferenceCodeGenerator.next(format, code -> repository.existsByReference(code.value()))`. Not for invoice numbers (D6).
+
+7. **Service.** A public `@Service` with `@Transactional(readOnly = true)` reads and `@Transactional` writes. It maps entities to views by hand and throws the module's exceptions. Events between modules wait for the outbox (P0.10).
+
+8. **Web.** A package-private `@RestController` under `/api/v1/...` calls only the module's service. It returns response records that map views by hand with a static `from` method, and lists are wrapped as `{ "items": [...] }`. For errors, throw an exception annotated with `@ResponseStatus`; `GlobalExceptionHandler` turns it into an RFC 9457 problem with the correlation ID. Never build error bodies by hand. Every request is denied unless `TemporarySecurityConfiguration` permits it, until P0.12.
+
+9. **Tests.**
+
+   | Name | What |
+   |---|---|
+   | `*Tests` | Unit tests, no Spring context. Service logic with mocked repositories (`MarketServiceTests`), mapping (`MarketResponseTests`), value types. |
+   | `*IntegrationTest` | `@IntegrationTest`: the full app with PostgreSQL in a container. Covers scoping (`CityScopingIntegrationTest`), seeded data through the service (`MarketsReferenceDataIntegrationTest`), HTTP status, exact JSON, problems and correlation header (`MarketControllerIntegrationTest`), and the contract (`MarketsContractIntegrationTest`). |
+
+   Integration tests share one context and database, so delete the rows a test creates in `@AfterEach`, and don't add `@MockitoBean`. Don't use `@DataJpaTest`: it leaves out the market-scoping configuration. Fix time with the injected `TestClock`, and release it afterwards.
 
 ## 7. Conventions
 

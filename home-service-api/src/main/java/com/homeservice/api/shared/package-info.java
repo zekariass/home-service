@@ -9,8 +9,12 @@
  * <li>Types directly in this package are its API.</li>
  * <li>A sub-package is published by annotating its {@code package-info.java} with
  * {@link org.springframework.modulith.NamedInterface @NamedInterface}, for example
- * {@code @NamedInterface("money")} on {@code shared.money}. Shared-kernel packages (money, IDs,
- * market scoping) are published this way.</li>
+ * {@code @NamedInterface("money")} on {@code shared.money}. The shared kernel is published this
+ * way: {@code shared.money} (Money and currencies), {@code shared.id} (UUIDv7),
+ * {@code shared.time} (the Clock rule), {@code shared.market} (market scoping),
+ * {@code shared.persistence} (entity base classes) and {@code shared.reference} (customer-facing
+ * reference codes). A named interface includes its sub-packages, so wiring that must stay
+ * internal to a published package is package-private.</li>
  * <li>Any other sub-package, such as {@code shared.web}, is internal: other modules must not
  * use it, and {@code ModularityTests} fails the build if they do.</li>
  * </ul>

@@ -1,0 +1,16 @@
+package com.homeservice.api.markets.persistence;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+/**
+ * Cities of the current market. Like every repository of a market-scoped entity, it needs no
+ * market parameter: Hibernate restricts each query to {@code MarketScope}'s current market.
+ */
+public interface CityRepository extends JpaRepository<CityEntity, UUID> {
+
+	List<CityEntity> findByActiveTrueOrderByName();
+
+}
