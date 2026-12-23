@@ -16,3 +16,6 @@ target/
 # OS
 .DS_Store
 Thumbs.db
+
+# Git worktrees created for AI agents
+.claude/worktrees/
