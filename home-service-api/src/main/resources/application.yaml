@@ -1,13 +1,14 @@
 # Shared settings for every profile. Profile sections below override them.
-# Profiles: local (default for developers), test (automated tests), staging, prod.
+# Profiles: local (developers), test (automated tests), staging, prod.
+# There is deliberately no default profile: without one, the connection placeholders
+# below have no values and the API refuses to start. `npm run api` passes `local`;
+# in an IDE, set the active profile to `local` in the run configuration.
 # Staging and production take every connection value from environment variables,
 # supplied by the deployment from a secrets manager. Never commit real values.
 
 spring:
   application:
     name: home-service-api
-  profiles:
-    default: local
   jpa:
     open-in-view: false
     hibernate:
@@ -47,7 +48,8 @@ spring:
   config:
     activate:
       on-profile: local
-    # Optional overrides from home-service-api/.env (see .env.example).
+    # Optional overrides from home-service-api/.env (see .env.example). The path is
+    # relative to the working directory, so run the API from home-service-api/.
     import: optional:file:.env[.properties]
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:55432/homeservice}
@@ -57,9 +59,7 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:56379}
-  mail:
-    host: ${MAIL_HOST:localhost}
-    port: ${MAIL_PORT:51025}
+  # Mail settings (Mailpit on port 51025) are added with the email adapter in P0.14.
 
 management:
   endpoint:
@@ -97,7 +97,9 @@ spring:
 management:
   endpoint:
     health:
-      show-details: when-authorized
+      # P0.12 may change this to when-authorized once staff roles exist,
+      # restricted with management.endpoint.health.roles.
+      show-details: never
 
 ---
 spring:

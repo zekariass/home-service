@@ -11,7 +11,7 @@
     "web": "npm --prefix home-website run dev",
     "web:build": "npm --prefix home-website run build",
     "web:lint": "npm --prefix home-website run lint",
-    "api": "node scripts/mvnw.mjs spring-boot:run",
+    "api": "node scripts/mvnw.mjs spring-boot:run -Dspring-boot.run.profiles=local",
     "api:test": "node scripts/mvnw.mjs test",
     "api:build": "node scripts/mvnw.mjs package"
   }

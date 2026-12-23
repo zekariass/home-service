@@ -133,7 +133,7 @@ Run these from the repository root (see [README.md](README.md)):
 | `npm run web` / `web:build` / `web:lint` | Run, build or lint the website |
 | `npm run mobile` | Start the Expo dev server |
 
-For the mobile app, also run `npx expo lint` and `npx tsc --noEmit` inside `home-mobile/` before declaring a task done. The API build needs `JAVA_HOME` pointing at JDK 25. Integration tests import `TestcontainersConfiguration` from `home-service-api/src/test/java/com/homeservice/api/` and use the `test` profile. Later Phase 0 tasks add CI (P0.03) and the other apps, and update this table when they do.
+For the mobile app, also run `npx expo lint` and `npx tsc --noEmit` inside `home-mobile/` before declaring a task done. The API build needs `JAVA_HOME` pointing at JDK 25. **The Docker Compose stack is shared by every worktree on the machine**: verify your work with `npm run api:test` (Testcontainers gives each run its own database), never by running against the Compose database, and never run `infra:reset`. Integration tests import `TestcontainersConfiguration` from `home-service-api/src/test/java/com/homeservice/api/` and use the `test` profile. Later Phase 0 tasks add CI (P0.03) and the other apps, and update this table when they do.
 
 ## 10. Task card template
 

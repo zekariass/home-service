@@ -21,7 +21,7 @@ Managed home-services platform, kept in a single repository.
 npm run dev:api        # starts the local services, then the API on http://localhost:8080
 ```
 
-Check it at `http://localhost:8080/actuator/health`: `db` and `redis` should both be `UP`. The API uses the `local` profile by default. To change a setting, copy `home-service-api/.env.example` to `home-service-api/.env`.
+Check it at `http://localhost:8080/actuator/health`: `db` and `redis` should both be `UP`. `npm run api` runs the API with the `local` profile. The API has no default profile on purpose, so a deployment that forgets to set one fails to start instead of running with local settings. When running it from an IDE, set the active profile to `local` and the working directory to `home-service-api/`. To change a local setting, copy `home-service-api/.env.example` to `home-service-api/.env`.
 
 The local services use non-standard host ports, so they don't collide with other projects on the same machine:
 
