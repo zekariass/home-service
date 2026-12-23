@@ -1,0 +1,160 @@
+# CI for every pull request and every push to main (Plan P0.03).
+# The job names (api, website, mobile, migrations) are meant to become the required status
+# checks on main once the owner enables branch protection (task H.4). Renaming a job then
+# breaks branch protection, so change job names together with the repository settings.
+#
+# Actions are pinned to their major tag. Pin them to a full commit SHA as soon as any job
+# gets secrets or more than read permissions. Dependabot (.github/dependabot.yml) keeps them current.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new push to a pull request cancels its older, still-running run. On main each commit
+# has its own group, so no run there is ever cancelled or replaced while queued, and every
+# merged commit gets a complete result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# In the website and mobile jobs every check runs once the install succeeded, even if an
+# earlier check failed, so one run reports all lint, type and build errors.
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  api:
+    name: api
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: home-service-api
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: home-service-api/pom.xml
+      # Build, unit and integration tests. Integration tests start their own
+      # containers with Testcontainers, using the runner's Docker.
+      - name: Build and test
+        run: ./mvnw -B -ntp verify
+
+  website:
+    name: website
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: home-website
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: home-website/package-lock.json
+      - name: Install
+        id: install
+        run: npm ci
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
+      # next typegen writes the route types (LayoutProps, PageProps) that tsc needs;
+      # next build would write them too, but typecheck runs first.
+      - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          npx next typegen
+          npx tsc --noEmit
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+
+  mobile:
+    name: mobile
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: home-mobile
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: home-mobile/package-lock.json
+      - name: Install
+        id: install
+        run: npm ci
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx expo lint
+      # expo-env.d.ts is git-ignored and normally written by `expo start`. It pulls in
+      # expo/types (CSS modules, images); write the same content so tsc sees them.
+      - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
+          npx tsc --noEmit
+      # Bundles the whole app with Metro and renders its routes (app.json: web.output
+      # "server"), with no native toolchain. Web is the one platform that can be fully
+      # exported here; native-only files (no .web variant) are covered by lint and tsc.
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx expo export --platform web
+
+  # On a pull request: compares with the base branch. On a push to main: compares with
+  # main before the push, so a merge that lands migrations out of order (two pull requests
+  # that each passed against an older main) turns main red at once. Branch protection's
+  # "Require branches to be up to date before merging" (H.4) prevents that case.
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Test the checker
+        run: node --test "scripts/*.test.mjs"
+      - name: Check migrations against the base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base="origin/$BASE_BRANCH"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          elif git rev-parse --quiet --verify 'HEAD^1' >/dev/null; then
+            # First push of the branch, or the previous tip is gone (force push).
+            base='HEAD^1'
+          else
+            echo 'First commit of the repository: no earlier migrations to compare with.'
+            exit 0
+          fi
+          node scripts/check-migrations.mjs "$base"
