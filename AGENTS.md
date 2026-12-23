@@ -35,7 +35,7 @@ Several agents work at the same time, each on its own branch and git worktree. T
 | Hotspot | Rule |
 |---|---|
 | Branches | One branch and worktree per task: `task/<ID>-<slug>`, for example `task/P1.C1-candidate-search`, created from the latest `main`. Rebase on `main` before review. Keep it short-lived. |
-| Database migrations | Flyway, one folder per module: `db/migration/<module>/`. Timestamp versions, for example `V20261223_1430__assignment_holds.sql`. Never edit a merged migration. When rebasing, rename your migration if needed so its timestamp is later than every migration on `main`. |
+| Database migrations | Flyway, one folder per module: `db/migration/<module>/`. Timestamp versions, for example `V20261223_1430__assignment_holds.sql`. Never edit a merged migration. When rebasing, rename your migration if needed so its timestamp is later than every migration on `main`. Repeatable (`R__`) migrations and Flyway callbacks are not used; the CI check rejects them. |
 | API contract | One file per module under `contracts/openapi/modules/`. Edit only your module's file. |
 | Backend code | Your module's package only (Section 6). Call other modules only through their published API. The boundary test fails the build otherwise. |
 | Translations | One message file per feature namespace and language, for example `packages/i18n/am/checkout.json`. |
@@ -132,7 +132,7 @@ Run these from the repository root (see [README.md](README.md)):
 | `npm run api` / `api:test` / `api:build` | Run, test or package the API. Tests need Docker and start their own containers. |
 | `npm run web` / `web:build` / `web:lint` | Run, build or lint the website |
 | `npm run mobile` | Start the Expo dev server |
-| `npm run check:migrations` | Check your migrations against `origin/main`, as CI does: merged migrations unchanged, new ones correctly named and later than every migration on `main` |
+| `npm run check:migrations` | Check your migrations against `origin/main`, as CI does: merged migrations unchanged, new ones correctly named and later than every migration on `main`. It compares committed `HEAD` with the `origin/main` you last fetched, so commit and run `git fetch origin` first. |
 | `npm run scripts:test` | Test the repository scripts in `scripts/` |
 
 For the mobile app, also run `npx expo lint` and `npx tsc --noEmit` inside `home-mobile/` before declaring a task done. The API build needs `JAVA_HOME` pointing at JDK 25. **The Docker Compose stack is shared by every worktree on the machine**: verify your work with `npm run api:test` (Testcontainers gives each run its own database), never by running against the Compose database, and never run `infra:reset`. Integration tests import `TestcontainersConfiguration` from `home-service-api/src/test/java/com/homeservice/api/` and use the `test` profile. CI (`.github/workflows/ci.yml`) runs the jobs `api`, `website`, `mobile` and `migrations` on every pull request; all must pass (rule 9). Run the matching commands above before pushing. Later Phase 0 tasks add the other apps, and update this table and the CI jobs when they do.

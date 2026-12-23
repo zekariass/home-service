@@ -1,6 +1,10 @@
 # CI for every pull request and every push to main (Plan P0.03).
-# The job names (api, website, mobile, migrations) are the required status checks on main:
-# renaming a job breaks branch protection, so change them together with the repository settings.
+# The job names (api, website, mobile, migrations) are meant to become the required status
+# checks on main once the owner enables branch protection (task H.4). Renaming a job then
+# breaks branch protection, so change job names together with the repository settings.
+#
+# Actions are pinned to their major tag. Pin them to a full commit SHA as soon as any job
+# gets secrets or more than read permissions. Dependabot (.github/dependabot.yml) keeps them current.
 name: CI
 
 on:
@@ -8,10 +12,11 @@ on:
   push:
     branches: [main]
 
-# A new push to a pull request cancels its older, still-running run. Runs on main are
-# never cancelled, so every merged commit gets a complete result.
+# A new push to a pull request cancels its older, still-running run. On main each commit
+# has its own group, so no run there is ever cancelled or replaced while queued, and every
+# merged commit gets a complete result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -108,10 +113,19 @@ jobs:
         run: |
           printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
           npx tsc --noEmit
+      # Bundles the whole app with Metro and renders its routes (app.json: web.output
+      # "server"), with no native toolchain. Web is the one platform that can be fully
+      # exported here; native-only files (no .web variant) are covered by lint and tsc.
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx expo export --platform web
 
+  # On a pull request: compares with the base branch. On a push to main: compares with
+  # main before the push, so a merge that lands migrations out of order (two pull requests
+  # that each passed against an older main) turns main red at once. Branch protection's
+  # "Require branches to be up to date before merging" (H.4) prevents that case.
   migrations:
     name: migrations
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -125,7 +139,22 @@ jobs:
           package-manager-cache: false
       - name: Test the checker
         run: node --test "scripts/*.test.mjs"
-      - name: Check migrations against the base branch
+      - name: Check migrations against the base
         env:
-          MIGRATIONS_BASE_REF: origin/${{ github.base_ref }}
-        run: node scripts/check-migrations.mjs
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base="origin/$BASE_BRANCH"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          elif git rev-parse --quiet --verify 'HEAD^1' >/dev/null; then
+            # First push of the branch, or the previous tip is gone (force push).
+            base='HEAD^1'
+          else
+            echo 'First commit of the repository: no earlier migrations to compare with.'
+            exit 0
+          fi
+          node scripts/check-migrations.mjs "$base"
