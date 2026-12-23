@@ -925,8 +925,8 @@ This section records the agreed technical direction so that design and engineeri
 - **Training:** modules, assessments, certifications.
 - **Service catalogue:** categories, services, variants, options, form definitions, inclusions and exclusions, risk tiers, translations.
 - **Pricing:** models, rules, surcharges, promotions, tax lines, quote calculation, price snapshots.
-- **Scheduling:** service windows, recurring plans, placements, visits, rescheduling, skips, pauses, holiday calendars.
-- **Booking and orders:** requests, review, offers and revisions, expiry, acceptance, orders.
+- **Scheduling and agreements:** the agreement records of Section 4.3 (one-time orders, recurring plans and placements), their schedules, occurrences (visits and shifts) and change requests (rescheduling, skips, pauses, extensions, scope changes, replacements), service windows, holiday calendars.
+- **Booking:** requests, review, offers and revisions, expiry, acceptance. Accepting an offer creates the agreement through the scheduling module's API.
 - **Provider assignment:** candidate search and ranking, manual and automatic assignment, accept and decline, expiry, reassignment, replacement.
 - **Fulfilment:** visit progression, check-in codes, overtime extensions, evidence, exceptions, attendance for placements.
 - **Billing and payments:** billing schedules, invoices and credit notes, intents, attempts, gateway adapters, routing, webhooks, verification, refunds, recurring collection, payment links, reconciliation.

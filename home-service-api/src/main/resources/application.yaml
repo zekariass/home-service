@@ -20,6 +20,10 @@ spring:
           time_zone: UTC
   flyway:
     enabled: true
+    # Each module keeps its migrations in its own folder, db/migration/<module>/, named
+    # V<yyyyMMdd>_<HHmm>__<description>.sql (AGENTS.md section 3). Flyway scans classpath
+    # locations recursively, so this one location picks up every module folder.
+    locations: classpath:db/migration
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -42,6 +46,12 @@ management:
     health:
       probes:
         enabled: true
+
+logging:
+  # Human-readable console logs (local and test) show the request's correlation ID, set by
+  # CorrelationIdFilter. Staging and prod log JSON instead (below), with correlationId as a field.
+  pattern:
+    correlation: "[%X{correlationId:-}] "
 
 ---
 spring:
@@ -94,6 +104,13 @@ spring:
     activate:
       on-profile: staging
 
+logging:
+  structured:
+    format:
+      # Elastic Common Schema JSON, one object per line. MDC entries such as correlationId are
+      # included as fields.
+      console: ecs
+
 management:
   endpoint:
     health:
@@ -106,6 +123,13 @@ spring:
   config:
     activate:
       on-profile: prod
+
+logging:
+  structured:
+    format:
+      # Elastic Common Schema JSON, one object per line. MDC entries such as correlationId are
+      # included as fields.
+      console: ecs
 
 management:
   endpoint:
