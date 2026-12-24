@@ -30,13 +30,18 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
  * {@link FileStorageService}.
  * <p>
  * The {@link FileAccessPolicy} and {@link FileAccessRecorder} defaults apply only while no other
- * bean of that type exists; P0.12 and P0.11 replace them by defining one.
+ * bean of that type exists; P0.12 and P0.11 replace them by defining one. A policy from any
+ * package other than identity's, or this one, stops the application from starting.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(StorageProperties.class)
 class StorageConfiguration {
 
 	private static final Logger log = LoggerFactory.getLogger(StorageConfiguration.class);
+
+	private static final String STORAGE_PACKAGE = StorageConfiguration.class.getPackageName();
+
+	private static final String IDENTITY_PACKAGE = "com.homeservice.api.identity";
 
 	@Bean(destroyMethod = "close")
 	S3ObjectStore objectStore(StorageProperties properties) {
@@ -68,11 +73,29 @@ class StorageConfiguration {
 			StorageProperties properties, Clock clock, ObjectProvider<FileAccessPolicy> accessPolicy,
 			ObjectProvider<FileAccessRecorder> accessRecorder, MeterRegistry meters) {
 		FileAccessPolicy policy = accessPolicy.getIfAvailable(OwnerOnlyFileAccessPolicy::new);
+		requireAllowedPolicy(policy);
 		FileAccessRecorder recorder = accessRecorder.getIfAvailable(LoggingFileAccessRecorder::new);
 		// Which policy decides who gets sensitive files is a security fact operators must see.
 		log.info("File storage uses access policy {} and access recorder {}", policy.getClass().getName(),
 				recorder.getClass().getName());
 		return new FileStorageService(files, objectStore, properties, clock, policy, recorder, meters);
+	}
+
+	/**
+	 * Runtime backstop for {@code FileAccessPolicyBoundaryTests}: the policy that decides who gets
+	 * sensitive files must come from identity and access, or be the default. This also catches
+	 * what the architecture test can't see, such as a lambda or a bean registered
+	 * programmatically, so the application refuses to start rather than run with such a policy.
+	 */
+	static void requireAllowedPolicy(FileAccessPolicy policy) {
+		String packageName = policy.getClass().getPackageName();
+		boolean allowed = packageName.equals(STORAGE_PACKAGE) || packageName.equals(IDENTITY_PACKAGE)
+				|| packageName.startsWith(IDENTITY_PACKAGE + ".");
+		if (!allowed) {
+			throw new IllegalStateException("The file access policy " + policy.getClass().getName()
+					+ " is not allowed: only identity and access (" + IDENTITY_PACKAGE
+					+ ") may define a FileAccessPolicy");
+		}
 	}
 
 	private static AwsCredentialsProvider credentials(StorageProperties properties) {

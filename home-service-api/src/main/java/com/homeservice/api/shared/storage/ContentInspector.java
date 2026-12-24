@@ -29,7 +29,9 @@ import com.homeservice.api.shared.storage.UploadRejectedException.Reason;
  * form submission and data import actions, embedded files, rich media or XFA forms. Names are
  * decoded from PDF's {@code #xx} escapes before comparing. Comments and literal strings are
  * skipped as PDF defines them, so a {@code stream} keyword inside one cannot hide what follows,
- * and only a {@code stream} directly after a dictionary ({@code >>}) starts stream data.</li>
+ * and only a {@code stream} directly after a dictionary ({@code >>}) starts stream data. A
+ * direct {@code /Length} bounds the stream data, which must then be followed by
+ * {@code endstream}, so a hidden {@code endstream} inside the data cannot end it early.</li>
  * </ul>
  * <b>Limits: this is a best-effort filter, not a guarantee and not a malware scanner.</b> Content
  * inside compressed PDF object streams is not inflated, so active content can hide there. Files
@@ -48,6 +50,11 @@ final class ContentInspector {
 	private static final byte[] PDF_STREAM = "stream".getBytes(StandardCharsets.US_ASCII);
 
 	private static final byte[] PDF_END_STREAM = "endstream".getBytes(StandardCharsets.US_ASCII);
+
+	private static final byte[] PDF_END_OBJ = "endobj".getBytes(StandardCharsets.US_ASCII);
+
+	/** More digits than any real stream length has; a longer number is treated as unknown. */
+	private static final int MAX_LENGTH_DIGITS = 10;
 
 	private static final byte[] ZIP_END_OF_CENTRAL_DIRECTORY = { 'P', 'K', 0x05, 0x06 };
 
@@ -158,9 +165,13 @@ final class ContentInspector {
 	 * Scans every PDF name token ({@code /Name}) outside comments, literal strings and stream data,
 	 * decoding {@code #xx} escapes. Stream data ({@code stream} to {@code endstream}) is binary,
 	 * usually compressed, and skipped: scanning it would reject ordinary files on chance byte
-	 * sequences. Malformed structure (an unterminated string or stream) counts as active content.
+	 * sequences. A direct {@code /Length} in the stream's dictionary bounds the data; with an
+	 * indirect one ({@code n g R}) the data ends at the first {@code endstream}. Malformed
+	 * structure (an unterminated string or stream, or a length that doesn't end at
+	 * {@code endstream}) counts as active content.
 	 */
 	private static boolean hasActivePdfContent(byte[] content) {
+		long directLength = -1;
 		int i = 0;
 		while (i < content.length) {
 			byte current = content[i];
@@ -177,11 +188,17 @@ final class ContentInspector {
 				continue;
 			}
 			if (isStreamStart(content, i)) {
-				int end = indexOf(content, PDF_END_STREAM, i + PDF_STREAM.length, false);
+				int end = endOfStream(content, i, directLength);
 				if (end < 0) {
 					return true;
 				}
-				i = end + PDF_END_STREAM.length;
+				directLength = -1;
+				i = end;
+				continue;
+			}
+			if (current == 'e' && matchesAt(content, PDF_END_OBJ, i)) {
+				directLength = -1;
+				i += PDF_END_OBJ.length;
 				continue;
 			}
 			if (current != '/') {
@@ -206,9 +223,80 @@ final class ContentInspector {
 			if (ACTIVE_PDF_NAMES.contains(name.toString())) {
 				return true;
 			}
+			if (name.toString().equals("Length")) {
+				directLength = directInteger(content, j);
+			}
 			i = Math.max(j, i + 1);
 		}
 		return false;
+	}
+
+	/**
+	 * The index after the {@code endstream} that ends the stream whose keyword starts at
+	 * {@code start}, or -1 if the stream is malformed. With a known length the data must end
+	 * inside the file and be followed, after optional whitespace, by {@code endstream}.
+	 */
+	private static int endOfStream(byte[] content, int start, long directLength) {
+		int dataStart = start + PDF_STREAM.length;
+		if (content[dataStart] == '\r' && dataStart + 1 < content.length && content[dataStart + 1] == '\n') {
+			dataStart += 2;
+		}
+		else {
+			dataStart += 1;
+		}
+		if (directLength < 0) {
+			int end = indexOf(content, PDF_END_STREAM, dataStart, false);
+			return (end < 0) ? -1 : end + PDF_END_STREAM.length;
+		}
+		long dataEnd = dataStart + directLength;
+		if (dataEnd > content.length) {
+			return -1;
+		}
+		int i = (int) dataEnd;
+		while (i < content.length && isPdfWhitespace(content[i])) {
+			i++;
+		}
+		return matchesAt(content, PDF_END_STREAM, i) ? i + PDF_END_STREAM.length : -1;
+	}
+
+	/**
+	 * The integer value directly after a {@code /Length} name ending at {@code from}, or -1 if
+	 * there is none or it is an indirect reference ({@code n g R}), whose value lives elsewhere.
+	 */
+	private static long directInteger(byte[] content, int from) {
+		int i = skipWhitespace(content, from);
+		int digitsStart = i;
+		while (i < content.length && content[i] >= '0' && content[i] <= '9') {
+			i++;
+		}
+		int digits = i - digitsStart;
+		if (digits == 0 || digits > MAX_LENGTH_DIGITS) {
+			return -1;
+		}
+		long value = Long.parseLong(new String(content, digitsStart, digits, StandardCharsets.US_ASCII));
+		// An indirect reference: "<object> <generation> R".
+		int next = skipWhitespace(content, i);
+		int generationStart = next;
+		while (next < content.length && content[next] >= '0' && content[next] <= '9') {
+			next++;
+		}
+		if (next > generationStart) {
+			int reference = skipWhitespace(content, next);
+			if (reference < content.length && content[reference] == 'R'
+					&& (reference + 1 == content.length || isPdfDelimiter(content[reference + 1])
+							|| isPdfWhitespace(content[reference + 1]))) {
+				return -1;
+			}
+		}
+		return value;
+	}
+
+	private static int skipWhitespace(byte[] content, int from) {
+		int i = from;
+		while (i < content.length && isPdfWhitespace(content[i])) {
+			i++;
+		}
+		return i;
 	}
 
 	/** The index of the end of line that ends the comment starting at {@code start}. */

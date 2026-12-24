@@ -172,6 +172,54 @@ class ContentInspectorTests {
 	}
 
 	@Test
+	void rejectsAStreamWhoseDirectLengthDoesNotEndAtEndstream() {
+		// A viewer ends the data after /Length bytes, so what follows is parsed as objects; the
+		// first "endstream" further on must not let the scanner skip it as stream data.
+		assertRejected(ascii("""
+				%PDF-1.4
+				1 0 obj << /Length 2 >>
+				stream
+				ab
+				2 0 obj << /S /JavaScript >> endobj
+				endstream
+				endobj
+				trailer << /Root 1 0 R >>
+				%%EOF
+				"""), Reason.SUSPICIOUS_CONTENT);
+	}
+
+	@Test
+	void rejectsAStreamWhoseDirectLengthRunsPastTheEndOfTheFile() {
+		assertRejected(ascii("""
+				%PDF-1.4
+				1 0 obj << /Length 9999 >>
+				stream
+				/JS (x)
+				endstream
+				endobj
+				trailer << /Root 1 0 R >>
+				%%EOF
+				"""), Reason.SUSPICIOUS_CONTENT);
+	}
+
+	@Test
+	void anIndirectLengthFallsBackToTheEndstreamKeyword() {
+		byte[] pdf = ascii("""
+				%PDF-1.4
+				1 0 obj << /Length 2 0 R >>
+				stream
+				/JS (x)
+				endstream
+				endobj
+				2 0 obj 8 endobj
+				trailer << /Root 1 0 R >>
+				%%EOF
+				""");
+
+		assertThat(ContentInspector.inspect(pdf)).isEqualTo(FileContentType.PDF);
+	}
+
+	@Test
 	void rejectsPdfWithDataAfterTheEnd() {
 		assertRejected(concat(TestFiles.pdf(), ascii("<script>")), Reason.SUSPICIOUS_CONTENT);
 		assertRejected(concat(TestFiles.pdf(), TestFiles.zip()), Reason.SUSPICIOUS_CONTENT);

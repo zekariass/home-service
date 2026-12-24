@@ -15,7 +15,8 @@ interface StoredFileRepository extends JpaRepository<StoredFileEntity, UUID> {
 	 * The current market's files whose object must be deleted: past their retention date,
 	 * presigned uploads never completed, and deletions left unfinished. Files whose last purge
 	 * attempt failed are skipped until their next attempt is due, so they can't block the rest.
-	 * Oldest retention date first.
+	 * Unfinished deletions come first, since their object may already be gone while the row still
+	 * says otherwise; then the oldest retention date.
 	 */
 	@Query("""
 			select f from StoredFileEntity f
@@ -24,7 +25,7 @@ interface StoredFileRepository extends JpaRepository<StoredFileEntity, UUID> {
 			  and (f.retentionUntil <= :now
 			       or f.status = :deleting
 			       or (f.status = :pending and f.createdAt <= :abandonedBefore))
-			order by f.retentionUntil, f.id
+			order by case when f.status = :deleting then 0 else 1 end, f.retentionUntil, f.id
 			""")
 	List<StoredFileEntity> findDueForDeletion(Instant now, Instant abandonedBefore, FileStatus pending,
 			FileStatus deleting, Limit limit);

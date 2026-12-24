@@ -8,11 +8,17 @@
  * <ul>
  * <li>{@link FileAccessPolicy}: decides whether a download URL may be issued. The default denies
  * every sensitive and child-or-elderly file and allows a normal file only to its owner. P0.12
- * (identity and access) replaces it by defining its own bean.</li>
+ * (identity and access) replaces it by defining its own bean; a policy from any other package
+ * stops the application from starting.</li>
  * <li>{@link FileAccessRecorder}: receives an event for every download-URL request for a
  * sensitive or child-or-elderly file, granted or denied. The default writes a log line; P0.11's
  * audit log replaces it by defining its own bean.</li>
  * </ul>
+ * <b>Usage.</b> Call {@link FileStorageService} from inside a market scope and outside any
+ * transaction: each of its row writes must commit on its own, so every method except
+ * {@code find} throws {@link IllegalStateException} when a transaction is active. Run your own
+ * transaction before or after, and keep the returned file ID in your records.
+ * <p>
  * <b>Properties.</b>
  * <ul>
  * <li>Buckets are private. Objects are reachable only through short-lived presigned URLs, which

@@ -9,6 +9,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
@@ -29,6 +30,8 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.shared.market.MarketScope;
@@ -68,6 +71,9 @@ class FileStorageIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	PlatformTransactionManager transactionManager;
 
 	OwnerReference provider;
 
@@ -224,6 +230,8 @@ class FileStorageIntegrationTest {
 				.isThrownBy(() -> this.storage.issueDownloadUrl(new FileAccessRequest(this.provider), stored.id()));
 			assertThatExceptionOfType(StoredFileNotFoundException.class)
 				.isThrownBy(() -> this.storage.delete(stored.id()));
+			assertThatExceptionOfType(StoredFileNotFoundException.class)
+				.isThrownBy(() -> this.storage.completeUpload(stored.id()));
 			assertThat(this.storage.purgeExpired(100)).isZero();
 		});
 		assertThat(this.objectStore.metadata(storageKey(stored.id()))).isPresent();
@@ -233,6 +241,8 @@ class FileStorageIntegrationTest {
 	void everyOperationNeedsAMarketScope() throws Exception {
 		StoredFile stored = storeNormalPhoto();
 
+		byte[] content = TestFiles.png();
+		String checksum = hex(content);
 		Thread outside = new Thread(() -> {
 			assertThat(MarketScope.current()).isEmpty();
 			assertThatExceptionOfType(MarketScopeRequiredException.class)
@@ -240,6 +250,15 @@ class FileStorageIntegrationTest {
 			assertThatExceptionOfType(MarketScopeRequiredException.class).isThrownBy(() -> this.storage
 				.store(newFile(FilePurpose.COMPLETION_PHOTO, FileClassification.NORMAL, "image/jpeg"),
 						new ByteArrayInputStream(TestFiles.jpeg())));
+			assertThatExceptionOfType(MarketScopeRequiredException.class).isThrownBy(() -> this.storage.requestUpload(
+					newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
+					content.length, checksum));
+			assertThatExceptionOfType(MarketScopeRequiredException.class)
+				.isThrownBy(() -> this.storage.completeUpload(stored.id()));
+			assertThatExceptionOfType(MarketScopeRequiredException.class)
+				.isThrownBy(() -> this.storage.issueDownloadUrl(new FileAccessRequest(this.provider), stored.id()));
+			assertThatExceptionOfType(MarketScopeRequiredException.class)
+				.isThrownBy(() -> this.storage.delete(stored.id()));
 			assertThatExceptionOfType(MarketScopeRequiredException.class)
 				.isThrownBy(() -> this.storage.purgeExpired(100));
 		});
@@ -248,6 +267,59 @@ class FileStorageIntegrationTest {
 		outside.start();
 		outside.join();
 		assertThat(failure[0]).isNull();
+		assertAvailable(stored);
+		assertThat(filesOf(this.provider)).isEqualTo(1);
+	}
+
+	@Test
+	void noOperationThatWritesRunsInsideACallersTransaction() throws Exception {
+		StoredFile stored = storeNormalPhoto();
+		byte[] content = TestFiles.png();
+		String checksum = hex(content);
+		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
+
+		transaction.executeWithoutResult(status -> {
+			assertThatExceptionOfType(IllegalStateException.class).isThrownBy(() -> this.storage
+				.store(newFile(FilePurpose.COMPLETION_PHOTO, FileClassification.NORMAL, "image/jpeg"),
+						new ByteArrayInputStream(TestFiles.jpeg())))
+				.withMessageContaining("inside a transaction");
+			assertThatExceptionOfType(IllegalStateException.class).isThrownBy(() -> this.storage.requestUpload(
+					newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
+					content.length, checksum));
+			assertThatExceptionOfType(IllegalStateException.class)
+				.isThrownBy(() -> this.storage.completeUpload(stored.id()));
+			assertThatExceptionOfType(IllegalStateException.class)
+				.isThrownBy(() -> this.storage.issueDownloadUrl(new FileAccessRequest(this.provider), stored.id()));
+			assertThatExceptionOfType(IllegalStateException.class).isThrownBy(() -> this.storage.delete(stored.id()));
+			assertThatExceptionOfType(IllegalStateException.class).isThrownBy(() -> this.storage.purgeExpired(100));
+			// Reading is allowed: it writes nothing.
+			assertThat(this.storage.find(stored.id())).isPresent();
+			status.setRollbackOnly();
+		});
+
+		// Nothing was written or deleted: the one file is still available, with its object.
+		assertAvailable(stored);
+		assertThat(filesOf(this.provider)).isEqualTo(1);
+	}
+
+	@Test
+	void retentionFinishesUnfinishedDeletionsFirst() {
+		TestClock clock = this.clock.fixAt(Instant.parse("2020-04-01T00:00:00Z"));
+		StoredFile expired = storeNormalPhoto();
+		StoredFile unfinished = storeNormalPhoto();
+		// An interrupted deletion of a file whose retention date is later than the other's.
+		this.jdbc.sql("""
+				update stored_files set status = 'DELETING', retention_until = :retentionUntil where id = :id
+				""")
+			.param("retentionUntil", expired.retentionUntil().plus(Duration.ofDays(1)).atOffset(java.time.ZoneOffset.UTC))
+			.param("id", unfinished.id())
+			.update();
+		clock.advance(Duration.between(expired.createdAt(), expired.retentionUntil()));
+
+		assertThat(this.storage.purgeExpired(1)).isEqualTo(1);
+
+		assertDeleted(unfinished, clock.instant());
+		assertAvailable(expired);
 	}
 
 	@Test
@@ -395,7 +467,8 @@ class FileStorageIntegrationTest {
 		System.arraycopy(markup, 0, attack, 0, Math.min(markup.length, attack.length));
 		HttpResponse<byte[]> reused = put(slot, attack);
 
-		assertThat(reused.statusCode()).as("re-used upload URL").isBetween(400, 499);
+		assertThat(reused.statusCode()).as("re-used upload URL").isEqualTo(400);
+		assertThat(new String(reused.body(), StandardCharsets.UTF_8)).contains("<Code>BadDigest</Code>");
 		assertThat(this.objectStore.read(storageKey(slot.fileId()), 1_000_000)).hasValue(content);
 	}
 
@@ -407,7 +480,9 @@ class FileStorageIntegrationTest {
 				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
 				content.length, hex(other));
 
-		assertThat(put(slot, content).statusCode()).isBetween(400, 499);
+		HttpResponse<byte[]> refused = put(slot, content);
+		assertThat(refused.statusCode()).isEqualTo(400);
+		assertThat(new String(refused.body(), StandardCharsets.UTF_8)).contains("<Code>BadDigest</Code>");
 		assertThatExceptionOfType(UploadRejectedException.class).isThrownBy(() -> this.storage.requestUpload(
 				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
 				content.length, "not-a-checksum"))

@@ -23,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Limit;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.market.MarketScopeRequiredException;
@@ -50,6 +51,13 @@ import com.homeservice.api.shared.storage.UploadRejectedException.Reason;
  * the writes are ordered so that a failure leaves at worst an object the retention job deletes,
  * never a downloadable file that wasn't validated, nor an available file without its object:
  * deletion first claims the row ({@link FileStatus#DELETING}), and only then deletes the object.
+ * <p>
+ * <b>Never call it inside a transaction.</b> Those guarantees rest on each row write committing
+ * on its own: inside a caller's transaction that rolls back, {@link #store} would lose the row but
+ * keep the object (an orphaned document no job finds), and {@link #delete} would leave an
+ * available file whose object is gone. So every method except {@link #find} throws
+ * {@link IllegalStateException} when a transaction is active. Call it before or after your own
+ * transaction, and keep the returned file ID in your own records.
  */
 public class FileStorageService {
 
@@ -104,7 +112,7 @@ public class FileStorageService {
 	 * @throws UploadRejectedException if the file breaks the purpose's rules; nothing is stored
 	 */
 	public StoredFile store(NewFile file, InputStream content) {
-		MarketScope.require();
+		requireScopeOutsideTransaction();
 		PurposeRules rules = this.properties.rulesFor(file.purpose());
 		FileContentType declared = checkDeclaration(file, rules);
 		byte[] bytes = readAtMost(file, content, rules.maxSize().toBytes());
@@ -137,7 +145,7 @@ public class FileStorageService {
 	 * @throws UploadRejectedException if the declaration breaks the purpose's rules
 	 */
 	public UploadSlot requestUpload(NewFile file, long sizeBytes, String sha256Hex) {
-		MarketScope.require();
+		requireScopeOutsideTransaction();
 		PurposeRules rules = this.properties.rulesFor(file.purpose());
 		FileContentType declared = checkDeclaration(file, rules);
 		if (sizeBytes <= 0) {
@@ -171,7 +179,7 @@ public class FileStorageService {
 	 * it is then never made available
 	 */
 	public StoredFile completeUpload(UUID fileId) {
-		MarketScope.require();
+		requireScopeOutsideTransaction();
 		StoredFileEntity entity = this.files.findById(fileId).orElseThrow(() -> new StoredFileNotFoundException(fileId));
 		if (entity.status() == FileStatus.AVAILABLE) {
 			return entity.toStoredFile();
@@ -216,7 +224,10 @@ public class FileStorageService {
 		}
 	}
 
-	/** The file's metadata, if it exists in the current market. */
+	/**
+	 * The file's metadata, if it exists in the current market. The only method that may be called
+	 * inside a transaction: it reads, and touches neither the object store nor any row.
+	 */
 	public Optional<StoredFile> find(UUID fileId) {
 		MarketScope.require();
 		return this.files.findById(fileId).map(StoredFileEntity::toStoredFile);
@@ -231,7 +242,7 @@ public class FileStorageService {
 	 * @throws FileAccessDeniedException if the policy refuses
 	 */
 	public PresignedUrl issueDownloadUrl(FileAccessRequest request, UUID fileId) {
-		MarketScope.require();
+		requireScopeOutsideTransaction();
 		Instant now = this.clock.instant();
 		StoredFileEntity entity = this.files.findById(fileId)
 			.filter(candidate -> candidate.status() == FileStatus.AVAILABLE)
@@ -261,7 +272,7 @@ public class FileStorageService {
 	 * upload was just completed); retry
 	 */
 	public void delete(UUID fileId) {
-		MarketScope.require();
+		requireScopeOutsideTransaction();
 		StoredFileEntity entity = this.files.findById(fileId).orElseThrow(() -> new StoredFileNotFoundException(fileId));
 		if (entity.deletedAt() != null) {
 			return;
@@ -283,7 +294,7 @@ public class FileStorageService {
 	 * @return how many files were deleted
 	 */
 	public int purgeExpired(int limit) {
-		MarketScope.require();
+		requireScopeOutsideTransaction();
 		Instant now = this.clock.instant();
 		List<StoredFileEntity> due = this.files.findDueForDeletion(now,
 				now.minus(this.properties.abandonedUploadAfter()), FileStatus.PENDING, FileStatus.DELETING,
@@ -310,6 +321,19 @@ public class FileStorageService {
 			log.info("Retention purge deleted {} files", deleted);
 		}
 		return deleted;
+	}
+
+	/**
+	 * Every entry point except {@link #find}: a market scope is required, and no transaction may be
+	 * active (see the class documentation).
+	 */
+	private static void requireScopeOutsideTransaction() {
+		MarketScope.require();
+		if (TransactionSynchronizationManager.isActualTransactionActive()) {
+			throw new IllegalStateException("FileStorageService must not be called inside a transaction: its "
+					+ "database writes must commit independently of the caller's so that a rollback can never "
+					+ "orphan an object or leave an available file without its object");
+		}
 	}
 
 	/**

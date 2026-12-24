@@ -3,6 +3,7 @@ package com.homeservice.api.shared.storage;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,8 @@ import com.tngtech.archunit.lang.ArchRule;
 /**
  * The file access policy decides who receives personal documents, so only identity and access
  * (P0.12) may replace the default in this package. A policy implemented or a policy bean declared
- * anywhere else fails the build.
+ * anywhere else fails the build, and, for what the build can't see (a lambda, a bean registered
+ * programmatically), the application refuses to start.
  */
 class FileAccessPolicyBoundaryTests {
 
@@ -58,6 +60,15 @@ class FileAccessPolicyBoundaryTests {
 		assertThatThrownBy(() -> ONLY_IDENTITY_DECLARES_THE_POLICY_BEAN.check(offenders))
 			.isInstanceOf(AssertionError.class)
 			.hasMessageContaining("allowEverything");
+	}
+
+	@Test
+	void startupRefusesAPolicyFromAnotherPackage() {
+		assertThatThrownBy(() -> StorageConfiguration.requireAllowedPolicy(new RogueFileAccessPolicies.AllowEverything()))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("AllowEverything");
+		assertThatCode(() -> StorageConfiguration.requireAllowedPolicy(new OwnerOnlyFileAccessPolicy()))
+			.doesNotThrowAnyException();
 	}
 
 }
