@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "home-service form definition, format 1",
+  "description": "The one schema format for the customer form of a service (Plan P0.21, Design §5.5, §5.6). Stored as the content of a versioned configuration of type catalogue.form, one key per service (the service code), schema version 1. Every client (website, apps, Admin) renders it and validates answers with packages/forms; the backend validates the same answers again against the same version (com.homeservice.api.catalogue.forms). Both validators must pass contracts/test-vectors/forms.json.\n\nTwo layers. `questions` is the logic layer: answer keys, types, constraints, conditions and pricing dimensions. Validation and pricing read only this layer. `ui` is the presentation layer: sections, labels, help texts and widget hints. It never changes whether an answer is valid or which pricing dimensions it gives, so a form can be reworded, translated or reordered without changing a price.\n\nThis schema checks the structure. The backend also checks the rules a JSON Schema cannot express, listed in the descriptions below (for example that a condition refers to an earlier question).",
+  "type": "object",
+  "required": ["questions", "ui"],
+  "additionalProperties": false,
+  "properties": {
+    "questions": {
+      "description": "The questions, in answer order. A condition may only refer to an earlier question. 1 to 100 questions; ids are unique; dimension keys are unique.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/Question" }
+    },
+    "ui": { "$ref": "#/$defs/Ui" }
+  },
+  "$defs": {
+    "Id": {
+      "description": "A stable identifier: a question id (the answer's key), a section id or an option code. Never shown to customers and never reworded: changing it is a new question or option.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+    },
+    "DimensionKey": {
+      "description": "A named pricing dimension (Design §5.6), for example bedrooms, hours or people. Pricing rules read dimensions, never question ids or labels.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+    },
+    "IsoDate": {
+      "description": "A calendar date, YYYY-MM-DD (Gregorian).",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "LocalTime": {
+      "description": "A wall-clock time, HH:mm, 24-hour, 00:00 to 23:59.",
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+    },
+    "Question": {
+      "description": "One question of the logic layer. `type` decides which other properties are allowed: see the conditional rules below. Answers are validated in the order of `questions`, with at most one error per question.",
+      "type": "object",
+      "required": ["id", "type", "required"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "type": {
+          "description": "single_choice: one option code (a string). multi_choice: an array of distinct option codes. number: an integer with a unit. boolean: true or false. text: free text. date: YYYY-MM-DD. time: HH:mm.",
+          "type": "string",
+          "enum": ["single_choice", "multi_choice", "number", "boolean", "text", "date", "time"]
+        },
+        "required": {
+          "description": "Whether a shown question must be answered. A question hidden by showIf is never required.",
+          "type": "boolean"
+        },
+        "sensitivity": {
+          "description": "How sensitive the answer is, with the meanings of the file classifications (shared FileClassification): normal; sensitive (personal details such as access instructions); child_or_elderly (details about a child or an elderly person, Design §5.5, §12.4). Default normal. The module that stores the answers applies it.",
+          "type": "string",
+          "enum": ["normal", "sensitive", "child_or_elderly"]
+        },
+        "showIf": { "$ref": "#/$defs/Condition" },
+        "dimension": {
+          "description": "The pricing dimension this answer sets, if it affects price. Only single_choice, multi_choice, number and boolean questions can set one. single_choice sets the selected option's dimension value (a string); multi_choice sets the selected options' dimension values (an array of strings in option order, without repeats); number sets the integer; boolean sets true or false. An unanswered or hidden question sets nothing.",
+          "$ref": "#/$defs/DimensionKey"
+        },
+        "options": {
+          "description": "single_choice and multi_choice only: 1 to 50 options with distinct codes, in display order.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/Option" }
+        },
+        "minSelected": {
+          "description": "multi_choice only: the fewest options a non-empty answer may select. At least 1, at most maxSelected and the number of options.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "maxSelected": {
+          "description": "multi_choice only: the most options an answer may select. At least 1 (and minSelected), at most the number of options.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "min": {
+          "description": "number: the smallest allowed integer, required. date: the earliest allowed date (YYYY-MM-DD), optional. time: the earliest allowed time (HH:mm), optional. Never more than max.",
+          "type": ["integer", "string"]
+        },
+        "max": {
+          "description": "number: the largest allowed integer, required, at most 1000000000 from zero like min. date and time: the latest allowed value, optional.",
+          "type": ["integer", "string"]
+        },
+        "unit": {
+          "description": "number only, required: what is counted, as a code, for example room, hour, person or square_metre. Its display label is in the ui layer.",
+          "$ref": "#/$defs/Id"
+        },
+        "minLength": {
+          "description": "text only: the fewest characters (Unicode code points) a non-empty answer may have. At most maxLength.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        },
+        "maxLength": {
+          "description": "text only, required: the most characters (Unicode code points) an answer may have.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["single_choice", "multi_choice"] } } },
+          "then": { "required": ["options"] },
+          "else": { "not": { "required": ["options"] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "multi_choice" } } },
+          "else": { "not": { "anyOf": [{ "required": ["minSelected"] }, { "required": ["maxSelected"] }] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "number" } } },
+          "then": {
+            "required": ["min", "max", "unit"],
+            "properties": {
+              "min": { "type": "integer", "minimum": -1000000000, "maximum": 1000000000 },
+              "max": { "type": "integer", "minimum": -1000000000, "maximum": 1000000000 }
+            }
+          },
+          "else": { "not": { "required": ["unit"] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "date" } } },
+          "then": { "properties": { "min": { "$ref": "#/$defs/IsoDate" }, "max": { "$ref": "#/$defs/IsoDate" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "time" } } },
+          "then": { "properties": { "min": { "$ref": "#/$defs/LocalTime" }, "max": { "$ref": "#/$defs/LocalTime" } } }
+        },
+        {
+          "if": { "properties": { "type": { "enum": ["single_choice", "multi_choice", "boolean", "text"] } } },
+          "then": { "not": { "anyOf": [{ "required": ["min"] }, { "required": ["max"] }] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "text" } } },
+          "then": { "required": ["maxLength"] },
+          "else": { "not": { "anyOf": [{ "required": ["minLength"] }, { "required": ["maxLength"] }] } }
+        },
+        {
+          "if": { "properties": { "type": { "enum": ["text", "date", "time"] } } },
+          "then": { "not": { "required": ["dimension"] } }
+        }
+      ]
+    },
+    "Option": {
+      "description": "One option of a choice question.",
+      "type": "object",
+      "required": ["code"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "The option's answer value, unique within the question.",
+          "$ref": "#/$defs/Id"
+        },
+        "dimensionValue": {
+          "description": "The value this option gives the question's dimension. Default: the option's code. Several options may share a value (for example condominium priced as apartment).",
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "Condition": {
+      "description": "showIf: the question is shown only when an earlier, shown question's answer meets this condition. Exactly one of equals, in and includes. equals: the answer equals the value (single_choice: an option code; boolean: true or false; number: an integer). in: the answer is one of 1 to 50 distinct values (single_choice option codes or number integers). includes: a multi_choice answer contains the option code. A hidden or unanswered question meets no condition, and an answer that is not of the question's type meets none either.",
+      "type": "object",
+      "required": ["question"],
+      "additionalProperties": false,
+      "properties": {
+        "question": { "$ref": "#/$defs/Id" },
+        "equals": { "type": ["string", "boolean", "integer"] },
+        "in": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": { "type": ["string", "integer"] }
+        },
+        "includes": { "$ref": "#/$defs/Id" }
+      },
+      "oneOf": [
+        { "required": ["equals"] },
+        { "required": ["in"] },
+        { "required": ["includes"] }
+      ]
+    },
+    "Text": {
+      "description": "A text in several languages, keyed by BCP 47 language tag (for example en, am). English is required. Text is NFC, 1 to 500 characters, never blank.",
+      "type": "object",
+      "required": ["en"],
+      "propertyNames": { "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
+      "additionalProperties": { "$ref": "#/$defs/TranslatedText" }
+    },
+    "TranslatedText": {
+      "type": "object",
+      "required": ["text"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S" },
+        "needsReview": {
+          "description": "True for AI-written text not yet checked by a native speaker (AGENTS.md section 7). Default false.",
+          "type": "boolean"
+        }
+      }
+    },
+    "Ui": {
+      "description": "The presentation layer. Every question is in exactly one section and has an entry in `questions`; every option of a choice question has a label.",
+      "type": "object",
+      "required": ["sections", "questions"],
+      "additionalProperties": false,
+      "properties": {
+        "sections": {
+          "description": "Sections (pages or groups) in display order, with distinct ids.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/Section" }
+        },
+        "questions": {
+          "description": "The presentation of each question, by question id.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Id" },
+          "additionalProperties": { "$ref": "#/$defs/QuestionUi" }
+        }
+      }
+    },
+    "Section": {
+      "type": "object",
+      "required": ["id", "title", "questions"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "title": { "$ref": "#/$defs/Text" },
+        "questions": {
+          "description": "The ids of the questions in this section, in display order.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/Id" }
+        }
+      }
+    },
+    "QuestionUi": {
+      "type": "object",
+      "required": ["label"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "$ref": "#/$defs/Text" },
+        "help": { "$ref": "#/$defs/Text" },
+        "unitLabel": {
+          "description": "number only: the unit as shown, for example rooms.",
+          "$ref": "#/$defs/Text"
+        },
+        "widget": {
+          "description": "A rendering hint; clients choose a default when it is absent. single_choice: radio, dropdown or chips. multi_choice: checkboxes or chips. number: stepper or input. boolean: switch or radio. text: input or textarea. date: date_picker. time: time_picker.",
+          "type": "string",
+          "enum": ["radio", "dropdown", "chips", "checkboxes", "stepper", "input", "switch", "textarea", "date_picker", "time_picker"]
+        },
+        "options": {
+          "description": "Choice questions only: the label of every option, by option code.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Id" },
+          "additionalProperties": { "$ref": "#/$defs/OptionUi" }
+        }
+      }
+    },
+    "OptionUi": {
+      "type": "object",
+      "required": ["label"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "$ref": "#/$defs/Text" },
+        "help": { "$ref": "#/$defs/Text" }
+      }
+    }
+  }
+}
