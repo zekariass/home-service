@@ -1,0 +1,4235 @@
+# Contract of the booking module: requests, offers and their versions, acceptance (Design §6.2,
+# §5.3, §8.5, §15.7; Plan P1.A0-C). Owned by the booking module. Not implemented yet: every
+# operation is `x-implementation: planned` until P1.A1 implements it and removes the marker.
+#
+# Two audiences, separated by path and by schema:
+# - /api/v1/requests and /api/v1/offers: the signed-in CUSTOMER (website, app, payment-link web
+#   checkout), with the Customer* schemas. A customer acts in the market of their access token (an
+#   X-Market header naming another market is answered with 403) and sees only their own requests
+#   and offers; another customer's request is answered with 404, a staff or provider token with 403.
+# - /api/v1/admin/...: STAFF in Admin, with the Admin* schemas, in the market named by `X-Market`
+#   (required: a missing header is answered with 400), with the permission each operation names
+#   (403 without it). Permissions are limited to a market (Design §9.2). The /api/v1/admin/ prefix
+#   is for staff operations on resources customers also have (requests, offers, invoices);
+#   staff-only resources with no customer counterpart, such as identity's /api/v1/approvals, keep
+#   their own paths. The staff reads and updates of such shared resources also carry `Admin` in
+#   their operationIds (`listAdminRequests`, `getAdminOffer`, as billing's `listAdminInvoices`),
+#   so generated clients never have two `getOffer`s. Personal data is never a query parameter: a
+#   lookup by phone number is a POST with the number in the body (`searchAdminRequests`).
+#   OPEN-QUESTION (P1.A0-C, Q1): which roles hold these permissions is open (identity seeds no
+#   roles); the permission codes `booking.view-requests`, `booking.manage-requests`,
+#   `booking.manage-offers` and `booking.view-safeguarding-details` are proposed here.
+#
+# The journey (Design §6.2): a customer, or an operator on their behalf, drafts a request and
+# submits it; staff review it, ask for clarification if needed, and build an offer, whose price the
+# backend calculates (the pricing engine's price snapshot). Staff send it; the customer accepts the
+# acceptable version before it expires, which creates the agreement (through the scheduling
+# module) and its first invoice (billing), and the customer then pays that invoice (payments, not
+# this contract). A phone call never changes commercial terms: any change to price, scope or
+# schedule is a revised offer version that the customer accepts themselves. Staff cannot accept an
+# offer for a customer.
+#
+# Offer versions. An offer's versions are numbered from 1. At any time an offer has at most one
+# open DRAFT version (a revision being prepared) and at most one SENT version: the ACCEPTABLE
+# version, the only one the customer can accept or reject. Sending a draft supersedes the SENT
+# version. A draft does not change what the customer can accept until it is sent. Every operation
+# on a version names it (`offerVersion`), and is answered with 409 if that version is not in the
+# state the operation needs; no operation acts on "the latest" version implicitly.
+# Every version transition (send, accept, reject, withdraw, expiry, supersede), whoever or whatever
+# causes it, changes the offer's `lockVersion`. Staff actions send the lockVersion they read;
+# customer accept and reject send the version they act on and are answered with 409 if it is no
+# longer the SENT one. So of an accept and a send racing each other, one wins and the other gets
+# 409, and an offer never has two acceptable versions. Guidance for P1.A1: back "at most one SENT
+# and at most one DRAFT version per offer" with partial unique indexes, and give each version's
+# expiry timer an idempotency key that names the version (for example
+# `booking.offer-expiry:<offerId>:<version>`).
+# Request states for the offer operations: `createOffer` needs the request UNDER_REVIEW;
+# `sendOffer` needs it UNDER_REVIEW, OFFERED or EXPIRED; `reviseOffer` and `updateOfferDraft`
+# also work while it is CLARIFICATION_REQUIRED (a draft can be prepared while the customer
+# clarifies, and sent once the request is back under review). Any other request state is a 409
+# `booking-state-conflict` (Q2).
+#
+# Safeguarding answers. Answers to questions a form marks `child_or_elderly` (Design §5.5, §12.2,
+# §12.4), free-text answers included, are left out of every staff response, not blanked, unless
+# the caller also holds `booking.view-safeguarding-details`, and every response that includes them
+# is recorded in the AuditLog as an access (AdminAnsweredForm). Changes name the answers they
+# change (FormAnswersChange), so an answer the caller cannot see is never deleted by leaving it
+# out, and a caller without the permission learns nothing about whether such a question was
+# answered: `withheldQuestions` lists every such question of the form version, and every refusal
+# is the same generic 403. Price lines derived from such an answer show only their amount
+# (AdminOfferPrice, Q21). Only form answers are classified; free-text fields such as
+# `customerNotes` are not.
+#
+# Status domains (Design §8.5). A request's status covers only the request's own lifecycle; each
+# version of an offer has the offer statuses. Proposed transitions, the input to P1.A1's transition
+# tables (event and actor in brackets; "system" is the booking module reacting to another
+# transition or a timer):
+#   Request:  (create) -> DRAFT [customer, staff];
+#             DRAFT -submit-> SUBMITTED [customer for their own drafts, staff for drafts staff
+#               started];
+#             SUBMITTED or CLARIFICATION_REQUIRED -start-review-> UNDER_REVIEW [staff];
+#             UNDER_REVIEW -request-clarification-> CLARIFICATION_REQUIRED [staff];
+#             CLARIFICATION_REQUIRED -respond-> UNDER_REVIEW [customer];
+#             UNDER_REVIEW -offer-sent-> OFFERED [system, when a version is sent];
+#             OFFERED -offer-sent-> OFFERED [system, when a revision is sent while a version is
+#               acceptable; that version becomes SUPERSEDED];
+#             EXPIRED -offer-sent-> OFFERED [system, a revision sent after the acceptable version
+#               expired];
+#             OFFERED -offer-accepted-> ACCEPTED [system];
+#             OFFERED -offer-rejected-> UNDER_REVIEW [system];
+#             OFFERED -offer-withdrawn-> UNDER_REVIEW [system, when staff withdraw the SENT version];
+#             OFFERED -offer-expired-> EXPIRED [system];
+#             DRAFT, SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED, OFFERED or EXPIRED -withdraw->
+#               WITHDRAWN [customer, or staff recording the customer's wish]; from OFFERED it goes
+#               straight to WITHDRAWN: the versions withdrawn with it (system rows below) do not
+#               fire OFFERED -offer-withdrawn-> UNDER_REVIEW on the request;
+#             SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED -decline-> DECLINED [staff].
+#             SHORTLISTING and MEET_AND_GREET are the placement steps (Design §4.2); placements are
+#             not in Phase 1a, so this contract has no operation for them yet.
+#   Offer version: (create) -> DRAFT [staff; createOffer or reviseOffer, at most one open draft];
+#             DRAFT -send-> SENT [staff];
+#             SENT -supersede-> SUPERSEDED [system, when a later version is sent];
+#             DRAFT -supersede-> SUPERSEDED [system, when the SENT version is accepted: the open
+#               draft is discarded];
+#             SENT -accept-> ACCEPTED [customer; guard: not past its expiresAt];
+#             SENT -reject-> REJECTED [customer];
+#             SENT -expire-> EXPIRED [system, at expiresAt; an open draft stays a draft];
+#             SENT -withdraw-> WITHDRAWN [staff; system when the request is withdrawn];
+#             DRAFT -withdraw-> WITHDRAWN [staff, discarding the draft; system when the request is
+#               withdrawn or declined].
+#   OPEN-QUESTION (P1.A0-C, Q2): the design lists the states but not these transitions. In
+#   particular: that a rejected or withdrawn version returns the request to review (so staff can
+#   revise or decline it), that a revision can follow a rejected, withdrawn or expired version,
+#   that an expired request is reopened by sending a revision and can be withdrawn by the
+#   customer, that a request awaiting clarification never expires, that accepting discards an open
+#   draft, that a draft can be prepared but not sent while the request awaits clarification, and
+#   that a customer's own draft is submitted only by the customer (staff submit only drafts they
+#   started), are proposals for the owner to confirm.
+#   OPEN-QUESTION (P1.A0-C, Q15): whether a request can have more than one offer (for example
+#   alternatives to choose from) is not settled. Placeholder: one offer per request; every change
+#   is a version of it.
+#   OPEN-QUESTION (P1.A0-C, Q16): whether the SENT version stays acceptable while staff prepare a
+#   revision is a commercial rule the design (§6.2) does not settle. Placeholder: it does, until the
+#   revision is sent; staff withdraw it first if the customer must not accept it meanwhile.
+#
+# Conflicts (409). A stale `lockVersion`, or another request changing the record at the same time,
+# is the shared problem type `urn:home-service:problem:concurrent-change` (shared.yaml
+# ConcurrentChange): reload and retry. An action the record's state does not allow is
+# `urn:home-service:problem:booking-state-conflict`: retrying does not help.
+#
+# Enums copied from modules without a contract yet, to be replaced by references once they have
+# one: AgreementKind, AgreementStatus and PolicyKind (scheduling's Java enums), PriceRuleType and
+# PriceCondition (pricing's), InvoiceStatus (billing's contract, PR #39).
+#
+# Money is a MoneyAmount (decimal string with the currency's exponent). The backend calculates
+# every price; clients only display it. Prices in the examples are ILLUSTRATIVE (Design §5.2).
+# Every name, phone number and address in the examples is fake.
+openapi: 3.1.1
+info:
+  title: home-service booking module
+  version: 0.1.0
+paths:
+  /api/v1/requests:
+    get:
+      operationId: listMyRequests
+      x-implementation: planned
+      tags: [booking]
+      summary: List the signed-in customer's requests
+      description: >-
+        The signed-in customer's requests, newest first, including drafts. Customers only (403 for
+        staff and provider tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the customer's requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerRequestPage'
+              examples:
+                page:
+                  $ref: '#/components/examples/CustomerRequestPage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createMyRequest
+      x-implementation: planned
+      tags: [booking]
+      summary: Start a request (a draft)
+      description: >-
+        Creates a request in DRAFT for the signed-in customer, so the form can be saved and finished
+        later (Design §6.1). Only `serviceCode` is needed now; the rest is checked at submission.
+        The service must be active in the customer's market (422 otherwise). No payment is taken
+        (Design §6.2). Not idempotent yet: a retried call can create a second draft. Customers
+        only.
+        OPEN-QUESTION (P1.A0-C, Q19): no Idempotency-Key convention is merged for create
+        operations. Placeholder: none; a duplicate draft is harmless and can be withdrawn.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestInput'
+            examples:
+              complete:
+                $ref: '#/components/examples/RequestInput'
+      responses:
+        '201':
+          description: The new draft request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerRequest'
+              examples:
+                draft:
+                  $ref: '#/components/examples/CustomerRequestDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/requests/{requestId}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: getMyRequest
+      x-implementation: planned
+      tags: [booking]
+      summary: Get one of the signed-in customer's requests
+      description: >-
+        The request with its answers, address, preferred schedule and status. While it is
+        SUBMITTED or UNDER_REVIEW, `offerExpectedBy` is the quote SLA the customer sees as a
+        countdown (Design §6.1). Customers only; another customer's request is answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerRequest'
+              examples:
+                underReview:
+                  $ref: '#/components/examples/CustomerRequestUnderReview'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    patch:
+      operationId: updateMyRequest
+      x-implementation: planned
+      tags: [booking]
+      summary: Change a draft request, or one awaiting clarification
+      description: >-
+        Changes the fields sent and keeps the others (RequestChanges): an omitted field, `form`
+        included, is unchanged, and answers are changed one by one. A customer can change a request
+        only while it is DRAFT or CLARIFICATION_REQUIRED (409 `booking-state-conflict` otherwise).
+        `lockVersion` must be the request's current one (409 `concurrent-change` otherwise). The
+        answers are kept with the form version they were given to (Design §5.6). Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestChanges'
+            examples:
+              complete:
+                $ref: '#/components/examples/RequestChanges'
+      responses:
+        '200':
+          description: The changed request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerRequest'
+              examples:
+                draft:
+                  $ref: '#/components/examples/CustomerRequestDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/requests/{requestId}/submission:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: submitMyRequest
+      x-implementation: planned
+      tags: [booking]
+      summary: Submit a draft request
+      description: >-
+        DRAFT to SUBMITTED. The request must be complete: a model the service allows, answers that
+        pass validation against their form version (the same rules as `packages/forms`), an
+        address by the market's address schema inside a coverage zone where the service is
+        available, and a preferred schedule (422 with the problems otherwise). No payment is taken.
+        Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 1
+      responses:
+        '200':
+          description: The submitted request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerRequest'
+              examples:
+                submitted:
+                  $ref: '#/components/examples/CustomerRequestSubmitted'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/requests/{requestId}/clarification-response:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: respondToClarification
+      x-implementation: planned
+      tags: [booking]
+      summary: Answer the operator's clarification question
+      description: >-
+        CLARIFICATION_REQUIRED to UNDER_REVIEW, with the customer's reply. Change the request's
+        details first (`updateMyRequest`) if the clarification needs it. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClarificationResponseInput'
+            example:
+              lockVersion: 4
+              message: There are two bathrooms, one of them small.
+      responses:
+        '200':
+          description: The request, back under review.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerRequest'
+              examples:
+                underReview:
+                  $ref: '#/components/examples/CustomerRequestUnderReview'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+  /api/v1/requests/{requestId}/withdrawal:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: withdrawMyRequest
+      x-implementation: planned
+      tags: [booking]
+      summary: Withdraw a request
+      description: >-
+        To WITHDRAWN, from DRAFT, SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED, OFFERED or
+        EXPIRED (409 otherwise). An OFFERED request goes straight to WITHDRAWN; the offer's SENT
+        version and its open draft, if any, are withdrawn with it (by the system). Nothing has been
+        paid before acceptance, so nothing is charged. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawalInput'
+            example:
+              lockVersion: 3
+              reason: No longer needed.
+      responses:
+        '200':
+          description: The withdrawn request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerRequest'
+              examples:
+                withdrawn:
+                  $ref: '#/components/examples/CustomerRequestWithdrawn'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+  /api/v1/requests/{requestId}/offers:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: listMyRequestOffers
+      x-implementation: planned
+      tags: [booking]
+      summary: List the offers for one of the customer's requests
+      description: >-
+        The request's offer, if it has been sent, with the versions the customer has been sent,
+        newest first (never drafts). An offer with no sent version is not listed. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The request's offers.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerOfferList'
+              examples:
+                sent:
+                  $ref: '#/components/examples/CustomerOfferList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/offers/{offerId}:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    get:
+      operationId: getMyOffer
+      x-implementation: planned
+      tags: [booking]
+      summary: Get an offer sent to the signed-in customer
+      description: >-
+        The offer with the versions the customer has been sent, newest first: confirmed scope,
+        provider arrangement, schedule, inclusions, exclusions, price breakdown, policies and expiry
+        (Design §6.1). Only `acceptableVersion` can be accepted. This is what a payment link opens
+        (Design §6.2). Customers only; an offer the customer has not been sent is answered with
+        404.
+        OPEN-QUESTION (P1.A0-C, Q12): how a customer who has no app and follows an SMS or WhatsApp
+        payment link is signed in on the web checkout (Design §6.2) is not designed: a signed,
+        single-purpose link token, or phone OTP sign-in. Placeholder: OTP sign-in (identity), no
+        link token in this contract.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The offer.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerOffer'
+              examples:
+                revised:
+                  $ref: '#/components/examples/CustomerOfferRevised'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/offers/{offerId}/acceptance:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    post:
+      operationId: acceptOffer
+      x-implementation: planned
+      tags: [booking]
+      summary: Accept the acceptable version of an offer
+      description: >-
+        Accepts `offerVersion`, which must be the offer's acceptable version (the one SENT) and not
+        past its `expiresAt`: a superseded, expired, withdrawn or rejected version is answered with
+        409 `booking-state-conflict`, and so is an offer whose request was withdrawn. Acceptance
+        creates exactly one agreement (through the scheduling module) from the accepted version's
+        price snapshot, schedule and policy versions, and its first invoice (billing), and moves the
+        request to ACCEPTED. An open draft revision is discarded (SUPERSEDED). The customer then
+        pays the invoice by `paymentDueBy` (payments, not this contract). Repeating the acceptance
+        of the same version answers 200 with the same agreement and invoice, so a retry on a poor
+        connection never creates a second agreement. The acceptance is a version transition, so it
+        bumps the offer's `lockVersion`; a staff change racing it gets 409 `concurrent-change`.
+        Customers only: staff can never accept for a customer (Design §6.2).
+        OPEN-QUESTION (P1.A0-C, Q13): whether acceptance must record the version of the terms
+        (legal documents, markets module) the customer accepted is not settled. Placeholder: not
+        recorded by this contract.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferVersionInput'
+            example:
+              offerVersion: 2
+      responses:
+        '201':
+          description: Accepted; the agreement and its first invoice were created.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferAcceptance'
+              examples:
+                accepted:
+                  $ref: '#/components/examples/OfferAcceptance'
+        '200':
+          description: This version was already accepted; the same agreement and invoice.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferAcceptance'
+              examples:
+                accepted:
+                  $ref: '#/components/examples/OfferAcceptance'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+  /api/v1/offers/{offerId}/rejection:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    post:
+      operationId: rejectOffer
+      x-implementation: planned
+      tags: [booking]
+      summary: Reject the acceptable version of an offer
+      description: >-
+        SENT to REJECTED for `offerVersion`, which must be the offer's acceptable version (409
+        `booking-state-conflict` otherwise, for example when a revision superseded it meanwhile).
+        The request goes back to UNDER_REVIEW, so staff can send a revision or decline it. Like
+        every version transition it bumps the offer's `lockVersion`. The customer's `reason` is
+        shown to staff and to the customer. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectionInput'
+            example:
+              offerVersion: 2
+              reason: The time does not suit us.
+      responses:
+        '200':
+          description: The offer, with the version rejected.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerOffer'
+              examples:
+                rejected:
+                  $ref: '#/components/examples/CustomerOfferRejected'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+  /api/v1/admin/requests:
+    get:
+      operationId: listAdminRequests
+      x-implementation: planned
+      tags: [booking]
+      summary: The request queue (staff)
+      description: >-
+        The market's requests for the work queues of Design §8.3, ordered by `slaDueAt` (soonest
+        first, those without one last), then oldest first. `status` keeps the requests in any of the
+        given statuses (default: SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED and OFFERED; drafts
+        are listed only when asked for). `reference` and `customerId` find the request a caller
+        reads out, or one customer's requests (Design §15.9), in any status unless `status` is also
+        given. These filters carry no personal data; to find a caller by phone number, use
+        `searchAdminRequests`, which takes it in the body. Staff: `booking.view-requests` in the
+        market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/RequestStatusFilter'
+        - $ref: '#/components/parameters/ServiceCodeFilter'
+        - $ref: '#/components/parameters/ReferenceFilter'
+        - $ref: '#/components/parameters/CustomerIdFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the queue.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequestPage'
+              examples:
+                queue:
+                  $ref: '#/components/examples/AdminRequestPage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createRequestOnBehalf
+      x-implementation: planned
+      tags: [booking]
+      summary: Start a request on behalf of a customer (staff)
+      description: >-
+        An assisted journey (Design §6.2): a customer called, or wrote on WhatsApp or Telegram, and
+        an operator records the request for them, as a DRAFT of that customer's. `source` says how
+        the customer reached us. The customer receives the offer later as a payment link and accepts
+        it themselves. Not idempotent yet (Q19 on `createMyRequest`). Safeguarding answers in the
+        response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by
+        `X-Market` (400 without the header).
+        OPEN-QUESTION (P1.A0-C, Q3): how the operator finds or creates the customer's account for a
+        caller who has none yet is not designed (accounts are created at OTP sign-in); `customerId`
+        must name an existing customer of the market until it is.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRequestInput'
+            examples:
+              byPhone:
+                $ref: '#/components/examples/AdminRequestInput'
+      responses:
+        '201':
+          description: The new draft request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequest'
+              examples:
+                onBehalf:
+                  $ref: '#/components/examples/AdminRequestOnBehalf'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/admin/requests/search:
+    post:
+      operationId: searchAdminRequests
+      x-implementation: planned
+      tags: [booking]
+      summary: Find a caller's requests by phone number (staff)
+      description: >-
+        For a caller who does not know their reference: the requests of the market's customer whose
+        account has `customerPhone`, in any status unless `status` is given, ordered like the queue
+        (`listAdminRequests`). The phone number is in the body, not the query string, so it never
+        reaches access logs, proxies or browser history; the server never logs it, the `nextCursor`
+        never contains it, and clients must not put it in analytics or crash reports. A number with
+        no customer gives an empty page, not 404. It changes nothing, so repeating it is safe. Every
+        search is recorded in the AuditLog (who, when, how many requests were found) without the
+        full number. Staff: `booking.view-requests` in the market named by `X-Market` (400 without
+        the header).
+        OPEN-QUESTION (P1.A0-C, Q22): how much of the number the audit entry keeps is not settled
+        (Design §12.2 masks phone numbers in calls and chat, but says nothing about audit records).
+        Placeholder: masked to its last two digits.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRequestSearch'
+            example:
+              customerPhone: '+251900000001'
+              status: [SUBMITTED, UNDER_REVIEW, OFFERED]
+              limit: 20
+      responses:
+        '200':
+          description: A page of the caller's requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequestPage'
+              examples:
+                found:
+                  $ref: '#/components/examples/AdminRequestSearchResult'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/requests/{requestId}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: getAdminRequest
+      x-implementation: planned
+      tags: [booking]
+      summary: Get a request for review (staff)
+      description: >-
+        The request with everything needed to review it: answers, address, preferred schedule,
+        recipient, source, SLA and clarification. Safeguarding answers follow AdminAnsweredForm.
+        Staff: `booking.view-requests` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequest'
+              examples:
+                underReview:
+                  $ref: '#/components/examples/AdminRequestUnderReview'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    patch:
+      operationId: updateAdminRequest
+      x-implementation: planned
+      tags: [booking]
+      summary: Change a request's details (staff)
+      description: >-
+        Staff record what a customer said on the phone (Design §6.2: staff log the call and update
+        the request in Admin). Changes the fields sent and keeps the others (AdminRequestChanges):
+        an omitted field, `form` included, is unchanged, and answers are changed one by one, so an
+        answer the caller cannot see is never deleted. Without `booking.view-safeguarding-details`
+        the safeguarding rules of FormAnswersChange apply (403, with the same generic body for every
+        refusal). Allowed while the request is DRAFT,
+        SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED (409 otherwise). Once the request is
+        submitted, `reason` is required (400 without it) and kept in the request's history.
+        Changing a request never changes a sent offer version: price, scope or schedule changes
+        reach the customer as a revised offer. Safeguarding answers in the response follow
+        AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400
+        without the header).
+        OPEN-QUESTION (P1.A0-C, Q18): what an operator without `booking.view-safeguarding-details`
+        may do with safeguarding answers is not settled (Design §12.2). (a) Recording a
+        safeguarding answer the customer gives on the phone, without seeing the current one.
+        Placeholder: no (403). (b) A change that would hide a `child_or_elderly` question through
+        its `showIf` condition (changing the answer it depends on), which would leave its answer
+        invalid or dropped. Placeholder: 403, as for naming it. (c) Whether Admin may show that a
+        safeguarding answer exists without showing it. Placeholder: no; `withheldQuestions` lists
+        every such question of the form version, answered or not, so the list, the 403s and the
+        422 pointers reveal nothing about the answers. The cost is that an operator cannot tell an
+        answered safeguarding question from an unanswered one.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRequestChanges'
+            examples:
+              afterCall:
+                $ref: '#/components/examples/AdminRequestChanges'
+      responses:
+        '200':
+          description: The changed request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequest'
+              examples:
+                underReview:
+                  $ref: '#/components/examples/AdminRequestUnderReview'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/admin/requests/{requestId}/submission:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: submitRequestOnBehalf
+      x-implementation: planned
+      tags: [booking]
+      summary: Submit a request started on behalf of a customer (staff)
+      description: >-
+        DRAFT to SUBMITTED for a request staff started (`createRequestOnBehalf`), with the same
+        completeness checks as the customer's submission (422). A customer's own draft is submitted
+        only by the customer (409, Q2). Safeguarding answers in the response follow AdminAnsweredForm.
+        Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the
+        header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 1
+      responses:
+        '200':
+          description: The submitted request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequest'
+              examples:
+                submitted:
+                  $ref: '#/components/examples/AdminRequestSubmitted'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/admin/requests/{requestId}/review:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: startRequestReview
+      x-implementation: planned
+      tags: [booking]
+      summary: Start (or resume) reviewing a request (staff)
+      description: >-
+        SUBMITTED to UNDER_REVIEW, which meets the first-response SLA; or CLARIFICATION_REQUIRED to
+        UNDER_REVIEW when the customer clarified by phone (record it with `updateAdminRequest` first).
+        Safeguarding answers in the response follow AdminAnsweredForm. Staff:
+        `booking.manage-requests` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 2
+      responses:
+        '200':
+          description: The request, under review.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequest'
+              examples:
+                underReview:
+                  $ref: '#/components/examples/AdminRequestUnderReview'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+  /api/v1/admin/requests/{requestId}/clarification-request:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: requestClarification
+      x-implementation: planned
+      tags: [booking]
+      summary: Ask the customer for clarification (staff)
+      description: >-
+        UNDER_REVIEW to CLARIFICATION_REQUIRED, with the question the customer sees. The customer is
+        notified (communications module). Safeguarding answers in the response follow
+        AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400
+        without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClarificationRequestInput'
+            example:
+              lockVersion: 3
+              message: How many bathrooms does the home have?
+      responses:
+        '200':
+          description: The request, awaiting clarification.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequest'
+              examples:
+                clarificationRequired:
+                  $ref: '#/components/examples/AdminRequestClarificationRequired'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+  /api/v1/admin/requests/{requestId}/decline:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: declineRequest
+      x-implementation: planned
+      tags: [booking]
+      summary: Decline a request (staff)
+      description: >-
+        SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED to DECLINED: home-service cannot take the
+        job, for example no capacity or outside what the service covers. An open draft offer
+        version is withdrawn with it. `reason` is internal, required and kept in the history; the
+        customer is told the request was declined (communications module) without it. Safeguarding
+        answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the
+        market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonInput'
+            example:
+              lockVersion: 3
+              reason: No provider is available in this zone on the requested dates.
+      responses:
+        '200':
+          description: The declined request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequest'
+              examples:
+                declined:
+                  $ref: '#/components/examples/AdminRequestDeclined'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+  /api/v1/admin/requests/{requestId}/withdrawal:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: withdrawRequestOnBehalf
+      x-implementation: planned
+      tags: [booking]
+      summary: Withdraw a request at the customer's wish (staff)
+      description: >-
+        The customer asked by phone to withdraw: the same transition as `withdrawMyRequest`,
+        recorded with the staff user as actor and the internal reason. Safeguarding answers in the
+        response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonInput'
+            example:
+              lockVersion: 3
+              reason: The customer called to say the visit is no longer needed.
+      responses:
+        '200':
+          description: The withdrawn request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequest'
+              examples:
+                withdrawn:
+                  $ref: '#/components/examples/AdminRequestWithdrawn'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+  /api/v1/admin/requests/{requestId}/offers:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: listAdminRequestOffers
+      x-implementation: planned
+      tags: [booking]
+      summary: List a request's offers with every version (staff)
+      description: >-
+        The request's offer (at most one, Q15), with every version newest first, drafts included.
+        Safeguarding answers follow AdminAnsweredForm. Staff: `booking.view-requests` in the market
+        named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The request's offers.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOfferList'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminOfferList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    post:
+      operationId: createOffer
+      x-implementation: planned
+      tags: [booking]
+      summary: Start the offer for a request (staff offer builder)
+      description: >-
+        Creates the request's offer, with version 1 in DRAFT, for a request UNDER_REVIEW (409
+        otherwise, and when the request already has an offer: revise it instead, Q15). The backend
+        calculates the price: a price snapshot from the service's price book in effect, for the
+        variant, the request's answers (with `answerChanges`, if the operator corrected some) and
+        the `conditions`, so the response is the price preview of the offer builder. The scope
+        (inclusions and exclusions) is the service's and variant's from the catalogue, and the
+        policy versions are those in force for the variant's policy key. `agreementKind` must be
+        the kind of the request's model (ONE_TIME_VISIT gives ONE_TIME_ORDER, RECURRING_PLAN gives
+        RECURRING_PLAN, PLACEMENT gives PLACEMENT; 422 otherwise). With a PROVISIONALLY_ALLOCATED
+        provider, see ProviderArrangementInput. A request whose service has no price that can be
+        calculated is answered with 422. A draft places no provider hold and does not check the
+        provider's availability; that happens when it is sent (`sendOffer`). Safeguarding answers
+        follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market`
+        (400 without the header).
+        OPEN-QUESTION (P1.A0-C, Q4): Design §5.3 has quote-only services ("price on request"), but
+        the backend calculates every price and nothing says whether, or with which approval, an
+        operator may set or adjust a price by hand. Placeholder: no manual price; the price always
+        comes from the pricing engine.
+        OPEN-QUESTION (P1.A0-C, Q5; P0.23 Q6): what makes work urgent, same-day or out of hours is
+        not defined, so `conditions` are the operator's assertion for now, except PUBLIC_HOLIDAY,
+        which the backend also sets from the market's holidays.
+        OPEN-QUESTION (P1.A0-C, Q20): whether an offer may be for another model than the customer
+        asked for (for example a recurring plan for a one-time request) is not settled.
+        Placeholder: no, the kinds must correspond.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferDraftInput'
+            examples:
+              oneTime:
+                $ref: '#/components/examples/OfferDraftInput'
+      responses:
+        '201':
+          description: The new offer, with its draft version and calculated price.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOffer'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminOfferDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/admin/offers/{offerId}:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    get:
+      operationId: getAdminOffer
+      x-implementation: planned
+      tags: [booking]
+      summary: Get an offer with every version (staff)
+      description: >-
+        The offer with every version, newest first, including an open draft. Safeguarding answers
+        follow AdminAnsweredForm. Staff: `booking.view-requests` in the market named by `X-Market`
+        (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The offer.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOffer'
+              examples:
+                revision:
+                  $ref: '#/components/examples/AdminOfferRevisionDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/offers/{offerId}/draft:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    put:
+      operationId: updateOfferDraft
+      x-implementation: planned
+      tags: [booking]
+      summary: Change the offer's open draft version (staff offer builder)
+      description: >-
+        Replaces the operator's choices of the draft version `offerVersion` and calculates its
+        price again (409 if that version is not the offer's open draft). Answers are not replaced:
+        `answerChanges` changes named answers, and without it the answers are unchanged, so an
+        answer the caller cannot see is never deleted (naming a withheld one needs
+        `booking.view-safeguarding-details`, 403 without it). The response is the new price
+        preview. The request must be UNDER_REVIEW, OFFERED, EXPIRED or CLARIFICATION_REQUIRED (409
+        `booking-state-conflict` otherwise, Q2). With a PROVISIONALLY_ALLOCATED provider, see
+        ProviderArrangementInput: a draft places no hold. A price that cannot be calculated, or a
+        provider arrangement that is not valid, is answered with 422. Safeguarding answers follow
+        AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market` (400
+        without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferDraftUpdate'
+            examples:
+              newDate:
+                $ref: '#/components/examples/OfferDraftUpdate'
+      responses:
+        '200':
+          description: The offer, with the changed draft and its price.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOffer'
+              examples:
+                revision:
+                  $ref: '#/components/examples/AdminOfferRevisionDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/admin/offers/{offerId}/revisions:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    post:
+      operationId: reviseOffer
+      x-implementation: planned
+      tags: [booking]
+      summary: Start a revision of an offer (staff)
+      description: >-
+        Adds a new DRAFT version, a copy of version `fromVersion` with its price calculated again,
+        when the offer has no open draft (409 otherwise). Without `fromVersion` the copy is of the
+        SENT version if there is one, otherwise of the highest-numbered version that was sent.
+        `fromVersion` must name a version that was sent (SENT, SUPERSEDED, REJECTED, WITHDRAWN after
+        being sent, or EXPIRED); a discarded draft gives 409. The request must be UNDER_REVIEW,
+        OFFERED, EXPIRED or CLARIFICATION_REQUIRED (409 `booking-state-conflict` otherwise, Q2). A
+        SENT version stays acceptable until the revision is sent, which supersedes it (Q16);
+        withdraw it first if the customer must not accept it meanwhile. Change the draft with
+        `updateOfferDraft`. The new price is calculated from the price book in effect now, so a
+        version whose service, variant or price can no longer be calculated, or whose provider
+        arrangement is no longer valid, is answered with 422. Safeguarding answers follow
+        AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market` (400
+        without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviseOfferInput'
+            example:
+              lockVersion: 2
+              fromVersion: 1
+      responses:
+        '201':
+          description: The offer, with the new draft version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOffer'
+              examples:
+                revision:
+                  $ref: '#/components/examples/AdminOfferRevisionDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/admin/offers/{offerId}/sending:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    post:
+      operationId: sendOffer
+      x-implementation: planned
+      tags: [booking]
+      summary: Send the open draft version to the customer (staff)
+      description: >-
+        DRAFT to SENT for `offerVersion`, which must be the offer's open draft (409 otherwise). The
+        request must be UNDER_REVIEW, OFFERED or EXPIRED: an offer is not sent while the request
+        awaits clarification (409 `booking-state-conflict`, Q2). The SENT version before it, if any,
+        becomes SUPERSEDED and can no longer be accepted; the request becomes (or stays) OFFERED.
+        The backend sets `expiresAt` from the configured payment window and starts the expiry timer
+        of this version. A provider arrangement that is no longer valid when the version is sent
+        (ProviderArrangementInput) is answered with 422. With a PROVISIONALLY_ALLOCATED provider the hold is placed now (ProviderArrangementInput;
+        409 `provider-hold-conflict` if the provider's time is no longer free). In the same
+        transaction the hold of the SENT version being superseded, if any, is released first and
+        the new one placed after it, so a revision with the same provider and slot never conflicts
+        with its own previous hold. The customer is notified with a link to the offer (app, website, or an SMS
+        or WhatsApp payment link). Safeguarding answers follow AdminAnsweredForm. Staff:
+        `booking.manage-offers` in the market named by `X-Market` (400 without the header).
+        OPEN-QUESTION (P1.A0-C, Q6): Admin configures the payment window (Design §6.2, §8.3, "for
+        example 24 hours"), but no configuration for it exists yet. Placeholder: a named
+        configuration value per market, labelled illustrative (24 hours).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminOfferVersionInput'
+            example:
+              lockVersion: 1
+              offerVersion: 1
+      responses:
+        '200':
+          description: The offer, with the version sent.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOffer'
+              examples:
+                sent:
+                  $ref: '#/components/examples/AdminOfferSent'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/OfferConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+  /api/v1/admin/offers/{offerId}/withdrawal:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    post:
+      operationId: withdrawOffer
+      x-implementation: planned
+      tags: [booking]
+      summary: Withdraw a version of an offer (staff)
+      description: >-
+        To WITHDRAWN for `offerVersion`, which must be the offer's SENT version (for example when a
+        price or schedule must not be accepted any more) or its open draft (discarding it); 409
+        otherwise. Withdrawing the SENT version returns the request to UNDER_REVIEW and releases a
+        provider hold; an open draft stays and can still be sent. `reason` is internal and kept in
+        the history; `messageToCustomer` is what the customer sees with a withdrawn SENT version.
+        Safeguarding answers follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market
+        named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferWithdrawalInput'
+            example:
+              lockVersion: 2
+              offerVersion: 1
+              reason: The provisionally allocated provider is no longer available.
+              messageToCustomer: We need to change this offer and will send you a new one shortly.
+      responses:
+        '200':
+          description: The offer, with the version withdrawn.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOffer'
+              examples:
+                withdrawn:
+                  $ref: '#/components/examples/AdminOfferWithdrawn'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+components:
+  parameters:
+    RequestId:
+      name: requestId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OfferId:
+      name: offerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: The most items to return (default 50).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The `nextCursor` of the previous page, to get the next one.
+      schema:
+        type: string
+        maxLength: 200
+    RequestStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only requests in one of these statuses.
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/RequestStatus'
+    ServiceCodeFilter:
+      name: serviceCode
+      in: query
+      required: false
+      description: Only requests for this service.
+      schema:
+        $ref: './catalogue.yaml#/components/schemas/Code'
+    ReferenceFilter:
+      name: reference
+      in: query
+      required: false
+      description: Only the request with this reference, as the customer reads it out (Design §15.9).
+      schema:
+        $ref: '#/components/schemas/Reference'
+    CustomerIdFilter:
+      name: customerId
+      in: query
+      required: false
+      description: Only this customer's requests (the payer).
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    RequestStatus:
+      type: string
+      description: >-
+        Where a request is in its own lifecycle (Design §8.5). Provider-search progress is on the
+        assignment records, not here. SHORTLISTING and MEET_AND_GREET are for placements only.
+      enum: [DRAFT, SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED, SHORTLISTING, MEET_AND_GREET, OFFERED, ACCEPTED, WITHDRAWN, DECLINED, EXPIRED]
+    OfferStatus:
+      type: string
+      description: Where a version of an offer is in its lifecycle (Design §8.5).
+      enum: [DRAFT, SENT, ACCEPTED, REJECTED, EXPIRED, WITHDRAWN, SUPERSEDED]
+    RequestSource:
+      type: string
+      description: >-
+        How the request reached us: the customer's own app or website, or an operator recording a
+        call or a WhatsApp or Telegram conversation (Design §6.2, assisted journeys).
+      enum: [SELF_SERVICE, PHONE, WHATSAPP, TELEGRAM]
+    AssistedSource:
+      type: string
+      description: How the customer reached the operator who records the request.
+      enum: [PHONE, WHATSAPP, TELEGRAM]
+    Reference:
+      type: string
+      description: >-
+        A short, readable reference, unique in the market (AGENTS.md: reference codes), for example
+        `RQ-4F7K-2M9X` for a request and `OF-8N2P-5T6V` for an offer. Read it out to the customer
+        instead of the ID.
+      pattern: '^[A-Z]{2,4}-[0-9A-Z]{4}-[0-9A-Z]{4}$'
+      example: RQ-4F7K-2M9X
+    LockVersion:
+      type: integer
+      minimum: 0
+      description: >-
+        The record's optimistic-lock version. Send the one you read with a change; a stale one is
+        answered with 409 `concurrent-change` (reload and retry), so two operators never overwrite
+        each other.
+    QuestionId:
+      type: string
+      description: A question's ID in the service's form definition.
+      pattern: '^[a-z][a-z0-9_]{0,39}$'
+    FormAnswers:
+      type: object
+      description: >-
+        Answers to a service's form, by question ID, in the format `packages/forms` validates against
+        the form definition (`contracts/forms/form-definition.schema.json`). They may hold personal
+        data and are never logged.
+      propertyNames:
+        pattern: '^[a-z][a-z0-9_]{0,39}$'
+      additionalProperties: true
+    FormAnswersInput:
+      type: object
+      description: >-
+        All the answers of a new request and the form version they were given to
+        (`getCatalogueServiceForm`'s `version`).
+      required: [formVersion, answers]
+      additionalProperties: false
+      properties:
+        formVersion:
+          type: integer
+          minimum: 1
+        answers:
+          $ref: '#/components/schemas/FormAnswers'
+    FormAnswersChange:
+      type: object
+      description: >-
+        A change to some answers; every answer it does not name is kept. `set` gives new answers by
+        question ID, `remove` takes answers away; a question in both is a 400. `formVersion` is the
+        form version the change was made against: the request's own, or a newer published version,
+        to which the kept answers then move (answers to questions the newer version no longer has
+        are dropped, and submission validates against it). For staff without
+        `booking.view-safeguarding-details`, a change is refused with 403 if it names any
+        `child_or_elderly` question of the form version in `set` or `remove` (answered or not), if
+        it moves the answers to another form version while either version has such a question, or
+        if it would hide such a question through a `showIf` condition (Q18). Every one of these
+        refusals has the same generic body as the others, so it never tells whether an answer
+        exists.
+      required: [formVersion]
+      additionalProperties: false
+      properties:
+        formVersion:
+          type: integer
+          minimum: 1
+        set:
+          $ref: '#/components/schemas/FormAnswers'
+        remove:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/QuestionId'
+    CustomerAnsweredForm:
+      type: object
+      description: The customer's own answers, kept with their form version (Design §5.6, §15.7).
+      required: [formVersion, formVersionId, answers]
+      additionalProperties: false
+      properties:
+        formVersion:
+          type: integer
+          minimum: 1
+        formVersionId:
+          type: string
+          format: uuid
+        answers:
+          $ref: '#/components/schemas/FormAnswers'
+    AdminAnsweredForm:
+      type: object
+      description: >-
+        The answers kept with their form version (Design §5.6, §15.7), as staff see them. This rule
+        applies to every staff operation that returns a request or an offer: answers to questions
+        the form marks `child_or_elderly` (Design §5.5, §12.2, §12.4), free-text answers included,
+        are included only for staff who also hold `booking.view-safeguarding-details`, and every
+        response that includes one is recorded in the AuditLog as an access to it (who, which
+        record, when; never the answer). For other staff those answers are left out of `answers`
+        (not blanked or set to null), and `withheldQuestions` lists every `child_or_elderly`
+        question of the form version, answered or not, so the response never tells whether an
+        answer exists (Q18). Only form answers are classified: `customerNotes`, clarification
+        messages and `rejectionReason` are free text that is not, so it is shown to every operator
+        who can see the request. Changes never delete a withheld answer by leaving it out
+        (FormAnswersChange).
+      required: [formVersion, formVersionId, answers]
+      additionalProperties: false
+      properties:
+        formVersion:
+          type: integer
+          minimum: 1
+        formVersionId:
+          type: string
+          format: uuid
+        answers:
+          $ref: '#/components/schemas/FormAnswers'
+        withheldQuestions:
+          type: array
+          description: >-
+            Every `child_or_elderly` question of the form version, answered or not, when the caller
+            lacks `booking.view-safeguarding-details`. Absent for callers who hold it, and when the
+            form version has no such question.
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/QuestionId'
+    TimeOfDay:
+      type: string
+      description: >-
+        A local time of day at the service location, `HH:MM` on the 24-hour international clock.
+        Clients display it with the market's convention (Design §13.2, for example "8:00 AM (2:00
+        local time)").
+      pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+      example: '08:00'
+    Weekday:
+      type: string
+      enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+    OneTimeSchedule:
+      type: object
+      description: One visit (a one-time order).
+      required: [type, date, startTime, durationMinutes]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [ONE_TIME]
+        date:
+          type: string
+          format: date
+          description: The local date at the service location.
+        startTime:
+          $ref: '#/components/schemas/TimeOfDay'
+        durationMinutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+          description: How long the visit lasts, in whole minutes (at most 24 hours, a limit of the model).
+    WeeklySchedule:
+      type: object
+      description: >-
+        The same weekdays at the same local time, every `intervalWeeks`-th week, from `startsOn`
+        until `endsOn` (a recurring plan, Design §4.1). Weeks start on Monday.
+      required: [type, startsOn, days, startTime, durationMinutes, intervalWeeks]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [WEEKLY]
+        startsOn:
+          type: string
+          format: date
+        endsOn:
+          type: string
+          format: date
+          description: The last date a visit can be on. Absent for no end.
+        days:
+          type: array
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Weekday'
+        startTime:
+          $ref: '#/components/schemas/TimeOfDay'
+        durationMinutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+        intervalWeeks:
+          type: integer
+          minimum: 1
+          description: 1 for every week, 2 for every other week.
+    Schedule:
+      description: 'When the work is: one visit, or a weekly pattern.'
+      oneOf:
+        - $ref: '#/components/schemas/OneTimeSchedule'
+        - $ref: '#/components/schemas/WeeklySchedule'
+      discriminator:
+        propertyName: type
+        mapping:
+          ONE_TIME: '#/components/schemas/OneTimeSchedule'
+          WEEKLY: '#/components/schemas/WeeklySchedule'
+    ServiceAddressInput:
+      type: object
+      description: >-
+        Where the service is: one value per field of the market's address schema
+        (`getAddressSchema`), by field key. The map pin (`location`) is the primary input; there is
+        no postcode (Design §13.2). Personal data, never logged.
+      required: [values]
+      additionalProperties: false
+      properties:
+        values:
+          type: object
+          propertyNames:
+            pattern: '^[a-z][a-z0-9_]*$'
+          additionalProperties:
+            type: string
+            maxLength: 500
+    ServiceAddress:
+      type: object
+      required: [values]
+      additionalProperties: false
+      properties:
+        values:
+          type: object
+          propertyNames:
+            pattern: '^[a-z][a-z0-9_]*$'
+          additionalProperties:
+            type: string
+        zoneId:
+          type: string
+          format: uuid
+          description: The coverage zone the map pin falls in, once the backend has resolved it.
+    RecipientContact:
+      type: object
+      description: >-
+        Someone other than the payer who receives the service and has no account of their own, for
+        example a parent at home (Design §6.1 "book for someone else", §6.9). They get visit
+        notifications at this number without an account. Personal data, never logged.
+        OPEN-QUESTION (P1.A0-C, Q14): the scheduling module's agreement (NewAgreement) needs a
+        recipient customer ID, and a gifted or diaspora booking's recipient (Design §6.9) may have
+        no account. Whether acceptance creates an account for them, or the agreement records a
+        contact, is not settled. Placeholder: the agreement's recipient is the payer, and the
+        contact stays on the request for the visit notifications.
+      required: [type, name, phoneNumber]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [CONTACT]
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phoneNumber:
+          $ref: './identity.yaml#/components/schemas/PhoneNumber'
+    RecipientCustomer:
+      type: object
+      description: >-
+        A recipient with their own customer account in the market, for example a relative who
+        signed up; the agreement's recipient (NewAgreement.recipientCustomerId).
+      required: [type, customerId]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [CUSTOMER]
+        customerId:
+          type: string
+          format: uuid
+    CustomerRecipientCustomer:
+      type: object
+      description: >-
+        As the payer sees a recipient with their own account: only that there is one. Their name
+        comes from the customer module (Follow-ups), never another customer's ID.
+      required: [type]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [CUSTOMER]
+    AdminRecipient:
+      description: Who receives the service, if not the payer.
+      oneOf:
+        - $ref: '#/components/schemas/RecipientCustomer'
+        - $ref: '#/components/schemas/RecipientContact'
+      discriminator:
+        propertyName: type
+        mapping:
+          CUSTOMER: '#/components/schemas/RecipientCustomer'
+          CONTACT: '#/components/schemas/RecipientContact'
+    CustomerRecipient:
+      description: Who receives the service, if not the payer.
+      oneOf:
+        - $ref: '#/components/schemas/CustomerRecipientCustomer'
+        - $ref: '#/components/schemas/RecipientContact'
+      discriminator:
+        propertyName: type
+        mapping:
+          CUSTOMER: '#/components/schemas/CustomerRecipientCustomer'
+          CONTACT: '#/components/schemas/RecipientContact'
+    RequestInput:
+      type: object
+      description: >-
+        A request's details. Only `serviceCode` is needed for a draft; submission checks that the
+        rest is there and valid. Without `recipient`, the customer receives the service themselves.
+      required: [serviceCode]
+      additionalProperties: false
+      properties:
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        model:
+          $ref: './catalogue.yaml#/components/schemas/ServiceModel'
+        form:
+          $ref: '#/components/schemas/FormAnswersInput'
+        serviceAddress:
+          $ref: '#/components/schemas/ServiceAddressInput'
+        preferredSchedule:
+          $ref: '#/components/schemas/Schedule'
+        recipient:
+          $ref: '#/components/schemas/RecipientContact'
+        customerNotes:
+          type: string
+          maxLength: 1000
+          description: Anything else the customer wants operations to know.
+    RequestChanges:
+      type: object
+      description: >-
+        The customer's changes to a request, with the lock version read. A field that is sent
+        replaces the current value; a field that is left out is unchanged; `recipient` and
+        `customerNotes` are removed with null. `form` changes only the answers it names. The service
+        cannot be changed: start a new request instead.
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        model:
+          $ref: './catalogue.yaml#/components/schemas/ServiceModel'
+        form:
+          $ref: '#/components/schemas/FormAnswersChange'
+        serviceAddress:
+          $ref: '#/components/schemas/ServiceAddressInput'
+        preferredSchedule:
+          $ref: '#/components/schemas/Schedule'
+        recipient:
+          oneOf:
+            - $ref: '#/components/schemas/RecipientContact'
+            - type: 'null'
+        customerNotes:
+          type: [string, 'null']
+          maxLength: 1000
+    AdminRequestChanges:
+      type: object
+      description: >-
+        Staff changes to a request, as RequestChanges, with the reason once it is submitted and a
+        recipient that can be a customer account.
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why staff changed it, for example what the customer said on the phone. Internal; never include personal data.
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        model:
+          $ref: './catalogue.yaml#/components/schemas/ServiceModel'
+        form:
+          $ref: '#/components/schemas/FormAnswersChange'
+        serviceAddress:
+          $ref: '#/components/schemas/ServiceAddressInput'
+        preferredSchedule:
+          $ref: '#/components/schemas/Schedule'
+        recipient:
+          oneOf:
+            - $ref: '#/components/schemas/AdminRecipient'
+            - type: 'null'
+        customerNotes:
+          type: [string, 'null']
+          maxLength: 1000
+    AdminRequestInput:
+      type: object
+      description: A request recorded by an operator for a customer, as a draft.
+      required: [customerId, source, serviceCode]
+      additionalProperties: false
+      properties:
+        customerId:
+          type: string
+          format: uuid
+          description: The customer's account in the market (the payer).
+        source:
+          $ref: '#/components/schemas/AssistedSource'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        model:
+          $ref: './catalogue.yaml#/components/schemas/ServiceModel'
+        form:
+          $ref: '#/components/schemas/FormAnswersInput'
+        serviceAddress:
+          $ref: '#/components/schemas/ServiceAddressInput'
+        preferredSchedule:
+          $ref: '#/components/schemas/Schedule'
+        recipient:
+          $ref: '#/components/schemas/AdminRecipient'
+        customerNotes:
+          type: string
+          maxLength: 1000
+    LockVersionInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    ReviseOfferInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        fromVersion:
+          type: integer
+          minimum: 1
+          description: >-
+            The version to copy, one that was sent. Absent: the SENT version if there is one,
+            otherwise the highest-numbered version that was sent.
+    WithdrawalInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        reason:
+          type: string
+          maxLength: 500
+          description: The customer's own reason, if they give one.
+    ReasonInput:
+      type: object
+      description: A staff action that needs a reason.
+      required: [lockVersion, reason]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, kept in the history. Internal, never shown to the customer; never include personal data.
+    ClarificationRequestInput:
+      type: object
+      required: [lockVersion, message]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        message:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: The question the customer sees.
+    ClarificationResponseInput:
+      type: object
+      required: [lockVersion, message]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    Clarification:
+      type: object
+      description: The latest clarification question, and the customer's reply once given.
+      required: [message, requestedAt]
+      additionalProperties: false
+      properties:
+        message:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+        response:
+          type: string
+        respondedAt:
+          type: string
+          format: date-time
+    SlaKind:
+      type: string
+      description: >-
+        Which service-level target `slaDueAt` refers to (Design §8.3): the first response to a new
+        request, or the offer due on a request under review.
+      enum: [FIRST_RESPONSE, QUOTE]
+    OfferExpectedBy:
+      type: string
+      format: date-time
+      description: >-
+        While SUBMITTED or UNDER_REVIEW: when the customer can expect the offer, the quote SLA
+        shown as a countdown (Design §6.1, §8.3).
+        OPEN-QUESTION (P1.A0-C, Q7): the SLA targets are configurable (Design §8.3 examples: first
+        response within 30 minutes, offer within 2 business hours), but no configuration exists
+        yet. Placeholder: named configuration values per market, labelled illustrative, in
+        business time (market calendar).
+    CustomerRequest:
+      type: object
+      description: A customer's submitted service requirements, before an offer (glossary), as the customer sees them.
+      required: [id, reference, status, serviceCode, source, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        model:
+          $ref: './catalogue.yaml#/components/schemas/ServiceModel'
+        form:
+          $ref: '#/components/schemas/CustomerAnsweredForm'
+        serviceAddress:
+          $ref: '#/components/schemas/ServiceAddress'
+        preferredSchedule:
+          $ref: '#/components/schemas/Schedule'
+        recipient:
+          $ref: '#/components/schemas/CustomerRecipient'
+        customerNotes:
+          type: string
+        source:
+          $ref: '#/components/schemas/RequestSource'
+        clarification:
+          $ref: '#/components/schemas/Clarification'
+        offerExpectedBy:
+          $ref: '#/components/schemas/OfferExpectedBy'
+        currentOfferId:
+          type: string
+          format: uuid
+          description: The request's offer, once a version of it has been sent.
+        createdAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    AdminRequest:
+      type: object
+      description: >-
+        A customer's submitted service requirements, before an offer (glossary), as staff see them.
+        Safeguarding answers follow AdminAnsweredForm.
+      required: [id, reference, status, serviceCode, source, customerId, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        model:
+          $ref: './catalogue.yaml#/components/schemas/ServiceModel'
+        form:
+          $ref: '#/components/schemas/AdminAnsweredForm'
+        serviceAddress:
+          $ref: '#/components/schemas/ServiceAddress'
+        preferredSchedule:
+          $ref: '#/components/schemas/Schedule'
+        recipient:
+          $ref: '#/components/schemas/AdminRecipient'
+        customerNotes:
+          type: string
+        source:
+          $ref: '#/components/schemas/RequestSource'
+        customerId:
+          type: string
+          format: uuid
+          description: The customer (the payer).
+        createdByStaffId:
+          type: string
+          format: uuid
+          description: The operator who started it on the customer's behalf; absent for self-service.
+        clarification:
+          $ref: '#/components/schemas/Clarification'
+        offerExpectedBy:
+          $ref: '#/components/schemas/OfferExpectedBy'
+        slaKind:
+          $ref: '#/components/schemas/SlaKind'
+        slaDueAt:
+          type: string
+          format: date-time
+          description: When the current SLA target (`slaKind`) is due; absent when none applies.
+        currentOfferId:
+          type: string
+          format: uuid
+          description: The request's offer, once one has been created.
+        createdAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    CustomerRequestSummary:
+      type: object
+      description: A request in the customer's list.
+      required: [id, reference, status, serviceCode, source, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        model:
+          $ref: './catalogue.yaml#/components/schemas/ServiceModel'
+        source:
+          $ref: '#/components/schemas/RequestSource'
+        createdAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type: string
+          format: date-time
+        offerExpectedBy:
+          $ref: '#/components/schemas/OfferExpectedBy'
+        currentOfferId:
+          type: string
+          format: uuid
+    AdminRequestSummary:
+      type: object
+      description: A request in the staff queue.
+      required: [id, reference, status, serviceCode, source, customerId, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        model:
+          $ref: './catalogue.yaml#/components/schemas/ServiceModel'
+        source:
+          $ref: '#/components/schemas/RequestSource'
+        customerId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type: string
+          format: date-time
+        offerExpectedBy:
+          $ref: '#/components/schemas/OfferExpectedBy'
+        slaKind:
+          $ref: '#/components/schemas/SlaKind'
+        slaDueAt:
+          type: string
+          format: date-time
+        currentOfferId:
+          type: string
+          format: uuid
+    CustomerRequestPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerRequestSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminRequestSearch:
+      type: object
+      description: >-
+        A phone-number search (`searchAdminRequests`). `customerPhone` is personal data: never logged,
+        and kept in the AuditLog only masked.
+      required: [customerPhone]
+      additionalProperties: false
+      properties:
+        customerPhone:
+          $ref: './identity.yaml#/components/schemas/PhoneNumber'
+        status:
+          type: array
+          description: Only requests in one of these statuses. Absent means every status.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/RequestStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        limit:
+          type: integer
+          description: The most items to return (default 50).
+          minimum: 1
+          maximum: 100
+        cursor:
+          type: string
+          description: The `nextCursor` of the previous page, sent with the same `customerPhone`.
+          maxLength: 200
+    AdminRequestPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminRequestSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AgreementKind:
+      type: string
+      description: >-
+        The commercial model the offer is for (Design §4); the agreement it creates has this kind.
+        It corresponds to the request's model: ONE_TIME_VISIT to ONE_TIME_ORDER, RECURRING_PLAN to
+        RECURRING_PLAN, PLACEMENT to PLACEMENT. Copied from scheduling's AgreementKind.
+      enum: [ONE_TIME_ORDER, RECURRING_PLAN, PLACEMENT]
+    PriceCondition:
+      type: string
+      description: A fact about when the work happens that a surcharge can depend on (Design §5.2). Copied from pricing's PriceCondition.
+      enum: [URGENT, SAME_DAY, PUBLIC_HOLIDAY, OUT_OF_HOURS]
+    ProviderArrangementKind:
+      type: string
+      description: >-
+        `TO_BE_ASSIGNED`: operations assign a provider after payment. `PROVISIONALLY_ALLOCATED`: a
+        provider is held for the offer until it expires (Design §8.6 holds), and assigned on
+        acceptance and payment.
+      enum: [TO_BE_ASSIGNED, PROVISIONALLY_ALLOCATED]
+    ProviderArrangementInput:
+      type: object
+      description: >-
+        With PROVISIONALLY_ALLOCATED, `providerId` names the provider to hold. The backend makes the
+        final eligibility decision (Design §8.1, assignment module) when the draft is saved and
+        again when it is sent: an ineligible provider is answered with 422 (`provider_not_eligible`
+        at `/providerArrangement/providerId`). Saving a draft only checks eligibility: it places no
+        hold and does not check the provider's availability. The hold (Design §8.6) is placed when
+        the version is sent (`sendOffer`) and lasts until its `expiresAt`; it is released when the
+        version is superseded, withdrawn, rejected or expires, and becomes the assignment on
+        acceptance and payment. Sending a revision releases the superseded version's hold before
+        placing the new one, in the same transaction, so keeping the same provider and slot never
+        conflicts with itself. A provider whose time is already held for other work is answered
+        with 409 `provider-hold-conflict`, on `sendOffer` only.
+        OPEN-QUESTION (P1.A0-C, Q17): which eligibility checks apply to a provisional allocation,
+        and whether the hold is placed at draft or at send, are not settled (Design §8.1, §8.6).
+        Placeholder: the assignment module's eligibility check, and the hold at send.
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/ProviderArrangementKind'
+        providerId:
+          type: string
+          format: uuid
+          description: Required with PROVISIONALLY_ALLOCATED, absent otherwise.
+    CustomerProviderArrangement:
+      type: object
+      description: >-
+        The provider arrangement of an offer version, as the customer sees it: only its kind.
+        OPEN-QUESTION (P1.A0-C, Q8): whether a customer sees anything about a provisionally
+        allocated provider (first name, photo, badges, Design §6.1) before acceptance is not
+        settled (privacy, Design §12.2). Placeholder: nothing but `kind`.
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/ProviderArrangementKind'
+    AdminProviderArrangement:
+      type: object
+      description: The provider arrangement of an offer version, as staff see it.
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/ProviderArrangementKind'
+        providerId:
+          type: string
+          format: uuid
+          description: The provider held, with PROVISIONALLY_ALLOCATED.
+    OfferDraftInput:
+      type: object
+      description: >-
+        The operator's choices for the first version of an offer. The price, scope and policy
+        versions are not inputs: the backend works them out. The answers are the request's;
+        `answerChanges` corrects named answers for the offer only (FormAnswersChange, with the
+        request's form version).
+      required: [variantCode, agreementKind, schedule, providerArrangement]
+      additionalProperties: false
+      properties:
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        agreementKind:
+          $ref: '#/components/schemas/AgreementKind'
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        answerChanges:
+          $ref: '#/components/schemas/FormAnswersChange'
+        conditions:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PriceCondition'
+        providerArrangement:
+          $ref: '#/components/schemas/ProviderArrangementInput'
+        messageToCustomer:
+          type: string
+          maxLength: 1000
+          description: A note the customer sees with the offer.
+    OfferDraftUpdate:
+      type: object
+      description: >-
+        The open draft's new choices, replacing the current ones, with the offer's lock version and
+        the draft's version number. The answers are kept unless `answerChanges` names them.
+      required: [lockVersion, offerVersion, variantCode, agreementKind, schedule, providerArrangement]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        offerVersion:
+          type: integer
+          minimum: 1
+          description: The open draft version this change is for.
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        agreementKind:
+          $ref: '#/components/schemas/AgreementKind'
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        answerChanges:
+          $ref: '#/components/schemas/FormAnswersChange'
+        conditions:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PriceCondition'
+        providerArrangement:
+          $ref: '#/components/schemas/ProviderArrangementInput'
+        messageToCustomer:
+          type: string
+          maxLength: 1000
+    PriceRuleType:
+      type: string
+      description: The pricing rule type that made a price line (Design §5.6). Copied from pricing's PriceRuleType.
+      enum: [BASE, PER_UNIT, TIERED, MINIMUM, SURCHARGE, DISCOUNT, ROUNDING, TAX]
+    OfferPriceLine:
+      type: object
+      description: One line of the price breakdown.
+      required: [rule, type, labels, amount, informational]
+      additionalProperties: false
+      properties:
+        rule:
+          type: string
+          description: The code of the rule that made the line, unique in its price book.
+        type:
+          $ref: '#/components/schemas/PriceRuleType'
+        labels:
+          type: array
+          description: The line's text in each language, from the price book (the shape of catalogue names).
+          items:
+            $ref: './catalogue.yaml#/components/schemas/CatalogueName'
+        quantity:
+          type: integer
+          description: The units charged, for a per-unit or tiered line.
+        unitAmount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        percent:
+          type: string
+          pattern: '^[0-9]+(\.[0-9]+)?$'
+          description: The percentage applied, for a percentage surcharge, discount or tax, as a decimal string.
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        informational:
+          type: boolean
+          description: A tax already included in the price, shown but not added to the total.
+    AdminOfferPriceLine:
+      type: object
+      description: >-
+        One line of the price breakdown, as staff see it. A line derived from a withheld answer
+        (AdminAnsweredForm), for a caller without `booking.view-safeguarding-details`, has
+        `withheld: true` and only its `type`, `amount` and `informational`: its `rule`, `labels`,
+        `quantity`, `unitAmount` and `percent` are left out, so it does not tell the answer (Q21).
+        Every other line has `rule` and `labels`, as OfferPriceLine.
+      required: [type, amount, informational]
+      additionalProperties: false
+      properties:
+        rule:
+          type: string
+          description: The code of the rule that made the line, unique in its price book. Absent on a withheld line.
+        type:
+          $ref: '#/components/schemas/PriceRuleType'
+        labels:
+          type: array
+          description: The line's text in each language, from the price book. Absent on a withheld line.
+          items:
+            $ref: './catalogue.yaml#/components/schemas/CatalogueName'
+        quantity:
+          type: integer
+          description: The units charged, for a per-unit or tiered line.
+        unitAmount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        percent:
+          type: string
+          pattern: '^[0-9]+(\.[0-9]+)?$'
+          description: The percentage applied, for a percentage surcharge, discount or tax, as a decimal string.
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        informational:
+          type: boolean
+          description: A tax already included in the price, shown but not added to the total.
+        withheld:
+          type: boolean
+          description: True on a line derived from a withheld answer; the client shows a generic "withheld" label. Absent otherwise.
+          enum: [true]
+    PriceBookVersionRef:
+      type: object
+      required: [key, version]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          description: The price book's key, the service code.
+        version:
+          type: integer
+          minimum: 1
+    OfferPrice:
+      type: object
+      description: >-
+        The offer version's price: its stored price snapshot (Design §10.6), which never changes
+        once made. The total is the exact sum of the lines that count towards it. Clients display
+        it and never calculate.
+        OPEN-QUESTION (P1.A0-C, Q9): for a recurring plan, whether the offer's price is per visit,
+        per cycle or for the whole plan, and the cycle length the customer pays in advance for
+        (Design §4, "for example 4 weeks"), are not settled between pricing, scheduling (the
+        agreed price of one occurrence) and billing. Placeholder: the snapshot prices one
+        occurrence; the cycle is billing's (P0.26).
+      required: [snapshotId, total, lines, priceBook, conditions, pricedAt]
+      additionalProperties: false
+      properties:
+        snapshotId:
+          type: string
+          format: uuid
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/OfferPriceLine'
+        priceBook:
+          $ref: '#/components/schemas/PriceBookVersionRef'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PriceCondition'
+        pricedAt:
+          type: string
+          format: date-time
+    AdminOfferPrice:
+      type: object
+      description: >-
+        The offer version's price as staff see it: OfferPrice, with the lines as AdminOfferPriceLine.
+        The total and every amount are always shown; for an operator without
+        `booking.view-safeguarding-details`, the lines derived from a withheld answer show only
+        their amount.
+        OPEN-QUESTION (P1.A0-C, Q21): whether a `child_or_elderly` question may drive a pricing
+        dimension at all (for example the number of children, or hours of elderly assistance), and
+        what an operator without the permission then sees, is not settled (Design §5.2, §12.2,
+        §12.4). An amount can still let someone infer the answer (a per-child line of three times
+        the unit price). Placeholder: such lines keep their amount, and their rule, label and
+        quantity are replaced by the generic `withheld` marker.
+      required: [snapshotId, total, lines, priceBook, conditions, pricedAt]
+      additionalProperties: false
+      properties:
+        snapshotId:
+          type: string
+          format: uuid
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminOfferPriceLine'
+        priceBook:
+          $ref: '#/components/schemas/PriceBookVersionRef'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PriceCondition'
+        pricedAt:
+          type: string
+          format: date-time
+    PolicyKind:
+      type: string
+      description: Copied from scheduling's PolicyKind.
+      enum: [CANCELLATION, RESCHEDULING, REFUND, OVERTIME, REPLACEMENT]
+    PolicyVersionRef:
+      type: object
+      description: >-
+        A policy version in force for the offer (Design §5.6), which the agreement keeps: its kind,
+        the key it is configured under (the variant's policy key, for example `house-cleaning.deep`) and
+        its version. The offer screen shows the policy's terms before payment (Design §6.1, §12.1)
+        by resolving this reference with the policy read operation (Follow-ups); clients show
+        nothing they cannot resolve as accepted terms.
+      required: [kind, key, version]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/PolicyKind'
+        key:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
+        version:
+          type: integer
+          minimum: 1
+    CustomerOfferVersion:
+      type: object
+      description: >-
+        One version of an offer that the customer was sent: home-service's confirmed scope,
+        schedule, provider arrangement and price, with an expiry (glossary). A version never changes
+        once sent; a change is a new version.
+      required: [version, status, agreementKind, serviceCode, variantCode, schedule, timeZone, form, price, inclusions, exclusions, policies, providerArrangement, sentAt, expiresAt]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        status:
+          $ref: '#/components/schemas/OfferStatus'
+        agreementKind:
+          $ref: '#/components/schemas/AgreementKind'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        timeZone:
+          type: string
+          description: The IANA time zone of the service location, in which the schedule's dates and times are.
+          example: Africa/Addis_Ababa
+        form:
+          $ref: '#/components/schemas/CustomerAnsweredForm'
+        price:
+          $ref: '#/components/schemas/OfferPrice'
+        inclusions:
+          type: array
+          description: What is included, from the catalogue's service and variant, as they were when the version was made.
+          items:
+            $ref: './catalogue.yaml#/components/schemas/ScopeItem'
+        exclusions:
+          type: array
+          description: What is not included, as the inclusions.
+          items:
+            $ref: './catalogue.yaml#/components/schemas/ScopeItem'
+        policies:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyVersionRef'
+        providerArrangement:
+          $ref: '#/components/schemas/CustomerProviderArrangement'
+        messageToCustomer:
+          type: string
+        sentAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: The deadline to accept and pay (Design §6.2 offer expiry).
+        decidedAt:
+          type: string
+          format: date-time
+          description: When it was accepted, rejected, withdrawn, superseded or expired.
+        rejectionReason:
+          type: string
+          description: The customer's own reason, when they rejected it.
+        withdrawalMessage:
+          type: string
+          description: What staff told the customer when they withdrew it.
+    AdminOfferVersion:
+      type: object
+      description: >-
+        One version of an offer, as staff see it, drafts included. A version never changes once
+        sent; a change is a new version. Besides what is listed, P1.A1 stores the pay-rule version
+        the offer was priced with (Design §5.6), which this contract does not expose. Safeguarding
+        answers follow AdminAnsweredForm, and price lines derived from them AdminOfferPrice. A
+        WITHDRAWN version with no `sentAt` is a discarded draft.
+      required: [version, status, agreementKind, serviceCode, variantCode, schedule, timeZone, form, price, inclusions, exclusions, policies, providerArrangement, createdAt, createdByStaffId]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        status:
+          $ref: '#/components/schemas/OfferStatus'
+        agreementKind:
+          $ref: '#/components/schemas/AgreementKind'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        timeZone:
+          type: string
+          description: The IANA time zone of the service location, in which the schedule's dates and times are.
+          example: Africa/Addis_Ababa
+        form:
+          $ref: '#/components/schemas/AdminAnsweredForm'
+        price:
+          $ref: '#/components/schemas/AdminOfferPrice'
+        inclusions:
+          type: array
+          items:
+            $ref: './catalogue.yaml#/components/schemas/ScopeItem'
+        exclusions:
+          type: array
+          items:
+            $ref: './catalogue.yaml#/components/schemas/ScopeItem'
+        policies:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyVersionRef'
+        providerArrangement:
+          $ref: '#/components/schemas/AdminProviderArrangement'
+        messageToCustomer:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        createdByStaffId:
+          type: string
+          format: uuid
+        sentAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: Once sent, the deadline to accept and pay (Design §6.2 offer expiry).
+        decidedAt:
+          type: string
+          format: date-time
+          description: When it was accepted, rejected, withdrawn, superseded or expired.
+        rejectionReason:
+          type: string
+          description: The customer's reason, when they rejected it.
+        withdrawalReason:
+          type: string
+          description: The internal reason staff gave when they withdrew it. Never shown to the customer.
+        withdrawalMessage:
+          type: string
+          description: What the customer was told when it was withdrawn.
+    CustomerOffer:
+      type: object
+      description: >-
+        An offer for one of the customer's requests, with the versions the customer was sent,
+        newest first (Design §15.7: "Offer (versions)").
+      required: [id, reference, requestId, latestVersion, versions, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/Reference'
+        requestId:
+          type: string
+          format: uuid
+        latestVersion:
+          type: integer
+          minimum: 1
+          description: The highest version number listed, whatever its status.
+        acceptableVersion:
+          type: integer
+          minimum: 1
+          description: >-
+            The version the customer can accept or reject now: the one SENT, while its `expiresAt`
+            has not passed. Absent when none can be.
+        versions:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/CustomerOfferVersion'
+        createdAt:
+          type: string
+          format: date-time
+    AdminOffer:
+      type: object
+      description: >-
+        An offer for a request, with every version newest first (Design §15.7: "Offer (versions)").
+        At most one version is an open DRAFT and at most one is SENT.
+      required: [id, reference, requestId, latestVersion, versions, createdAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/Reference'
+        requestId:
+          type: string
+          format: uuid
+        latestVersion:
+          type: integer
+          minimum: 1
+          description: The highest version number, whatever its status.
+        acceptableVersion:
+          type: integer
+          minimum: 1
+          description: >-
+            The version the customer can accept or reject now: the one SENT, while its `expiresAt`
+            has not passed. Absent when none can be. An open draft does not change it until it is
+            sent.
+        draftVersion:
+          type: integer
+          minimum: 1
+          description: The open DRAFT version, if one is being prepared.
+        versions:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdminOfferVersion'
+        createdAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+          description: >-
+            The offer's optimistic-lock version. Every change of the offer bumps it: a draft saved,
+            and every version transition, whoever makes it (sent, withdrawn, superseded, accepted,
+            rejected or expired), so a staff action on a version the customer has just accepted or
+            rejected gets 409 `concurrent-change`.
+    CustomerOfferList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerOffer'
+    AdminOfferList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminOffer'
+    OfferVersionInput:
+      type: object
+      required: [offerVersion]
+      additionalProperties: false
+      properties:
+        offerVersion:
+          type: integer
+          minimum: 1
+          description: The version the customer saw and acts on; it must still be the acceptable version.
+    RejectionInput:
+      type: object
+      required: [offerVersion]
+      additionalProperties: false
+      properties:
+        offerVersion:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          maxLength: 500
+    AdminOfferVersionInput:
+      type: object
+      required: [lockVersion, offerVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        offerVersion:
+          type: integer
+          minimum: 1
+          description: The version this action is for.
+    OfferWithdrawalInput:
+      type: object
+      required: [lockVersion, offerVersion, reason]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        offerVersion:
+          type: integer
+          minimum: 1
+          description: The SENT version, or the open draft, to withdraw.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, kept in the history. Internal, never shown to the customer; never include personal data.
+        messageToCustomer:
+          type: string
+          maxLength: 500
+          description: What the customer sees with a withdrawn SENT version. Absent for a draft.
+    AgreementStatus:
+      type: string
+      description: The agreement's status (Design §8.5); a new agreement is AWAITING_PAYMENT. Copied from scheduling's AgreementStatus.
+      enum: [AWAITING_PAYMENT, ACTIVE, TRIAL, PAUSED, NOTICE_PERIOD, COMPLETED, CANCELLED]
+    AcceptedAgreement:
+      type: object
+      required: [id, reference, kind, status]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/Reference'
+        kind:
+          $ref: '#/components/schemas/AgreementKind'
+        status:
+          $ref: '#/components/schemas/AgreementStatus'
+    InvoiceStatus:
+      type: string
+      description: The invoice's status (Design §8.5). Copied from billing's InvoiceStatus (`task/P0.26-billing` at ba5e159, PR #39).
+      enum: [DRAFT, ISSUED, DUE, OVERDUE, PARTLY_PAID, PAID, VOID, WRITTEN_OFF]
+    FirstInvoice:
+      type: object
+      description: >-
+        The agreement's first invoice (Design §10.1, §10.11), which the customer pays next: a subset
+        of the fields of billing's AdminInvoiceSummary (`task/P0.26-billing` at ba5e159, PR #39),
+        the ones the customer needs to pay. The full invoice is billing's. Billing has no customer
+        invoice read yet; once it publishes one (`/api/v1/invoices`), this schema becomes a
+        reference to billing's customer invoice summary (Follow-ups).
+        OPEN-QUESTION (P1.A0-C, Q10; decision D6): invoice numbering is billing's: `number` is
+        given when the invoice is issued, and absent before.
+      required: [id, status, total, balance]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        number:
+          type: string
+          maxLength: 32
+          description: Its number in the market's invoice series, once issued.
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        balance:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+          description: What is left to pay.
+        dueAt:
+          type: string
+          format: date-time
+          description: Billing's due date; see `paymentDueBy` on the acceptance for the offer's deadline.
+    OfferAcceptance:
+      type: object
+      description: >-
+        The result of accepting an offer version: the agreement and the first invoice.
+        OPEN-QUESTION (P1.A0-C, Q11): what happens to an accepted offer that is not paid by
+        `paymentDueBy` (the agreement cancelled, a held provider released, the request reopened),
+        and to one whose payment is still pending at the gateway then (a pending mobile-money
+        payment must not show as failed until the gateway confirms, Design §10.5), is not designed;
+        P1.A1 and billing decide it with the owner. Which deadline wins when billing's invoice
+        `dueAt` and `paymentDueBy` differ is part of it. Placeholder: the first invoice's `dueAt` is
+        `paymentDueBy`, and an accepted offer whose `paymentDueBy` has passed can no longer be paid.
+      required: [offerId, offerVersion, acceptedAt, agreement, invoice, paymentDueBy]
+      additionalProperties: false
+      properties:
+        offerId:
+          type: string
+          format: uuid
+        offerVersion:
+          type: integer
+          minimum: 1
+        acceptedAt:
+          type: string
+          format: date-time
+        agreement:
+          $ref: '#/components/schemas/AcceptedAgreement'
+        invoice:
+          $ref: '#/components/schemas/FirstInvoice'
+        paymentDueBy:
+          type: string
+          format: date-time
+          description: The accepted version's `expiresAt`. What happens when it passes unpaid is Q11.
+    InputError:
+      type: object
+      required: [pointer, code]
+      additionalProperties: false
+      properties:
+        pointer:
+          type: string
+          description: JSON pointer to the value in the request body, for example `/form/answers/bedrooms`.
+        code:
+          type: string
+          description: >-
+            A stable error code for the client's own translated message, for example `required`,
+            `out_of_range`, `outside_coverage` or `provider_not_eligible`; form answers use the codes
+            of `packages/forms`.
+    InvalidInputProblem:
+      description: RFC 9457 problem details (shared Problem) with the list of what is wrong.
+      allOf:
+        - $ref: './shared.yaml#/components/schemas/Problem'
+        - type: object
+          required: [errors]
+          properties:
+            errors:
+              type: array
+              items:
+                $ref: '#/components/schemas/InputError'
+  responses:
+    BookingConflict:
+      description: >-
+        409, with one of two problem types. `urn:home-service:problem:concurrent-change` (the shared
+        ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the
+        record at the same time; reload and retry. `urn:home-service:problem:booking-state-conflict`:
+        the record's current state does not allow this, for example accepting a superseded version
+        or a customer changing a submitted request; retrying does not help, reload to see the state.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/StateConflictProblem'
+            concurrentChange:
+              $ref: '#/components/examples/ConcurrentChangeProblem'
+    OfferConflict:
+      description: >-
+        409, as the BookingConflict response, or `urn:home-service:problem:provider-hold-conflict`: the
+        provisionally allocated provider's time is already held for other work (Design §8.6); choose
+        another provider or TO_BE_ASSIGNED.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/StateConflictProblem'
+            concurrentChange:
+              $ref: '#/components/examples/ConcurrentChangeProblem'
+            providerHoldConflict:
+              $ref: '#/components/examples/ProviderHoldConflictProblem'
+    InvalidInput:
+      description: >-
+        Well-formed, but not acceptable: for example answers that fail their form version's
+        validation, an address outside every coverage zone, or a service that is not active.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/InvalidInputProblem'
+          example:
+            title: Unprocessable Content
+            status: 422
+            detail: The request is not complete.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            errors:
+              - pointer: /form/answers/bedrooms
+                code: required
+              - pointer: /serviceAddress/values/location
+                code: outside_coverage
+  examples:
+    StateConflictProblem:
+      summary: The record's state does not allow this; retrying does not help
+      value:
+        type: urn:home-service:problem:booking-state-conflict
+        title: Not allowed in the current state
+        status: 409
+        detail: This offer version can no longer be accepted.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    ConcurrentChangeProblem:
+      summary: A stale lockVersion or a concurrent change; reload and retry (shared ConcurrentChange)
+      value:
+        type: urn:home-service:problem:concurrent-change
+        title: Concurrent change
+        status: 409
+        detail: The record was changed by another request while this one was being handled. Reload it and retry.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    ProviderHoldConflictProblem:
+      summary: The provisionally allocated provider's time is already held
+      value:
+        type: urn:home-service:problem:provider-hold-conflict
+        title: Provider not available
+        status: 409
+        detail: The provider is already held for other work at this time.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    RequestInput:
+      summary: A cleaning request with every detail (fake address)
+      value:
+        serviceCode: house-cleaning
+        variantCode: deep
+        model: ONE_TIME_VISIT
+        form:
+          formVersion: 1
+          answers:
+            bedrooms: 2
+            has_pets: false
+        serviceAddress:
+          values:
+            location: '9.0000,38.7500'
+            landmark: 'Example: behind the example building, blue gate'
+        preferredSchedule:
+          type: ONE_TIME
+          date: '2027-01-09'
+          startTime: '08:00'
+          durationMinutes: 240
+        customerNotes: The guard at the gate has the key.
+    RequestChanges:
+      summary: The customer changes one answer and the date; everything else is kept
+      value:
+        lockVersion: 1
+        form:
+          formVersion: 1
+          set:
+            bedrooms: 3
+        preferredSchedule:
+          type: ONE_TIME
+          date: '2027-01-10'
+          startTime: '08:00'
+          durationMinutes: 240
+    AdminRequestChanges:
+      summary: An operator records what the customer said on the phone
+      value:
+        lockVersion: 3
+        reason: Customer called to add that there are two bathrooms.
+        form:
+          formVersion: 1
+          set:
+            bathrooms: 2
+        customerNotes: Two bathrooms, one of them small.
+    AdminRequestInput:
+      summary: An operator records a request from a phone call (fake recipient)
+      value:
+        customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+        source: PHONE
+        serviceCode: house-cleaning
+        model: ONE_TIME_VISIT
+        recipient:
+          type: CONTACT
+          name: Example Recipient
+          phoneNumber: '+251900000002'
+    CustomerRequestDraft:
+      summary: A draft request
+      value:
+        id: 01942a10-0000-7a00-8000-000000000101
+        reference: RQ-4F7K-2M9X
+        status: DRAFT
+        serviceCode: house-cleaning
+        variantCode: deep
+        model: ONE_TIME_VISIT
+        form:
+          formVersion: 1
+          formVersionId: 01a2a96c-a780-7101-8000-000000000001
+          answers:
+            bedrooms: 2
+            has_pets: false
+        serviceAddress:
+          values:
+            location: '9.0000,38.7500'
+            landmark: 'Example: behind the example building, blue gate'
+        preferredSchedule:
+          type: ONE_TIME
+          date: '2027-01-09'
+          startTime: '08:00'
+          durationMinutes: 240
+        source: SELF_SERVICE
+        createdAt: '2027-01-05T07:00:00Z'
+        updatedAt: '2027-01-05T07:00:00Z'
+        lockVersion: 1
+    CustomerRequestSubmitted:
+      summary: A submitted request, with the time the offer is expected by
+      value:
+        id: 01942a10-0000-7a00-8000-000000000101
+        reference: RQ-4F7K-2M9X
+        status: SUBMITTED
+        serviceCode: house-cleaning
+        variantCode: deep
+        model: ONE_TIME_VISIT
+        form:
+          formVersion: 1
+          formVersionId: 01a2a96c-a780-7101-8000-000000000001
+          answers:
+            bedrooms: 2
+            has_pets: false
+        serviceAddress:
+          values:
+            location: '9.0000,38.7500'
+            landmark: 'Example: behind the example building, blue gate'
+          zoneId: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+        preferredSchedule:
+          type: ONE_TIME
+          date: '2027-01-09'
+          startTime: '08:00'
+          durationMinutes: 240
+        source: SELF_SERVICE
+        offerExpectedBy: '2027-01-05T09:10:00Z'
+        createdAt: '2027-01-05T07:00:00Z'
+        submittedAt: '2027-01-05T07:10:00Z'
+        updatedAt: '2027-01-05T07:10:00Z'
+        lockVersion: 2
+    CustomerRequestUnderReview:
+      summary: A request under review, as the customer sees it
+      value:
+        id: 01942a10-0000-7a00-8000-000000000101
+        reference: RQ-4F7K-2M9X
+        status: UNDER_REVIEW
+        serviceCode: house-cleaning
+        variantCode: deep
+        model: ONE_TIME_VISIT
+        form:
+          formVersion: 1
+          formVersionId: 01a2a96c-a780-7101-8000-000000000001
+          answers:
+            bedrooms: 2
+            has_pets: false
+        serviceAddress:
+          values:
+            location: '9.0000,38.7500'
+            landmark: 'Example: behind the example building, blue gate'
+          zoneId: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+        preferredSchedule:
+          type: ONE_TIME
+          date: '2027-01-09'
+          startTime: '08:00'
+          durationMinutes: 240
+        source: SELF_SERVICE
+        offerExpectedBy: '2027-01-05T09:10:00Z'
+        createdAt: '2027-01-05T07:00:00Z'
+        submittedAt: '2027-01-05T07:10:00Z'
+        updatedAt: '2027-01-05T07:25:00Z'
+        lockVersion: 3
+    CustomerRequestWithdrawn:
+      summary: A withdrawn request
+      value:
+        id: 01942a10-0000-7a00-8000-000000000101
+        reference: RQ-4F7K-2M9X
+        status: WITHDRAWN
+        serviceCode: house-cleaning
+        source: SELF_SERVICE
+        createdAt: '2027-01-05T07:00:00Z'
+        submittedAt: '2027-01-05T07:10:00Z'
+        updatedAt: '2027-01-05T08:00:00Z'
+        lockVersion: 4
+    CustomerRequestPage:
+      summary: The customer's requests
+      value:
+        items:
+          - id: 01942a10-0000-7a00-8000-000000000101
+            reference: RQ-4F7K-2M9X
+            status: UNDER_REVIEW
+            serviceCode: house-cleaning
+            model: ONE_TIME_VISIT
+            source: SELF_SERVICE
+            createdAt: '2027-01-05T07:00:00Z'
+            submittedAt: '2027-01-05T07:10:00Z'
+            offerExpectedBy: '2027-01-05T09:10:00Z'
+    AdminRequestPage:
+      summary: The staff queue, with SLAs
+      value:
+        items:
+          - id: 01942a10-0000-7a00-8000-000000000101
+            reference: RQ-4F7K-2M9X
+            status: UNDER_REVIEW
+            serviceCode: house-cleaning
+            model: ONE_TIME_VISIT
+            source: SELF_SERVICE
+            customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+            createdAt: '2027-01-05T07:00:00Z'
+            submittedAt: '2027-01-05T07:10:00Z'
+            offerExpectedBy: '2027-01-05T09:10:00Z'
+            slaKind: QUOTE
+            slaDueAt: '2027-01-05T09:10:00Z'
+          - id: 01942a10-0000-7a00-8000-000000000103
+            reference: RQ-9J3K-6L2M
+            status: SUBMITTED
+            serviceCode: house-cleaning
+            model: RECURRING_PLAN
+            source: WHATSAPP
+            customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e20
+            createdAt: '2027-01-05T07:50:00Z'
+            submittedAt: '2027-01-05T08:00:00Z'
+            offerExpectedBy: '2027-01-05T10:00:00Z'
+            slaKind: FIRST_RESPONSE
+            slaDueAt: '2027-01-05T08:30:00Z'
+        nextCursor: eyJhZnRlciI6IjAxOTQyYTEwIn0
+    AdminRequestSearchResult:
+      summary: The open requests of the caller with a fake phone number
+      value:
+        items:
+          - id: 01942a10-0000-7a00-8000-000000000101
+            reference: RQ-4F7K-2M9X
+            status: UNDER_REVIEW
+            serviceCode: house-cleaning
+            model: ONE_TIME_VISIT
+            source: SELF_SERVICE
+            customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+            createdAt: '2027-01-05T07:00:00Z'
+            submittedAt: '2027-01-05T07:10:00Z'
+            offerExpectedBy: '2027-01-05T09:10:00Z'
+            slaKind: QUOTE
+            slaDueAt: '2027-01-05T09:10:00Z'
+    AdminRequestOnBehalf:
+      summary: A draft an operator started from a phone call (fake recipient)
+      value:
+        id: 01942a10-0000-7a00-8000-000000000102
+        reference: RQ-7H2C-4W8R
+        status: DRAFT
+        serviceCode: house-cleaning
+        model: ONE_TIME_VISIT
+        recipient:
+          type: CONTACT
+          name: Example Recipient
+          phoneNumber: '+251900000002'
+        source: PHONE
+        customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+        createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+        createdAt: '2027-01-05T07:00:00Z'
+        updatedAt: '2027-01-05T07:00:00Z'
+        lockVersion: 1
+    AdminRequestSubmitted:
+      summary: A request staff submitted for the customer, with the first-response SLA
+      value:
+        id: 01942a10-0000-7a00-8000-000000000102
+        reference: RQ-7H2C-4W8R
+        status: SUBMITTED
+        serviceCode: house-cleaning
+        variantCode: deep
+        model: ONE_TIME_VISIT
+        form:
+          formVersion: 1
+          formVersionId: 01a2a96c-a780-7101-8000-000000000001
+          answers:
+            bedrooms: 2
+            has_pets: false
+        serviceAddress:
+          values:
+            location: '9.0000,38.7500'
+            landmark: 'Example: behind the example building, blue gate'
+          zoneId: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+        preferredSchedule:
+          type: ONE_TIME
+          date: '2027-01-09'
+          startTime: '08:00'
+          durationMinutes: 240
+        recipient:
+          type: CONTACT
+          name: Example Recipient
+          phoneNumber: '+251900000002'
+        source: PHONE
+        customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+        createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+        offerExpectedBy: '2027-01-05T09:20:00Z'
+        slaKind: FIRST_RESPONSE
+        slaDueAt: '2027-01-05T07:50:00Z'
+        createdAt: '2027-01-05T07:00:00Z'
+        submittedAt: '2027-01-05T07:20:00Z'
+        updatedAt: '2027-01-05T07:20:00Z'
+        lockVersion: 2
+    AdminRequestUnderReview:
+      summary: A request under review, as staff see it
+      value:
+        id: 01942a10-0000-7a00-8000-000000000101
+        reference: RQ-4F7K-2M9X
+        status: UNDER_REVIEW
+        serviceCode: house-cleaning
+        variantCode: deep
+        model: ONE_TIME_VISIT
+        form:
+          formVersion: 1
+          formVersionId: 01a2a96c-a780-7101-8000-000000000001
+          answers:
+            bedrooms: 2
+            has_pets: false
+        serviceAddress:
+          values:
+            location: '9.0000,38.7500'
+            landmark: 'Example: behind the example building, blue gate'
+          zoneId: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+        preferredSchedule:
+          type: ONE_TIME
+          date: '2027-01-09'
+          startTime: '08:00'
+          durationMinutes: 240
+        customerNotes: The guard at the gate has the key.
+        source: SELF_SERVICE
+        customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+        offerExpectedBy: '2027-01-05T09:10:00Z'
+        slaKind: QUOTE
+        slaDueAt: '2027-01-05T09:10:00Z'
+        createdAt: '2027-01-05T07:00:00Z'
+        submittedAt: '2027-01-05T07:10:00Z'
+        updatedAt: '2027-01-05T07:25:00Z'
+        lockVersion: 3
+    AdminRequestClarificationRequired:
+      summary: A request awaiting the customer's clarification
+      value:
+        id: 01942a10-0000-7a00-8000-000000000101
+        reference: RQ-4F7K-2M9X
+        status: CLARIFICATION_REQUIRED
+        serviceCode: house-cleaning
+        variantCode: deep
+        model: ONE_TIME_VISIT
+        source: SELF_SERVICE
+        customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+        clarification:
+          message: How many bathrooms does the home have?
+          requestedAt: '2027-01-05T07:40:00Z'
+        createdAt: '2027-01-05T07:00:00Z'
+        submittedAt: '2027-01-05T07:10:00Z'
+        updatedAt: '2027-01-05T07:40:00Z'
+        lockVersion: 4
+    AdminRequestDeclined:
+      summary: A declined request
+      value:
+        id: 01942a10-0000-7a00-8000-000000000101
+        reference: RQ-4F7K-2M9X
+        status: DECLINED
+        serviceCode: house-cleaning
+        source: SELF_SERVICE
+        customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+        createdAt: '2027-01-05T07:00:00Z'
+        submittedAt: '2027-01-05T07:10:00Z'
+        updatedAt: '2027-01-05T07:50:00Z'
+        lockVersion: 4
+    AdminRequestWithdrawn:
+      summary: A request withdrawn at the customer's wish, as staff see it
+      value:
+        id: 01942a10-0000-7a00-8000-000000000101
+        reference: RQ-4F7K-2M9X
+        status: WITHDRAWN
+        serviceCode: house-cleaning
+        source: SELF_SERVICE
+        customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+        createdAt: '2027-01-05T07:00:00Z'
+        submittedAt: '2027-01-05T07:10:00Z'
+        updatedAt: '2027-01-05T08:00:00Z'
+        lockVersion: 4
+    OfferDraftInput:
+      summary: A one-time deep clean, provider to be assigned
+      value:
+        variantCode: deep
+        agreementKind: ONE_TIME_ORDER
+        schedule:
+          type: ONE_TIME
+          date: '2027-01-09'
+          startTime: '08:00'
+          durationMinutes: 240
+        conditions: []
+        providerArrangement:
+          kind: TO_BE_ASSIGNED
+        messageToCustomer: Our provider brings the cleaning materials.
+    OfferDraftUpdate:
+      summary: The open revision moves to the next day; the answers are kept
+      value:
+        lockVersion: 3
+        offerVersion: 2
+        variantCode: deep
+        agreementKind: ONE_TIME_ORDER
+        schedule:
+          type: ONE_TIME
+          date: '2027-01-10'
+          startTime: '08:00'
+          durationMinutes: 240
+        conditions: []
+        providerArrangement:
+          kind: TO_BE_ASSIGNED
+    AdminOfferDraft:
+      summary: A new offer with its draft version and calculated price (illustrative prices)
+      value:
+        id: 01942a10-0000-7a00-8000-000000000201
+        reference: OF-8N2P-5T6V
+        requestId: 01942a10-0000-7a00-8000-000000000101
+        latestVersion: 1
+        draftVersion: 1
+        versions:
+          - version: 1
+            status: DRAFT
+            agreementKind: ONE_TIME_ORDER
+            serviceCode: house-cleaning
+            variantCode: deep
+            schedule:
+              type: ONE_TIME
+              date: '2027-01-09'
+              startTime: '08:00'
+              durationMinutes: 240
+            timeZone: Africa/Addis_Ababa
+            form:
+              formVersion: 1
+              formVersionId: 01a2a96c-a780-7101-8000-000000000001
+              answers:
+                bedrooms: 2
+                has_pets: false
+            price:
+              snapshotId: 01942a10-0000-7a00-8000-000000000301
+              total:
+                amount: '1500.00'
+                currency: ETB
+              lines:
+                - rule: base
+                  type: BASE
+                  labels:
+                    - language: en
+                      name: Deep clean (illustrative price)
+                    # needs-review: AI-written Amharic, not yet checked by a native speaker.
+                    - language: am
+                      name: ጥልቅ ጽዳት (ለማሳያ የቀረበ ዋጋ)
+                  amount:
+                    amount: '900.00'
+                    currency: ETB
+                  informational: false
+                - rule: per-bedroom
+                  type: PER_UNIT
+                  labels:
+                    - language: en
+                      name: Per bedroom (illustrative price)
+                  quantity: 2
+                  unitAmount:
+                    amount: '300.00'
+                    currency: ETB
+                  amount:
+                    amount: '600.00'
+                    currency: ETB
+                  informational: false
+                - rule: rounding
+                  type: ROUNDING
+                  labels:
+                    - language: en
+                      name: Rounding
+                  amount:
+                    amount: '0.00'
+                    currency: ETB
+                  informational: false
+              priceBook:
+                key: house-cleaning
+                version: 1
+              conditions: []
+              pricedAt: '2027-01-05T07:30:00Z'
+            inclusions:
+              - code: floors
+                names:
+                  - language: en
+                    name: Sweeping and mopping floors
+              - code: inside-cupboards
+                names:
+                  - language: en
+                    name: Inside cupboards and appliances
+            exclusions:
+              - code: trades
+                names:
+                  - language: en
+                    name: Plumbing, electrical work and other trades
+            policies:
+              - kind: CANCELLATION
+                key: house-cleaning.deep
+                version: 1
+              - kind: REFUND
+                key: house-cleaning.deep
+                version: 1
+            providerArrangement:
+              kind: TO_BE_ASSIGNED
+            messageToCustomer: Our provider brings the cleaning materials.
+            createdAt: '2027-01-05T07:30:00Z'
+            createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+        createdAt: '2027-01-05T07:30:00Z'
+        lockVersion: 1
+    AdminOfferList:
+      summary: A request's offer, as staff see it (illustrative price)
+      value:
+        items:
+          - id: 01942a10-0000-7a00-8000-000000000201
+            reference: OF-8N2P-5T6V
+            requestId: 01942a10-0000-7a00-8000-000000000101
+            latestVersion: 1
+            draftVersion: 1
+            versions:
+              - version: 1
+                status: DRAFT
+                agreementKind: ONE_TIME_ORDER
+                serviceCode: house-cleaning
+                variantCode: deep
+                schedule:
+                  type: ONE_TIME
+                  date: '2027-01-09'
+                  startTime: '08:00'
+                  durationMinutes: 240
+                timeZone: Africa/Addis_Ababa
+                form:
+                  formVersion: 1
+                  formVersionId: 01a2a96c-a780-7101-8000-000000000001
+                  answers:
+                    bedrooms: 2
+                    has_pets: false
+                price:
+                  snapshotId: 01942a10-0000-7a00-8000-000000000301
+                  total:
+                    amount: '1500.00'
+                    currency: ETB
+                  lines:
+                    - rule: base
+                      type: BASE
+                      labels:
+                        - language: en
+                          name: Deep clean (illustrative price)
+                      amount:
+                        amount: '1500.00'
+                        currency: ETB
+                      informational: false
+                  priceBook:
+                    key: house-cleaning
+                    version: 1
+                  conditions: []
+                  pricedAt: '2027-01-05T07:30:00Z'
+                inclusions: []
+                exclusions: []
+                policies:
+                  - kind: CANCELLATION
+                    key: house-cleaning.deep
+                    version: 1
+                providerArrangement:
+                  kind: TO_BE_ASSIGNED
+                createdAt: '2027-01-05T07:30:00Z'
+                createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+            createdAt: '2027-01-05T07:30:00Z'
+            lockVersion: 1
+    AdminOfferSent:
+      summary: An offer whose first version was sent and can be accepted (illustrative price)
+      value:
+        id: 01942a10-0000-7a00-8000-000000000201
+        reference: OF-8N2P-5T6V
+        requestId: 01942a10-0000-7a00-8000-000000000101
+        latestVersion: 1
+        acceptableVersion: 1
+        versions:
+          - version: 1
+            status: SENT
+            agreementKind: ONE_TIME_ORDER
+            serviceCode: house-cleaning
+            variantCode: deep
+            schedule:
+              type: ONE_TIME
+              date: '2027-01-09'
+              startTime: '08:00'
+              durationMinutes: 240
+            timeZone: Africa/Addis_Ababa
+            form:
+              formVersion: 1
+              formVersionId: 01a2a96c-a780-7101-8000-000000000001
+              answers:
+                bedrooms: 2
+                has_pets: false
+            price:
+              snapshotId: 01942a10-0000-7a00-8000-000000000301
+              total:
+                amount: '1500.00'
+                currency: ETB
+              lines:
+                - rule: base
+                  type: BASE
+                  labels:
+                    - language: en
+                      name: Deep clean (illustrative price)
+                  amount:
+                    amount: '1500.00'
+                    currency: ETB
+                  informational: false
+              priceBook:
+                key: house-cleaning
+                version: 1
+              conditions: []
+              pricedAt: '2027-01-05T07:30:00Z'
+            inclusions:
+              - code: floors
+                names:
+                  - language: en
+                    name: Sweeping and mopping floors
+            exclusions: []
+            policies:
+              - kind: CANCELLATION
+                key: house-cleaning.deep
+                version: 1
+            providerArrangement:
+              kind: TO_BE_ASSIGNED
+            createdAt: '2027-01-05T07:30:00Z'
+            createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+            sentAt: '2027-01-05T07:45:00Z'
+            expiresAt: '2027-01-06T07:45:00Z'
+        createdAt: '2027-01-05T07:30:00Z'
+        lockVersion: 2
+    AdminOfferRevisionDraft:
+      summary: A revision in draft; version 1 stays the acceptable version until the revision is sent (illustrative prices)
+      value:
+        id: 01942a10-0000-7a00-8000-000000000201
+        reference: OF-8N2P-5T6V
+        requestId: 01942a10-0000-7a00-8000-000000000101
+        latestVersion: 2
+        acceptableVersion: 1
+        draftVersion: 2
+        versions:
+          - version: 2
+            status: DRAFT
+            agreementKind: ONE_TIME_ORDER
+            serviceCode: house-cleaning
+            variantCode: deep
+            schedule:
+              type: ONE_TIME
+              date: '2027-01-10'
+              startTime: '08:00'
+              durationMinutes: 240
+            timeZone: Africa/Addis_Ababa
+            form:
+              formVersion: 1
+              formVersionId: 01a2a96c-a780-7101-8000-000000000001
+              answers:
+                bedrooms: 2
+                has_pets: false
+            price:
+              snapshotId: 01942a10-0000-7a00-8000-000000000302
+              total:
+                amount: '1500.00'
+                currency: ETB
+              lines:
+                - rule: base
+                  type: BASE
+                  labels:
+                    - language: en
+                      name: Deep clean (illustrative price)
+                  amount:
+                    amount: '1500.00'
+                    currency: ETB
+                  informational: false
+              priceBook:
+                key: house-cleaning
+                version: 1
+              conditions: []
+              pricedAt: '2027-01-05T08:20:00Z'
+            inclusions: []
+            exclusions: []
+            policies:
+              - kind: CANCELLATION
+                key: house-cleaning.deep
+                version: 1
+            providerArrangement:
+              kind: TO_BE_ASSIGNED
+            createdAt: '2027-01-05T08:20:00Z'
+            createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+          - version: 1
+            status: SENT
+            agreementKind: ONE_TIME_ORDER
+            serviceCode: house-cleaning
+            variantCode: deep
+            schedule:
+              type: ONE_TIME
+              date: '2027-01-09'
+              startTime: '08:00'
+              durationMinutes: 240
+            timeZone: Africa/Addis_Ababa
+            form:
+              formVersion: 1
+              formVersionId: 01a2a96c-a780-7101-8000-000000000001
+              answers:
+                bedrooms: 2
+                has_pets: false
+            price:
+              snapshotId: 01942a10-0000-7a00-8000-000000000301
+              total:
+                amount: '1500.00'
+                currency: ETB
+              lines:
+                - rule: base
+                  type: BASE
+                  labels:
+                    - language: en
+                      name: Deep clean (illustrative price)
+                  amount:
+                    amount: '1500.00'
+                    currency: ETB
+                  informational: false
+              priceBook:
+                key: house-cleaning
+                version: 1
+              conditions: []
+              pricedAt: '2027-01-05T07:30:00Z'
+            inclusions: []
+            exclusions: []
+            policies:
+              - kind: CANCELLATION
+                key: house-cleaning.deep
+                version: 1
+            providerArrangement:
+              kind: TO_BE_ASSIGNED
+            createdAt: '2027-01-05T07:30:00Z'
+            createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+            sentAt: '2027-01-05T07:45:00Z'
+            expiresAt: '2027-01-06T07:45:00Z'
+        createdAt: '2027-01-05T07:30:00Z'
+        lockVersion: 3
+    AdminOfferWithdrawn:
+      summary: An offer whose sent version was withdrawn; none can be accepted (illustrative price)
+      value:
+        id: 01942a10-0000-7a00-8000-000000000201
+        reference: OF-8N2P-5T6V
+        requestId: 01942a10-0000-7a00-8000-000000000101
+        latestVersion: 1
+        versions:
+          - version: 1
+            status: WITHDRAWN
+            agreementKind: ONE_TIME_ORDER
+            serviceCode: house-cleaning
+            variantCode: deep
+            schedule:
+              type: ONE_TIME
+              date: '2027-01-09'
+              startTime: '08:00'
+              durationMinutes: 240
+            timeZone: Africa/Addis_Ababa
+            form:
+              formVersion: 1
+              formVersionId: 01a2a96c-a780-7101-8000-000000000001
+              answers:
+                bedrooms: 2
+                has_pets: false
+            price:
+              snapshotId: 01942a10-0000-7a00-8000-000000000301
+              total:
+                amount: '1500.00'
+                currency: ETB
+              lines:
+                - rule: base
+                  type: BASE
+                  labels:
+                    - language: en
+                      name: Deep clean (illustrative price)
+                  amount:
+                    amount: '1500.00'
+                    currency: ETB
+                  informational: false
+              priceBook:
+                key: house-cleaning
+                version: 1
+              conditions: []
+              pricedAt: '2027-01-05T07:30:00Z'
+            inclusions: []
+            exclusions: []
+            policies: []
+            providerArrangement:
+              kind: TO_BE_ASSIGNED
+            createdAt: '2027-01-05T07:30:00Z'
+            createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+            sentAt: '2027-01-05T07:45:00Z'
+            expiresAt: '2027-01-06T07:45:00Z'
+            decidedAt: '2027-01-05T08:10:00Z'
+            withdrawalReason: The provisionally allocated provider is no longer available.
+            withdrawalMessage: We need to change this offer and will send you a new one shortly.
+        createdAt: '2027-01-05T07:30:00Z'
+        lockVersion: 3
+    CustomerOfferRevised:
+      summary: A revised offer as the customer sees it; only version 2 can be accepted (illustrative price)
+      value:
+        id: 01942a10-0000-7a00-8000-000000000201
+        reference: OF-8N2P-5T6V
+        requestId: 01942a10-0000-7a00-8000-000000000101
+        latestVersion: 2
+        acceptableVersion: 2
+        versions:
+          - version: 2
+            status: SENT
+            agreementKind: ONE_TIME_ORDER
+            serviceCode: house-cleaning
+            variantCode: deep
+            schedule:
+              type: ONE_TIME
+              date: '2027-01-10'
+              startTime: '08:00'
+              durationMinutes: 240
+            timeZone: Africa/Addis_Ababa
+            form:
+              formVersion: 1
+              formVersionId: 01a2a96c-a780-7101-8000-000000000001
+              answers:
+                bedrooms: 2
+                has_pets: false
+            price:
+              snapshotId: 01942a10-0000-7a00-8000-000000000302
+              total:
+                amount: '1500.00'
+                currency: ETB
+              lines:
+                - rule: base
+                  type: BASE
+                  labels:
+                    - language: en
+                      name: Deep clean (illustrative price)
+                    # needs-review: AI-written Amharic, not yet checked by a native speaker.
+                    - language: am
+                      name: ጥልቅ ጽዳት (ለማሳያ የቀረበ ዋጋ)
+                  amount:
+                    amount: '1500.00'
+                    currency: ETB
+                  informational: false
+              priceBook:
+                key: house-cleaning
+                version: 1
+              conditions: []
+              pricedAt: '2027-01-05T08:20:00Z'
+            inclusions:
+              - code: floors
+                names:
+                  - language: en
+                    name: Sweeping and mopping floors
+            exclusions:
+              - code: trades
+                names:
+                  - language: en
+                    name: Plumbing, electrical work and other trades
+            policies:
+              - kind: CANCELLATION
+                key: house-cleaning.deep
+                version: 1
+            providerArrangement:
+              kind: TO_BE_ASSIGNED
+            sentAt: '2027-01-05T08:30:00Z'
+            expiresAt: '2027-01-06T08:30:00Z'
+          - version: 1
+            status: SUPERSEDED
+            agreementKind: ONE_TIME_ORDER
+            serviceCode: house-cleaning
+            variantCode: deep
+            schedule:
+              type: ONE_TIME
+              date: '2027-01-09'
+              startTime: '08:00'
+              durationMinutes: 240
+            timeZone: Africa/Addis_Ababa
+            form:
+              formVersion: 1
+              formVersionId: 01a2a96c-a780-7101-8000-000000000001
+              answers:
+                bedrooms: 2
+                has_pets: false
+            price:
+              snapshotId: 01942a10-0000-7a00-8000-000000000301
+              total:
+                amount: '1500.00'
+                currency: ETB
+              lines:
+                - rule: base
+                  type: BASE
+                  labels:
+                    - language: en
+                      name: Deep clean (illustrative price)
+                  amount:
+                    amount: '1500.00'
+                    currency: ETB
+                  informational: false
+              priceBook:
+                key: house-cleaning
+                version: 1
+              conditions: []
+              pricedAt: '2027-01-05T07:30:00Z'
+            inclusions:
+              - code: floors
+                names:
+                  - language: en
+                    name: Sweeping and mopping floors
+            exclusions: []
+            policies:
+              - kind: CANCELLATION
+                key: house-cleaning.deep
+                version: 1
+            providerArrangement:
+              kind: TO_BE_ASSIGNED
+            sentAt: '2027-01-05T07:45:00Z'
+            expiresAt: '2027-01-06T07:45:00Z'
+            decidedAt: '2027-01-05T08:30:00Z'
+        createdAt: '2027-01-05T07:30:00Z'
+    CustomerOfferRejected:
+      summary: The customer rejected version 2; nothing can be accepted until staff send a revision (illustrative price)
+      value:
+        id: 01942a10-0000-7a00-8000-000000000201
+        reference: OF-8N2P-5T6V
+        requestId: 01942a10-0000-7a00-8000-000000000101
+        latestVersion: 2
+        versions:
+          - version: 2
+            status: REJECTED
+            agreementKind: ONE_TIME_ORDER
+            serviceCode: house-cleaning
+            variantCode: deep
+            schedule:
+              type: ONE_TIME
+              date: '2027-01-10'
+              startTime: '08:00'
+              durationMinutes: 240
+            timeZone: Africa/Addis_Ababa
+            form:
+              formVersion: 1
+              formVersionId: 01a2a96c-a780-7101-8000-000000000001
+              answers:
+                bedrooms: 2
+                has_pets: false
+            price:
+              snapshotId: 01942a10-0000-7a00-8000-000000000302
+              total:
+                amount: '1500.00'
+                currency: ETB
+              lines:
+                - rule: base
+                  type: BASE
+                  labels:
+                    - language: en
+                      name: Deep clean (illustrative price)
+                  amount:
+                    amount: '1500.00'
+                    currency: ETB
+                  informational: false
+              priceBook:
+                key: house-cleaning
+                version: 1
+              conditions: []
+              pricedAt: '2027-01-05T08:20:00Z'
+            inclusions: []
+            exclusions: []
+            policies:
+              - kind: CANCELLATION
+                key: house-cleaning.deep
+                version: 1
+            providerArrangement:
+              kind: TO_BE_ASSIGNED
+            sentAt: '2027-01-05T08:30:00Z'
+            expiresAt: '2027-01-06T08:30:00Z'
+            decidedAt: '2027-01-05T08:50:00Z'
+            rejectionReason: The time does not suit us.
+          - version: 1
+            status: SUPERSEDED
+            agreementKind: ONE_TIME_ORDER
+            serviceCode: house-cleaning
+            variantCode: deep
+            schedule:
+              type: ONE_TIME
+              date: '2027-01-09'
+              startTime: '08:00'
+              durationMinutes: 240
+            timeZone: Africa/Addis_Ababa
+            form:
+              formVersion: 1
+              formVersionId: 01a2a96c-a780-7101-8000-000000000001
+              answers:
+                bedrooms: 2
+                has_pets: false
+            price:
+              snapshotId: 01942a10-0000-7a00-8000-000000000301
+              total:
+                amount: '1500.00'
+                currency: ETB
+              lines:
+                - rule: base
+                  type: BASE
+                  labels:
+                    - language: en
+                      name: Deep clean (illustrative price)
+                  amount:
+                    amount: '1500.00'
+                    currency: ETB
+                  informational: false
+              priceBook:
+                key: house-cleaning
+                version: 1
+              conditions: []
+              pricedAt: '2027-01-05T07:30:00Z'
+            inclusions: []
+            exclusions: []
+            policies:
+              - kind: CANCELLATION
+                key: house-cleaning.deep
+                version: 1
+            providerArrangement:
+              kind: TO_BE_ASSIGNED
+            sentAt: '2027-01-05T07:45:00Z'
+            expiresAt: '2027-01-06T07:45:00Z'
+            decidedAt: '2027-01-05T08:30:00Z'
+        createdAt: '2027-01-05T07:30:00Z'
+    CustomerOfferList:
+      summary: A request's offer, as the customer sees it (illustrative price)
+      value:
+        items:
+          - id: 01942a10-0000-7a00-8000-000000000201
+            reference: OF-8N2P-5T6V
+            requestId: 01942a10-0000-7a00-8000-000000000101
+            latestVersion: 1
+            acceptableVersion: 1
+            versions:
+              - version: 1
+                status: SENT
+                agreementKind: ONE_TIME_ORDER
+                serviceCode: house-cleaning
+                variantCode: deep
+                schedule:
+                  type: ONE_TIME
+                  date: '2027-01-09'
+                  startTime: '08:00'
+                  durationMinutes: 240
+                timeZone: Africa/Addis_Ababa
+                form:
+                  formVersion: 1
+                  formVersionId: 01a2a96c-a780-7101-8000-000000000001
+                  answers:
+                    bedrooms: 2
+                    has_pets: false
+                price:
+                  snapshotId: 01942a10-0000-7a00-8000-000000000301
+                  total:
+                    amount: '1500.00'
+                    currency: ETB
+                  lines:
+                    - rule: base
+                      type: BASE
+                      labels:
+                        - language: en
+                          name: Deep clean (illustrative price)
+                      amount:
+                        amount: '1500.00'
+                        currency: ETB
+                      informational: false
+                  priceBook:
+                    key: house-cleaning
+                    version: 1
+                  conditions: []
+                  pricedAt: '2027-01-05T07:30:00Z'
+                inclusions: []
+                exclusions: []
+                policies:
+                  - kind: CANCELLATION
+                    key: house-cleaning.deep
+                    version: 1
+                providerArrangement:
+                  kind: TO_BE_ASSIGNED
+                sentAt: '2027-01-05T07:45:00Z'
+                expiresAt: '2027-01-06T07:45:00Z'
+            createdAt: '2027-01-05T07:30:00Z'
+    OfferAcceptance:
+      summary: An accepted offer, with its agreement and first invoice (illustrative amount)
+      value:
+        offerId: 01942a10-0000-7a00-8000-000000000201
+        offerVersion: 2
+        acceptedAt: '2027-01-05T09:00:00Z'
+        agreement:
+          id: 01942a10-0000-7a00-8000-000000000501
+          reference: OR-3D5F-7G9H
+          kind: ONE_TIME_ORDER
+          status: AWAITING_PAYMENT
+        invoice:
+          id: 01942a10-0000-7a00-8000-000000000601
+          status: ISSUED
+          number: INV-000043
+          total:
+            amount: '1500.00'
+            currency: ETB
+          balance:
+            amount: '1500.00'
+            currency: ETB
+          dueAt: '2027-01-06T08:30:00Z'
+        paymentDueBy: '2027-01-06T08:30:00Z'
