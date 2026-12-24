@@ -1030,6 +1030,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agreement's invoices
+         * @description The invoices of one agreement in the market named by `X-Market`, oldest first, without their lines, credit notes and payments (read one invoice for those). An agreement with no invoices, or none in this market, gives an empty list. Staff only, with the `billing.view-invoices` permission in the market (403 otherwise; customers and providers are answered with 403). A missing `X-Market` header or an `agreementId` that is not a UUID is answered with 400.
+         */
+        get: operations["listAdminInvoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invoices/{invoiceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read an invoice with its lines, credit notes and payments
+         * @description One invoice of the market named by `X-Market`: its lines, the credit notes against it and the payments allocated to it. An invoice is never edited after it is issued: corrections are credit notes, and `balance` is the total less credit notes less payments. Staff only, with the `billing.view-invoices` permission in the market (403 otherwise; customers and providers are answered with 403). An ID that is not a UUID, or a missing `X-Market` header, is answered with 400; an ID of no invoice in the market with 404.
+         */
+        get: operations["getAdminInvoice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1987,7 +2033,7 @@ export interface components {
             status: components["schemas"]["AgreementStatus"];
         };
         /**
-         * @description The invoice's status (Design §8.5). Copied from billing's InvoiceStatus (`task/P0.26-billing` at ba5e159, PR
+         * @description Design §8.5. `DRAFT` has no number yet. `ISSUED` is owed but not yet due; `DUE` is past its due date, within the grace period; `OVERDUE` is still unpaid after it. `VOID` is a discarded draft, or an invoice credited in full before anything was paid.
          * @enum {string}
          */
         InvoiceStatus: "DRAFT" | "ISSUED" | "DUE" | "OVERDUE" | "PARTLY_PAID" | "PAID" | "VOID" | "WRITTEN_OFF";
@@ -2340,6 +2386,127 @@ export interface components {
             /** @description What the customer sees with a withdrawn SENT version. Absent for a draft. */
             messageToCustomer?: string;
         };
+        /**
+         * @description `PERIOD`: one period of the agreement's billing schedule (the one-time order, a plan's cycle, a placement's month). `ADDITIONAL`: an extra charge (overtime, a late-cancellation fee, ...).
+         * @enum {string}
+         */
+        InvoiceKind: "PERIOD" | "ADDITIONAL";
+        /** @description An invoice without its lines, credit notes and payments. `number`, `issuedAt`, `dueAt` and `overdueAt` are absent while it is a draft (and on a discarded draft); the billing schedule and period fields are absent on an additional invoice. */
+        AdminInvoiceSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agreementId: string;
+            kind: components["schemas"]["InvoiceKind"];
+            status: components["schemas"]["InvoiceStatus"];
+            /** @description Its number in the market's invoice series, given when it is issued, with no gaps. */
+            number?: string;
+            /** Format: uuid */
+            payerCustomerId: string;
+            /** Format: uuid */
+            billingScheduleId?: string;
+            periodNumber?: number;
+            /**
+             * Format: date
+             * @description The period's first local date.
+             */
+            periodStartsOn?: string;
+            /**
+             * Format: date
+             * @description The first local date after the period.
+             */
+            periodEndsOn?: string;
+            /** Format: date-time */
+            issuedAt?: string;
+            /** Format: date-time */
+            dueAt?: string;
+            /**
+             * Format: date-time
+             * @description When the grace period after the due date ends.
+             */
+            overdueAt?: string;
+            total: components["schemas"]["MoneyAmount"];
+            credited: components["schemas"]["MoneyAmount"];
+            paid: components["schemas"]["MoneyAmount"];
+            balance: components["schemas"]["MoneyAmount"];
+        };
+        AdminInvoiceList: {
+            items: components["schemas"]["AdminInvoiceSummary"][];
+        };
+        /**
+         * @description What a line charges for. Clients show it in the customer's language.
+         * @enum {string}
+         */
+        InvoiceItem: "VISIT" | "MONTHLY_FEE" | "OVERTIME" | "EXTENSION" | "LATE_CANCELLATION_FEE" | "DAMAGE_RECOVERY";
+        InvoiceLine: {
+            lineNumber: number;
+            item: components["schemas"]["InvoiceItem"];
+            quantity: number;
+            unitAmount: components["schemas"]["MoneyAmount"];
+            amount: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: uuid
+             * @description The occurrence (visit or shift) the line charges, when it is for one.
+             */
+            occurrenceId?: string;
+            /**
+             * Format: uuid
+             * @description The price snapshot the amount comes from, when there is one.
+             */
+            priceSnapshotId?: string;
+        };
+        /** @enum {string} */
+        CreditNoteReason: "PARTIAL_REFUND" | "GOODWILL" | "PLACEMENT_GAP" | "CORRECTION";
+        CreditNote: {
+            /** Format: uuid */
+            id: string;
+            /** @description Its number in the market's credit-note series. */
+            number: string;
+            reason: components["schemas"]["CreditNoteReason"];
+            amount: components["schemas"]["MoneyAmount"];
+            /** Format: date-time */
+            issuedAt: string;
+        };
+        /** @description The part of one payment allocated to the invoice. */
+        InvoicePayment: {
+            /** Format: uuid */
+            paymentId: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /** Format: date-time */
+            allocatedAt: string;
+        };
+        /** @description An invoice with its lines, the credit notes against it and the payments allocated to it. */
+        AdminInvoice: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agreementId: string;
+            kind: components["schemas"]["InvoiceKind"];
+            status: components["schemas"]["InvoiceStatus"];
+            number?: string;
+            /** Format: uuid */
+            payerCustomerId: string;
+            /** Format: uuid */
+            billingScheduleId?: string;
+            periodNumber?: number;
+            /** Format: date */
+            periodStartsOn?: string;
+            /** Format: date */
+            periodEndsOn?: string;
+            /** Format: date-time */
+            issuedAt?: string;
+            /** Format: date-time */
+            dueAt?: string;
+            /** Format: date-time */
+            overdueAt?: string;
+            total: components["schemas"]["MoneyAmount"];
+            credited: components["schemas"]["MoneyAmount"];
+            paid: components["schemas"]["MoneyAmount"];
+            balance: components["schemas"]["MoneyAmount"];
+            lines: components["schemas"]["InvoiceLine"][];
+            creditNotes: components["schemas"]["CreditNote"][];
+            payments: components["schemas"]["InvoicePayment"][];
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -2548,6 +2715,11 @@ export interface components {
         ReferenceFilter: components["schemas"]["Reference"];
         /** @description Only this customer's requests (the payer). */
         CustomerIdFilter: string;
+        /**
+         * @description ID of the invoice.
+         * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+         */
+        InvoiceId: string;
     };
     requestBodies: never;
     headers: {
@@ -4903,6 +5075,184 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
+        };
+    };
+    listAdminInvoices: {
+        parameters: {
+            query: {
+                /**
+                 * @description ID of the agreement (scheduling module).
+                 * @example 01941f6e-1000-7a00-8b00-0c0d0e0f1011
+                 */
+                agreementId: string;
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agreement's invoices. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "01941f6e-2000-7a00-8b00-0c0d0e0f2022",
+                     *           "agreementId": "01941f6e-1000-7a00-8b00-0c0d0e0f1011",
+                     *           "kind": "PERIOD",
+                     *           "status": "ISSUED",
+                     *           "number": "INV-000042",
+                     *           "payerCustomerId": "01941f6e-3000-7a00-8b00-0c0d0e0f3033",
+                     *           "billingScheduleId": "01941f6e-4000-7a00-8b00-0c0d0e0f4044",
+                     *           "periodNumber": 0,
+                     *           "periodStartsOn": "2028-09-04",
+                     *           "periodEndsOn": "2028-10-02",
+                     *           "issuedAt": "2028-09-01T06:00:00Z",
+                     *           "dueAt": "2028-09-04T06:00:00Z",
+                     *           "overdueAt": "2028-09-06T06:00:00Z",
+                     *           "total": {
+                     *             "amount": "15000.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "credited": {
+                     *             "amount": "0.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "paid": {
+                     *             "amount": "0.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "balance": {
+                     *             "amount": "15000.00",
+                     *             "currency": "ETB"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminInvoiceList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminInvoice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invoice. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "01941f6e-2000-7a00-8b00-0c0d0e0f2022",
+                     *       "agreementId": "01941f6e-1000-7a00-8b00-0c0d0e0f1011",
+                     *       "kind": "PERIOD",
+                     *       "status": "PARTLY_PAID",
+                     *       "number": "INV-000042",
+                     *       "payerCustomerId": "01941f6e-3000-7a00-8b00-0c0d0e0f3033",
+                     *       "billingScheduleId": "01941f6e-4000-7a00-8b00-0c0d0e0f4044",
+                     *       "periodNumber": 0,
+                     *       "periodStartsOn": "2028-09-04",
+                     *       "periodEndsOn": "2028-10-02",
+                     *       "issuedAt": "2028-09-01T06:00:00Z",
+                     *       "dueAt": "2028-09-04T06:00:00Z",
+                     *       "overdueAt": "2028-09-06T06:00:00Z",
+                     *       "total": {
+                     *         "amount": "15000.00",
+                     *         "currency": "ETB"
+                     *       },
+                     *       "credited": {
+                     *         "amount": "1250.00",
+                     *         "currency": "ETB"
+                     *       },
+                     *       "paid": {
+                     *         "amount": "5000.00",
+                     *         "currency": "ETB"
+                     *       },
+                     *       "balance": {
+                     *         "amount": "8750.00",
+                     *         "currency": "ETB"
+                     *       },
+                     *       "lines": [
+                     *         {
+                     *           "lineNumber": 1,
+                     *           "item": "VISIT",
+                     *           "quantity": 12,
+                     *           "unitAmount": {
+                     *             "amount": "1250.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "amount": {
+                     *             "amount": "15000.00",
+                     *             "currency": "ETB"
+                     *           }
+                     *         }
+                     *       ],
+                     *       "creditNotes": [
+                     *         {
+                     *           "id": "01941f6e-5000-7a00-8b00-0c0d0e0f5055",
+                     *           "number": "CN-000007",
+                     *           "reason": "GOODWILL",
+                     *           "amount": {
+                     *             "amount": "1250.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "issuedAt": "2028-09-02T07:30:00Z"
+                     *         }
+                     *       ],
+                     *       "payments": [
+                     *         {
+                     *           "paymentId": "01941f6e-6000-7a00-8b00-0c0d0e0f6066",
+                     *           "amount": {
+                     *             "amount": "5000.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "allocatedAt": "2028-09-02T08:00:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminInvoice"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
 }
