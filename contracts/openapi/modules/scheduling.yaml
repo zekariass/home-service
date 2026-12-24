@@ -1,0 +1,402 @@
+# Contract of the scheduling and agreements module: the signed-in customer's agreements, the
+# one-time orders, recurring plans and placements they bought (Design §4, §4.3, §6.1 steps 12 and
+# 17, §8.5, §15.2, §15.7; Plan P1.W0-C). Owned by the scheduling module. Not implemented yet: every
+# operation is `x-implementation: planned` until a backend task implements it and removes the
+# marker (Follow-ups: the Plan has no backend row for these reads yet; they need only scheduling's
+# own records). P1.W1 and P1.M4 build against the mock server meanwhile. Staff reads of agreements
+# and the customer's change requests (reschedule, skip, pause: Design §6.1 step 13, Phase 1b) are
+# not in this contract yet.
+#
+# MODULE (P1.W0-C). Agreements, their schedules, occurrences and change requests are scheduling's
+# (AGENTS.md section 6, "agreements live in scheduling"), so the customer's reads of them are here,
+# not in a customer read model. Scheduling calls only markets, shared and administration (as on
+# main); it never calls customer, booking, assignment, fulfilment or billing (they call it). So
+# these responses hold only scheduling's own facts: the provider of a visit is fulfilment's
+# (`listMyVisits`, `getMyVisit`), an agreement's invoices are billing's (`listMyInvoices` with
+# `agreementId`), and the request and offer behind it are booking's (`getMyOffer` with `offerId`).
+# Clients put them together on the order screen.
+#
+# Audience: the signed-in CUSTOMER (website, app), as booking's and fulfilment's customer paths. A
+# customer acts in the market of their token (an X-Market header naming another market is answered
+# with 403) and sees the agreements where they are the PAYER or the RECIPIENT customer; any other
+# agreement ID is answered with 404, never 403, so an ID never tells whether it exists. Staff and
+# provider tokens are answered with 403.
+# - The price is the payer's: a recipient who is not the payer (a gift, Design §6.9) gets the
+#   agreement without `agreedPrice`, and `withheld: [PRICE]`.
+#   OPEN-QUESTION (P1.W0-C, Q12): what a gift's recipient may see of what the payer bought is a
+#   privacy question the design does not settle (Design §6.9 says only that "the payer gets status
+#   updates and receipts"). Placeholder: everything but the price.
+# - The service location is the agreement's snapshot (P1.SL: the address values and the coverage
+#   zone as they were when the agreement was made, never changed afterwards; customer.yaml, SAVED
+#   ADDRESSES AND SNAPSHOTS). An agreement made before the snapshot existed has none
+#   (`serviceLocation` absent). Responses with it are sent with `Cache-Control: no-store`.
+#
+# Statuses (Design §8.5): AgreementStatus here is scheduling's Java enum, now with a contract;
+# booking.yaml's copy becomes a reference to it (Follow-ups). Occurrence statuses are fulfilment's
+# copy of scheduling's OccurrenceStatus (fulfilment.yaml), referenced here.
+#
+# Service codes: the agreement does not keep the service and variant codes yet (main's
+# NewAgreement has only `policyKey`, usually the variant code). P1.A1 passes them from the accepted
+# offer when it creates the agreement, and scheduling stores them (Follow-ups), so the list can name
+# what was bought without calling booking.
+#
+# Reused rather than redeclared: Schedule (the one-time and weekly shapes), Reference, Limit and
+# Cursor from booking; OccurrenceStatus from fulfilment; Code from catalogue; the NoStore header
+# from provider; Unauthorized and Forbidden from identity. Prices in the examples are ILLUSTRATIVE
+# (Design §5.2), and every ID and address is fake.
+openapi: 3.1.1
+info:
+  title: home-service scheduling module
+  version: 0.1.0
+paths:
+  /api/v1/agreements:
+    get:
+      operationId: listMyAgreements
+      x-implementation: planned
+      tags: [scheduling]
+      summary: List the signed-in customer's orders and plans
+      description: >-
+        The agreements where the signed-in customer is the payer or the recipient, newest first,
+        optionally only those in some statuses (for example the active ones for the home screen).
+        Customers only (403 for staff and provider tokens). Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/AgreementStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the customer's agreements.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerAgreementPage'
+              examples:
+                page:
+                  $ref: '#/components/examples/CustomerAgreementPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/agreements/{agreementId}:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: getMyAgreement
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Get one of the signed-in customer's orders or plans
+      description: >-
+        The agreement with its schedule, its service-location snapshot, the agreed price (the payer
+        only) and the next visit or shift. Another customer's agreement is answered with 404.
+        Customers only. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The agreement.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerAgreement'
+              examples:
+                recurringPlan:
+                  $ref: '#/components/examples/CustomerAgreementRecurringPlan'
+                giftRecipient:
+                  $ref: '#/components/examples/CustomerAgreementGiftRecipient'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+components:
+  parameters:
+    AgreementId:
+      name: agreementId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AgreementStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only agreements in one of these statuses.
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/SchedulingAgreementStatus'
+  schemas:
+    SchedulingAgreementKind:
+      type: string
+      description: The commercial model (Design §4), scheduling's AgreementKind.
+      enum: [ONE_TIME_ORDER, RECURRING_PLAN, PLACEMENT]
+    SchedulingAgreementStatus:
+      type: string
+      description: >-
+        Where the agreement is in its own lifecycle (Design §8.5), scheduling's AgreementStatus. A
+        new agreement is AWAITING_PAYMENT until its first payment is confirmed. TRIAL and
+        NOTICE_PERIOD are for placements. An overdue invoice or a pending change is not a status
+        (it is a badge from billing or a change request).
+      enum: [AWAITING_PAYMENT, ACTIVE, TRIAL, PAUSED, NOTICE_PERIOD, COMPLETED, CANCELLED]
+    AgreementPartyRole:
+      type: string
+      description: >-
+        The signed-in customer's part in the agreement: who pays, who receives the service, or
+        both (the usual case).
+      enum: [PAYER, RECIPIENT, PAYER_AND_RECIPIENT]
+    AgreementWithheldSection:
+      type: string
+      description: '`PRICE`: the agreed price, for a recipient who is not the payer (Q12).'
+      enum: [PRICE]
+    NextOccurrence:
+      type: object
+      description: >-
+        The agreement's next visit or shift that is not final, by start; absent when there is none
+        (all done, or none generated yet). Its progress and provider are fulfilment's (`getMyVisit`).
+      required: [occurrenceId, status, startsAt, endsAt]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        status:
+          $ref: './fulfilment.yaml#/components/schemas/OccurrenceStatus'
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+    AgreementServiceLocation:
+      type: object
+      description: >-
+        The agreement's service-location snapshot (P1.SL): the address values by field key of the
+        market's address schema, as the request had them when the offer was accepted, and the
+        coverage zone of its map pin. Never changes. Personal data.
+      required: [values, zoneId]
+      additionalProperties: false
+      properties:
+        values:
+          $ref: './customer.yaml#/components/schemas/AddressValues'
+        zoneId:
+          type: string
+          format: uuid
+    CustomerAgreementSummary:
+      type: object
+      description: An agreement in the customer's list.
+      required: [id, reference, kind, status, serviceCode, role, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        kind:
+          $ref: '#/components/schemas/SchedulingAgreementKind'
+        status:
+          $ref: '#/components/schemas/SchedulingAgreementStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        role:
+          $ref: '#/components/schemas/AgreementPartyRole'
+        createdAt:
+          type: string
+          format: date-time
+          description: When the offer was accepted and the agreement made.
+        nextOccurrence:
+          $ref: '#/components/schemas/NextOccurrence'
+    CustomerAgreementPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerAgreementSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    CustomerAgreement:
+      type: object
+      description: >-
+        An agreement as its payer or recipient sees it. `schedule` is the schedule in effect now;
+        times are local to `timeZone`, the service location's. `agreedPrice` is the agreed price of
+        one occurrence, or of one month for a placement, from the accepted offer's price snapshot;
+        what is owed is billing's invoices.
+      required: [id, reference, kind, status, serviceCode, role, offerId, offerVersion, timeZone, schedule, createdAt, statusChangedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        kind:
+          $ref: '#/components/schemas/SchedulingAgreementKind'
+        status:
+          $ref: '#/components/schemas/SchedulingAgreementStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        role:
+          $ref: '#/components/schemas/AgreementPartyRole'
+        offerId:
+          type: string
+          format: uuid
+          description: The accepted offer (booking's `getMyOffer`).
+        offerVersion:
+          type: integer
+          minimum: 1
+        timeZone:
+          type: string
+          description: IANA time zone of the service location.
+          example: Africa/Addis_Ababa
+        schedule:
+          $ref: './booking.yaml#/components/schemas/Schedule'
+        agreedPrice:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        serviceLocation:
+          $ref: '#/components/schemas/AgreementServiceLocation'
+        nextOccurrence:
+          $ref: '#/components/schemas/NextOccurrence'
+        createdAt:
+          type: string
+          format: date-time
+        statusChangedAt:
+          type: string
+          format: date-time
+        withheld:
+          type: array
+          description: Every section left out for the caller. Absent when nothing is withheld.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/AgreementWithheldSection'
+  examples:
+    CustomerAgreementPageExample:
+      summary: An active weekly plan and a completed deep clean (illustrative)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-000000000201
+            reference: PL-7K3M-9QXC
+            kind: RECURRING_PLAN
+            status: ACTIVE
+            serviceCode: house-cleaning
+            variantCode: standard
+            role: PAYER_AND_RECIPIENT
+            createdAt: '2026-12-26T10:00:00Z'
+            nextOccurrence:
+              occurrenceId: 0195c0de-0000-7000-8000-000000000301
+              status: PROVIDER_CONFIRMED
+              startsAt: '2027-01-11T05:00:00Z'
+              endsAt: '2027-01-11T09:00:00Z'
+          - id: 0195c0de-0000-7000-8000-000000000202
+            reference: OR-4F7K-2M9X
+            kind: ONE_TIME_ORDER
+            status: COMPLETED
+            serviceCode: house-cleaning
+            variantCode: deep
+            role: PAYER_AND_RECIPIENT
+            createdAt: '2026-12-20T10:00:00Z'
+    CustomerAgreementRecurringPlan:
+      summary: A weekly cleaning plan, as its payer sees it (illustrative price, fake address)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000201
+        reference: PL-7K3M-9QXC
+        kind: RECURRING_PLAN
+        status: ACTIVE
+        serviceCode: house-cleaning
+        variantCode: standard
+        role: PAYER_AND_RECIPIENT
+        offerId: 0195c0de-0000-7000-8000-000000000401
+        offerVersion: 2
+        timeZone: Africa/Addis_Ababa
+        schedule:
+          type: WEEKLY
+          startsOn: '2026-12-28'
+          days: [MONDAY, WEDNESDAY, FRIDAY]
+          startTime: '08:00'
+          durationMinutes: 240
+          intervalWeeks: 1
+        agreedPrice:
+          amount: '697.50'
+          currency: ETB
+        serviceLocation:
+          values:
+            location: '9.0000,38.7500'
+            city: 01a2a257-e902-720c-ae6b-21560f08ddbf
+            sub_city: 01a2a7ec-2203-7072-8f15-adc36221eb3e
+            woreda: '03'
+            landmark: 'Example: behind the example building, blue gate'
+          zoneId: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+        nextOccurrence:
+          occurrenceId: 0195c0de-0000-7000-8000-000000000301
+          status: PROVIDER_CONFIRMED
+          startsAt: '2027-01-11T05:00:00Z'
+          endsAt: '2027-01-11T09:00:00Z'
+        createdAt: '2026-12-26T10:00:00Z'
+        statusChangedAt: '2026-12-26T10:05:00Z'
+    CustomerAgreementGiftRecipient:
+      summary: A one-time order a relative paid for, as the recipient sees it (no price)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000203
+        reference: OR-8N2P-5T6V
+        kind: ONE_TIME_ORDER
+        status: ACTIVE
+        serviceCode: house-cleaning
+        variantCode: deep
+        role: RECIPIENT
+        offerId: 0195c0de-0000-7000-8000-000000000402
+        offerVersion: 1
+        timeZone: Africa/Addis_Ababa
+        schedule:
+          type: ONE_TIME
+          date: '2027-01-16'
+          startTime: '08:00'
+          durationMinutes: 240
+        serviceLocation:
+          values:
+            location: '9.0100,38.7600'
+            city: 01a2a257-e902-720c-ae6b-21560f08ddbf
+            sub_city: 01a2a7ec-2203-7072-8f15-adc36221eb3e
+            woreda: '05'
+            landmark: 'Example: opposite the example clinic, white gate'
+          zoneId: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+        nextOccurrence:
+          occurrenceId: 0195c0de-0000-7000-8000-000000000302
+          status: SCHEDULED
+          startsAt: '2027-01-16T05:00:00Z'
+          endsAt: '2027-01-16T09:00:00Z'
+        createdAt: '2027-01-08T10:00:00Z'
+        statusChangedAt: '2027-01-08T10:20:00Z'
+        withheld: [PRICE]

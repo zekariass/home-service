@@ -465,6 +465,32 @@
 # Unauthorized, Forbidden, TooManyRequests and the RetryAfter header from identity (all to move to
 # shared.yaml, Follow-ups).
 #
+# ==================================================================================================
+# THE CUSTOMER'S INVOICES AND RECEIPTS (Plan P1.W0-C; Design §6.1 steps 17 and 19, §6.3, §6.9,
+# §10.1 step 6, §10.5, §10.11, §19 item 6). Planned until a billing task implements them (Follow-ups:
+# the Plan has no row for these reads yet). P1.W1 and P1.M4 build against the mock server meanwhile.
+# - Audience: as the checkout's customer paths above. The signed-in customer reaches only invoices
+#   whose PAYER they are, and the receipts of payments for them; the recipient of a gift sees none
+#   (Design §6.9: "the payer gets status updates and receipts"). Any other ID is answered with 404.
+#   An invoice that was never issued (DRAFT, or VOID without a number) is never listed and is
+#   answered with 404. Sent with `Cache-Control: no-store`.
+# - `listMyInvoices` gives the payments due and upcoming (the home screen, Design §6.1 step 2) with
+#   `status`, and an agreement's invoices with `agreementId`. Paying stays the checkout's
+#   (`getMyInvoiceCheckout`).
+# - A RECEIPT records one confirmed payment (a SUCCEEDED attempt whose payment billing allocated
+#   to invoices, Design §10.1 step 6) and what it paid. It is issued when the allocation is made,
+#   never for a redirect or a client success screen, and never while finance reviews a refused
+#   allocation or a DUPLICATE (P1.D0-C Q7): those get one once finance settles them. A refund or a
+#   chargeback later does not change the receipt; `paymentStatus` shows what happened to the
+#   payment since, and credit notes are on the invoice.
+#   OPEN-QUESTION (P1.W0-C, Q7; decision D6, Design §10.5 and §19 item 6): what a receipt must show
+#   and in what format (the business name, tax registration number, VAT breakdown, a receipt
+#   number in a sequential series, e-invoicing), and whether it is a fiscal document, are confirmed
+#   with a tax advisor. Placeholder: every receipt has a readable `reference` (RC-XXXX-XXXX,
+#   AGENTS.md reference codes; not a fiscal number), and `number`, `seller` and `taxLines` are
+#   absent until the market's receipt rules are configured; clients then show a "payment
+#   confirmation" and no tax details. A printable or PDF copy is a follow-up for the same decision.
+#
 # Every name, phone number, token, URL and ID in the examples is fake, and every amount illustrative.
 openapi: 3.1.1
 info:
@@ -769,6 +795,166 @@ paths:
                     requiresPhoneNumber: false
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/invoices:
+    get:
+      operationId: listMyInvoices
+      x-implementation: planned
+      tags: [billing]
+      summary: "List the signed-in customer's invoices"
+      description: >-
+        The issued invoices whose payer is the signed-in customer, newest issue first, optionally
+        only those of one agreement or in some statuses (for example ISSUED, DUE, OVERDUE and
+        PARTLY_PAID for "payments due"). Without their lines (read one invoice for those). An
+        `agreementId` that is not one of the customer's gives an empty list. Customers only (403 for
+        staff and provider tokens). Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/InvoiceAgreementFilter'
+        - $ref: '#/components/parameters/InvoiceStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the customer's invoices.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerInvoicePage'
+              examples:
+                due:
+                  $ref: '#/components/examples/CustomerInvoicePageDue'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/invoices/{invoiceId}:
+    parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+    get:
+      operationId: getMyInvoice
+      x-implementation: planned
+      tags: [billing]
+      summary: "Get one of the signed-in customer's invoices"
+      description: >-
+        The invoice with its lines, the credit notes against it and the receipts of the payments
+        allocated to it. Customers only, for invoices whose payer they are (404 otherwise, and for
+        an invoice never issued). Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The invoice.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerInvoice'
+              examples:
+                paid:
+                  $ref: '#/components/examples/CustomerInvoicePaid'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/receipts:
+    get:
+      operationId: listMyReceipts
+      x-implementation: planned
+      tags: [billing]
+      summary: "List the signed-in customer's receipts"
+      description: >-
+        The receipts of the signed-in customer's confirmed payments, newest first: the payment
+        history (Design §6.1 step 19). Customers only. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the customer's receipts.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReceiptPage'
+              examples:
+                receipts:
+                  $ref: '#/components/examples/CustomerReceiptPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/receipts/{receiptId}:
+    parameters:
+      - $ref: '#/components/parameters/ReceiptId'
+    get:
+      operationId: getMyReceipt
+      x-implementation: planned
+      tags: [billing]
+      summary: "Get one of the signed-in customer's receipts"
+      description: >-
+        One receipt: the payment, the method, what it paid on which invoices, and (once the market's
+        receipt rules are configured, Q7) the seller's details, the receipt number and the tax
+        breakdown. Another customer's receipt is answered with 404. Customers only. Sent with
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The receipt.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReceipt'
+              examples:
+                paymentConfirmation:
+                  $ref: '#/components/examples/CustomerReceiptExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
   /api/v1/invoices/{invoiceId}/checkout:
@@ -1695,6 +1881,33 @@ components:
         type: string
         format: uuid
       example: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+    ReceiptId:
+      name: receiptId
+      in: path
+      required: true
+      description: ID of the receipt.
+      schema:
+        type: string
+        format: uuid
+    InvoiceAgreementFilter:
+      name: agreementId
+      in: query
+      required: false
+      description: Only the invoices of this agreement (scheduling's `getMyAgreement`).
+      schema:
+        type: string
+        format: uuid
+    InvoiceStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only invoices in one of these statuses (DRAFT is never listed).
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/InvoiceStatus'
   headers:
     ReferrerPolicyNoReferrer:
       description: >-
@@ -2229,6 +2442,250 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AdminInvoiceSummary'
+    # --- The customer's invoices and receipts (P1.W0-C) ---
+    CustomerInvoiceSummary:
+      type: object
+      description: >-
+        An issued invoice in the payer's list: what it is for, what it owes and when. No payer ID
+        (it is the caller). The period fields are absent on an additional invoice.
+      required: [id, number, agreementId, kind, status, issuedAt, total, credited, paid, balance]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          maxLength: 32
+          description: Its number in the market's invoice series.
+        agreementId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/InvoiceKind'
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        periodStartsOn:
+          type: string
+          format: date
+        periodEndsOn:
+          type: string
+          format: date
+        issuedAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+        overdueAt:
+          type: string
+          format: date-time
+          description: When the grace period after the due date ends.
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        credited:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        paid:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        balance:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+          description: What is left to pay.
+    CustomerInvoicePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerInvoiceSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    CustomerReceiptSummary:
+      type: object
+      description: A receipt in a list, or on the invoice its payment paid.
+      required: [id, reference, issuedAt, amount, method, paymentStatus]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        number:
+          type: string
+          maxLength: 32
+          description: Its number in the market's receipt series, once configured (Q7).
+        issuedAt:
+          type: string
+          format: date-time
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+          description: The whole payment.
+        method:
+          $ref: '#/components/schemas/PaymentMethodCode'
+        paymentStatus:
+          $ref: '#/components/schemas/PaymentStatus'
+    CustomerInvoice:
+      type: object
+      description: >-
+        An issued invoice as its payer sees it: the summary's fields, its lines (item codes and
+        amounts, no internal references), its credit notes and the receipts of the payments
+        allocated to it.
+      required: [id, number, agreementId, kind, status, issuedAt, total, credited, paid, balance, lines, creditNotes, receipts]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          maxLength: 32
+        agreementId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/InvoiceKind'
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        periodStartsOn:
+          type: string
+          format: date
+        periodEndsOn:
+          type: string
+          format: date
+        issuedAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+        overdueAt:
+          type: string
+          format: date-time
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        credited:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        paid:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        balance:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/CheckoutInvoiceLine'
+        creditNotes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreditNote'
+        receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerReceiptSummary'
+    ReceiptAllocation:
+      type: object
+      description: The part of the payment allocated to one invoice.
+      required: [invoiceId, invoiceNumber, amount]
+      additionalProperties: false
+      properties:
+        invoiceId:
+          type: string
+          format: uuid
+        invoiceNumber:
+          type: string
+          maxLength: 32
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    ReceiptSeller:
+      type: object
+      description: The seller's details the market requires on a receipt (Design §10.5; Q7). Market configuration.
+      required: [legalName, taxRegistrationNumber]
+      additionalProperties: false
+      properties:
+        legalName:
+          type: string
+          maxLength: 200
+        taxRegistrationNumber:
+          type: string
+          maxLength: 40
+        address:
+          type: string
+          maxLength: 300
+    ReceiptTaxLine:
+      type: object
+      description: One line of the tax breakdown (for example VAT), as the market's rules require (Q7).
+      required: [taxCode, ratePercent, taxableAmount, amount]
+      additionalProperties: false
+      properties:
+        taxCode:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]{0,19}$'
+          example: VAT
+        ratePercent:
+          type: string
+          pattern: '^[0-9]{1,3}(\.[0-9]{1,4})?$'
+          description: The rate as a decimal string, for example `15`; never a JSON number.
+        taxableAmount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    CustomerReceipt:
+      type: object
+      description: >-
+        The receipt of one confirmed payment (file header, THE CUSTOMER'S INVOICES AND RECEIPTS).
+        `number`, `seller` and `taxLines` are absent until the market's receipt rules are configured
+        (Q7). Times are UTC; clients show them in the customer's calendar (customer.yaml).
+      required: [id, reference, issuedAt, amount, method, methodGroup, paymentStatus, confirmedAt, allocations]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        number:
+          type: string
+          maxLength: 32
+        issuedAt:
+          type: string
+          format: date-time
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        method:
+          $ref: '#/components/schemas/PaymentMethodCode'
+        methodGroup:
+          $ref: '#/components/schemas/PaymentMethodGroup'
+        paymentStatus:
+          $ref: '#/components/schemas/PaymentStatus'
+        confirmedAt:
+          type: string
+          format: date-time
+          description: When the gateway's confirmation was recorded.
+        allocations:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ReceiptAllocation'
+        seller:
+          $ref: '#/components/schemas/ReceiptSeller'
+        taxLines:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceiptTaxLine'
+    CustomerReceiptPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerReceiptSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
     # --- Checkout, payment methods, payment status and payment links (P1.D0-C) ---
     PaymentMethodCode:
       type: string
@@ -2841,6 +3298,115 @@ components:
         reason:
           $ref: '#/components/schemas/PaymentLinkRevocationReason'
   examples:
+    CustomerInvoicePageDue:
+      summary: "Payments due: the next cycle of a weekly plan (illustrative amounts)"
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-000000000501
+            number: INV-000043
+            agreementId: 0195c0de-0000-7000-8000-000000000201
+            kind: PERIOD
+            status: ISSUED
+            periodStartsOn: '2027-01-25'
+            periodEndsOn: '2027-02-22'
+            issuedAt: '2027-01-18T06:00:00Z'
+            dueAt: '2027-01-22T06:00:00Z'
+            overdueAt: '2027-01-24T06:00:00Z'
+            total:
+              amount: '8370.00'
+              currency: ETB
+            credited:
+              amount: '0.00'
+              currency: ETB
+            paid:
+              amount: '0.00'
+              currency: ETB
+            balance:
+              amount: '8370.00'
+              currency: ETB
+    CustomerInvoicePaid:
+      summary: A paid one-time order (illustrative amounts)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000502
+        number: INV-000042
+        agreementId: 0195c0de-0000-7000-8000-000000000202
+        kind: PERIOD
+        status: PAID
+        periodStartsOn: '2026-12-22'
+        periodEndsOn: '2026-12-23'
+        issuedAt: '2026-12-20T10:00:00Z'
+        dueAt: '2026-12-21T10:00:00Z'
+        total:
+          amount: '1250.00'
+          currency: ETB
+        credited:
+          amount: '0.00'
+          currency: ETB
+        paid:
+          amount: '1250.00'
+          currency: ETB
+        balance:
+          amount: '0.00'
+          currency: ETB
+        lines:
+          - lineNumber: 1
+            item: VISIT
+            quantity: 1
+            unitAmount:
+              amount: '1250.00'
+              currency: ETB
+            amount:
+              amount: '1250.00'
+              currency: ETB
+        creditNotes: []
+        receipts:
+          - id: 0195c0de-0000-7000-8000-000000000601
+            reference: RC-4F7K-2M9X
+            issuedAt: '2026-12-20T10:12:00Z'
+            amount:
+              amount: '1250.00'
+              currency: ETB
+            method: fake-wallet
+            paymentStatus: SUCCEEDED
+    CustomerReceiptPageExample:
+      summary: Two receipts (illustrative amounts)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-000000000602
+            reference: RC-8N2P-5T6V
+            issuedAt: '2026-12-26T10:15:00Z'
+            amount:
+              amount: '8370.00'
+              currency: ETB
+            method: fake-card
+            paymentStatus: SUCCEEDED
+          - id: 0195c0de-0000-7000-8000-000000000601
+            reference: RC-4F7K-2M9X
+            issuedAt: '2026-12-20T10:12:00Z'
+            amount:
+              amount: '1250.00'
+              currency: ETB
+            method: fake-wallet
+            paymentStatus: SUCCEEDED
+    CustomerReceiptExample:
+      summary: A payment confirmation before the market's receipt rules are configured (Q7)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000601
+        reference: RC-4F7K-2M9X
+        issuedAt: '2026-12-20T10:12:00Z'
+        amount:
+          amount: '1250.00'
+          currency: ETB
+        method: fake-wallet
+        methodGroup: MOBILE_MONEY
+        paymentStatus: SUCCEEDED
+        confirmedAt: '2026-12-20T10:11:40Z'
+        allocations:
+          - invoiceId: 0195c0de-0000-7000-8000-000000000502
+            invoiceNumber: INV-000042
+            amount:
+              amount: '1250.00'
+              currency: ETB
     CheckoutPayable:
       summary: Nothing paid yet; choose a method
       value:
