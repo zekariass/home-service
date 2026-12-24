@@ -1,0 +1,485 @@
+# Contract of the catalogue module (service catalogue and forms). Owned by the catalogue module.
+# Implemented by com.homeservice.api.catalogue.web.CatalogueController.
+#
+# Public, read-only: clients need the catalogue before anyone signs in. The path names the
+# market, like the markets module's reference data. Admin write endpoints come with identity and
+# access (P0.12); until then the catalogue is changed through the module's Java API.
+openapi: 3.1.1
+info:
+  title: home-service catalogue module
+  version: 0.1.0
+paths:
+  /api/v1/markets/{code}/catalogue/categories:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+    get:
+      operationId: listCatalogueCategories
+      tags: [catalogue]
+      summary: List the active service categories of an active market
+      description: >-
+        Public: the market's active categories in display order, with their texts in every
+        language the catalogue has (ordered by language code). A code that is not an active
+        market's code is answered with 404.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The market's active categories.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryList'
+              example:
+                items:
+                  - code: cleaning
+                    illustrative: true
+                    texts:
+                      - language: am
+                        name: ጽዳት
+                        description: ለማሳያ የቀረበ፦ የቤት ጽዳት አገልግሎቶች።
+                      - language: en
+                        name: Cleaning
+                        description: 'Illustrative: home cleaning services.'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/markets/{code}/catalogue/services:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+    get:
+      operationId: listCatalogueServices
+      tags: [catalogue]
+      summary: List the active services of an active market
+      description: >-
+        Public: the market's active services in active categories, in display order (category,
+        then service). `category` keeps the services of one category, and `zoneId` the services
+        available in one coverage zone (find the zone of a map pin with the markets module's
+        coverage endpoint). An unknown category or zone gives an empty list. A code that is not an
+        active market's code is answered with 404, and a `zoneId` that is not a UUID with 400.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: category
+          in: query
+          required: false
+          description: Code of a category.
+          schema:
+            $ref: '#/components/schemas/Code'
+          example: cleaning
+        - name: zoneId
+          in: query
+          required: false
+          description: ID of a coverage zone of the market.
+          schema:
+            type: string
+            format: uuid
+          example: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+      responses:
+        '200':
+          description: The market's active services, filtered as asked.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceSummaryList'
+              example:
+                items:
+                  - code: house-cleaning
+                    categoryCode: cleaning
+                    riskTier: standard
+                    models: [ONE_TIME_VISIT, RECURRING_PLAN]
+                    illustrative: true
+                    texts:
+                      - language: am
+                        name: የቤት ጽዳት
+                        description: ለማሳያ የቀረበ አገልግሎት፦ የቤት መደበኛ እና ጥልቅ ጽዳት።
+                      - language: en
+                        name: House cleaning
+                        description: 'Illustrative sample service: regular and deep cleaning of a home.'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/markets/{code}/catalogue/services/{serviceCode}:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+      - $ref: '#/components/parameters/ServiceCode'
+    get:
+      operationId: getCatalogueService
+      tags: [catalogue]
+      summary: Get an active service with its variants, scope and availability
+      description: >-
+        Public: one active service of an active category, with its risk tier, allowed models,
+        active variants, what is included and excluded (for the whole service, and per variant),
+        and the coverage zones it is available in. A service that is not active, or not in the
+        market, is answered with 404.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The service.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+              example:
+                code: house-cleaning
+                categoryCode: cleaning
+                riskTier:
+                  code: standard
+                  names:
+                    - language: am
+                      name: መደበኛ
+                    - language: en
+                      name: Standard
+                models: [ONE_TIME_VISIT, RECURRING_PLAN]
+                illustrative: true
+                texts:
+                  - language: en
+                    name: House cleaning
+                    description: 'Illustrative sample service: regular and deep cleaning of a home.'
+                variants:
+                  - code: deep
+                    texts:
+                      - language: en
+                        name: Deep cleaning
+                        description: A thorough clean, including inside cupboards and appliances.
+                    inclusions:
+                      - code: inside-cupboards
+                        names:
+                          - language: en
+                            name: Inside cupboards and appliances
+                    exclusions: []
+                inclusions:
+                  - code: floors
+                    names:
+                      - language: en
+                        name: Sweeping and mopping floors
+                exclusions:
+                  - code: trades
+                    names:
+                      - language: en
+                        name: Plumbing, electrical work and other trades
+                zoneIds:
+                  - 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/markets/{code}/catalogue/services/{serviceCode}/form:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+      - $ref: '#/components/parameters/ServiceCode'
+    get:
+      operationId: getCatalogueServiceForm
+      tags: [catalogue]
+      summary: Get the form in effect for an active service
+      description: >-
+        Public: the published version of the service's customer form in effect now (Design §5.5,
+        §5.6), in the format of `contracts/forms/form-definition.schema.json`. Clients render it,
+        validate answers with `packages/forms`, and send the answers with this `version`; the
+        backend validates them again against that same version and stores them with it. A
+        service that is not active, or has no form in effect, is answered with 404.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The form version in effect.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceForm'
+              example:
+                serviceCode: house-cleaning
+                version: 1
+                versionId: 01a2a96c-a780-7101-8000-000000000001
+                schemaVersion: 1
+                effectiveFrom: '2026-12-24T19:00:00Z'
+                definition:
+                  questions:
+                    - id: bedrooms
+                      type: number
+                      required: true
+                      min: 0
+                      max: 10
+                      unit: room
+                      dimension: bedrooms
+                    - id: has_pets
+                      type: boolean
+                      required: true
+                      dimension: has_pets
+                  ui:
+                    sections:
+                      - id: home
+                        title:
+                          en:
+                            text: Your home
+                          am:
+                            text: ቤትዎ
+                        questions: [bedrooms, has_pets]
+                    questions:
+                      bedrooms:
+                        label:
+                          en:
+                            text: Bedrooms
+                        widget: stepper
+                      has_pets:
+                        label:
+                          en:
+                            text: Do you have pets?
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+components:
+  parameters:
+    MarketCode:
+      name: code
+      in: path
+      required: true
+      description: The market's ISO 3166-1 alpha-2 code.
+      schema:
+        type: string
+        pattern: '^[A-Z]{2}$'
+      example: ET
+    ServiceCode:
+      name: serviceCode
+      in: path
+      required: true
+      description: The service's code.
+      schema:
+        $ref: '#/components/schemas/Code'
+      example: house-cleaning
+  schemas:
+    Code:
+      type: string
+      description: >-
+        A stable catalogue code: lower case letters and digits in words joined by hyphens, at most
+        60 characters. Codes never change; names and descriptions are translated texts.
+      pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+      example: house-cleaning
+    CatalogueText:
+      type: object
+      description: The name and description of a catalogue entry in one language.
+      required: [language, name, description]
+      additionalProperties: false
+      properties:
+        language:
+          type: string
+          description: BCP 47 language tag.
+          example: en
+        name:
+          type: string
+          example: House cleaning
+        description:
+          type: string
+    CatalogueName:
+      type: object
+      description: A name in one language.
+      required: [language, name]
+      additionalProperties: false
+      properties:
+        language:
+          type: string
+          description: BCP 47 language tag.
+          example: en
+        name:
+          type: string
+    ServiceModel:
+      type: string
+      description: >-
+        A commercial model a service allows (Design §4): a one-time visit, a recurring plan or a
+        placement.
+      enum: [ONE_TIME_VISIT, RECURRING_PLAN, PLACEMENT]
+    Category:
+      type: object
+      required: [code, illustrative, texts]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/Code'
+        illustrative:
+          type: boolean
+          description: Whether it is sample data rather than a real offer.
+        texts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogueText'
+    CategoryList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+    ServiceSummary:
+      type: object
+      required: [code, categoryCode, riskTier, models, illustrative, texts]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/Code'
+        categoryCode:
+          $ref: '#/components/schemas/Code'
+        riskTier:
+          $ref: '#/components/schemas/Code'
+        models:
+          type: array
+          description: The models the service allows, in the order of `ServiceModel`.
+          items:
+            $ref: '#/components/schemas/ServiceModel'
+        illustrative:
+          type: boolean
+          description: Whether it is sample data rather than a real offer.
+        texts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogueText'
+    ServiceSummaryList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceSummary'
+    RiskTier:
+      type: object
+      description: >-
+        The service's risk tier (Design §3.2), for example standard or enhanced-safeguarding. It
+        drives provider requirements and workflow.
+      required: [code, names]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/Code'
+        names:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogueName'
+    ScopeItem:
+      type: object
+      description: Something a service or variant includes, or excludes, as shown to customers.
+      required: [code, names]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/Code'
+        names:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogueName'
+    Variant:
+      type: object
+      description: >-
+        A variant of a service, for example deep or regular cleaning. Its inclusions and
+        exclusions come in addition to the service's own.
+      required: [code, texts, inclusions, exclusions]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/Code'
+        texts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogueText'
+        inclusions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScopeItem'
+        exclusions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScopeItem'
+    Service:
+      type: object
+      required: [code, categoryCode, riskTier, models, illustrative, texts, variants, inclusions, exclusions, zoneIds]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/Code'
+        categoryCode:
+          $ref: '#/components/schemas/Code'
+        riskTier:
+          $ref: '#/components/schemas/RiskTier'
+        models:
+          type: array
+          description: The models the service allows, in the order of `ServiceModel`.
+          items:
+            $ref: '#/components/schemas/ServiceModel'
+        illustrative:
+          type: boolean
+          description: Whether it is sample data rather than a real offer.
+        texts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogueText'
+        variants:
+          type: array
+          description: The active variants, in display order.
+          items:
+            $ref: '#/components/schemas/Variant'
+        inclusions:
+          type: array
+          description: What every variant includes, in display order.
+          items:
+            $ref: '#/components/schemas/ScopeItem'
+        exclusions:
+          type: array
+          description: What no variant includes, in display order.
+          items:
+            $ref: '#/components/schemas/ScopeItem'
+        zoneIds:
+          type: array
+          description: >-
+            The active coverage zones the service is available in, ordered by ID. Empty when it is
+            not available anywhere (yet, or because its zones were closed).
+          items:
+            type: string
+            format: uuid
+    ServiceForm:
+      type: object
+      required: [serviceCode, version, versionId, schemaVersion, effectiveFrom, definition]
+      additionalProperties: false
+      properties:
+        serviceCode:
+          $ref: '#/components/schemas/Code'
+        version:
+          type: integer
+          minimum: 1
+          description: The form's version number. Send it with the answers.
+        versionId:
+          type: string
+          format: uuid
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: The version of the definition format; 1 is the format of `contracts/forms/form-definition.schema.json`.
+        effectiveFrom:
+          type: string
+          format: date-time
+          description: When this version took effect (UTC).
+        definition:
+          description: >-
+            The definition, both layers, as published, except that translated texts carry no
+            needsReview flag: that is an editorial marker, left out of the public API as for every
+            catalogue text. The dimension keys and sensitivities are part of it.
+          $ref: '../../forms/form-definition.schema.json#'

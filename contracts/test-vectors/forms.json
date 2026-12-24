@@ -1,0 +1,1350 @@
+{
+  "description": "Shared test vectors for the form engine (Plan P0.21, Design §5.5, §5.6): form definitions in the format of contracts/forms/form-definition.schema.json, answers, and the validation result every validator must produce. The Java validator (home-service-api, com.homeservice.api.catalogue.forms) and the TypeScript validator (packages/forms) must both pass every vector, so the same invalid answer is rejected by both. Change a vector only together with both validators.",
+  "schemaVersion": 1,
+  "schema": {
+    "forms": "Named form definitions. Every one is valid: validators must accept it, and it must satisfy the JSON Schema.",
+    "answerVectors": "id: unique name. form: a key of forms. answers: the submitted answers, any JSON value. errors: the expected errors, in order, as {question, code}; question is null for an error about the whole answer. When errors is empty, normalized is the stored form of the answers and dimensions the pricing dimensions they give; both are compared as JSON values (numbers by value, so 3 and 3.0 are equal).",
+    "invalidDefinitions": "id, definition: a form definition the backend must reject. at: the path of the offending part (dots between property names and map keys, [n] for array positions, empty for the whole definition); the backend reports a problem starting with \"<at>: \" (any problem when at is empty). schemaRejects: whether a JSON Schema 2020-12 validator rejects the definition with contracts/forms/form-definition.schema.json; when false only the semantic checks (the backend's, and any TypeScript definition checks) catch it.",
+    "errorCodes": "Every answer error code, in the order validators check them within one question."
+  },
+  "rules": [
+    "Answers must be a JSON object, or the only error is {question: null, code: not_an_object}.",
+    "Answers with more keys than the form has questions give only {question: null, code: too_many_answers}, whatever else is wrong: a technical bound that keeps errors small.",
+    "Answers and options are looked up as own properties only (Object.hasOwn in JavaScript): an answer key such as __proto__, constructor or toString is an unknown question. No question id, option code or dimension key is constructor (the definition rules reject it), so no JavaScript prototype property can be found by mistake.",
+    "Questions are checked in definition order, each giving at most one error. Then every answer key that is not a question id gives unknown_question, sorted by UTF-16 code units (the default string order of both Java and JavaScript).",
+    "A question is shown when it has no showIf, or when its showIf condition holds. A condition holds only when the question it refers to is shown and its answer, as given, is of that question's type and meets the condition. Numbers compare by value.",
+    "An answer is empty when it is absent or null, or for multi_choice an empty array, or for text a string of only spaces, tabs, carriage returns and line feeds (no other whitespace).",
+    "A hidden question with a non-empty answer gives hidden. A shown, required question with an empty answer gives required. Empty answers are otherwise not checked.",
+    "single_choice: wrong_type unless a string; unknown_option unless an option code.",
+    "multi_choice: wrong_type unless an array of strings; unknown_option if any element is not an option code; duplicate_option if any code repeats; too_few_selected below minSelected; too_many_selected above maxSelected.",
+    "number: wrong_type unless a JSON number; below_minimum or above_maximum by value; then not_an_integer if it has a fractional part. (Range comes before integrality, so 10.5 with max 10 is above_maximum.) Validators compare as IEEE 754 doubles, as JavaScript does.",
+    "boolean: wrong_type unless true or false.",
+    "text: wrong_type unless a string; invalid_text if it contains a control character U+0000 to U+001F other than tab, line feed and carriage return, or a UTF-16 surrogate without its pair (neither can be stored as JSON text in PostgreSQL); then too_short below minLength, too_long above maxLength, counting Unicode code points of the string as given.",
+    "date: wrong_type unless a string; invalid_date unless YYYY-MM-DD naming a real Gregorian date; below_minimum or above_maximum against min and max.",
+    "time: wrong_type unless a string; invalid_time unless HH:mm from 00:00 to 23:59; below_minimum or above_maximum against min and max.",
+    "normalized: the non-empty answers of shown questions, multi_choice codes in option order, numbers as integers, everything else as given.",
+    "dimensions: for each shown, answered question with a dimension: single_choice the option's dimensionValue (default its code), multi_choice the selected options' dimension values in option order without repeats, number the integer, boolean the value."
+  ],
+  "errorCodes": [
+    "not_an_object",
+    "too_many_answers",
+    "hidden",
+    "required",
+    "wrong_type",
+    "unknown_option",
+    "duplicate_option",
+    "too_few_selected",
+    "too_many_selected",
+    "below_minimum",
+    "above_maximum",
+    "not_an_integer",
+    "invalid_text",
+    "too_short",
+    "too_long",
+    "invalid_date",
+    "invalid_time",
+    "unknown_question"
+  ],
+  "forms": {
+    "all-types": {
+      "questions": [
+        {
+          "id": "property_type",
+          "type": "single_choice",
+          "required": true,
+          "options": [
+            { "code": "apartment" },
+            { "code": "condominium", "dimensionValue": "apartment" },
+            { "code": "villa" }
+          ],
+          "dimension": "property_type"
+        },
+        {
+          "id": "floors",
+          "type": "number",
+          "required": true,
+          "min": 1,
+          "max": 4,
+          "unit": "floor",
+          "showIf": { "question": "property_type", "equals": "villa" },
+          "dimension": "floors"
+        },
+        {
+          "id": "stairs_cleaning",
+          "type": "boolean",
+          "required": true,
+          "showIf": { "question": "floors", "in": [3, 4] },
+          "dimension": "stairs_cleaning"
+        },
+        {
+          "id": "cleaning_focus",
+          "type": "single_choice",
+          "required": false,
+          "options": [{ "code": "kitchen" }, { "code": "bathrooms" }, { "code": "living_areas" }],
+          "showIf": { "question": "property_type", "in": ["apartment", "condominium"] },
+          "dimension": "focus"
+        },
+        {
+          "id": "bedrooms",
+          "type": "number",
+          "required": true,
+          "min": 0,
+          "max": 10,
+          "unit": "room",
+          "dimension": "bedrooms"
+        },
+        {
+          "id": "studio_area",
+          "type": "number",
+          "required": false,
+          "min": 10,
+          "max": 100,
+          "unit": "square_metre",
+          "showIf": { "question": "bedrooms", "equals": 0 },
+          "dimension": "area"
+        },
+        {
+          "id": "days",
+          "type": "multi_choice",
+          "required": true,
+          "options": [
+            { "code": "mon" }, { "code": "tue" }, { "code": "wed" }, { "code": "thu" },
+            { "code": "fri" }, { "code": "sat" }, { "code": "sun" }
+          ],
+          "minSelected": 2,
+          "maxSelected": 5,
+          "dimension": "visit_days"
+        },
+        {
+          "id": "extras",
+          "type": "multi_choice",
+          "required": false,
+          "options": [
+            { "code": "laundry" },
+            { "code": "ironing" },
+            { "code": "windows" },
+            { "code": "balcony", "dimensionValue": "windows" }
+          ],
+          "maxSelected": 3,
+          "dimension": "extras"
+        },
+        {
+          "id": "ironing_items",
+          "type": "number",
+          "required": false,
+          "min": 1,
+          "max": 50,
+          "unit": "item",
+          "showIf": { "question": "extras", "includes": "ironing" }
+        },
+        {
+          "id": "has_pets",
+          "type": "boolean",
+          "required": true,
+          "dimension": "has_pets"
+        },
+        {
+          "id": "pet_notes",
+          "type": "text",
+          "required": false,
+          "minLength": 3,
+          "maxLength": 20,
+          "showIf": { "question": "has_pets", "equals": true }
+        },
+        {
+          "id": "visit_date",
+          "type": "date",
+          "required": false,
+          "min": "2027-01-01",
+          "max": "2028-12-31"
+        },
+        {
+          "id": "start_time",
+          "type": "time",
+          "required": false,
+          "min": "07:00",
+          "max": "17:00"
+        },
+        {
+          "id": "access_notes",
+          "type": "text",
+          "required": false,
+          "maxLength": 500,
+          "sensitivity": "sensitive"
+        }
+      ],
+      "ui": {
+        "sections": [
+          {
+            "id": "home",
+            "title": { "en": { "text": "Your home" }, "am": { "text": "ቤትዎ", "needsReview": true } },
+            "questions": ["property_type", "floors", "stairs_cleaning", "cleaning_focus", "bedrooms", "studio_area"]
+          },
+          {
+            "id": "visit",
+            "title": { "en": { "text": "The visit" } },
+            "questions": ["days", "extras", "ironing_items", "has_pets", "pet_notes", "visit_date", "start_time", "access_notes"]
+          }
+        ],
+        "questions": {
+          "property_type": {
+            "label": { "en": { "text": "Property type" }, "am": { "text": "የቤት ዓይነት", "needsReview": true } },
+            "widget": "radio",
+            "options": {
+              "apartment": { "label": { "en": { "text": "Apartment" } } },
+              "condominium": { "label": { "en": { "text": "Condominium" } } },
+              "villa": { "label": { "en": { "text": "Villa" } } }
+            }
+          },
+          "floors": { "label": { "en": { "text": "Floors" } }, "unitLabel": { "en": { "text": "floors" } }, "widget": "stepper" },
+          "stairs_cleaning": { "label": { "en": { "text": "Clean the stairs" } }, "widget": "switch" },
+          "cleaning_focus": {
+            "label": { "en": { "text": "Focus" } },
+            "widget": "dropdown",
+            "options": {
+              "kitchen": { "label": { "en": { "text": "Kitchen" } } },
+              "bathrooms": { "label": { "en": { "text": "Bathrooms" } } },
+              "living_areas": { "label": { "en": { "text": "Living areas" } } }
+            }
+          },
+          "bedrooms": { "label": { "en": { "text": "Bedrooms" } }, "unitLabel": { "en": { "text": "rooms" } } },
+          "studio_area": { "label": { "en": { "text": "Approximate area" } }, "unitLabel": { "en": { "text": "m²" } }, "widget": "input" },
+          "days": {
+            "label": { "en": { "text": "Days" } },
+            "widget": "chips",
+            "options": {
+              "mon": { "label": { "en": { "text": "Monday" } } },
+              "tue": { "label": { "en": { "text": "Tuesday" } } },
+              "wed": { "label": { "en": { "text": "Wednesday" } } },
+              "thu": { "label": { "en": { "text": "Thursday" } } },
+              "fri": { "label": { "en": { "text": "Friday" } } },
+              "sat": { "label": { "en": { "text": "Saturday" } } },
+              "sun": { "label": { "en": { "text": "Sunday" } } }
+            }
+          },
+          "extras": {
+            "label": { "en": { "text": "Extras" } },
+            "widget": "checkboxes",
+            "options": {
+              "laundry": { "label": { "en": { "text": "Laundry" } } },
+              "ironing": { "label": { "en": { "text": "Ironing" } } },
+              "windows": { "label": { "en": { "text": "Windows" } } },
+              "balcony": { "label": { "en": { "text": "Balcony" } }, "help": { "en": { "text": "Priced like windows" } } }
+            }
+          },
+          "ironing_items": { "label": { "en": { "text": "Items to iron" } }, "unitLabel": { "en": { "text": "items" } } },
+          "has_pets": { "label": { "en": { "text": "Do you have pets?" } }, "widget": "radio" },
+          "pet_notes": { "label": { "en": { "text": "About your pets" } }, "widget": "input" },
+          "visit_date": { "label": { "en": { "text": "Preferred date" } }, "widget": "date_picker" },
+          "start_time": { "label": { "en": { "text": "Preferred start" } }, "widget": "time_picker" },
+          "access_notes": {
+            "label": { "en": { "text": "Access notes" } },
+            "help": { "en": { "text": "Gate, guard, key handover, floor and lift" } },
+            "widget": "textarea"
+          }
+        }
+      }
+    },
+    "required-text": {
+      "questions": [
+        { "id": "notes", "type": "text", "required": true, "maxLength": 10 }
+      ],
+      "ui": {
+        "sections": [{ "id": "notes_section", "title": { "en": { "text": "Notes" } }, "questions": ["notes"] }],
+        "questions": { "notes": { "label": { "en": { "text": "Notes" } }, "widget": "input" } }
+      }
+    }
+  },
+  "answerVectors": [
+    {
+      "id": "valid-villa-minimal",
+      "form": "all-types",
+      "answers": { "property_type": "villa", "floors": 2, "bedrooms": 3, "days": ["wed", "mon"], "has_pets": false },
+      "errors": [],
+      "normalized": { "property_type": "villa", "floors": 2, "bedrooms": 3, "days": ["mon", "wed"], "has_pets": false },
+      "dimensions": { "property_type": "villa", "floors": 2, "bedrooms": 3, "visit_days": ["mon", "wed"], "has_pets": false }
+    },
+    {
+      "id": "valid-condominium-is-priced-as-apartment",
+      "form": "all-types",
+      "answers": {
+        "property_type": "condominium", "cleaning_focus": "kitchen", "bedrooms": 0, "studio_area": 35,
+        "days": ["fri", "mon"], "extras": ["windows", "laundry"], "has_pets": true, "pet_notes": "Cat"
+      },
+      "errors": [],
+      "normalized": {
+        "property_type": "condominium", "cleaning_focus": "kitchen", "bedrooms": 0, "studio_area": 35,
+        "days": ["mon", "fri"], "extras": ["laundry", "windows"], "has_pets": true, "pet_notes": "Cat"
+      },
+      "dimensions": {
+        "property_type": "apartment", "focus": "kitchen", "bedrooms": 0, "area": 35,
+        "visit_days": ["mon", "fri"], "extras": ["laundry", "windows"], "has_pets": true
+      }
+    },
+    {
+      "id": "valid-every-question",
+      "form": "all-types",
+      "answers": {
+        "property_type": "villa", "floors": 3.0, "stairs_cleaning": true, "bedrooms": 4, "days": ["tue", "thu", "sat"],
+        "extras": ["ironing", "balcony", "windows"], "ironing_items": 12, "has_pets": true, "pet_notes": "Two dogs, friendly",
+        "visit_date": "2028-02-29", "start_time": "17:00", "access_notes": "Blue gate, ask the guard"
+      },
+      "errors": [],
+      "normalized": {
+        "property_type": "villa", "floors": 3, "stairs_cleaning": true, "bedrooms": 4, "days": ["tue", "thu", "sat"],
+        "extras": ["ironing", "windows", "balcony"], "ironing_items": 12, "has_pets": true, "pet_notes": "Two dogs, friendly",
+        "visit_date": "2028-02-29", "start_time": "17:00", "access_notes": "Blue gate, ask the guard"
+      },
+      "dimensions": {
+        "property_type": "villa", "floors": 3, "stairs_cleaning": true, "bedrooms": 4, "visit_days": ["tue", "thu", "sat"],
+        "extras": ["ironing", "windows"], "has_pets": true
+      }
+    },
+    {
+      "id": "valid-empty-optional-answers-are-dropped",
+      "form": "all-types",
+      "answers": {
+        "property_type": "apartment", "cleaning_focus": null, "bedrooms": 1, "days": ["mon", "tue"], "extras": [],
+        "has_pets": true, "pet_notes": " \t\r\n", "access_notes": "  "
+      },
+      "errors": [],
+      "normalized": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": true },
+      "dimensions": { "property_type": "apartment", "bedrooms": 1, "visit_days": ["mon", "tue"], "has_pets": true }
+    },
+    {
+      "id": "valid-text-length-counts-code-points",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": true, "pet_notes": "ድመት 🐈🐈" },
+      "errors": [],
+      "normalized": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": true, "pet_notes": "ድመት 🐈🐈" },
+      "dimensions": { "property_type": "apartment", "bedrooms": 1, "visit_days": ["mon", "tue"], "has_pets": true }
+    },
+    {
+      "id": "answers-array-is-not-an-object",
+      "form": "all-types",
+      "answers": ["villa"],
+      "errors": [{ "question": null, "code": "not_an_object" }]
+    },
+    {
+      "id": "answers-null-is-not-an-object",
+      "form": "all-types",
+      "answers": null,
+      "errors": [{ "question": null, "code": "not_an_object" }]
+    },
+    {
+      "id": "answers-string-is-not-an-object",
+      "form": "all-types",
+      "answers": "property_type=villa",
+      "errors": [{ "question": null, "code": "not_an_object" }]
+    },
+    {
+      "id": "required-questions-missing",
+      "form": "all-types",
+      "answers": {},
+      "errors": [
+        { "question": "property_type", "code": "required" },
+        { "question": "bedrooms", "code": "required" },
+        { "question": "days", "code": "required" },
+        { "question": "has_pets", "code": "required" }
+      ]
+    },
+    {
+      "id": "null-and-empty-array-are-unanswered",
+      "form": "all-types",
+      "answers": { "property_type": "villa", "floors": null, "bedrooms": 2, "days": [], "has_pets": false },
+      "errors": [
+        { "question": "floors", "code": "required" },
+        { "question": "days", "code": "required" }
+      ]
+    },
+    {
+      "id": "wrong-types",
+      "form": "all-types",
+      "answers": { "property_type": 1, "bedrooms": "3", "days": "mon", "has_pets": "no", "visit_date": 20270105, "start_time": 900, "access_notes": false },
+      "errors": [
+        { "question": "property_type", "code": "wrong_type" },
+        { "question": "bedrooms", "code": "wrong_type" },
+        { "question": "days", "code": "wrong_type" },
+        { "question": "has_pets", "code": "wrong_type" },
+        { "question": "visit_date", "code": "wrong_type" },
+        { "question": "start_time", "code": "wrong_type" },
+        { "question": "access_notes", "code": "wrong_type" }
+      ]
+    },
+    {
+      "id": "empty-string-is-an-unknown-option",
+      "form": "all-types",
+      "answers": { "property_type": "", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "property_type", "code": "unknown_option" }]
+    },
+    {
+      "id": "unknown-option-hides-its-dependants",
+      "form": "all-types",
+      "answers": { "property_type": "castle", "floors": 2, "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [
+        { "question": "property_type", "code": "unknown_option" },
+        { "question": "floors", "code": "hidden" }
+      ]
+    },
+    {
+      "id": "option-codes-are-case-sensitive",
+      "form": "all-types",
+      "answers": { "property_type": "Villa", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "property_type", "code": "unknown_option" }]
+    },
+    {
+      "id": "number-above-maximum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 11, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "above_maximum" }]
+    },
+    {
+      "id": "number-below-minimum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": -1, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "below_minimum" }]
+    },
+    {
+      "id": "number-with-fraction-is-not-an-integer",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 2.5, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "not_an_integer" }]
+    },
+    {
+      "id": "number-range-is-checked-before-integrality",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 10.5, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "above_maximum" }]
+    },
+    {
+      "id": "number-fraction-below-minimum",
+      "form": "all-types",
+      "answers": { "property_type": "villa", "floors": 0.5, "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "floors", "code": "below_minimum" }]
+    },
+    {
+      "id": "multi-choice-element-of-wrong-type",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", 1], "has_pets": false },
+      "errors": [{ "question": "days", "code": "wrong_type" }]
+    },
+    {
+      "id": "multi-choice-unknown-option-before-duplicate",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["someday", "mon", "mon"], "has_pets": false },
+      "errors": [{ "question": "days", "code": "unknown_option" }]
+    },
+    {
+      "id": "multi-choice-duplicate-option",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue", "mon"], "has_pets": false },
+      "errors": [{ "question": "days", "code": "duplicate_option" }]
+    },
+    {
+      "id": "multi-choice-too-few",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon"], "has_pets": false },
+      "errors": [{ "question": "days", "code": "too_few_selected" }]
+    },
+    {
+      "id": "multi-choice-too-many",
+      "form": "all-types",
+      "answers": {
+        "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue", "wed", "thu", "fri", "sat"],
+        "extras": ["laundry", "ironing", "windows", "balcony"], "has_pets": false
+      },
+      "errors": [
+        { "question": "days", "code": "too_many_selected" },
+        { "question": "extras", "code": "too_many_selected" }
+      ]
+    },
+    {
+      "id": "text-too-short-in-code-points",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": true, "pet_notes": "🐈🐈" },
+      "errors": [{ "question": "pet_notes", "code": "too_short" }]
+    },
+    {
+      "id": "text-too-long",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": true, "pet_notes": "A very lively puppy!!" },
+      "errors": [{ "question": "pet_notes", "code": "too_long" }]
+    },
+    {
+      "id": "text-no-break-space-is-not-blank",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": true, "pet_notes": "\u00a0" },
+      "errors": [{ "question": "pet_notes", "code": "too_short" }]
+    },
+    {
+      "id": "hidden-question-answered",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "pet_notes": "Dog" },
+      "errors": [{ "question": "pet_notes", "code": "hidden" }]
+    },
+    {
+      "id": "hidden-chain",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "floors": 3, "stairs_cleaning": true, "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [
+        { "question": "floors", "code": "hidden" },
+        { "question": "stairs_cleaning", "code": "hidden" }
+      ]
+    },
+    {
+      "id": "number-condition-shows-a-required-question",
+      "form": "all-types",
+      "answers": { "property_type": "villa", "floors": 4, "bedrooms": 5, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "stairs_cleaning", "code": "required" }]
+    },
+    {
+      "id": "number-condition-not-met",
+      "form": "all-types",
+      "answers": { "property_type": "villa", "floors": 2, "stairs_cleaning": false, "bedrooms": 5, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "stairs_cleaning", "code": "hidden" }]
+    },
+    {
+      "id": "number-condition-compares-by-value",
+      "form": "all-types",
+      "answers": { "property_type": "villa", "floors": 3.0, "stairs_cleaning": false, "bedrooms": 5, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [],
+      "normalized": { "property_type": "villa", "floors": 3, "stairs_cleaning": false, "bedrooms": 5, "days": ["mon", "tue"], "has_pets": false },
+      "dimensions": { "property_type": "villa", "floors": 3, "stairs_cleaning": false, "bedrooms": 5, "visit_days": ["mon", "tue"], "has_pets": false }
+    },
+    {
+      "id": "invalid-referenced-answer-meets-no-condition",
+      "form": "all-types",
+      "answers": { "property_type": "villa", "floors": "3", "stairs_cleaning": true, "bedrooms": 5, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [
+        { "question": "floors", "code": "wrong_type" },
+        { "question": "stairs_cleaning", "code": "hidden" }
+      ]
+    },
+    {
+      "id": "includes-condition-not-met",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "extras": ["laundry"], "ironing_items": 5, "has_pets": false },
+      "errors": [{ "question": "ironing_items", "code": "hidden" }]
+    },
+    {
+      "id": "includes-condition-met-optional-unanswered",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "extras": ["ironing"], "has_pets": false },
+      "errors": [],
+      "normalized": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "extras": ["ironing"], "has_pets": false },
+      "dimensions": { "property_type": "apartment", "bedrooms": 1, "visit_days": ["mon", "tue"], "extras": ["ironing"], "has_pets": false }
+    },
+    {
+      "id": "number-equals-condition-not-met",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "studio_area": 30, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "studio_area", "code": "hidden" }]
+    },
+    {
+      "id": "date-not-a-real-date",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2027-02-29" },
+      "errors": [{ "question": "visit_date", "code": "invalid_date" }]
+    },
+    {
+      "id": "date-wrong-format",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2027-1-05" },
+      "errors": [{ "question": "visit_date", "code": "invalid_date" }]
+    },
+    {
+      "id": "date-month-out-of-range",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2027-13-01" },
+      "errors": [{ "question": "visit_date", "code": "invalid_date" }]
+    },
+    {
+      "id": "date-with-time-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2027-03-01T10:00" },
+      "errors": [{ "question": "visit_date", "code": "invalid_date" }]
+    },
+    {
+      "id": "date-before-minimum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2026-12-31" },
+      "errors": [{ "question": "visit_date", "code": "below_minimum" }]
+    },
+    {
+      "id": "date-after-maximum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2029-01-01" },
+      "errors": [{ "question": "visit_date", "code": "above_maximum" }]
+    },
+    {
+      "id": "time-before-minimum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "start_time": "06:59" },
+      "errors": [{ "question": "start_time", "code": "below_minimum" }]
+    },
+    {
+      "id": "time-after-maximum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "start_time": "17:01" },
+      "errors": [{ "question": "start_time", "code": "above_maximum" }]
+    },
+    {
+      "id": "time-24-00-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "start_time": "24:00" },
+      "errors": [{ "question": "start_time", "code": "invalid_time" }]
+    },
+    {
+      "id": "time-without-leading-zero-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "start_time": "7:00" },
+      "errors": [{ "question": "start_time", "code": "invalid_time" }]
+    },
+    {
+      "id": "unknown-questions-sorted-by-code-unit",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "colour": "red", "Bedrooms": 3 },
+      "errors": [
+        { "question": "Bedrooms", "code": "unknown_question" },
+        { "question": "colour", "code": "unknown_question" }
+      ]
+    },
+    {
+      "id": "errors-in-question-order-then-unknown",
+      "form": "all-types",
+      "answers": { "zzz": 1, "has_pets": "yes", "bedrooms": 12, "property_type": "villa" },
+      "errors": [
+        { "question": "floors", "code": "required" },
+        { "question": "bedrooms", "code": "above_maximum" },
+        { "question": "days", "code": "required" },
+        { "question": "has_pets", "code": "wrong_type" },
+        { "question": "zzz", "code": "unknown_question" }
+      ]
+    },
+    {
+      "id": "text-with-a-null-character-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "Gate\u0000code" },
+      "errors": [{ "question": "access_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-with-an-escape-character-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "\u001b[31mred" },
+      "errors": [{ "question": "access_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-with-an-unpaired-high-surrogate-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "abc\ud800def" },
+      "errors": [{ "question": "access_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-with-an-unpaired-low-surrogate-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "\udc00abc" },
+      "errors": [{ "question": "access_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-invalid-character-is-checked-before-length",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": true, "pet_notes": "\u0000" },
+      "errors": [{ "question": "pet_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-tabs-line-breaks-and-surrogate-pairs-are-valid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "Gate\r\n\tcode \ud83d\ude00" },
+      "errors": [],
+      "normalized": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "Gate\r\n\tcode \ud83d\ude00" },
+      "dimensions": { "property_type": "apartment", "bedrooms": 1, "visit_days": ["mon", "tue"], "has_pets": false }
+    },
+    {
+      "id": "required-text-of-only-whitespace-is-unanswered",
+      "form": "required-text",
+      "answers": { "notes": " \t\r\n" },
+      "errors": [{ "question": "notes", "code": "required" }]
+    },
+    {
+      "id": "required-text-empty-string-is-unanswered",
+      "form": "required-text",
+      "answers": { "notes": "" },
+      "errors": [{ "question": "notes", "code": "required" }]
+    },
+    {
+      "id": "required-text-answered",
+      "form": "required-text",
+      "answers": { "notes": " Gate 4 " },
+      "errors": [],
+      "normalized": { "notes": " Gate 4 " },
+      "dimensions": {}
+    },
+    {
+      "id": "hidden-questions-with-empty-answers-are-not-errors",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "floors": null, "stairs_cleaning": null, "studio_area": null, "ironing_items": null, "pet_notes": " \t " },
+      "errors": [],
+      "normalized": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false },
+      "dimensions": { "property_type": "apartment", "bedrooms": 1, "visit_days": ["mon", "tue"], "has_pets": false }
+    },
+    {
+      "id": "hidden-question-with-an-empty-string-choice-is-answered",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "floors": "" },
+      "errors": [{ "question": "floors", "code": "hidden" }]
+    },
+    {
+      "id": "too-many-answers-is-the-only-error",
+      "form": "all-types",
+      "answers": { "property_type": "castle", "bedrooms": 11, "days": ["mon", "tue"], "has_pets": false, "x01": 1, "x02": 1, "x03": 1, "x04": 1, "x05": 1, "x06": 1, "x07": 1, "x08": 1, "x09": 1, "x10": 1, "x11": 1 },
+      "errors": [{ "question": null, "code": "too_many_answers" }]
+    },
+    {
+      "id": "as-many-answer-keys-as-questions-are-checked",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "x01": 1, "x02": 1, "x03": 1, "x04": 1, "x05": 1, "x06": 1, "x07": 1, "x08": 1, "x09": 1, "x10": 1 },
+      "errors": [{ "question": "x01", "code": "unknown_question" }, { "question": "x02", "code": "unknown_question" }, { "question": "x03", "code": "unknown_question" }, { "question": "x04", "code": "unknown_question" }, { "question": "x05", "code": "unknown_question" }, { "question": "x06", "code": "unknown_question" }, { "question": "x07", "code": "unknown_question" }, { "question": "x08", "code": "unknown_question" }, { "question": "x09", "code": "unknown_question" }, { "question": "x10", "code": "unknown_question" }]
+    },
+    {
+      "id": "prototype-property-names-are-unknown-questions",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "toString": "x", "constructor": 1, "__proto__": { "bedrooms": 2 } },
+      "errors": [{ "question": "__proto__", "code": "unknown_question" }, { "question": "constructor", "code": "unknown_question" }, { "question": "toString", "code": "unknown_question" }]
+    },
+    {
+      "id": "date-century-year-not-divisible-by-400-is-not-a-leap-year",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2100-02-29" },
+      "errors": [{ "question": "visit_date", "code": "invalid_date" }]
+    },
+    {
+      "id": "date-1900-02-29-is-not-a-real-date",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "1900-02-29" },
+      "errors": [{ "question": "visit_date", "code": "invalid_date" }]
+    },
+    {
+      "id": "date-2000-02-29-is-a-real-date",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2000-02-29" },
+      "errors": [{ "question": "visit_date", "code": "below_minimum" }]
+    },
+    {
+      "id": "number-negative-zero-is-zero",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": -0, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [],
+      "normalized": { "property_type": "apartment", "bedrooms": 0, "days": ["mon", "tue"], "has_pets": false },
+      "dimensions": { "property_type": "apartment", "bedrooms": 0, "visit_days": ["mon", "tue"], "has_pets": false }
+    },
+    {
+      "id": "number-overflowing-a-double-is-above-maximum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1e400, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "above_maximum" }]
+    },
+    {
+      "id": "number-overflowing-a-double-negatively-is-below-minimum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": -1e400, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "below_minimum" }]
+    },
+    {
+      "id": "number-beyond-2-to-the-53-is-above-maximum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 9007199254740993, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "above_maximum" }]
+    }
+  ],
+  "invalidDefinitions": [
+    {
+      "id": "not-an-object",
+      "at": "",
+      "schemaRejects": true,
+      "definition": []
+    },
+    {
+      "id": "missing-ui",
+      "at": "ui",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "pets", "type": "boolean", "required": true }] }
+    },
+    {
+      "id": "unknown-top-level-property",
+      "at": "title",
+      "schemaRejects": true,
+      "definition": {
+        "title": "Cleaning",
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets" } } } } }
+      }
+    },
+    {
+      "id": "no-questions",
+      "at": "questions",
+      "schemaRejects": true,
+      "definition": { "questions": [], "ui": { "sections": [], "questions": {} } }
+    },
+    {
+      "id": "unknown-question-type",
+      "at": "questions[0].type",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "stars", "type": "rating", "required": true }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["stars"] }], "questions": { "stars": { "label": { "en": { "text": "Stars" } } } } }
+      }
+    },
+    {
+      "id": "question-id-not-lower-case",
+      "at": "questions[0].id",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "Pets", "type": "boolean", "required": true }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["Pets"] }], "questions": { "Pets": { "label": { "en": { "text": "Pets" } } } } }
+      }
+    },
+    {
+      "id": "required-flag-missing",
+      "at": "questions[0].required",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean" }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets" } } } } }
+      }
+    },
+    {
+      "id": "unknown-question-property",
+      "at": "questions[0].label",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true, "label": "Pets" }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets" } } } } }
+      }
+    },
+    {
+      "id": "unknown-sensitivity",
+      "at": "questions[0].sensitivity",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "notes", "type": "text", "required": false, "maxLength": 100, "sensitivity": "secret" }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["notes"] }], "questions": { "notes": { "label": { "en": { "text": "Notes" } } } } }
+      }
+    },
+    {
+      "id": "duplicate-question-id",
+      "at": "questions[1].id",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }, { "id": "pets", "type": "boolean", "required": false }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets" } } } } }
+      }
+    },
+    {
+      "id": "condition-refers-to-a-later-question",
+      "at": "questions[0].showIf.question",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [
+          { "id": "notes", "type": "text", "required": false, "maxLength": 100, "showIf": { "question": "pets", "equals": true } },
+          { "id": "pets", "type": "boolean", "required": true }
+        ],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["notes", "pets"] }],
+          "questions": { "notes": { "label": { "en": { "text": "Notes" } } }, "pets": { "label": { "en": { "text": "Pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "condition-refers-to-itself",
+      "at": "questions[0].showIf.question",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true, "showIf": { "question": "pets", "equals": true } }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets" } } } } }
+      }
+    },
+    {
+      "id": "condition-refers-to-an-unknown-question",
+      "at": "questions[0].showIf.question",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "notes", "type": "text", "required": false, "maxLength": 100, "showIf": { "question": "pets", "equals": true } }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["notes"] }], "questions": { "notes": { "label": { "en": { "text": "Notes" } } } } }
+      }
+    },
+    {
+      "id": "condition-on-a-text-question",
+      "at": "questions[1].showIf.question",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [
+          { "id": "notes", "type": "text", "required": false, "maxLength": 100 },
+          { "id": "pets", "type": "boolean", "required": false, "showIf": { "question": "notes", "equals": "dog" } }
+        ],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["notes", "pets"] }],
+          "questions": { "notes": { "label": { "en": { "text": "Notes" } } }, "pets": { "label": { "en": { "text": "Pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "condition-with-two-operators",
+      "at": "questions[1].showIf",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [
+          { "id": "pets", "type": "boolean", "required": true },
+          { "id": "notes", "type": "text", "required": false, "maxLength": 100, "showIf": { "question": "pets", "equals": true, "in": [true] } }
+        ],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets", "notes"] }],
+          "questions": { "notes": { "label": { "en": { "text": "Notes" } } }, "pets": { "label": { "en": { "text": "Pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "condition-without-operator",
+      "at": "questions[1].showIf",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [
+          { "id": "pets", "type": "boolean", "required": true },
+          { "id": "notes", "type": "text", "required": false, "maxLength": 100, "showIf": { "question": "pets" } }
+        ],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets", "notes"] }],
+          "questions": { "notes": { "label": { "en": { "text": "Notes" } } }, "pets": { "label": { "en": { "text": "Pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "condition-equals-an-unknown-option",
+      "at": "questions[1].showIf.equals",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [
+          { "id": "kind", "type": "single_choice", "required": true, "options": [{ "code": "flat" }, { "code": "villa" }] },
+          { "id": "floors", "type": "number", "required": true, "min": 1, "max": 4, "unit": "floor", "showIf": { "question": "kind", "equals": "castle" } }
+        ],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["kind", "floors"] }],
+          "questions": {
+            "kind": { "label": { "en": { "text": "Kind" } }, "options": { "flat": { "label": { "en": { "text": "Flat" } } }, "villa": { "label": { "en": { "text": "Villa" } } } } },
+            "floors": { "label": { "en": { "text": "Floors" } } }
+          }
+        }
+      }
+    },
+    {
+      "id": "condition-equals-value-of-wrong-type",
+      "at": "questions[1].showIf.equals",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [
+          { "id": "pets", "type": "boolean", "required": true },
+          { "id": "notes", "type": "text", "required": false, "maxLength": 100, "showIf": { "question": "pets", "equals": "yes" } }
+        ],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets", "notes"] }],
+          "questions": { "notes": { "label": { "en": { "text": "Notes" } } }, "pets": { "label": { "en": { "text": "Pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "condition-in-with-repeated-value",
+      "at": "questions[1].showIf.in",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [
+          { "id": "kind", "type": "single_choice", "required": true, "options": [{ "code": "flat" }, { "code": "villa" }] },
+          { "id": "floors", "type": "number", "required": true, "min": 1, "max": 4, "unit": "floor", "showIf": { "question": "kind", "in": ["villa", "villa"] } }
+        ],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["kind", "floors"] }],
+          "questions": {
+            "kind": { "label": { "en": { "text": "Kind" } }, "options": { "flat": { "label": { "en": { "text": "Flat" } } }, "villa": { "label": { "en": { "text": "Villa" } } } } },
+            "floors": { "label": { "en": { "text": "Floors" } } }
+          }
+        }
+      }
+    },
+    {
+      "id": "condition-includes-on-a-single-choice",
+      "at": "questions[1].showIf.includes",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [
+          { "id": "kind", "type": "single_choice", "required": true, "options": [{ "code": "flat" }, { "code": "villa" }] },
+          { "id": "floors", "type": "number", "required": true, "min": 1, "max": 4, "unit": "floor", "showIf": { "question": "kind", "includes": "villa" } }
+        ],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["kind", "floors"] }],
+          "questions": {
+            "kind": { "label": { "en": { "text": "Kind" } }, "options": { "flat": { "label": { "en": { "text": "Flat" } } }, "villa": { "label": { "en": { "text": "Villa" } } } } },
+            "floors": { "label": { "en": { "text": "Floors" } } }
+          }
+        }
+      }
+    },
+    {
+      "id": "number-minimum-above-maximum",
+      "at": "questions[0].min",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "rooms", "type": "number", "required": true, "min": 5, "max": 2, "unit": "room" }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["rooms"] }], "questions": { "rooms": { "label": { "en": { "text": "Rooms" } } } } }
+      }
+    },
+    {
+      "id": "number-without-unit",
+      "at": "questions[0].unit",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "rooms", "type": "number", "required": true, "min": 1, "max": 5 }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["rooms"] }], "questions": { "rooms": { "label": { "en": { "text": "Rooms" } } } } }
+      }
+    },
+    {
+      "id": "number-maximum-out-of-bounds",
+      "at": "questions[0].max",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "rooms", "type": "number", "required": true, "min": 1, "max": 10000000000, "unit": "room" }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["rooms"] }], "questions": { "rooms": { "label": { "en": { "text": "Rooms" } } } } }
+      }
+    },
+    {
+      "id": "number-minimum-with-fraction",
+      "at": "questions[0].min",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "hours", "type": "number", "required": true, "min": 1.5, "max": 8, "unit": "hour" }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["hours"] }], "questions": { "hours": { "label": { "en": { "text": "Hours" } } } } }
+      }
+    },
+    {
+      "id": "options-on-a-number",
+      "at": "questions[0].options",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "rooms", "type": "number", "required": true, "min": 1, "max": 5, "unit": "room", "options": [{ "code": "one" }] }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["rooms"] }], "questions": { "rooms": { "label": { "en": { "text": "Rooms" } } } } }
+      }
+    },
+    {
+      "id": "choice-without-options",
+      "at": "questions[0].options",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "kind", "type": "single_choice", "required": true }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["kind"] }], "questions": { "kind": { "label": { "en": { "text": "Kind" } } } } }
+      }
+    },
+    {
+      "id": "duplicate-option-code",
+      "at": "questions[0].options[1].code",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "kind", "type": "single_choice", "required": true, "options": [{ "code": "flat" }, { "code": "flat" }] }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["kind"] }],
+          "questions": { "kind": { "label": { "en": { "text": "Kind" } }, "options": { "flat": { "label": { "en": { "text": "Flat" } } } } } }
+        }
+      }
+    },
+    {
+      "id": "minimum-selected-above-maximum-selected",
+      "at": "questions[0].minSelected",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "days", "type": "multi_choice", "required": true, "options": [{ "code": "mon" }, { "code": "tue" }, { "code": "wed" }], "minSelected": 3, "maxSelected": 2 }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["days"] }],
+          "questions": { "days": { "label": { "en": { "text": "Days" } }, "options": { "mon": { "label": { "en": { "text": "Mon" } } }, "tue": { "label": { "en": { "text": "Tue" } } }, "wed": { "label": { "en": { "text": "Wed" } } } } } }
+        }
+      }
+    },
+    {
+      "id": "maximum-selected-above-option-count",
+      "at": "questions[0].maxSelected",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "days", "type": "multi_choice", "required": true, "options": [{ "code": "mon" }, { "code": "tue" }], "maxSelected": 3 }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["days"] }],
+          "questions": { "days": { "label": { "en": { "text": "Days" } }, "options": { "mon": { "label": { "en": { "text": "Mon" } } }, "tue": { "label": { "en": { "text": "Tue" } } } } } }
+        }
+      }
+    },
+    {
+      "id": "selection-bounds-on-a-single-choice",
+      "at": "questions[0].maxSelected",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "kind", "type": "single_choice", "required": true, "options": [{ "code": "flat" }], "maxSelected": 1 }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["kind"] }],
+          "questions": { "kind": { "label": { "en": { "text": "Kind" } }, "options": { "flat": { "label": { "en": { "text": "Flat" } } } } } }
+        }
+      }
+    },
+    {
+      "id": "text-without-maximum-length",
+      "at": "questions[0].maxLength",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "notes", "type": "text", "required": false }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["notes"] }], "questions": { "notes": { "label": { "en": { "text": "Notes" } } } } }
+      }
+    },
+    {
+      "id": "text-minimum-length-above-maximum",
+      "at": "questions[0].minLength",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "notes", "type": "text", "required": false, "minLength": 50, "maxLength": 10 }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["notes"] }], "questions": { "notes": { "label": { "en": { "text": "Notes" } } } } }
+      }
+    },
+    {
+      "id": "dimension-on-a-text-question",
+      "at": "questions[0].dimension",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "notes", "type": "text", "required": false, "maxLength": 100, "dimension": "notes" }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["notes"] }], "questions": { "notes": { "label": { "en": { "text": "Notes" } } } } }
+      }
+    },
+    {
+      "id": "duplicate-dimension",
+      "at": "questions[1].dimension",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [
+          { "id": "bedrooms", "type": "number", "required": true, "min": 0, "max": 10, "unit": "room", "dimension": "rooms" },
+          { "id": "bathrooms", "type": "number", "required": true, "min": 0, "max": 10, "unit": "room", "dimension": "rooms" }
+        ],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["bedrooms", "bathrooms"] }],
+          "questions": { "bedrooms": { "label": { "en": { "text": "Bedrooms" } } }, "bathrooms": { "label": { "en": { "text": "Bathrooms" } } } }
+        }
+      }
+    },
+    {
+      "id": "date-minimum-not-a-real-date",
+      "at": "questions[0].min",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "day", "type": "date", "required": false, "min": "2027-02-30" }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["day"] }], "questions": { "day": { "label": { "en": { "text": "Day" } } } } }
+      }
+    },
+    {
+      "id": "time-maximum-before-minimum",
+      "at": "questions[0].min",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "start", "type": "time", "required": false, "min": "18:00", "max": "08:00" }],
+        "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["start"] }], "questions": { "start": { "label": { "en": { "text": "Start" } } } } }
+      }
+    },
+    {
+      "id": "question-in-no-section",
+      "at": "ui.sections",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }, { "id": "kids", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }],
+          "questions": { "pets": { "label": { "en": { "text": "Pets" } } }, "kids": { "label": { "en": { "text": "Kids" } } } }
+        }
+      }
+    },
+    {
+      "id": "question-in-two-sections",
+      "at": "ui.sections[1].questions[0]",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [
+            { "id": "a", "title": { "en": { "text": "A" } }, "questions": ["pets"] },
+            { "id": "b", "title": { "en": { "text": "B" } }, "questions": ["pets"] }
+          ],
+          "questions": { "pets": { "label": { "en": { "text": "Pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "section-lists-an-unknown-question",
+      "at": "ui.sections[0].questions[1]",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets", "kids"] }],
+          "questions": { "pets": { "label": { "en": { "text": "Pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "duplicate-section-id",
+      "at": "ui.sections[1].id",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }, { "id": "kids", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [
+            { "id": "s", "title": { "en": { "text": "A" } }, "questions": ["pets"] },
+            { "id": "s", "title": { "en": { "text": "B" } }, "questions": ["kids"] }
+          ],
+          "questions": { "pets": { "label": { "en": { "text": "Pets" } } }, "kids": { "label": { "en": { "text": "Kids" } } } }
+        }
+      }
+    },
+    {
+      "id": "question-without-presentation",
+      "at": "ui.questions.kids",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }, { "id": "kids", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets", "kids"] }],
+          "questions": { "pets": { "label": { "en": { "text": "Pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "presentation-of-an-unknown-question",
+      "at": "ui.questions.colour",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }],
+          "questions": { "pets": { "label": { "en": { "text": "Pets" } } }, "colour": { "label": { "en": { "text": "Colour" } } } }
+        }
+      }
+    },
+    {
+      "id": "label-without-english",
+      "at": "ui.questions.pets.label.en",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }],
+          "questions": { "pets": { "label": { "am": { "text": "የቤት እንስሳት", "needsReview": true } } } }
+        }
+      }
+    },
+    {
+      "id": "blank-label",
+      "at": "ui.questions.pets.label.en.text",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }],
+          "questions": { "pets": { "label": { "en": { "text": "  " } } } }
+        }
+      }
+    },
+    {
+      "id": "label-language-tag-invalid",
+      "at": "ui.questions.pets.label.English",
+      "schemaRejects": true,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }],
+          "questions": { "pets": { "label": { "en": { "text": "Pets" }, "English": { "text": "Pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "option-without-label",
+      "at": "ui.questions.kind.options.villa",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "kind", "type": "single_choice", "required": true, "options": [{ "code": "flat" }, { "code": "villa" }] }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["kind"] }],
+          "questions": { "kind": { "label": { "en": { "text": "Kind" } }, "options": { "flat": { "label": { "en": { "text": "Flat" } } } } } }
+        }
+      }
+    },
+    {
+      "id": "label-of-an-unknown-option",
+      "at": "ui.questions.kind.options.castle",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "kind", "type": "single_choice", "required": true, "options": [{ "code": "flat" }] }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["kind"] }],
+          "questions": { "kind": { "label": { "en": { "text": "Kind" } }, "options": { "flat": { "label": { "en": { "text": "Flat" } } }, "castle": { "label": { "en": { "text": "Castle" } } } } } }
+        }
+      }
+    },
+    {
+      "id": "widget-not-for-the-question-type",
+      "at": "ui.questions.pets.widget",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }],
+          "questions": { "pets": { "label": { "en": { "text": "Pets" } }, "widget": "stepper" } }
+        }
+      }
+    },
+    {
+      "id": "unit-label-on-a-boolean",
+      "at": "ui.questions.pets.unitLabel",
+      "schemaRejects": false,
+      "definition": {
+        "questions": [{ "id": "pets", "type": "boolean", "required": true }],
+        "ui": {
+          "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }],
+          "questions": { "pets": { "label": { "en": { "text": "Pets" } }, "unitLabel": { "en": { "text": "pets" } } } }
+        }
+      }
+    },
+    {
+      "id": "question-id-constructor",
+      "at": "questions[0].id",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "constructor", "type": "boolean", "required": true }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["constructor"] }], "questions": { "constructor": { "label": { "en": { "text": "C" } } } } } }
+    },
+    {
+      "id": "dimension-key-constructor",
+      "at": "questions[0].dimension",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "pets", "type": "boolean", "required": true, "dimension": "constructor" }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets" } } } } } }
+    },
+    {
+      "id": "option-code-constructor",
+      "at": "questions[0].options[1].code",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "pets", "type": "single_choice", "required": true, "options": [{ "code": "dog" }, { "code": "constructor" }] }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets" } }, "options": { "dog": { "en": { "text": "Dog" } }, "constructor": { "en": { "text": "C" } } } } } } }
+    },
+    {
+      "id": "label-of-only-tabs-and-line-breaks",
+      "at": "ui.questions.pets.label.en.text",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "pets", "type": "boolean", "required": true }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "\t\r\n" } } } } } }
+    },
+    {
+      "id": "label-with-a-null-character",
+      "at": "ui.questions.pets.label.en.text",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "pets", "type": "boolean", "required": true }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets\u0000" } } } } } }
+    },
+    {
+      "id": "label-with-an-unpaired-surrogate",
+      "at": "ui.questions.pets.label.en.text",
+      "schemaRejects": false,
+      "definition": { "questions": [{ "id": "pets", "type": "boolean", "required": true }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets \ud800" } } } } } }
+    }
+  ]
+}
