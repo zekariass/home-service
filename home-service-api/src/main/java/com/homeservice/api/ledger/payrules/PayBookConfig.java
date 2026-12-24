@@ -25,8 +25,9 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * The validator reads the configured currencies and the market's currency, so a pay book whose
  * amounts do not fit its currency (ETB 40.005, UGX 500.5) or whose currency is not the market's
  * is refused before it is saved, not when it is evaluated. That holds in a market that is not
- * active too ({@link MarketCurrency}). P0.20 runs the validator on saving a draft, not on approval or publication, which is why
- * {@link PayRuleService} checks the currency again at every evaluation.
+ * active too ({@link MarketCurrency}). P0.20 runs the validator on saving a draft, not on
+ * approval or publication, which is why {@link PayRuleService} checks the currency again at every
+ * evaluation.
  * <p>
  * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 1; Plan §3
  * decision D1): the provider employment model, and with it every rate, amount, multiplier, share,

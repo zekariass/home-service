@@ -199,7 +199,16 @@ public class PayRuleService {
 		return version;
 	}
 
-	/** The current market's currency, read before anything else. */
+	/**
+	 * The current market's currency, read before anything else.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/51): whether a market that is
+	 * not active (being set up, or closed) may pay providers. Today pay is evaluated in any market
+	 * where a pay book is published, whatever the market's status; Design §10.8 does not
+	 * settle it. If the owner restricts it, the rule goes here, for {@link #evaluate} only: a
+	 * {@link #preview} and saving a draft (the validator in {@link PayBookConfig}) stay allowed, so
+	 * pay books can be prepared before a market opens. P1.F1 (earnings) depends on the answer.
+	 */
 	private String requireMarketCurrency() {
 		return this.marketCurrency.current();
 	}
