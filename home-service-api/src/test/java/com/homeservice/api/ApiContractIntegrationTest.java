@@ -3,28 +3,25 @@ package com.homeservice.api;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.lang.reflect.Method;
-import java.net.URISyntaxException;
-import java.nio.file.Path;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
 import org.jspecify.annotations.NullMarked;
 import org.junit.jupiter.api.Test;
 import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationContext;
-import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
-import org.springframework.core.type.filter.AnnotationTypeFilter;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.stereotype.Controller;
-import org.springframework.util.ClassUtils;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import tools.jackson.core.type.TypeReference;
@@ -90,15 +87,14 @@ class ApiContractIntegrationTest {
 	}
 
 	@Test
-	void everyControllerOfTheApplicationIsLoadedInTheTestProfile() throws URISyntaxException {
-		Path mainClasses = classesFolder(HomeServiceApiApplication.class);
-		ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false);
-		scanner.addIncludeFilter(new AnnotationTypeFilter(Controller.class));
+	void everyControllerOfTheApplicationIsLoadedInTheTestProfile() {
+		// ArchUnit reads the class files without evaluating @Conditional, unlike Spring's scanner,
+		// which would skip a conditional controller just as the application context does.
 		Set<String> notLoaded = new TreeSet<>();
-		for (var candidate : scanner.findCandidateComponents(HomeServiceApiApplication.class.getPackageName())) {
-			Class<?> type = ClassUtils.resolveClassName(Objects.requireNonNull(candidate.getBeanClassName()),
-					getClass().getClassLoader());
-			if (classesFolder(type).equals(mainClasses) && applicationContext.getBeanNamesForType(type).length == 0) {
+		for (JavaClass type : new ClassFileImporter().withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+			.importPackages(HomeServiceApiApplication.class.getPackageName())) {
+			if (type.isMetaAnnotatedWith(Controller.class)
+					&& applicationContext.getBeanNamesForType(type.reflect()).length == 0) {
 				notLoaded.add(type.getName());
 			}
 		}
@@ -108,11 +104,6 @@ class ApiContractIntegrationTest {
 					+ "every controller in the test profile (with a fake adapter if it needs one); never mark a "
 					+ "loaded-only-sometimes controller's operations x-implementation: planned")
 			.isEmpty();
-	}
-
-	/** The classes folder or jar a class was loaded from, to tell application classes from test classes. */
-	private static Path classesFolder(Class<?> type) throws URISyntaxException {
-		return Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI());
 	}
 
 	@Test
