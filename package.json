@@ -13,6 +13,7 @@
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
     "infra:reset": "docker compose down --volumes",
+    "dev": "node scripts/dev.mjs",
     "dev:api": "npm run infra:up && npm run api",
     "mobile": "npm run start -w home-mobile",
     "mobile:lint": "npm run lint -w home-mobile",

@@ -21,6 +21,27 @@ Managed home-services platform, kept in a single repository.
 
 ## Getting started
 
+Everything at once, from the repository root (after `npm run install:all`):
+
+```bash
+npm run dev            # the local services, then the API, Admin, website and provider app
+```
+
+It needs Docker running and `JAVA_HOME` pointing at JDK 25. It first starts the local services (`npm run infra:up`) and waits for their health checks, then starts the four apps together, each line of output behind the app's name. None of the apps needs the API to start (Admin and the website call it per request, and Metro bundles the provider app when it is opened), so they don't wait for it. The script reports each app as ready once it answers, and prints a summary when all four do:
+
+| App | Address | Ready when |
+|---|---|---|
+| API | http://localhost:8080 | `/actuator/health` answers 200 with status `UP` |
+| Admin | http://127.0.0.1:3001 (loopback only) | `/sign-in` answers 200 |
+| Website | http://localhost:3000 | `/` answers 200 |
+| Provider app (Expo dev server, Metro) | port 8081, `exp://` address in the output | Metro's `/status` answers `packager-status:running` |
+
+The ports are fixed. If one is taken, the command says which and starts nothing. The Expo server runs without key shortcuts or prompts, because its output is piped; open the app from the `exp://` address it prints, or run `npm run provider` in its own terminal to use the shortcuts (`a` for the Android emulator).
+
+**To stop it,** press Ctrl+C: it stops every app it started (a second Ctrl+C kills them at once). It also stops them all when any app exits with an error, and shows that app's last lines. The local services keep running; `npm run infra:down` stops them. Options, after `--`: `--skip-infra` when the services are already running, `--dry-run` to print what would start, and `--smoke` for the CI mode (below). `npm run dev -- --help` lists them.
+
+To run one app at a time instead:
+
 ```bash
 npm run dev:api        # starts the local services, then the API on http://localhost:8080
 ```
@@ -48,6 +69,7 @@ Run these from the repository root.
 | `npm run infra:up` | Start the local services and wait until they are healthy |
 | `npm run infra:down` | Stop the local services, keeping their data |
 | `npm run infra:reset` | Stop the local services and delete their data |
+| `npm run dev` | Start the local services, then the API, Admin, website and provider app together (see "Getting started"); Ctrl+C stops the apps |
 | `npm run dev:api` | Start the local services, then the API |
 | `npm run mobile` | Start the Expo dev server |
 | `npm run mobile:lint` / `mobile:typecheck` | Lint or typecheck the mobile app (the typecheck first writes the git-ignored `expo-env.d.ts`, as `expo start` would) |
@@ -133,3 +155,4 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 | `packages` | Root `npm ci`, then typecheck and test every package in `packages/`, the message catalogue check (`npm run i18n:check`) and the single-React check (`npm run check:react`) |
 | `migrations` | The script tests, then `scripts/check-migrations.mjs`: on a pull request against its base branch, on a push to `main` against `main` before the push |
 | `contract` | `npm ci` in `contracts/`, the contract lint, the checker's tests, `scripts/check-contract.mjs` (breaking changes, against the same base as `migrations`), a mock-server smoke test, and that the generated API types in `packages/api-client` are current |
+| `smoke` | Root `npm ci` on JDK 25, then `npm run dev -- --smoke`: starts the Compose services and all four apps, waits until each answers (15-minute limit), then stops them all. On failure it prints each app's last lines and uploads the full logs and the services' logs as the `smoke-logs` artifact |

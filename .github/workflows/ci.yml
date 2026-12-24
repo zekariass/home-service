@@ -1,5 +1,5 @@
 # CI for every pull request and every push to main (Plan P0.03).
-# The job names (api, website, admin, mobile, provider, packages, migrations, contract) are meant to become the required status
+# The job names (api, website, admin, mobile, provider, packages, migrations, contract, smoke) are meant to become the required status
 # checks on main once the owner enables branch protection (task H.4). Renaming a job then
 # breaks branch protection, so change job names together with the repository settings.
 #
@@ -355,3 +355,53 @@ jobs:
           curl -sf http://127.0.0.1:4010/api/v1/markets | grep -q '"items"' || status=1
           kill "$mock" || true
           if [ "$status" -ne 0 ]; then cat prism.log; exit 1; fi
+
+  # The whole local stack from one command (H-2, Phase 0 exit criterion 1): `npm run dev` in its CI
+  # mode (scripts/dev.mjs --smoke) starts the Compose services and waits for their health checks,
+  # then starts the API (local profile), Admin, the website and the provider app's Expo dev server
+  # together, and waits until each answers: the API's /actuator/health with status UP, Admin's
+  # /sign-in and the website's / with 200, and Metro's /status. Then it stops every app (SIGTERM to
+  # each process group, SIGKILL after 30 s) and exits 0, or 1 if any app failed or did not answer
+  # within the timeout. On failure it prints each app's last lines; the full logs and the
+  # services' logs are uploaded as the smoke-logs artifact.
+  smoke:
+    name: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: home-service-api/pom.xml
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Start the stack and wait until every app answers
+        timeout-minutes: 20
+        env:
+          # Batch mode and no download progress for the API's Maven run (Maven 3.9+ reads MAVEN_ARGS).
+          MAVEN_ARGS: -B -ntp
+        run: npm run dev -- --smoke --timeout 15m --log-dir smoke-logs
+      - name: Local services' logs
+        if: failure()
+        run: |
+          mkdir -p smoke-logs
+          docker compose ps --all
+          docker compose logs --no-color --timestamps > smoke-logs/services.log 2>&1 || true
+          tail -n 100 smoke-logs/services.log
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-logs
+          path: smoke-logs/
+          retention-days: 7
