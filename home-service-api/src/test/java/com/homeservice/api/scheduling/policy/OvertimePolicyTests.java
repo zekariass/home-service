@@ -52,6 +52,16 @@ class OvertimePolicyTests {
 	}
 
 	@Test
+	void hugeInputsAreRefusedWithoutOverflow() {
+		Duration centuries = Duration.ofDays(300L * 366);
+
+		assertThat(extend(Duration.ZERO, centuries).refusal()).isEqualTo(Refusal.EXCEEDS_MAXIMUM);
+		assertThat(extend(centuries, Duration.ofMinutes(30)).refusal()).isEqualTo(Refusal.EXCEEDS_MAXIMUM);
+		assertThat(extend(Duration.ofSeconds(Long.MAX_VALUE), Duration.ofSeconds(Long.MAX_VALUE)).remaining())
+			.isEqualTo(Duration.ZERO);
+	}
+
+	@Test
 	void negativeDurationsAreRefused() {
 		assertThatIllegalArgumentException().isThrownBy(() -> extend(Duration.ofMinutes(-30), Duration.ofMinutes(30)));
 		assertThatIllegalArgumentException().isThrownBy(() -> extend(Duration.ZERO, Duration.ofMinutes(-30)));

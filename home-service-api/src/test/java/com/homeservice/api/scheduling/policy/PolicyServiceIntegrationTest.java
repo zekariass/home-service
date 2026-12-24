@@ -60,6 +60,10 @@ class PolicyServiceIntegrationTest {
 	@Autowired
 	ConfigVersions versions;
 
+	/** The registered config types, which ConfigVersions requires. */
+	@Autowired
+	PolicyTypes types;
+
 	@Autowired
 	TestClock clock;
 
@@ -80,7 +84,7 @@ class PolicyServiceIntegrationTest {
 
 	@Test
 	void cancellations23And25HoursBeforeAVisitMatchThePublishedPolicy() {
-		ConfigVersion published = publish(PolicyConfigTypes.CANCELLATION, IllustrativePolicies.CANCELLATION_JSON);
+		ConfigVersion published = publish(this.types.of(PolicyKind.CANCELLATION), IllustrativePolicies.CANCELLATION_JSON);
 		PolicyVersion inForce = inEthiopia(
 				() -> this.policies.activeAt(PolicyKind.CANCELLATION, this.key, this.clock.instant()))
 			.orElseThrow();
@@ -104,9 +108,9 @@ class PolicyServiceIntegrationTest {
 
 	@Test
 	void aStoredRefKeepsItsVersionAfterANewOneIsPublished() {
-		ConfigVersion v1 = publish(PolicyConfigTypes.CANCELLATION, IllustrativePolicies.CANCELLATION_JSON);
+		ConfigVersion v1 = publish(this.types.of(PolicyKind.CANCELLATION), IllustrativePolicies.CANCELLATION_JSON);
 		this.clock.advance(Duration.ofMinutes(1));
-		ConfigVersion v2 = publish(PolicyConfigTypes.CANCELLATION,
+		ConfigVersion v2 = publish(this.types.of(PolicyKind.CANCELLATION),
 				IllustrativePolicies.CANCELLATION_JSON.replace("PT24H", "PT48H"));
 
 		assertThat(inEthiopia(() -> this.policies.activeAt(PolicyKind.CANCELLATION, this.key, this.clock.instant()))
@@ -120,16 +124,16 @@ class PolicyServiceIntegrationTest {
 
 	@Test
 	void aPolicyCannotBePublishedWithoutASecondStaffMember() {
-		ConfigVersion draft = inEthiopia(() -> this.versions.createDraft(PolicyConfigTypes.CANCELLATION, this.key,
+		ConfigVersion draft = inEthiopia(() -> this.versions.createDraft(this.types.of(PolicyKind.CANCELLATION), this.key,
 				IllustrativePolicies.content(IllustrativePolicies.CANCELLATION_JSON), "illustrative", MAKER));
 
 		assertThatExceptionOfType(TransitionRejectedException.class)
 			.isThrownBy(() -> inEthiopia(
-					() -> this.versions.publish(PolicyConfigTypes.CANCELLATION, draft.id(), null, MAKER)))
+					() -> this.versions.publish(this.types.of(PolicyKind.CANCELLATION), draft.id(), null, MAKER)))
 			.satisfies(ex -> assertThat(ex.guard()).isEqualTo("approval-not-required"));
-		inEthiopia(() -> this.versions.submitForApproval(PolicyConfigTypes.CANCELLATION, draft.id(), null, MAKER));
+		inEthiopia(() -> this.versions.submitForApproval(this.types.of(PolicyKind.CANCELLATION), draft.id(), null, MAKER));
 		assertThatExceptionOfType(TransitionRejectedException.class)
-			.isThrownBy(() -> inEthiopia(() -> this.versions.approve(PolicyConfigTypes.CANCELLATION, draft.id(), MAKER)))
+			.isThrownBy(() -> inEthiopia(() -> this.versions.approve(this.types.of(PolicyKind.CANCELLATION), draft.id(), MAKER)))
 			.satisfies(ex -> assertThat(ex.guard()).isEqualTo("approver-is-not-maker"));
 	}
 
@@ -139,16 +143,38 @@ class PolicyServiceIntegrationTest {
 				"\"minNotice\": \"PT2H\"");
 
 		assertThatExceptionOfType(InvalidConfigContentException.class)
-			.isThrownBy(() -> inEthiopia(() -> this.versions.createDraft(PolicyConfigTypes.CANCELLATION, this.key,
+			.isThrownBy(() -> inEthiopia(() -> this.versions.createDraft(this.types.of(PolicyKind.CANCELLATION), this.key,
 					IllustrativePolicies.content(withoutLastTier), null, MAKER)))
 			.satisfies(ex -> assertThat(ex.problems()).containsExactly(
 					"/tiers/1/minNotice: the last tier must have a minNotice of PT0S, so that every notice is covered"));
-		assertThat(inEthiopia(() -> this.versions.history(PolicyConfigTypes.CANCELLATION, this.key))).isEmpty();
+		assertThat(inEthiopia(() -> this.versions.history(this.types.of(PolicyKind.CANCELLATION), this.key))).isEmpty();
+	}
+
+	@Test
+	void theRegisteredValidatorChecksTheCurrencyAgainstTheSeededCurrenciesAndTheMarket() {
+		String inDollars = IllustrativePolicies.CANCELLATION_JSON.replace("ETB", "USD");
+		String unknown = IllustrativePolicies.CANCELLATION_JSON.replace("ETB", "XYZ");
+		String tooFine = IllustrativePolicies.CANCELLATION_JSON.replace("\"increment\": \"0.01\"",
+				"\"increment\": \"0.001\"");
+
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.versions.createDraft(this.types.of(PolicyKind.CANCELLATION),
+					this.key, IllustrativePolicies.content(inDollars), null, MAKER)))
+			.satisfies(ex -> assertThat(ex.problems()).containsExactly("/currency: must be the market's currency, ETB"));
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.versions.createDraft(this.types.of(PolicyKind.CANCELLATION),
+					this.key, IllustrativePolicies.content(unknown), null, MAKER)))
+			.satisfies(ex -> assertThat(ex.problems()).containsExactly("/currency: is not a configured currency"));
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.versions.createDraft(this.types.of(PolicyKind.CANCELLATION),
+					this.key, IllustrativePolicies.content(tooFine), null, MAKER)))
+			.satisfies(ex -> assertThat(ex.problems())
+				.containsExactly("/rounding/increment: is finer than the minor unit of ETB (2 decimal places)"));
 	}
 
 	@Test
 	void aRefOfAnotherKindIsNotFound() {
-		ConfigVersion rescheduling = publish(PolicyConfigTypes.RESCHEDULING, IllustrativePolicies.RESCHEDULING_JSON);
+		ConfigVersion rescheduling = publish(this.types.of(PolicyKind.RESCHEDULING), IllustrativePolicies.RESCHEDULING_JSON);
 		ConfigVersionRef asCancellation = new ConfigVersionRef(PolicyKind.CANCELLATION.typeName(), this.key,
 				rescheduling.number());
 

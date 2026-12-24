@@ -26,18 +26,35 @@ import com.homeservice.api.shared.money.Money;
  * <b>Versions.</b> New work (an offer, a new agreement) takes the version in force with
  * {@link #activeAt} and stores its {@link PolicyVersion#ref() ref}. Everything after that
  * evaluates the stored ref, so a later policy change never changes what an agreement agreed. A
- * ref must be of a published version (one archived since still counts); a draft or a version
- * awaiting approval is refused.
+ * ref must be of a version that was published; a draft, a version awaiting approval, and a
+ * rejected or discarded one are refused. An archived version is accepted, because agreements
+ * made under it keep it. That includes a version archived while it was still scheduled, which
+ * never took effect: {@link #activeAt} never returns one, so only a ref stored by other means
+ * can name it. Whether such a ref may still be evaluated is for P0.25 to decide (it can compare
+ * the agreement's time with the version's effective time).
+ * <p>
+ * <b>Evaluate once, then store the quote.</b> Every evaluation uses the current time from the
+ * clock, so the same question asked later can get another answer (a tier boundary passes, a trial
+ * ends). A caller therefore evaluates once, in the transaction of the request it answers (the
+ * customer's cancellation, the change request), and stores the quote with the policy version ref
+ * on that record (P0.25). Retries, event listeners and billing use the stored quote and never
+ * evaluate again. OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, O9): whether
+ * operations may evaluate at the time the customer asked (for example a request made by phone
+ * and entered later) is for the owner; it is not built.
  * <p>
  * <b>Evaluation</b> is a pure function of the version's content, the arguments and the current
  * time from the injected {@link Clock}. Each result records the version and content hash it used,
  * and the time it was evaluated for.
  * <p>
  * <b>Money.</b> Prices are {@link Money} in the policy's currency (a different one throws
- * {@link com.homeservice.api.shared.money.CurrencyMismatchException}). The price is the
- * occurrence's agreed amount; until the pricing engine's price snapshots exist (P0.23) the caller
- * passes the amount. Fees are rounded with the policy's own rounding rule and returned at the
- * currency's precision.
+ * {@link com.homeservice.api.shared.money.CurrencyMismatchException}), aligned to its decimal
+ * places. The price is the occurrence's agreed amount; until the pricing engine's price snapshots
+ * exist (P0.23) the caller passes the amount. Fees are rounded with the policy's own rounding
+ * rule, never past the price a percentage is taken from, and returned at the currency's
+ * precision. OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, O4): which amount
+ * is "the agreed amount" a percentage applies to (list price, discounted price, or what was paid
+ * after promotions and credits, Design §6.8, §10.9) is not decided; it is tied to P0.23's price
+ * snapshot.
  * <p>
  * <b>Market scope.</b> Works in the caller's {@link MarketScope} and never enters one. Every
  * method throws {@link com.homeservice.api.shared.market.MarketScopeRequiredException} without a
@@ -48,12 +65,15 @@ public class PolicyService {
 
 	private final ConfigVersions versions;
 
+	private final PolicyTypes types;
+
 	private final CurrencyDefinitions currencies;
 
 	private final Clock clock;
 
-	PolicyService(ConfigVersions versions, CurrencyDefinitions currencies, Clock clock) {
+	PolicyService(ConfigVersions versions, PolicyTypes types, CurrencyDefinitions currencies, Clock clock) {
 		this.versions = versions;
+		this.types = types;
 		this.currencies = currencies;
 		this.clock = clock;
 	}
@@ -65,7 +85,7 @@ public class PolicyService {
 	 */
 	public Optional<PolicyVersion> activeAt(PolicyKind kind, String policyKey, Instant at) {
 		MarketScope.require();
-		return this.versions.activeAt(PolicyConfigTypes.of(kind), policyKey, at).map(PolicyService::version);
+		return this.versions.activeAt(this.types.of(kind), policyKey, at).map(PolicyService::version);
 	}
 
 	/**
@@ -161,7 +181,7 @@ public class PolicyService {
 	private ConfigVersion load(PolicyKind kind, ConfigVersionRef ref) {
 		Objects.requireNonNull(ref, "policy");
 		MarketScope.require();
-		ConfigVersion version = this.versions.get(PolicyConfigTypes.of(kind), ref);
+		ConfigVersion version = this.versions.get(this.types.of(kind), ref);
 		if (version.status() != Status.PUBLISHED && version.status() != Status.ARCHIVED) {
 			throw new IllegalArgumentException(
 					"Policy " + ref + " is " + version.status() + ": only a published version can be evaluated");

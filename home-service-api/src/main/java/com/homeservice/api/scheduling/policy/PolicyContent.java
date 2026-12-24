@@ -10,8 +10,10 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
@@ -19,13 +21,28 @@ import org.jspecify.annotations.Nullable;
 import com.homeservice.api.administration.versioning.ConfigContent;
 import com.homeservice.api.scheduling.policy.PolicyTerms.Charge;
 import com.homeservice.api.scheduling.policy.PolicyTerms.MoneyTerms;
+import com.homeservice.api.shared.money.CurrencyDefinition;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
 
 import tools.jackson.databind.JsonNode;
 
 /**
  * Reads and validates policy content (schema version 1), in the format documented on
  * {@link PolicyKind}. The same reader validates a draft (through each config type's validator)
- * and reads a stored version for evaluation, so what can be published can always be evaluated.
+ * and reads a stored version for evaluation.
+ * <p>
+ * <b>Currency checks.</b> With {@link CurrencyRules} (the config types' validators have them), it
+ * also checks that the currency is configured, that it is the current market's currency, and that
+ * the rounding step and every fixed amount fit its decimal places. Content that passes them can
+ * be evaluated: nothing a maker and a checker approved fails later with a currency or rounding
+ * error. The market's currency is checked only when the validator runs in a market scope for an
+ * active market (P0.20 validates drafts and imports in the caller's market); otherwise
+ * evaluation still refuses a price in another currency. Reading a stored version for evaluation
+ * skips these checks, because evaluation checks the same things against the actual price.
+ * <p>
+ * <b>Bounds.</b> Every duration is at most {@link #MAX_DURATION} and a trial at most
+ * {@link #MAX_DAYS} days: a technical limit against overflow and typos, not a business value. An
+ * overtime step is at least {@link #MIN_STEP}, and the maximum a whole number of steps.
  * <p>
  * Problems are reported with the JSON Pointer of the value, in words an Admin user can act on,
  * and every problem in the content is reported at once.
@@ -44,31 +61,65 @@ final class PolicyContent {
 
 	private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
+	/** The longest duration any policy value may have (about ten years); a technical bound. */
+	static final int MAX_DAYS = 3660;
+
+	static final Duration MAX_DURATION = Duration.ofDays(MAX_DAYS);
+
+	/** The shortest overtime step; a technical bound that keeps step arithmetic small. */
+	static final Duration MIN_STEP = Duration.ofMinutes(1);
+
 	private final List<String> problems = new ArrayList<>();
 
-	private PolicyContent() {
+	private final @Nullable CurrencyRules rules;
+
+	/** The definition of the content's currency, once read, when {@link #rules} are given. */
+	private @Nullable CurrencyDefinition definition;
+
+	private PolicyContent(@Nullable CurrencyRules rules) {
+		this.rules = rules;
 	}
 
-	/** Every problem in {@code content} as a policy of {@code kind}, or none. */
+	/**
+	 * What the validator knows about currencies.
+	 *
+	 * @param currencies the configured currencies
+	 * @param marketCurrency the current market's currency, if it is known where the validator runs
+	 */
+	record CurrencyRules(CurrencyDefinitions currencies, Supplier<Optional<String>> marketCurrency) {
+
+		CurrencyRules {
+			Objects.requireNonNull(currencies, "currencies");
+			Objects.requireNonNull(marketCurrency, "marketCurrency");
+		}
+
+	}
+
+	/** Every format problem in {@code content} as a policy of {@code kind}, without currency checks. */
 	static List<String> problems(PolicyKind kind, ConfigContent content) {
-		return read(kind, content).problems();
+		return read(kind, content, null).problems();
+	}
+
+	/** Every problem in {@code content} as a policy of {@code kind}, with the currency checks. */
+	static List<String> problems(PolicyKind kind, ConfigContent content, CurrencyRules rules) {
+		return read(kind, content, Objects.requireNonNull(rules, "rules")).problems();
 	}
 
 	/** A cancellation or rescheduling policy. */
 	static NoticeChargePolicy noticeCharge(ConfigContent content, String label) {
-		return (NoticeChargePolicy) require(read(PolicyKind.CANCELLATION, content), label);
+		return (NoticeChargePolicy) require(read(PolicyKind.CANCELLATION, content, null), label);
 	}
 
 	static RefundPolicy refund(ConfigContent content, String label) {
-		return (RefundPolicy) require(read(PolicyKind.REFUND, content), label);
+		return (RefundPolicy) require(read(PolicyKind.REFUND, content, null), label);
 	}
 
 	static OvertimePolicy overtime(ConfigContent content, String label) {
-		return (OvertimePolicy) require(read(PolicyKind.OVERTIME, content), label);
+		return (OvertimePolicy) require(read(PolicyKind.OVERTIME, content, null), label);
 	}
 
 	static ReplacementPolicy replacement(ConfigContent content, String label) {
-		return (ReplacementPolicy) require(read(PolicyKind.REPLACEMENT, content), label);
+		return (ReplacementPolicy) require(read(PolicyKind.REPLACEMENT, content, null), label);
 	}
 
 	private record Result(@Nullable Object value, List<String> problems) {
@@ -83,8 +134,8 @@ final class PolicyContent {
 		return value;
 	}
 
-	private static Result read(PolicyKind kind, ConfigContent content) {
-		PolicyContent reader = new PolicyContent();
+	private static Result read(PolicyKind kind, ConfigContent content, @Nullable CurrencyRules rules) {
+		PolicyContent reader = new PolicyContent(rules);
 		JsonNode root = content.tree();
 		Object value = switch (kind) {
 			case CANCELLATION, RESCHEDULING -> reader.readNoticeCharge(root);
@@ -178,7 +229,7 @@ final class PolicyContent {
 			for (RefundCase refundCase : RefundCase.values()) {
 				JsonNode node = cases.get(refundCase.name());
 				if (node != null) {
-					RefundPolicy.Rule rule = readRefundRule(node, "/cases/" + refundCase.name());
+					RefundPolicy.Rule rule = readRefundRule(node, "/cases/" + refundCase.name(), refundCase);
 					if (rule != null) {
 						rules.put(refundCase, rule);
 					}
@@ -189,12 +240,12 @@ final class PolicyContent {
 				: new RefundPolicy(money, rules);
 	}
 
-	private RefundPolicy.@Nullable Rule readRefundRule(JsonNode node, String path) {
+	private RefundPolicy.@Nullable Rule readRefundRule(JsonNode node, String path, RefundCase refundCase) {
 		if (!node.isObject()) {
 			problem(path, "must be an object");
 			return null;
 		}
-		RefundRuleType type = choice(node, "rule", path, RefundRuleType.class, EnumSet.allOf(RefundRuleType.class));
+		RefundRuleType type = choice(node, "rule", path, RefundRuleType.class, refundCase.allowedRules());
 		if (type == null) {
 			properties(node, path, Set.of("rule"), Set.of("percent"));
 			return null;
@@ -211,10 +262,14 @@ final class PolicyContent {
 	private @Nullable OvertimePolicy readOvertime(JsonNode root) {
 		properties(root, "", Set.of("step", "maximumPerOccurrence"), Set.of());
 		Duration step = duration(root, "step", "");
-		if (step != null && step.isZero()) {
-			problem("/step", "must be longer than zero");
+		if (step != null && step.compareTo(MIN_STEP) < 0) {
+			problem("/step", "must be at least " + MIN_STEP);
+			step = null;
 		}
 		Duration maximum = duration(root, "maximumPerOccurrence", "");
+		if (step != null && maximum != null && !step.multipliedBy(maximum.dividedBy(step)).equals(maximum)) {
+			problem("/maximumPerOccurrence", "must be a whole number of steps of " + step);
+		}
 		return (step == null || maximum == null || !this.problems.isEmpty()) ? null : new OvertimePolicy(step, maximum);
 	}
 
@@ -222,6 +277,10 @@ final class PolicyContent {
 		properties(root, "", Set.of("currency", "rounding", "trialDays", "replacementWithin", "afterTrial"), Set.of());
 		MoneyTerms money = readMoneyTerms(root);
 		Integer trialDays = wholeNumber(root, "trialDays", "");
+		if (trialDays != null && trialDays > MAX_DAYS) {
+			problem("/trialDays", "must be at most " + MAX_DAYS);
+			trialDays = null;
+		}
 		Duration within = duration(root, "replacementWithin", "");
 		Charge afterTrial = readCharge(root.get("afterTrial"), "/afterTrial");
 		return (money == null || trialDays == null || within == null || afterTrial == null
@@ -236,6 +295,20 @@ final class PolicyContent {
 			problem("/currency", "must be an ISO 4217 code of three upper-case letters, for example ETB");
 			currency = null;
 		}
+		if (currency != null && this.rules != null) {
+			Optional<CurrencyDefinition> known = this.rules.currencies().find(currency);
+			if (known.isEmpty()) {
+				problem("/currency", "is not a configured currency");
+			}
+			else {
+				this.definition = known.get();
+				String code = currency;
+				this.rules.marketCurrency()
+					.get()
+					.filter(marketCurrency -> !marketCurrency.equals(code))
+					.ifPresent(marketCurrency -> problem("/currency", "must be the market's currency, " + marketCurrency));
+			}
+		}
 		JsonNode rounding = root.get("rounding");
 		RoundingMode mode = null;
 		BigDecimal increment = null;
@@ -247,6 +320,9 @@ final class PolicyContent {
 			if (increment != null && increment.signum() == 0) {
 				problem("/rounding/increment", "must be greater than zero");
 				increment = null;
+			}
+			if (increment != null) {
+				checkFitsCurrency(increment, "/rounding/increment", "is finer than the minor unit of");
 			}
 		}
 		return (currency == null || mode == null || increment == null) ? null
@@ -283,6 +359,9 @@ final class PolicyContent {
 			case FIXED -> {
 				properties(node, path, Set.of("type", "amount"), Set.of());
 				BigDecimal amount = decimal(node, "amount", path);
+				if (amount != null) {
+					checkFitsCurrency(amount, path + "/amount", "has more decimal places than");
+				}
 				yield (amount == null) ? null : new Charge.Fixed(amount);
 			}
 		};
@@ -293,6 +372,14 @@ final class PolicyContent {
 
 		FREE, NOT_ALLOWED, PERCENTAGE_OF_PRICE, FIXED
 
+	}
+
+	/** Reports a problem if {@code value} has more decimal places than the content's currency. */
+	private void checkFitsCurrency(BigDecimal value, String path, String message) {
+		CurrencyDefinition currency = this.definition;
+		if (currency != null && value.stripTrailingZeros().scale() > currency.exponent()) {
+			problem(path, message + " " + currency.code() + " (" + currency.exponent() + " decimal places)");
+		}
 	}
 
 	// --- Values ---
@@ -355,7 +442,7 @@ final class PolicyContent {
 		return value.intValue();
 	}
 
-	/** A non-negative ISO-8601 duration. */
+	/** A non-negative ISO-8601 duration of at most {@link #MAX_DURATION}. */
 	private @Nullable Duration duration(JsonNode node, String name, String path) {
 		String text = text(node, name, path);
 		if (text == null) {
@@ -365,6 +452,10 @@ final class PolicyContent {
 			Duration duration = Duration.parse(text);
 			if (duration.isNegative()) {
 				problem(path + "/" + name, "must not be negative");
+				return null;
+			}
+			if (duration.compareTo(MAX_DURATION) > 0) {
+				problem(path + "/" + name, "must be at most " + MAX_DURATION + " (" + MAX_DAYS + " days)");
 				return null;
 			}
 			return duration;

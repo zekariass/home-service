@@ -141,6 +141,67 @@ class NoticeChargePolicyTests {
 	}
 
 	@Test
+	void aPercentageFeeRoundedToACoarseStepNeverExceedsThePrice() {
+		// 100% of ETB 13.00 rounded half up to a step of 5 birr would be ETB 15.00.
+		NoticeChargePolicy fiveBirr = policy(IllustrativePolicies.CANCELLATION_JSON.replace("\"percent\": \"50\"",
+				"\"percent\": \"100\"").replace("\"increment\": \"0.01\"", "\"increment\": \"5\""));
+
+		NoticeChargeQuote quote = fiveBirr.evaluate(VERSION, START, START.minus(Duration.ofHours(1)),
+				Money.of("13.00", "ETB"), ETB);
+
+		assertThat(quote.fee().amount().toPlainString()).isEqualTo("13.00");
+	}
+
+	@Test
+	void aPriceWithMoreDecimalPlacesThanTheCurrencyIsRefused() {
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> cancel(START.minus(Duration.ofHours(23)), Money.of("1250.005", "ETB")));
+	}
+
+	@Test
+	void aMiddleTierAppliesBetweenItsNoticeAndTheNextLongerOne() {
+		NoticeChargePolicy threeTiers = policy("""
+				{"currency": "ETB", "rounding": {"mode": "HALF_UP", "increment": "0.01"},
+				 "tiers": [
+				   {"minNotice": "PT48H", "charge": {"type": "FREE"}, "providerCompensated": false},
+				   {"minNotice": "PT24H", "charge": {"type": "PERCENTAGE_OF_PRICE", "percent": "25"},
+				    "providerCompensated": false},
+				   {"minNotice": "PT0S", "charge": {"type": "PERCENTAGE_OF_PRICE", "percent": "50"},
+				    "providerCompensated": true}],
+				 "afterStart": {"charge": {"type": "NOT_ALLOWED"}, "providerCompensated": false}}
+				""");
+
+		assertThat(threeTiers.evaluate(VERSION, START, START.minus(Duration.ofHours(48)), PRICE, ETB).outcome())
+			.isEqualTo(ChargeOutcome.FREE);
+		NoticeChargeQuote middle = threeTiers.evaluate(VERSION, START, START.minus(Duration.ofHours(30)), PRICE, ETB);
+		assertThat(middle.tierMinNotice()).isEqualTo(Duration.ofHours(24));
+		assertThat(middle.fee()).isEqualTo(Money.of("312.50", "ETB"));
+		assertThat(middle.providerCompensated()).isFalse();
+		assertThat(threeTiers.evaluate(VERSION, START, START.minus(Duration.ofHours(24)), PRICE, ETB).tierMinNotice())
+			.isEqualTo(Duration.ofHours(24));
+		assertThat(threeTiers.evaluate(VERSION, START, START.minus(Duration.ofHours(23)), PRICE, ETB).fee())
+			.isEqualTo(Money.of("625.00", "ETB"));
+	}
+
+	@Test
+	void theNoticeIsElapsedTimeEvenAcrossADaylightSavingChange() {
+		// New York leaves daylight saving time on 2030-11-03. A visit at 09:00 local on 3 November,
+		// cancelled at 09:00 local on 2 November, has 25 hours' notice, not 24.
+		Instant visit = Instant.parse("2030-11-03T14:00:00Z");
+		Instant sameWallTimeTheDayBefore = Instant.parse("2030-11-02T13:00:00Z");
+		Instant twentyThreeHoursBefore = visit.minus(Duration.ofHours(23));
+
+		NoticeChargeQuote dayBefore = IllustrativePolicies.cancellation()
+			.evaluate(VERSION, visit, sameWallTimeTheDayBefore, PRICE, ETB);
+		NoticeChargeQuote late = IllustrativePolicies.cancellation()
+			.evaluate(VERSION, visit, twentyThreeHoursBefore, PRICE, ETB);
+
+		assertThat(dayBefore.notice()).isEqualTo(Duration.ofHours(25));
+		assertThat(dayBefore.outcome()).isEqualTo(ChargeOutcome.FREE);
+		assertThat(late.outcome()).isEqualTo(ChargeOutcome.FEE);
+	}
+
+	@Test
 	void aPriceInAnotherCurrencyIsRefused() {
 		assertThatExceptionOfType(CurrencyMismatchException.class)
 			.isThrownBy(() -> cancel(START.minus(Duration.ofHours(23)), Money.of("85000", "UGX")));

@@ -17,8 +17,12 @@ package com.homeservice.api.scheduling.policy;
  * </ul>
  * A <b>charge</b> is one of {@code {"type": "FREE"}}, {@code {"type": "NOT_ALLOWED"}},
  * {@code {"type": "PERCENTAGE_OF_PRICE", "percent": "50"}} (0 to 100) or
- * {@code {"type": "FIXED", "amount": "200.00"}}. Unknown properties are refused, so a typo cannot
- * pass silently.
+ * {@code {"type": "FIXED", "amount": "200.00"}}. A percentage fee never exceeds the price it is
+ * taken from, even when rounding to a coarse step would push it past. Unknown properties are
+ * refused, so a typo cannot pass silently.
+ * <p>
+ * The currency must be configured and be the market's, and the rounding step and fixed amounts
+ * must fit its decimal places. Every duration is at most 3660 days, a technical bound.
  */
 public enum PolicyKind {
 
@@ -38,7 +42,11 @@ public enum PolicyKind {
 	 * {@code providerCompensated} says whether the assigned provider is owed their late-cancellation
 	 * share for this window. The share itself is a pay rule (Design §10.8, P0.24), kept out of the
 	 * policy so that a customer price or discount never changes provider pay. It must be
-	 * {@code false} for a {@code NOT_ALLOWED} charge.
+	 * {@code false} for a {@code NOT_ALLOWED} charge, because then there is no cancellation to
+	 * compensate. That does <em>not</em> mean the provider goes unpaid when the visit cannot happen
+	 * at or after the start: a customer who denies access or is absent (Design §7.5) is a visit-day
+	 * exception handled by fulfilment and the pay rules (P1.E1), not a cancellation under this
+	 * policy.
 	 * <p>
 	 * Example (illustrative values only): <pre>{@code
 	 * {"currency": "ETB", "rounding": {"mode": "HALF_UP", "increment": "0.01"},
@@ -56,7 +64,8 @@ public enum PolicyKind {
 
 	/**
 	 * Refunds (Design §10.7): {@code currency}, {@code rounding} and {@code cases}, an object with
-	 * one rule for every {@link RefundCase}: {@code {"rule": "FULL"}}, {@code {"rule": "NONE"}},
+	 * one rule for every {@link RefundCase}, of a type that case allows ({@link
+	 * RefundCase#allowedRules()}): {@code {"rule": "FULL"}}, {@code {"rule": "NONE"}},
 	 * {@code {"rule": "PERCENTAGE_OF_PAID", "percent": "50"}}, {@code {"rule":
 	 * "PAID_MINUS_CHARGE"}} (what was paid less the charge the cancellation or rescheduling policy
 	 * set) or {@code {"rule": "PRO_RATA"}} (the uncovered share of the period, for a placement's gap
@@ -68,7 +77,9 @@ public enum PolicyKind {
 	 * Overtime extensions (Design §6.6): {@code {"step": "PT30M", "maximumPerOccurrence":
 	 * "PT2H"}}. An extension must be a positive multiple of {@code step}, and the extensions of one
 	 * occurrence together at most {@code maximumPerOccurrence} ({@code "PT0S"} allows none). The
-	 * extra time is priced by the pricing rules, not here, and the customer always approves it.
+	 * step is at least one minute, and the maximum is a whole number of steps. There is no
+	 * "unlimited": a policy states a maximum. The extra time is priced by the pricing rules, not
+	 * here, and the customer always approves it.
 	 */
 	OVERTIME("scheduling.overtime-policy"),
 

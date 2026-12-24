@@ -37,10 +37,12 @@ record NoticeChargePolicy(MoneyTerms money, List<Tier> tiers, Rule afterStart) {
 	 * {@code afterStart} rule applies.
 	 * @throws com.homeservice.api.shared.money.CurrencyMismatchException if the price is not in the
 	 * policy's currency
+	 * @throws IllegalArgumentException if the price is negative or has more decimal places than the
+	 * currency allows
 	 */
 	NoticeChargeQuote evaluate(PolicyVersion policy, Instant occurrenceStart, Instant now, Money price,
 			CurrencyDefinition currency) {
-		this.money.requireInput(price, "Occurrence price");
+		this.money.requireInput(price, "Occurrence price", currency);
 		Duration notice = Duration.between(now, occurrenceStart);
 		if (notice.isNegative()) {
 			PricedCharge priced = PolicyTerms.price(this.afterStart.charge(), price, this.money, currency, policy);

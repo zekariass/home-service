@@ -31,10 +31,16 @@ record ReplacementPolicy(MoneyTerms money, int trialDays, Duration replacementWi
 	 * What a replacement the customer asks for at {@code now} costs. A pure function of its
 	 * arguments. The trial ends {@code trialDays} calendar days after the placement's start, at the
 	 * same local time in {@code zone}; a request before then is within the trial and free.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, O8): a request made before
+	 * the placement has even started (or any request with {@code trialDays} 0 made before the
+	 * start) counts as within the trial and is free. Design §4.2 only says a replacement during
+	 * the trial is free; the owner confirms the before-start case. Whether the trial length is a
+	 * policy value or a term of each offer (§4.2 step 4) is O5.
 	 */
 	ReplacementQuote evaluateCustomerRequest(PolicyVersion policy, Instant placementStart, ZoneId zone, Instant now,
 			Money monthlyFee, CurrencyDefinition currency) {
-		this.money.requireInput(monthlyFee, "Monthly fee");
+		this.money.requireInput(monthlyFee, "Monthly fee", currency);
 		Instant trialEndsAt = placementStart.atZone(zone).plusDays(this.trialDays).toInstant();
 		if (now.isBefore(trialEndsAt)) {
 			return new ReplacementQuote(policy, now, trialEndsAt, true, ChargeOutcome.FREE, this.money.zero(currency));

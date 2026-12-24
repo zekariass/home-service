@@ -1,13 +1,17 @@
 package com.homeservice.api.scheduling.policy;
 
+import java.util.Optional;
+
 import com.homeservice.api.administration.versioning.ConfigContent;
+import com.homeservice.api.scheduling.policy.PolicyContent.CurrencyRules;
 import com.homeservice.api.shared.money.CurrencyDefinition;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
 
 /**
  * Policy content for tests. <b>Every value here is illustrative</b>, chosen to exercise the rules,
  * and none of it is a business decision (Design §5.2, AGENTS.md rule 3).
  * <p>
- * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, open question 1; Plan §3
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, O1; Plan §3
  * decision D7): the real cancellation, rescheduling, refund, overtime and replacement values for
  * the launch services. When D7 is decided they are published
  * as configuration through Admin or the Market Pack seed (P1.L6), never written into code.
@@ -17,6 +21,22 @@ final class IllustrativePolicies {
 	static final CurrencyDefinition ETB = new CurrencyDefinition("ETB", 2);
 
 	static final CurrencyDefinition UGX = new CurrencyDefinition("UGX", 0);
+
+	/** ETB and UGX, as the markets module seeds them. */
+	static final CurrencyDefinitions CURRENCIES = code -> switch (code) {
+		case "ETB" -> Optional.of(ETB);
+		case "UGX" -> Optional.of(UGX);
+		default -> Optional.empty();
+	};
+
+	/** Currency checks with no current market. */
+	static final CurrencyRules NO_MARKET = new CurrencyRules(CURRENCIES, Optional::empty);
+
+	/** Currency checks in a market whose currency is ETB. */
+	static final CurrencyRules IN_ETHIOPIA = new CurrencyRules(CURRENCIES, () -> Optional.of("ETB"));
+
+	/** The config types, validating as in the Ethiopia market. */
+	static final PolicyTypes TYPES = PolicyTypes.create(IN_ETHIOPIA);
 
 	/**
 	 * Illustrative cancellation policy, in the shape of Design §10.7's example: free up to 24

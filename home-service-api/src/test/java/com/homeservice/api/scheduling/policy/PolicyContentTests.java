@@ -21,6 +21,8 @@ class PolicyContentTests {
 	@EnumSource(PolicyKind.class)
 	void theIllustrativePoliciesAreValid(PolicyKind kind) {
 		assertThat(problems(kind, illustrative(kind))).isEmpty();
+		assertThat(PolicyContent.problems(kind, ConfigContent.parse(illustrative(kind)), IllustrativePolicies.IN_ETHIOPIA))
+			.isEmpty();
 	}
 
 	@ParameterizedTest
@@ -45,6 +47,24 @@ class PolicyContentTests {
 
 		assertThat(problems(PolicyKind.CANCELLATION, json)).contains("/tiers/1/minNotice: tiers must be ordered "
 				+ "from the longest notice to the shortest, each shorter than the one before");
+	}
+
+	@Test
+	void twoTiersWithTheSameNoticeAreRefused() {
+		String json = IllustrativePolicies.CANCELLATION_JSON.replace("PT24H", "PT0S");
+
+		assertThat(problems(PolicyKind.CANCELLATION, json)).containsExactly("/tiers/1/minNotice: tiers must be ordered "
+				+ "from the longest notice to the shortest, each shorter than the one before");
+	}
+
+	@Test
+	void durationsHaveATechnicalUpperBound() {
+		String json = IllustrativePolicies.CANCELLATION_JSON.replace("PT24H", "P3661D");
+
+		assertThat(problems(PolicyKind.CANCELLATION, json))
+			.containsExactly("/tiers/0/minNotice: must be at most PT87840H (3660 days)");
+		assertThat(problems(PolicyKind.CANCELLATION, IllustrativePolicies.CANCELLATION_JSON.replace("PT24H", "P3660D")))
+			.isEmpty();
 	}
 
 	@Test
@@ -120,15 +140,78 @@ class PolicyContentTests {
 
 	@Test
 	void aPercentageRefundNeedsItsPercentage() {
-		String json = IllustrativePolicies.REFUND_JSON.replace("{\"rule\": \"FULL\"}", "{\"rule\": \"PERCENTAGE_OF_PAID\"}");
+		String json = IllustrativePolicies.REFUND_JSON.replace("{\"rule\": \"PAID_MINUS_CHARGE\"}",
+				"{\"rule\": \"PERCENTAGE_OF_PAID\"}");
 
-		assertThat(problems(PolicyKind.REFUND, json)).containsExactly("/cases/NO_PROVIDER_ASSIGNED/percent: is required");
+		assertThat(problems(PolicyKind.REFUND, json)).containsExactly("/cases/CUSTOMER_CANCELLATION/percent: is required");
 	}
 
 	@Test
-	void anOvertimeStepMustBeLongerThanZero() {
+	void eachRefundCaseAllowsOnlyItsRuleTypes() {
+		String json = IllustrativePolicies.REFUND_JSON.replace("{\"rule\": \"PAID_MINUS_CHARGE\"}", "{\"rule\": \"PRO_RATA\"}")
+			.replace("{\"rule\": \"FULL\"}", "{\"rule\": \"NONE\"}")
+			.replace("\"PLACEMENT_COVER_GAP\": {\"rule\": \"PRO_RATA\"}", "\"PLACEMENT_COVER_GAP\": {\"rule\": \"FULL\"}");
+
+		assertThat(problems(PolicyKind.REFUND, json)).containsExactlyInAnyOrder(
+				"/cases/CUSTOMER_CANCELLATION/rule: must be one of [FULL, NONE, PAID_MINUS_CHARGE, PERCENTAGE_OF_PAID]",
+				"/cases/NO_PROVIDER_ASSIGNED/rule: must be one of [FULL]",
+				"/cases/PLACEMENT_COVER_GAP/rule: must be one of [PRO_RATA]");
+	}
+
+	// --- Currency checks (the config types' validators) ---
+
+	@Test
+	void anUnknownCurrencyIsRefused() {
+		assertThat(withCurrencies(PolicyKind.CANCELLATION, IllustrativePolicies.CANCELLATION_JSON.replace("ETB", "XYZ"),
+				IllustrativePolicies.NO_MARKET))
+			.containsExactly("/currency: is not a configured currency");
+	}
+
+	@Test
+	void anotherMarketsCurrencyIsRefused() {
+		String json = IllustrativePolicies.REFUND_JSON.replace("ETB", "UGX").replace("\"increment\": \"0.01\"",
+				"\"increment\": \"1\"");
+
+		assertThat(withCurrencies(PolicyKind.REFUND, json, IllustrativePolicies.IN_ETHIOPIA))
+			.containsExactly("/currency: must be the market's currency, ETB");
+		assertThat(withCurrencies(PolicyKind.REFUND, json, IllustrativePolicies.NO_MARKET)).isEmpty();
+	}
+
+	@Test
+	void aRoundingStepFinerThanTheCurrencyIsRefused() {
+		String json = IllustrativePolicies.CANCELLATION_JSON.replace("\"increment\": \"0.01\"", "\"increment\": \"0.001\"");
+
+		assertThat(withCurrencies(PolicyKind.CANCELLATION, json, IllustrativePolicies.IN_ETHIOPIA))
+			.containsExactly("/rounding/increment: is finer than the minor unit of ETB (2 decimal places)");
+		assertThat(problems(PolicyKind.CANCELLATION, json)).isEmpty();
+	}
+
+	@Test
+	void aFixedAmountFinerThanTheCurrencyIsRefused() {
+		String json = IllustrativePolicies.RESCHEDULING_JSON.replace("ETB", "UGX")
+			.replace("\"increment\": \"0.01\"", "\"increment\": \"1\"")
+			.replace("150.00", "150.50");
+
+		assertThat(withCurrencies(PolicyKind.RESCHEDULING, json, IllustrativePolicies.NO_MARKET))
+			.containsExactly("/tiers/1/charge/amount: has more decimal places than UGX (0 decimal places)");
+		assertThat(withCurrencies(PolicyKind.RESCHEDULING, json.replace("150.50", "150.00"), IllustrativePolicies.NO_MARKET))
+			.isEmpty();
+	}
+
+	@Test
+	void anOvertimeStepIsAtLeastAMinute() {
 		assertThat(problems(PolicyKind.OVERTIME, "{\"step\": \"PT0S\", \"maximumPerOccurrence\": \"PT2H\"}"))
-			.containsExactly("/step: must be longer than zero");
+			.containsExactly("/step: must be at least PT1M");
+		assertThat(problems(PolicyKind.OVERTIME, "{\"step\": \"PT0.000000001S\", \"maximumPerOccurrence\": \"PT2H\"}"))
+			.containsExactly("/step: must be at least PT1M");
+	}
+
+	@Test
+	void anOvertimeMaximumIsAWholeNumberOfSteps() {
+		assertThat(problems(PolicyKind.OVERTIME, "{\"step\": \"PT30M\", \"maximumPerOccurrence\": \"PT45M\"}"))
+			.containsExactly("/maximumPerOccurrence: must be a whole number of steps of PT30M");
+		assertThat(problems(PolicyKind.OVERTIME, "{\"step\": \"PT30M\", \"maximumPerOccurrence\": \"PT0S\"}"))
+			.isEmpty();
 	}
 
 	@Test
@@ -137,6 +220,8 @@ class PolicyContentTests {
 			.containsExactly("/trialDays: must be a whole number, 0 or more");
 		assertThat(problems(PolicyKind.REPLACEMENT, IllustrativePolicies.REPLACEMENT_JSON.replace("14", "-1")))
 			.containsExactly("/trialDays: must be a whole number, 0 or more");
+		assertThat(problems(PolicyKind.REPLACEMENT, IllustrativePolicies.REPLACEMENT_JSON.replace("14", "3661")))
+			.containsExactly("/trialDays: must be at most 3660");
 	}
 
 	@Test
@@ -145,7 +230,7 @@ class PolicyContentTests {
 			.isThrownBy(() -> PolicyContent.overtime(ConfigContent.parse("{\"step\": \"PT0S\"}"), "test/key/1"))
 			.satisfies(ex -> {
 				assertThat(ex.problems()).containsExactlyInAnyOrder("/maximumPerOccurrence: is required",
-						"/step: must be longer than zero");
+						"/step: must be at least PT1M");
 				assertThat(ex.getMessage()).startsWith("Policy test/key/1 cannot be evaluated");
 			});
 	}
@@ -162,6 +247,10 @@ class PolicyContentTests {
 
 	private static List<String> problems(PolicyKind kind, String json) {
 		return PolicyContent.problems(kind, ConfigContent.parse(json));
+	}
+
+	private static List<String> withCurrencies(PolicyKind kind, String json, PolicyContent.CurrencyRules rules) {
+		return PolicyContent.problems(kind, ConfigContent.parse(json), rules);
 	}
 
 }

@@ -1,5 +1,6 @@
 package com.homeservice.api.scheduling.policy;
 
+import static com.homeservice.api.scheduling.policy.IllustrativePolicies.TYPES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
@@ -50,13 +51,13 @@ class PolicyServiceTests {
 
 	final CurrencyDefinitions currencies = code -> Optional.of(new CurrencyDefinition(code, code.equals("UGX") ? 0 : 2));
 
-	final PolicyService service = new PolicyService(this.versions, this.currencies, this.clock);
+	final PolicyService service = new PolicyService(this.versions, IllustrativePolicies.TYPES, this.currencies, this.clock);
 
 	ConfigVersion v1;
 
 	@BeforeEach
 	void publishTheIllustrativeCancellationPolicy() {
-		this.v1 = this.versions.put(ETHIOPIA, PolicyConfigTypes.CANCELLATION, KEY, 1, Status.PUBLISHED, 1,
+		this.v1 = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.CANCELLATION), KEY, 1, Status.PUBLISHED, 1,
 				IllustrativePolicies.CANCELLATION_JSON, PUBLISHED_AT);
 	}
 
@@ -91,7 +92,7 @@ class PolicyServiceTests {
 
 	@Test
 	void aStoredRefKeepsItsVersionAfterALaterOneIsPublished() {
-		ConfigVersion v2 = this.versions.put(ETHIOPIA, PolicyConfigTypes.CANCELLATION, KEY, 2, Status.PUBLISHED, 1,
+		ConfigVersion v2 = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.CANCELLATION), KEY, 2, Status.PUBLISHED, 1,
 				IllustrativePolicies.CANCELLATION_JSON.replace("PT24H", "PT48H"), PUBLISHED_AT.plus(Duration.ofDays(1)));
 		this.clock.fixAt(VISIT.minus(Duration.ofHours(30)));
 
@@ -114,7 +115,7 @@ class PolicyServiceTests {
 
 	@Test
 	void anArchivedVersionCanStillBeEvaluated() {
-		ConfigVersion archived = this.versions.put(ETHIOPIA, PolicyConfigTypes.CANCELLATION, "cleaning.regular", 1,
+		ConfigVersion archived = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.CANCELLATION), "cleaning.regular", 1,
 				Status.ARCHIVED, 1, IllustrativePolicies.CANCELLATION_JSON, PUBLISHED_AT);
 		this.clock.fixAt(VISIT.minus(Duration.ofHours(23)));
 
@@ -124,16 +125,25 @@ class PolicyServiceTests {
 
 	@Test
 	void aVersionThatWasNeverPublishedIsRefused() {
-		ConfigVersion draft = this.versions.put(ETHIOPIA, PolicyConfigTypes.CANCELLATION, KEY, 3, Status.DRAFT, 1,
+		ConfigVersion draft = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.CANCELLATION), KEY, 3, Status.DRAFT, 1,
 				IllustrativePolicies.CANCELLATION_JSON, null);
-		ConfigVersion pending = this.versions.put(ETHIOPIA, PolicyConfigTypes.CANCELLATION, KEY, 4,
+		ConfigVersion pending = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.CANCELLATION), KEY, 4,
 				Status.PENDING_APPROVAL, 1, IllustrativePolicies.CANCELLATION_JSON, null);
 
 		assertThatIllegalArgumentException()
 			.isThrownBy(() -> inEthiopia(() -> this.service.cancellation(draft.ref(), VISIT, PRICE)))
 			.withMessageContaining("DRAFT");
 		assertThatIllegalArgumentException()
-			.isThrownBy(() -> inEthiopia(() -> this.service.cancellation(pending.ref(), VISIT, PRICE)));
+			.isThrownBy(() -> inEthiopia(() -> this.service.cancellation(pending.ref(), VISIT, PRICE)));		ConfigVersion rejected = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.CANCELLATION), KEY, 5,
+				Status.REJECTED, 1, IllustrativePolicies.CANCELLATION_JSON, null);
+		ConfigVersion discarded = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.CANCELLATION), KEY, 6,
+				Status.DISCARDED, 1, IllustrativePolicies.CANCELLATION_JSON, null);
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> inEthiopia(() -> this.service.cancellation(rejected.ref(), VISIT, PRICE)))
+			.withMessageContaining("REJECTED");
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> inEthiopia(() -> this.service.cancellation(discarded.ref(), VISIT, PRICE)))
+			.withMessageContaining("DISCARDED");
 	}
 
 	@Test
@@ -146,7 +156,7 @@ class PolicyServiceTests {
 
 	@Test
 	void anUnsupportedSchemaVersionIsRefused() {
-		ConfigVersion future = this.versions.put(ETHIOPIA, PolicyConfigTypes.CANCELLATION, "cleaning.future", 1,
+		ConfigVersion future = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.CANCELLATION), "cleaning.future", 1,
 				Status.PUBLISHED, 2, IllustrativePolicies.CANCELLATION_JSON, PUBLISHED_AT);
 
 		assertThatExceptionOfType(InvalidPolicyException.class)
@@ -173,13 +183,13 @@ class PolicyServiceTests {
 
 	@Test
 	void reschedulingRefundOvertimeAndReplacementAreEvaluatedFromTheirVersions() {
-		ConfigVersion rescheduling = this.versions.put(ETHIOPIA, PolicyConfigTypes.RESCHEDULING, KEY, 1,
+		ConfigVersion rescheduling = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.RESCHEDULING), KEY, 1,
 				Status.PUBLISHED, 1, IllustrativePolicies.RESCHEDULING_JSON, PUBLISHED_AT);
-		ConfigVersion refund = this.versions.put(ETHIOPIA, PolicyConfigTypes.REFUND, KEY, 1, Status.PUBLISHED, 1,
+		ConfigVersion refund = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.REFUND), KEY, 1, Status.PUBLISHED, 1,
 				IllustrativePolicies.REFUND_JSON, PUBLISHED_AT);
-		ConfigVersion overtime = this.versions.put(ETHIOPIA, PolicyConfigTypes.OVERTIME, KEY, 1, Status.PUBLISHED, 1,
+		ConfigVersion overtime = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.OVERTIME), KEY, 1, Status.PUBLISHED, 1,
 				IllustrativePolicies.OVERTIME_JSON, PUBLISHED_AT);
-		ConfigVersion replacement = this.versions.put(ETHIOPIA, PolicyConfigTypes.REPLACEMENT, "household.live-out", 1,
+		ConfigVersion replacement = this.versions.put(ETHIOPIA, TYPES.of(PolicyKind.REPLACEMENT), "household.live-out", 1,
 				Status.PUBLISHED, 1, IllustrativePolicies.REPLACEMENT_JSON, PUBLISHED_AT);
 		this.clock.fixAt(VISIT.minus(Duration.ofHours(5)));
 

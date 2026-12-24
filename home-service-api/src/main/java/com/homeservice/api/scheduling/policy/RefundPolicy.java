@@ -11,6 +11,7 @@ import org.jspecify.annotations.Nullable;
 import com.homeservice.api.scheduling.policy.PolicyTerms.MoneyTerms;
 import com.homeservice.api.shared.money.CurrencyDefinition;
 import com.homeservice.api.shared.money.Money;
+import com.homeservice.api.shared.money.MoneyRounding;
 
 /**
  * A refund policy: one rule per {@link RefundCase}. The format is documented on
@@ -31,18 +32,19 @@ record RefundPolicy(MoneyTerms money, Map<RefundCase, Rule> rules) {
 	 * @throws com.homeservice.api.shared.money.CurrencyMismatchException if the amounts are not in
 	 * the policy's currency
 	 * @throws IllegalArgumentException if the rule is {@link RefundRuleType#PRO_RATA} and the basis
-	 * has no cover gap
+	 * has no cover gap, or an amount has more decimal places than the currency allows
 	 */
 	RefundQuote evaluate(PolicyVersion policy, RefundCase refundCase, RefundBasis basis, Instant now,
 			CurrencyDefinition currency) {
-		this.money.requireInput(basis.paid(), "Paid amount");
+		this.money.requireInput(basis.paid(), "Paid amount", currency);
+		this.money.requireInput(basis.charge(), "Charge", currency);
 		Rule rule = this.rules.get(refundCase);
 		if (rule == null) {
 			throw new InvalidPolicyException(policy.ref().toString(), List.of("/cases/" + refundCase + " is missing"));
 		}
 		Money paid = basis.paid();
 		Money refund = switch (rule.type()) {
-			case FULL -> paid;
+			case FULL -> paid.toCurrencyPrecision(currency);
 			case NONE -> this.money.zero(currency);
 			case PERCENTAGE_OF_PAID -> PolicyTerms.percentOf(paid, Objects.requireNonNull(rule.percent()),
 					this.money.rounding(currency, policy));
@@ -55,11 +57,13 @@ record RefundPolicy(MoneyTerms money, Map<RefundCase, Rule> rules) {
 				if (gap == null) {
 					throw new IllegalArgumentException("A PRO_RATA refund needs the cover gap");
 				}
-				yield paid.multipliedBy(gap.uncoveredUnits())
-					.dividedBy(BigDecimal.valueOf(gap.periodUnits()), this.money.rounding(currency, policy));
+				MoneyRounding rounding = this.money.rounding(currency, policy);
+				yield PolicyTerms.atMost(paid.multipliedBy(gap.uncoveredUnits())
+					.dividedBy(BigDecimal.valueOf(gap.periodUnits()), rounding), paid, currency);
 			}
 		};
 		refund = refund.toCurrencyPrecision(currency);
+		paid = paid.toCurrencyPrecision(currency);
 		return new RefundQuote(policy, now, refundCase, rule.type(), paid, refund, paid.minus(refund));
 	}
 

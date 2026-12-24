@@ -1,5 +1,6 @@
 package com.homeservice.api.scheduling.policy;
 
+import static com.homeservice.api.scheduling.policy.IllustrativePolicies.TYPES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
@@ -18,7 +19,7 @@ class PolicyConfigTypesTests {
 	@ParameterizedTest
 	@EnumSource(PolicyKind.class)
 	void everyKindIsAConfigTypeOfTheSchedulingModuleThatNeedsApproval(PolicyKind kind) {
-		ConfigType type = PolicyConfigTypes.of(kind);
+		ConfigType type = TYPES.of(kind);
 
 		assertThat(type.name()).isEqualTo(kind.typeName()).startsWith("scheduling.").endsWith("-policy");
 		assertThat(type.schemaVersion()).isEqualTo(1);
@@ -28,7 +29,7 @@ class PolicyConfigTypesTests {
 	@ParameterizedTest
 	@EnumSource(PolicyKind.class)
 	void theValidatorAcceptsTheKindsFormatAndRefusesAnotherKinds(PolicyKind kind) {
-		ConfigType type = PolicyConfigTypes.of(kind);
+		ConfigType type = TYPES.of(kind);
 		type.validate(ConfigContent.parse(PolicyContentTests.illustrative(kind)));
 
 		PolicyKind other = (kind == PolicyKind.OVERTIME) ? PolicyKind.REFUND : PolicyKind.OVERTIME;
@@ -37,14 +38,25 @@ class PolicyConfigTypesTests {
 	}
 
 	@Test
-	void theBeansAreTheConstants() {
+	void theValidatorChecksTheCurrency() {
+		String inUgandanShillings = IllustrativePolicies.CANCELLATION_JSON.replace("ETB", "UGX")
+			.replace("\"increment\": \"0.01\"", "\"increment\": \"1\"");
+
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> TYPES.of(PolicyKind.CANCELLATION).validate(ConfigContent.parse(inUgandanShillings)))
+			.satisfies(ex -> assertThat(ex.problems()).containsExactly("/currency: must be the market's currency, ETB"));
+	}
+
+	@Test
+	void theBeansAreTheTypes() {
 		PolicyConfigTypes configuration = new PolicyConfigTypes();
 
-		assertThat(configuration.cancellationPolicyConfigType()).isSameAs(PolicyConfigTypes.CANCELLATION);
-		assertThat(configuration.reschedulingPolicyConfigType()).isSameAs(PolicyConfigTypes.RESCHEDULING);
-		assertThat(configuration.refundPolicyConfigType()).isSameAs(PolicyConfigTypes.REFUND);
-		assertThat(configuration.overtimePolicyConfigType()).isSameAs(PolicyConfigTypes.OVERTIME);
-		assertThat(configuration.replacementPolicyConfigType()).isSameAs(PolicyConfigTypes.REPLACEMENT);
+		assertThat(configuration.cancellationPolicyConfigType(TYPES)).isSameAs(TYPES.of(PolicyKind.CANCELLATION));
+		assertThat(configuration.reschedulingPolicyConfigType(TYPES)).isSameAs(TYPES.of(PolicyKind.RESCHEDULING));
+		assertThat(configuration.refundPolicyConfigType(TYPES)).isSameAs(TYPES.of(PolicyKind.REFUND));
+		assertThat(configuration.overtimePolicyConfigType(TYPES)).isSameAs(TYPES.of(PolicyKind.OVERTIME));
+		assertThat(configuration.replacementPolicyConfigType(TYPES)).isSameAs(TYPES.of(PolicyKind.REPLACEMENT));
+		assertThat(TYPES.of(PolicyKind.CANCELLATION)).isSameAs(TYPES.of(PolicyKind.CANCELLATION));
 	}
 
 }

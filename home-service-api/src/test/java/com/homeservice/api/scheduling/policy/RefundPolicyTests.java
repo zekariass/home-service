@@ -73,14 +73,75 @@ class RefundPolicyTests {
 
 	@Test
 	void percentageAndNoneRules() {
-		RefundPolicy policy = PolicyContent.refund(IllustrativePolicies.content(IllustrativePolicies.REFUND_JSON
-			.replace("{\"rule\": \"FULL\"}", "{\"rule\": \"PERCENTAGE_OF_PAID\", \"percent\": \"33.3333\"}")
-			.replace("{\"rule\": \"PAID_MINUS_CHARGE\"}", "{\"rule\": \"NONE\"}")), "test");
+		RefundPolicy percentage = customerCancellation("{\"rule\": \"PERCENTAGE_OF_PAID\", \"percent\": \"33.3333\"}",
+				"0.01");
+		RefundPolicy none = customerCancellation("{\"rule\": \"NONE\"}", "0.01");
 
-		assertThat(refund(policy, RefundCase.NO_PROVIDER_ASSIGNED, RefundBasis.ofPaid(Money.of("100.00", "ETB")))
+		assertThat(refund(percentage, RefundCase.CUSTOMER_CANCELLATION, RefundBasis.ofPaid(Money.of("100.00", "ETB")))
 			.refund()).isEqualTo(Money.of("33.33", "ETB"));
-		assertThat(refund(policy, RefundCase.CUSTOMER_CANCELLATION, RefundBasis.ofPaid(PAID)).refund())
+		assertThat(refund(none, RefundCase.CUSTOMER_CANCELLATION, RefundBasis.ofPaid(PAID)).refund())
 			.isEqualTo(Money.zero("ETB"));
+	}
+
+	// --- Must-fix M1: a refund never exceeds what was paid, whatever the rounding ---
+
+	@Test
+	void aPercentageRefundRoundedToACoarseStepNeverExceedsWhatWasPaid() {
+		// 100% of ETB 12.50 rounded half up to whole birr would be ETB 13.00.
+		RefundPolicy wholeBirr = customerCancellation("{\"rule\": \"PERCENTAGE_OF_PAID\", \"percent\": \"100\"}",
+				"1");
+
+		RefundQuote quote = refund(wholeBirr, RefundCase.CUSTOMER_CANCELLATION,
+				RefundBasis.ofPaid(Money.of("12.50", "ETB")));
+
+		assertThat(quote.refund().amount().toPlainString()).isEqualTo("12.50");
+		assertThat(quote.retained().amount().toPlainString()).isEqualTo("0.00");
+	}
+
+	@Test
+	void aProRataRefundRoundedToACoarseStepNeverExceedsWhatWasPaid() {
+		RefundPolicy wholeBirr = PolicyContent.refund(IllustrativePolicies.content(IllustrativePolicies.REFUND_JSON
+			.replace("\"increment\": \"0.01\"", "\"increment\": \"1\"")), "test");
+
+		RefundQuote all = refund(wholeBirr, RefundCase.PLACEMENT_COVER_GAP,
+				RefundBasis.ofPaid(Money.of("12.50", "ETB")).withCoverGap(26, 26));
+		RefundQuote most = refund(wholeBirr, RefundCase.PLACEMENT_COVER_GAP,
+				RefundBasis.ofPaid(Money.of("12.50", "ETB")).withCoverGap(25, 26));
+
+		assertThat(all.refund()).isEqualTo(Money.of("12.50", "ETB"));
+		assertThat(all.retained()).isEqualTo(Money.zero("ETB"));
+		// 12.50 x 25 / 26 = 12.019..., rounded half up to whole birr: 12.00, below the bound.
+		assertThat(most.refund().amount().toPlainString()).isEqualTo("12.00");
+		assertThat(most.retained().amount().toPlainString()).isEqualTo("0.50");
+	}
+
+	@Test
+	void aRefundQuoteRefusesARefundOutsideZeroToPaid() {
+		Money paid = Money.of("12.50", "ETB");
+
+		assertThatIllegalArgumentException().isThrownBy(() -> new RefundQuote(VERSION, NOW,
+				RefundCase.CUSTOMER_CANCELLATION, RefundRuleType.FULL, paid, Money.of("13.00", "ETB"),
+				Money.of("-0.50", "ETB")));
+		assertThatIllegalArgumentException().isThrownBy(() -> new RefundQuote(VERSION, NOW,
+				RefundCase.CUSTOMER_CANCELLATION, RefundRuleType.NONE, paid, Money.of("-1.00", "ETB"),
+				Money.of("13.50", "ETB")));
+		assertThatIllegalArgumentException().isThrownBy(() -> new RefundQuote(VERSION, NOW,
+				RefundCase.CUSTOMER_CANCELLATION, RefundRuleType.FULL, paid, Money.of("12.00", "ETB"),
+				Money.of("1.00", "ETB")));
+	}
+
+	@Test
+	void anAmountWithMoreDecimalPlacesThanTheCurrencyIsRefused() {
+		assertThatIllegalArgumentException().isThrownBy(() -> refund(IllustrativePolicies.refund(),
+				RefundCase.NO_PROVIDER_ASSIGNED, RefundBasis.ofPaid(Money.of("12.505", "ETB"))));
+		assertThatIllegalArgumentException().isThrownBy(() -> refund(IllustrativePolicies.refund(),
+				RefundCase.CUSTOMER_CANCELLATION, RefundBasis.ofPaid(PAID).withCharge(Money.of("1.001", "ETB"))));
+	}
+
+	private static RefundPolicy customerCancellation(String rule, String increment) {
+		return PolicyContent.refund(IllustrativePolicies.content(IllustrativePolicies.REFUND_JSON
+			.replace("{\"rule\": \"PAID_MINUS_CHARGE\"}", rule)
+			.replace("\"increment\": \"0.01\"", "\"increment\": \"" + increment + "\"")), "test");
 	}
 
 	@Test
