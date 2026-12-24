@@ -2965,7 +2965,7 @@ export interface paths {
         };
         /**
          * List the signed-in provider's open job offers
-         * @description The offers the signed-in provider can answer now: their OFFERED and AWAITING_RESPONSE assignments, the one whose `respondBy` comes first first (Design §7.2: "job offers with service, date and time, duration, approximate area ... task scope"; §7.5 pay shown up front). Each shows the area (coverage zone and an approximate distance), never the address, the customer or the price (file header, CUSTOMER DATA IN OFFERS AND JOBS, Q8). An offer still OFFERED (inside the quiet hours) can be answered already; its window opens at `responseWindowOpensAt`. Sent with `Cache-Control: no-store` (pay and distance from home). Providers only (403 for customer and staff tokens).
+         * @description The offers the signed-in provider can answer now: their OFFERED and AWAITING_RESPONSE assignments, the one whose `respondBy` comes first first (Design §7.2: "job offers with service, date and time, duration, approximate area ... task scope"; §7.5 pay shown up front). Each shows the area (coverage zone and an approximate distance), never the address, the customer or the price (file header, CUSTOMER DATA IN OFFERS AND JOBS, Q8). An offer still OFFERED (inside the quiet hours) can be answered already; its window opens at `responseWindowOpensAt`. Sent with `Cache-Control: no-store` (pay and an approximate distance). Providers only (403 for customer and staff tokens).
          */
         get: operations["listMyJobOffers"];
         put?: never;
@@ -3115,7 +3115,7 @@ export interface paths {
         };
         /**
          * List occurrences that need staffing or attention (staff)
-         * @description The assignment queue (Design §8.1, §8.3, §9.1; Plan P1.C2): the market's occurrences that are SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (and ARRIVED or IN_PROGRESS with an open or flagged HELPER slot) and start between `from` and `to` (local dates in each occurrence's time zone; default today to today plus 7 days, at most 31 days), whose staffing matches `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION). Occurrences of agreements that are not ACTIVE, TRIAL or NOTICE_PERIOD are listed only when they have a pending or ACCEPTED assignment, with AGREEMENT_NOT_ACTIVE or AGREEMENT_ENDED (Q18). ESCALATED ones first, then by `startsAt`. Each item shows its agreement's status, its slots, the earliest `respondBy` and its attention codes, but no customer name, address or contact. Filters are codes and IDs only. Staff: `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         * @description The assignment queue (Design §8.1, §8.3, §9.1; Plan P1.C2): the market's occurrences that are SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (and ARRIVED or IN_PROGRESS with an open or flagged HELPER slot) and start between `from` and `to` (local dates in each occurrence's time zone; default today to today plus 7 days, at most 31 days), whose staffing matches `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION). Occurrences of agreements that are not ACTIVE, TRIAL or NOTICE_PERIOD are listed only when they have a pending or ACCEPTED assignment, with AGREEMENT_NOT_ACTIVE or AGREEMENT_ENDED (Q18). ESCALATED ones first, then by `startsAt`. Each item shows its agreement's status, its slots, the earliest `respondBy` and its attention codes, but no customer name, address or contact. Filters are codes and IDs only. Sent with `Cache-Control: no-store`, like every other success response with a body in this module. Staff: `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
          */
         get: operations["listAdminAssignmentQueue"];
         put?: never;
@@ -3206,7 +3206,7 @@ export interface paths {
         put?: never;
         /**
          * Search and rank candidate providers for a slot or an offer (staff)
-         * @description The provider search of Design §8.1, as a list and for the map (Plan P1.C2), for a target: a slot of an occurrence (OCCURRENCE), or a booking request with the time staff are building an offer for (REQUEST, for a provisional allocation). It answers `candidates` (assignable, ranked, with flags) and `notAssignable` (with their blockers), as the file header's CANDIDATE SEARCH says, within `radiusMeters` of the service address (default and maximum per market). It changes nothing and holds no time: the server re-checks everything when staff assign. Never exact home coordinates or exact distances: every distance, the radius filter, the DISTANCE component, the order and every tie-break use the distance rounded up to `candidateDistanceRoundingMeters`, the radius is rounded up to the same step, and scores are rounded to two decimal places (Q12). Vetting checks follow provider Q25 (withheld as VETTING_DETAILS). A body in POST, so nothing reaches access logs; the server never logs it. Every search is recorded in the AuditLog (who, when, the target, the rounded radius and the provider IDs of both lists) and rate-limited per staff user (429 with `Retry-After` above `candidateSearchesPerStaffPerHour`). An occurrence or request of another market, or a slot that is not the occurrence's, is answered with 404; an occurrence that is not open or whose service location is not known yet (422 `service_location_unknown`, MODULE DEPENDENCIES), a request booking has not recorded as a target (422 `request_target_unknown`), or one without a map pin, with 422. Sent with `Cache-Control: no-store` (photo URLs). Staff: `assignment.search-candidates` in the market named by `X-Market` (400 without the header), and for a REQUEST target also `booking.view-requests` (403 without it).
+         * @description The provider search of Design §8.1, as a list and for the map (Plan P1.C2), for a target: a slot of an occurrence (OCCURRENCE), or a booking request with the time staff are building an offer for (REQUEST, for a provisional allocation). It answers `candidates` (assignable, ranked, with flags) and `notAssignable` (with their blockers), as the file header's CANDIDATE SEARCH says, within `radiusMeters` of the service address (default and maximum per market). It changes nothing and holds no time: the server re-checks everything when staff assign. Never exact home coordinates, and no distance computed from them: every distance, the radius filter, the DISTANCE component, the order and every tie-break use the distance from the provider's obfuscated search point (a stored random point between `providerSearchPointMinOffsetMeters` and `providerSearchPointMaxOffsetMeters` from the home, Q20), rounded up to `candidateDistanceRoundingMeters`; the radius is rounded up to the same step, and scores are rounded to two decimal places (Q12). Staff can learn at most where the search point is, never the home. Vetting checks follow provider Q25 (withheld as VETTING_DETAILS). A body in POST, so nothing reaches access logs; the server never logs it. Every search is recorded in the AuditLog (who, when, the target, the rounded radius and the provider IDs of both lists) and rate-limited per staff user (429 with `Retry-After` above `candidateSearchesPerStaffPerHour`). An occurrence or request of another market, or a slot that is not the occurrence's, is answered with 404; an occurrence that is not open or whose service location is not known yet (422 `service_location_unknown`, MODULE DEPENDENCIES), a request booking has not recorded as a target (422 `request_target_unknown`), or one without a map pin, with 422. Sent with `Cache-Control: no-store` (photo URLs). Staff: `assignment.search-candidates` in the market named by `X-Market` (400 without the header), and for a REQUEST target also `booking.view-requests` (403 without it).
          */
         post: operations["searchAdminCandidates"];
         delete?: never;
@@ -6401,7 +6401,7 @@ export interface components {
             timeZone: string;
             /** @description The coverage zone the service address falls in (Design §7.2 "approximate area"). */
             area: components["schemas"]["CoverageZone"];
-            /** @description From the provider's home location, rounded up to whole kilometres (Q12), computed once when the assignment was created and stored: never recomputed, so moving the home pin does not change it. Absent when the provider had no home location recorded then. */
+            /** @description From the provider's search point (a stored random point near, never at, their home location; file header, CANDIDATE SEARCH, Q20) to the service address, rounded up to whole kilometres (Q12), so it can differ from the distance from the home by up to `providerSearchPointMaxOffsetMeters` and the rounding. Computed once when the assignment was created and stored: never recomputed, so moving the home pin does not change it. Absent when the provider had no home location recorded then. */
             approximateDistanceKm?: number;
             pay: components["schemas"]["JobPay"];
             /**
@@ -6538,10 +6538,10 @@ export interface components {
             status: components["schemas"]["StaffingSlotStatus"];
         };
         /**
-         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a provider is still committed to a kept occurrence (Q18).
+         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a provider is still committed to a kept occurrence (Q18). EXTENSION_NOT_COVERED: an approved extension lengthened the visit, but an ACCEPTED provider's commitment could not be lengthened (it would overlap their next block or exceed a work limit; file header, OCCURRENCE CHANGES, Q11).
          * @enum {string}
          */
-        StaffingAttention: "LAST_OFFER_DECLINED" | "LAST_OFFER_EXPIRED" | "PROVIDER_WITHDREW" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_ON_LEAVE" | "PROVIDER_UNAVAILABLE" | "HOLD_CONVERSION_FAILED" | "OVERRIDE_APPROVAL_PENDING" | "OVERRIDE_APPROVAL_REJECTED" | "REPLACEMENT_DECLINED" | "OCCURRENCE_RETIMED" | "AGREEMENT_NOT_ACTIVE" | "AGREEMENT_ENDED";
+        StaffingAttention: "LAST_OFFER_DECLINED" | "LAST_OFFER_EXPIRED" | "PROVIDER_WITHDREW" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_ON_LEAVE" | "PROVIDER_UNAVAILABLE" | "HOLD_CONVERSION_FAILED" | "OVERRIDE_APPROVAL_PENDING" | "OVERRIDE_APPROVAL_REJECTED" | "REPLACEMENT_DECLINED" | "OCCURRENCE_RETIMED" | "AGREEMENT_NOT_ACTIVE" | "AGREEMENT_ENDED" | "EXTENSION_NOT_COVERED";
         /** @description An occurrence in the queue. No customer name, address or contact. */
         AdminAssignmentQueueItem: {
             /** Format: uuid */
@@ -6725,11 +6725,6 @@ export interface components {
             slots: components["schemas"]["AdminStaffingSlotInput"][];
         };
         /**
-         * @description What creating an assignment does. IDENTIFY_CANDIDATE: hold the provider's time while staff contact them (CANDIDATE_IDENTIFIED). OFFER: send the offer (AWAITING_RESPONSE, or OFFERED inside the quiet hours). RECORD_ACCEPTANCE: the provider already agreed outside the app (ACCEPTED). An enhanced-tier override is always created CANDIDATE_IDENTIFIED until approved.
-         * @enum {string}
-         */
-        AssignmentMode: "IDENTIFY_CANDIDATE" | "OFFER" | "RECORD_ACCEPTANCE";
-        /**
          * @description Why staff chose a provider who is not recommended or has flags (Design §8.1, §15.5). Recorded in the AuditLog. OTHER needs a note. ILLUSTRATIVE list (Q5).
          * @enum {string}
          */
@@ -6741,43 +6736,40 @@ export interface components {
             reasonCode: components["schemas"]["OverrideReasonCode"];
             note?: components["schemas"]["AssignmentStaffNote"];
         };
-        /** @description The fields every mode of `createAdminAssignment` shares. */
-        AdminAssignmentFields: {
+        /** @description Hold the provider's time while staff contact them. */
+        AdminAssignmentIdentifyMode: {
             lockVersion: components["schemas"]["LockVersion"];
             /** Format: uuid */
             slotId: string;
             /** Format: uuid */
             providerId: string;
-            mode: components["schemas"]["AssignmentMode"];
-            override?: components["schemas"]["AdminOverrideInput"];
-            note?: components["schemas"]["AssignmentStaffNote"];
-        };
-        /** @description Hold the provider's time while staff contact them. */
-        AdminAssignmentIdentifyMode: components["schemas"]["AdminAssignmentFields"] & {
-            /** @enum {string} */
-            mode?: "IDENTIFY_CANDIDATE";
-        } & {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             mode: "IDENTIFY_CANDIDATE";
+            override?: components["schemas"]["AdminOverrideInput"];
+            note?: components["schemas"]["AssignmentStaffNote"];
         };
         /** @description Send the offer. */
-        AdminAssignmentOfferMode: components["schemas"]["AdminAssignmentFields"] & {
-            /** @enum {string} */
-            mode?: "OFFER";
-            /**
-             * @description Also announce the offer by SMS (no customer data in it; communications module).
-             * @default false
-             */
-            alsoSms: boolean;
-        } & {
+        AdminAssignmentOfferMode: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: uuid */
+            slotId: string;
+            /** Format: uuid */
+            providerId: string;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             mode: "OFFER";
+            override?: components["schemas"]["AdminOverrideInput"];
+            note?: components["schemas"]["AssignmentStaffNote"];
+            /**
+             * @description Also announce the offer by SMS (no customer data in it; communications module).
+             * @default false
+             */
+            alsoSms: boolean;
         };
         /**
          * @description How the provider gave the answer staff record (Design §8.1).
@@ -6794,19 +6786,28 @@ export interface components {
             respondedAt: string;
         };
         /** @description The provider already agreed outside the app; `response` says how and when. */
-        AdminAssignmentRecordMode: components["schemas"]["AdminAssignmentFields"] & {
-            /** @enum {string} */
-            mode?: "RECORD_ACCEPTANCE";
-            response: components["schemas"]["AdminRecordedAcceptance"];
-        } & {
+        AdminAssignmentRecordMode: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: uuid */
+            slotId: string;
+            /** Format: uuid */
+            providerId: string;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             mode: "RECORD_ACCEPTANCE";
+            override?: components["schemas"]["AdminOverrideInput"];
+            note?: components["schemas"]["AssignmentStaffNote"];
+            response: components["schemas"]["AdminRecordedAcceptance"];
         };
-        /** @description What `createAdminAssignment` takes, by `mode` (AssignmentMode): IDENTIFY_CANDIDATE and OFFER without `response`, OFFER alone with `alsoSms`, RECORD_ACCEPTANCE always with `response`. A body with a field its mode does not allow, or without one it needs, is a 400. `lockVersion` is the staffing record's. */
+        /** @description What `createAdminAssignment` takes, by `mode` (AssignmentMode): IDENTIFY_CANDIDATE and OFFER without `response`, OFFER alone with `alsoSms`, RECORD_ACCEPTANCE always with `response`. A body with a field its mode does not allow, or without one it needs, is a 400. Each mode is a flat schema with `additionalProperties: false` (no `allOf`), so every validator, the mock server included, refuses a field the mode does not allow. `lockVersion` is the staffing record's. */
         AdminAssignmentInput: components["schemas"]["AdminAssignmentIdentifyMode"] | components["schemas"]["AdminAssignmentOfferMode"] | components["schemas"]["AdminAssignmentRecordMode"];
+        /**
+         * @description What creating an assignment does. IDENTIFY_CANDIDATE: hold the provider's time while staff contact them (CANDIDATE_IDENTIFIED). OFFER: send the offer (AWAITING_RESPONSE, or OFFERED inside the quiet hours). RECORD_ACCEPTANCE: the provider already agreed outside the app (ACCEPTED). An enhanced-tier override is always created CANDIDATE_IDENTIFIED until approved.
+         * @enum {string}
+         */
+        AssignmentMode: "IDENTIFY_CANDIDATE" | "OFFER" | "RECORD_ACCEPTANCE";
         /**
          * @description Where a hold is in its lifecycle (file header, STATUS DOMAINS).
          * @enum {string}
@@ -7034,14 +7035,14 @@ export interface components {
         /** @description What the candidates are for. */
         AdminCandidateSearchTarget: components["schemas"]["CandidateOccurrenceTarget"] | components["schemas"]["CandidateRequestTarget"];
         /**
-         * @description SCORE (default): by score, then by rounded distance, then by workload and provider ID. DISTANCE: by rounded distance, then by score. Never by the exact distance (Q12).
+         * @description SCORE (default): by score, then by rounded distance, then by workload and provider ID. DISTANCE: by rounded distance, then by score. Distances are from each provider's search point, never the home, and never exact (Q12, Q20).
          * @enum {string}
          */
         CandidateSort: "SCORE" | "DISTANCE";
         /** @description A candidate search. Codes, IDs and numbers only; nothing here is personal data, and the body is still never logged. */
         AdminCandidateSearch: {
             target: components["schemas"]["AdminCandidateSearchTarget"];
-            /** @description Default `candidateSearchDefaultRadiusMeters`; above `candidateSearchMaxRadiusMeters` is answered with 422. Rounded up to a multiple of `candidateDistanceRoundingMeters` before use (the result names the radius used), and compared with each provider's rounded distance, never the exact one (Q12). Candidates beyond the default radius carry BEYOND_RADIUS. */
+            /** @description Default `candidateSearchDefaultRadiusMeters`; above `candidateSearchMaxRadiusMeters` is answered with 422. Rounded up to a multiple of `candidateDistanceRoundingMeters` before use (the result names the radius used), and compared with each provider's rounded distance from their search point, never a distance from the home (Q12, Q20). Candidates beyond the default radius carry BEYOND_RADIUS. */
             radiusMeters?: number;
             /** @description Languages the household needs (Design §8.1 language match). Absent means none requested. */
             languageCodes?: components["schemas"]["LanguageCode"][];
@@ -7143,7 +7144,7 @@ export interface components {
         RankingFactor: "DISTANCE" | "CONTINUITY" | "RATING" | "WORKLOAD" | "CERTIFICATION" | "LANGUAGE";
         CandidateScoreComponent: {
             factor: components["schemas"]["RankingFactor"];
-            /** @description Rounded to two decimal places. DISTANCE is 1 - rounded distance / rounded radius, from the rounded distance only (Q12). */
+            /** @description Rounded to two decimal places. DISTANCE is 1 - rounded distance / rounded radius, from the rounded distance from the search point only (Q12, Q20). */
             value: number;
             /** @description The weight from the ranking configuration version (Q4, illustrative). */
             weight: number;
@@ -7160,7 +7161,7 @@ export interface components {
              * @description The coverage zone of the home location, for the map (Q12). Absent without a home location.
              */
             homeZoneId?: string;
-            /** @description From the home location to the service address's map pin, rounded UP to a multiple of `candidateDistanceRoundingMeters`; the exact distance is never returned or used to order or filter (Q12). */
+            /** @description From the provider's search point (a stored random point between `providerSearchPointMinOffsetMeters` and `providerSearchPointMaxOffsetMeters` from the home location, never the home itself; file header, CANDIDATE SEARCH, Q20) to the service address's map pin, rounded UP to a multiple of `candidateDistanceRoundingMeters`; no exact distance and no distance from the home is returned or used to order or filter (Q12). */
             approximateDistanceMeters: number;
             inCoverage: boolean;
             availability: components["schemas"]["CandidateAvailability"];
@@ -7202,7 +7203,7 @@ export interface components {
             providerId: string;
             providerReference: components["schemas"]["Reference"];
             displayName: string;
-            /** @description Rounded up to a multiple of `candidateDistanceRoundingMeters` (Q12). */
+            /** @description From the provider's search point, never the home, rounded up to a multiple of `candidateDistanceRoundingMeters` (Q12, Q20). */
             approximateDistanceMeters: number;
             blockers: components["schemas"]["AdminCandidateBlocker"][];
         };
@@ -7242,47 +7243,44 @@ export interface components {
             reasonCode: components["schemas"]["StaffEndReasonCode"];
             note?: components["schemas"]["AssignmentStaffNote"];
         };
-        /** @description The fields every mode of `replaceAdminAssignment` shares. */
-        AdminReplacementFields: {
+        AdminReplacementIdentifyMode: {
             lockVersion: components["schemas"]["LockVersion"];
             /** Format: uuid */
             providerId: string;
-            mode: components["schemas"]["AssignmentMode"];
-            override?: components["schemas"]["AdminOverrideInput"];
-            note?: components["schemas"]["AssignmentStaffNote"];
-        };
-        AdminReplacementIdentifyMode: components["schemas"]["AdminReplacementFields"] & {
-            /** @enum {string} */
-            mode?: "IDENTIFY_CANDIDATE";
-        } & {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             mode: "IDENTIFY_CANDIDATE";
+            override?: components["schemas"]["AdminOverrideInput"];
+            note?: components["schemas"]["AssignmentStaffNote"];
         };
-        AdminReplacementOfferMode: components["schemas"]["AdminReplacementFields"] & {
-            /** @enum {string} */
-            mode?: "OFFER";
-            /** @default false */
-            alsoSms: boolean;
-        } & {
+        AdminReplacementOfferMode: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: uuid */
+            providerId: string;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             mode: "OFFER";
+            override?: components["schemas"]["AdminOverrideInput"];
+            note?: components["schemas"]["AssignmentStaffNote"];
+            /** @default false */
+            alsoSms: boolean;
         };
-        AdminReplacementRecordMode: components["schemas"]["AdminReplacementFields"] & {
-            /** @enum {string} */
-            mode?: "RECORD_ACCEPTANCE";
-            response: components["schemas"]["AdminRecordedAcceptance"];
-        } & {
+        AdminReplacementRecordMode: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: uuid */
+            providerId: string;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             mode: "RECORD_ACCEPTANCE";
+            override?: components["schemas"]["AdminOverrideInput"];
+            note?: components["schemas"]["AssignmentStaffNote"];
+            response: components["schemas"]["AdminRecordedAcceptance"];
         };
         /** @description What `replaceAdminAssignment` takes: as AdminAssignmentInput, for the same slot (so no `slotId`). `lockVersion` is the ACCEPTED assignment's being replaced. */
         AdminReplacementInput: components["schemas"]["AdminReplacementIdentifyMode"] | components["schemas"]["AdminReplacementOfferMode"] | components["schemas"]["AdminReplacementRecordMode"];
@@ -14343,6 +14341,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {

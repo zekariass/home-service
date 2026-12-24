@@ -24,7 +24,9 @@
 #   occurrence, which scheduling creates without that event (`ChangeRequestService.applyReschedule`
 #   on main): on `OccurrenceStatusChanged` to RESCHEDULED, assignment reads the change request
 #   named by its `changeRequestId` (`ChangeRequestService.get`) and creates the record of its
-#   `replacementOccurrenceId` (Follow-ups: scheduling publishes an occurrence-created event for it).
+#   `replacementOccurrenceId`, or does the same on `ChangeRequestStatusChanged` to APPLIED with
+#   kind RESCHEDULE, whichever arrives first (OCCURRENCE CHANGES; Follow-ups: scheduling publishes
+#   an occurrence-created event for it).
 #   As a safety net, a staff read of an open occurrence without a record answers the default record
 #   (one OPEN LEAD slot, `lockVersion` 0) without storing it, and the first staff write stores it.
 # - HOLDS and COMMITMENTS are reserved provider time (Design §8.6): rows of one table of provider
@@ -45,12 +47,20 @@
 #   occurrences, change requests, `lock`/`unlock`, and the occurrence rows below through an entry
 #   point scheduling publishes, Follow-ups); provider (eligibility, skills, certification levels,
 #   coverage zones, languages, the availability calendar, and the home location, used only inside
-#   the backend to compute distances with PostGIS, in metres on WGS 84, Design §15.4); catalogue
+#   the backend to draw the provider's obfuscated search point, never to compute a distance
+#   (CANDIDATE SEARCH; distances with PostGIS, in metres on WGS 84, Design §15.4); catalogue
 #   (services, variants, risk tiers, skills); ledger `payrules` (pay, P0.24); identity
 #   (`ApprovalService`, maker-checker); markets (zones, cities, configuration); administration
-#   (StatusHistory, AuditLog); and, once they exist, customer (P1.R1: preferred and blocked
-#   providers) and support (P1.G3: upheld unsafe-household flags), Q16. Assignment listens only to
-#   scheduling's and the provider module's events.
+#   (StatusHistory, AuditLog). Assignment listens only to scheduling's and the provider module's
+#   events.
+# - Customer (P1.R1: preferred and blocked providers) and support (P1.G3: upheld unsafe-household
+#   flags), Q16, do not exist yet. When they are built, they reach assignment only through events
+#   or SPIs that assignment publishes, so no cycle forms: assignment publishes SPIs in its base
+#   package (for example `HouseholdBlockSource` and `PreferredProviderSource`, like
+#   `ProviderRatingSource` below) that those modules implement, and they may listen to
+#   assignment's events (for example `AssignmentStatusChanged`). Assignment never imports
+#   customer or support types; without an implementation, nobody has HOUSEHOLD_BLOCK and nobody is
+#   preferred.
 # - Booking and fulfilment call assignment, never the other way round: booking places and releases
 #   holds (`ProviderHolds`), asks for eligibility (booking Q17) and records request targets
 #   (`CandidateTargets`, below); fulfilment reads assignments for visit access and check-in
@@ -60,14 +70,17 @@
 #   - The service, variant, risk tier, service address, map pin, coverage zone, the recipient's
 #     first name and the customer's notes of an occurrence come from scheduling's snapshot of
 #     them on the agreement, taken from the accepted offer when booking creates the agreement
-#     (Follow-ups: scheduling stores the snapshot; the agreement keeps none of them today). Until it
-#     exists, P1.C1 shows no job details (MyJob without `details`) and answers a candidate search
-#     for an OCCURRENCE target with 422 `service_location_unknown`, and never fetches them from
-#     booking; the snapshot is a prerequisite of P1.C1's occurrence search.
+#     (Follow-ups: scheduling stores the snapshot; the agreement keeps none of them today).
+#     PREREQUISITE: the snapshot is a prerequisite of P1.C1's occurrence search and job details,
+#     and no task in the Plan delivers it yet (Follow-ups: a scheduling task for it). Until
+#     it exists, P1.C1 answers every candidate search for an OCCURRENCE target with 422
+#     `service_location_unknown`, shows no job details (MyJob without `details`), and never
+#     fetches them from booking; REQUEST targets work, from `CandidateTargets`.
 #   - A REQUEST target of the candidate search: booking records what the search needs, when staff
 #     review or change a request, by calling assignment's published `CandidateTargets.record`
 #     (the opaque request ID, service, variant and risk tier codes, the map pin and its coverage
-#     zone, the requested languages and the customer ID for continuity), and
+#     zone, the requested languages, the customer ID for continuity, and the staff actor who made
+#     the change, for the pin-change audit entry, CANDIDATE SEARCH), and
 #     `CandidateTargets.forget` when the request is closed or its offer accepted; assignment
 #     deletes a target it was not told to forget after `requestTargetRetentionDays`. A request
 #     without a recorded target is answered with 422 `request_target_unknown`.
@@ -146,15 +159,17 @@
 #       the assignment lapses in the same transaction)];
 #     CANDIDATE_IDENTIFIED -record-acceptance-> ACCEPTED, -record-decline-> DECLINED [staff; the
 #       same hold guard for record-acceptance];
-#     CANDIDATE_IDENTIFIED -lapse-> EXPIRED [system: the candidate hold timer, or the lazy expiry
-#       of its hold (HOLDS), in the transaction that expires the hold];
+#     CANDIDATE_IDENTIFIED -lapse-> EXPIRED [system: the candidate hold timer; or the next staff
+#       step on it once its hold has ended, which the hold guard refuses, in that step's own
+#       transaction (never in the transaction of a lazy hold expiry, CONCURRENCY)];
 #     OFFERED -open-window-> AWAITING_RESPONSE [system, window timer at the end of the quiet hours];
 #     OFFERED or AWAITING_RESPONSE -accept-> ACCEPTED [provider in the app; staff recording an
 #       answer given outside it]; guards below;
 #     OFFERED or AWAITING_RESPONSE -decline-> DECLINED [provider; staff recording];
 #     OFFERED or AWAITING_RESPONSE -expire-> EXPIRED [system, response timer at `respondBy`, or the
-#       lazy expiry of its hold; staff recording NO_RESPONSE]; the OFFERED row only serves a window
-#       timer that ran late;
+#       next step on it once its hold has ended, which the hold guard refuses, in that step's own
+#       transaction; staff recording NO_RESPONSE]; the OFFERED row only serves a window timer that
+#       ran late;
 #     CANDIDATE_IDENTIFIED, OFFERED or AWAITING_RESPONSE -cancel-> CANCELLED [staff withdrawing it;
 #       system: the provider became ineligible, was suspended or offboarded (Q7), its slot was
 #       removed, or the agreement ended (AGREEMENT_ENDED, Q18)];
@@ -200,8 +215,12 @@
 #       converted (HOLDS)];
 #     ACTIVE -expire-> EXPIRED [system, at `expiresAt`, by its timer; and, before a block of the
 #       same provider is inserted, in that transaction and under the provider lock, for every one
-#       of their holds whose `expiresAt` has passed, so a late timer never blocks anyone; an
-#       ASSIGNMENT hold expired this way lapses or expires its assignment in the same transaction];
+#       of their holds whose `expiresAt` has passed (lazy expiry), so a late timer never blocks
+#       anyone]. Lazy expiry only deactivates the expired hold and its block, in the same lock
+#       scope (the provider lock and that provider's blocks, CONCURRENCY): it never changes the
+#       assignment an ASSIGNMENT hold belongs to, which may be another occurrence's. That
+#       assignment lapses or expires at its own timer, or at its next guarded step, which the hold
+#       guards already refuse (above); until then its slot stays PENDING;
 #     ACTIVE -convert-> CONVERTED [system: its assignment was accepted (the hold becomes a
 #       commitment, ended first and the commitment inserted after it, in the same transaction), or
 #       a booking hold became an assignment offer (HOLDS)].
@@ -268,18 +287,55 @@
 # - `notAssignable`: providers of the service's category within the radius who fail a mandatory
 #   requirement, each with its BLOCKERS, so "the reason is given" (§8.1). No score, workload or
 #   rating for them, and never providers whose record is OFFBOARDED or closed (data minimisation).
-# DISTANCES NEVER LEAK THE HOME LOCATION (Q12). The search works on the ROUNDED distance only: the
-# backend computes each provider's distance to the pin, rounds it UP to a multiple of
-# `candidateDistanceRoundingMeters`, and then discards the exact value. `radiusMeters` is rounded
-# up to a multiple of the same step before use, and a provider is within the radius when their
-# rounded distance is at most the rounded radius; BEYOND_RADIUS, the DISTANCE component, `sort:
-# DISTANCE` and every tie-break use the rounded distance (ties inside one step are broken by
-# WORKLOAD, then by provider ID, never by the exact distance); component values and `score` are
-# rounded to two decimal places. So neither the radius, nor the score, nor the order tells more
-# than the rounded distance. Each search is rate-limited per staff user
-# (`candidateSearchesPerStaffPerHour`, 429 above it) and recorded in the AuditLog with the target,
-# the radius and the provider IDs of both lists, so a series of searches aimed at one provider can
-# be found. The exact home location stays behind provider.yaml's audited `getProviderHomeLocation`.
+# DISTANCES COME FROM AN OBFUSCATED SEARCH POINT, NEVER FROM THE HOME LOCATION (Q12, Q20). Every
+# value a staff candidate search exposes or depends on is computed from the provider's SEARCH
+# POINT, never from their home location: the radius filter (who is in either list), each
+# provider's distance, BEYOND_RADIUS, the DISTANCE component and the score, `sort: DISTANCE`, the
+# order and every tie-break. The same holds for every other distance this module computes (the
+# provider app's `approximateDistanceKm`, JOB OFFERS).
+# - The search point is a stored random displacement of the home location. Assignment keeps it in
+#   its own `provider_search_points` table (market_id, provider_id, the point, and a keyed
+#   fingerprint, an HMAC, of the home coordinates it was drawn from, so the table does not reveal
+#   them); it is never returned, logged, put in an event or shown to anyone. Its distance from the
+#   home is at least `providerSearchPointMinOffsetMeters` and at most
+#   `providerSearchPointMaxOffsetMeters` (an annulus): a uniformly random bearing and a distance
+#   drawn uniformly over the annulus's area, from a cryptographically secure random source,
+#   computed on WGS 84 with PostGIS. So the point is never near the home.
+# - It is drawn when assignment first needs it and drawn again ONLY when the home location's
+#   coordinates change (the fingerprint differs); saving the same location again keeps it, and
+#   changing the offset values does not redraw existing points (a redraw would give a second
+#   independent sample around the same home). A provider without a home location has no search
+#   point.
+# - Rounding on top: the distance from the search point to the pin is rounded UP to a multiple of
+#   `candidateDistanceRoundingMeters` and the exact value discarded. `radiusMeters` is rounded up
+#   to a multiple of the same step before use, and a provider is within the radius when their
+#   rounded distance is at most the rounded radius; ties inside one step are broken by WORKLOAD,
+#   then by provider ID; component values and `score` are rounded to two decimal places.
+# - What staff can learn, stated plainly: rounding and the rate limit only slow an attack down.
+#   A staff user who moves a request's pin between searches and watches where a provider's
+#   rounded distance changes, or who compares searches from many known pins, can find the search
+#   point, at the illustrative limit within an hour. The search point is at most
+#   `providerSearchPointMaxOffsetMeters` from the home, so that is all staff can learn: a circle
+#   of that radius around the point, which contains the home (outside the minimum offset), never
+#   the home itself. Each change of the home location draws a new point around the new home, one
+#   more sample; a provider who moves their pin by a few metres many times gives more away.
+# - Each search is rate-limited per staff user (`candidateSearchesPerStaffPerHour`, 429 above it)
+#   and recorded in the AuditLog with the target, the radius and the provider IDs of both lists.
+#   Changing the map pin of a REQUEST target that has been searched is itself audited: booking
+#   passes the staff actor to `CandidateTargets.record`, and when the pin of a target with at
+#   least one recorded search changes, assignment appends an AuditLog entry in booking's
+#   transaction (the request ID, the actor, that the pin moved and the number of searches of the
+#   target so far; never coordinates), so a search, move, search series shows in the audit. The
+#   exact home location stays behind provider.yaml's audited `getProviderHomeLocation`.
+#   OPEN-QUESTION (P1.C0-C, Q20; https://github.com/zekariass/home-service/pull/50): how far the
+#   search point is from the home is a privacy choice the design does not make (Design §7.2 says
+#   only that the home location is "used for distance, never shown to customers"). Placeholder:
+#   `providerSearchPointMinOffsetMeters` 1000 and `providerSearchPointMaxOffsetMeters` 2000,
+#   ILLUSTRATIVE per-market values (CONFIGURATION). Larger offsets protect the home better but
+#   make the radius filter, the distances, BEYOND_RADIUS and the DISTANCE component less accurate:
+#   a provider can appear up to the maximum offset nearer or farther than they are. Also open:
+#   whether the offsets should depend on how dense the area is, and whether staff should be told
+#   in Admin that distances are approximate by that much.
 # BLOCKERS (never overridable, Design §8.1: "an override can never bypass safety, qualification or
 # legal requirements"):
 #   PROVIDER_NOT_ELIGIBLE: the provider module's eligibility for the service (status, category,
@@ -315,14 +371,15 @@
 # travel buffers, and never keeps a copy of the calendar.
 # RANKING (Design §8.2: "a configurable weighted score: distance, continuity or preferred status,
 # rating, workload balance and certification level"). Each assignable candidate gets a score from
-# 0 to 1: the weighted sum of six components, each from 0 to 1: DISTANCE (1 - rounded distance /
-# rounded radius, so 0 at the radius), CONTINUITY (has served this customer before; the
-# customer's preferred provider, Q16), RATING (from the average fulfilment publishes through
-# `ProviderRatingSource`, already rounded to one decimal place like its `average`, so differencing
-# scores between searches cannot reveal a single rating; neutral below its minimum count or
-# without the SPI), WORKLOAD (fewer assigned minutes in the week is higher, so work is balanced),
-# CERTIFICATION (the level for the slot's skill, among the skill's levels) and LANGUAGE (speaks a
-# requested language; neutral when none is requested). The weights are the market's ranking
+# 0 to 1: the weighted sum of six components, each from 0 to 1: DISTANCE (1 - rounded distance
+# from the search point / rounded radius, so 0 at the radius), CONTINUITY (has served this
+# customer before; the customer's preferred provider, Q16), RATING (from the average fulfilment
+# publishes through `ProviderRatingSource`, already rounded to one decimal place like its
+# `average`, so differencing scores between searches cannot reveal a single rating; neutral below
+# its minimum count or without the SPI), WORKLOAD (fewer assigned minutes in the week is higher,
+# so work is balanced), CERTIFICATION (the level for the slot's skill, among the skill's levels)
+# and LANGUAGE (speaks a requested language; neutral when none is requested). The weights are the
+# market's ranking
 # configuration version, named in the result. Candidates are ordered by score, then by rounded
 # distance, then as above; `sort: DISTANCE` orders them by rounded distance, then by score. The
 # `recommendedCandidateCount` best-scored candidates without flags are RECOMMENDED; assigning any
@@ -396,9 +453,10 @@
 #   the offer ID and version as opaque IDs and never calls booking.
 # - Conversion. When the agreement created from that version becomes ACTIVE (payment verified;
 #   scheduling's `AgreementStatusChanged`; the hold is the one whose offer ID is the agreement's
-#   `offerId`), assignment decides, in one transaction under the provider lock (CONCURRENCY),
-#   whether the hold becomes a LEAD offer on the agreement's first occurrence. It applies the rules
-#   of a staff assignment, recomputed then: the provider's blockers, flags and rank for that slot,
+#   `offerId`), assignment decides, in one transaction that takes the first occurrence's staffing
+#   record and then the provider lock, in the lock order (CONCURRENCY), whether the hold becomes
+#   a LEAD offer on the agreement's first occurrence. It applies the rules of a staff
+#   assignment, recomputed then: the provider's blockers, flags and rank for that slot,
 #   the agreement gate (Q18), pay, the offer cut-off and the quiet hours. A provisional
 #   allocation carries no override, so only a provider with no blocker and no flag who is
 #   RECOMMENDED is converted; anyone else would need an override, and on the enhanced tier its
@@ -430,8 +488,10 @@
 # - Assignment holds. Every CANDIDATE_IDENTIFIED, OFFERED and AWAITING_RESPONSE assignment holds
 #   its provider's time until its candidate hold or `respondBy` ends. Accepting it converts the
 #   hold into the commitment; declining, cancelling or expiring releases it. An assignment whose
-#   hold ended (by its timer, or by the lazy expiry under STATUS DOMAINS) is never offered or
-#   accepted: the step is refused and the assignment lapses or expires in the same transaction.
+#   hold ended (by its timer, or by the lazy expiry under STATUS DOMAINS, which deactivates only
+#   the hold and its block) is never offered or accepted: the step is refused, and the assignment
+#   lapses or expires in that step's own transaction, which already holds the assignment's locks
+#   in the lock order (CONCURRENCY), or else at its own timer.
 # - Every block covers [startsAt, endsAt + travelBufferMinutes) of the occurrence (or of the time a
 #   booking offer names), so two blocks of one provider are at least the buffer apart (Design
 #   §7.5: "keeps travel buffers between jobs"). A block keeps the buffer it was inserted with when
@@ -441,7 +501,8 @@
 #   job, stored on each block; a buffer from the travel distance between the two jobs is future
 #   work. Whether an approved overtime extension (scheduling's EXTENSION change request) that
 #   would overlap the next block is refused or flagged is open too (placeholder: the commitment is
-#   lengthened if it fits, otherwise flagged to staff; Follow-ups).
+#   lengthened if it fits, otherwise the slot shows EXTENSION_NOT_COVERED; OCCURRENCE CHANGES,
+#   Follow-ups).
 #
 # CONCURRENCY (Plan P1.C1: "two concurrent assignments of one provider to overlapping times: one
 # fails, proven by a test against PostgreSQL"). Guidance for P1.C1:
@@ -463,13 +524,22 @@
 #   assignments of one provider are thus serialised; the second sees the first's block and is
 #   refused with 422 `provider_not_assignable` (`work_limit`) or 409 `provider-hold-conflict`.
 #   P1.C1's race tests cover overlapping and non-overlapping pairs.
-# - Lock order, the same on every path, so two transactions cannot deadlock: (1) the staffing
-#   record (its optimistic `lockVersion`, then the row), (2) the assignments it changes, in
-#   ascending ID order, (3) the provider locks, in ascending provider ID order (a replacement
-#   touches two providers), (4) the provider's time blocks, in ascending ID order (lazy expiry
-#   included), (5) StatusHistory and the AuditLog last (the market chain). Booking's `sendOffer`
-#   takes its own offer row first and then enters at (3). A deadlock (40P01) or serialisation
-#   failure (40001) that still happens rolls back and is answered with 409 `concurrent-change`.
+# - Lock order, the same on every path: (1) the staffing records, in ascending occurrence ID
+#   order (each by its optimistic `lockVersion`, then the row), (2) the assignments the
+#   transaction changes, in ascending ID order, (3) the provider locks, in ascending provider ID
+#   order (a replacement touches two providers), (4) the providers' time blocks and holds, in
+#   ascending ID order, (5) StatusHistory and the AuditLog last (the market chain). A path may
+#   skip a step but never goes back to an earlier one: once it holds a lock of step n, it takes
+#   no lock of a step before n. Listeners and timer handlers that touch several records (a
+#   provider event, an extension) read them first without locks and then lock them in this order.
+#   Lazy expiry keeps to this: it runs at (3) and (4) and only deactivates expired holds and their
+#   blocks; it never changes an assignment or a staffing record (STATUS DOMAINS, Hold), so it
+#   never reaches back to (1) or (2). Callers that enter at a later step never take an earlier
+#   lock: booking's `sendOffer` takes its own offer row first and then enters at (3) through
+#   `ProviderHolds` (placing, releasing and lazily expiring holds only), and never at (1) or (2).
+#   A deadlock (40P01) or serialisation failure (40001) that still happens, as a backstop, rolls
+#   back: a staff or provider request is answered with 409 `concurrent-change`, and a timer
+#   handler or listener throws and is retried.
 # - One slot. Partial unique indexes allow one pending assignment per slot and one ACCEPTED
 #   assignment per slot, and one pending or ACCEPTED assignment per (occurrence, provider). Staff
 #   creating an assignment send the staffing record's `lockVersion`, so two operators filling one
@@ -487,10 +557,13 @@
 # - An offer (mode OFFER, or `offerAdminAssignment`) is shown in the app (`listMyJobOffers`) and
 #   announced by push, and by SMS when staff ask for it (communications module, P0.14; the
 #   message only says that there is a new job offer and never holds customer data, the address or
-#   the pay). The offer's approximate distance from the provider's home is computed once, when the
-#   assignment is created, stored with it and never recomputed, so a provider who moves their own
-#   home pin cannot re-read it to locate the customer (Design §7.2: "the exact address appears
-#   only after acceptance").
+#   the pay). The offer's approximate distance is computed from the provider's search point
+#   (CANDIDATE SEARCH), never from the exact home, so the provider, who knows their home, learns
+#   only that the address is roughly that far from a point up to
+#   `providerSearchPointMaxOffsetMeters` from it. It is computed once, when the assignment is
+#   created, stored with it and never recomputed, so a provider who moves their own home pin
+#   cannot re-read it to locate the customer (Design §7.2: "the exact address appears only after
+#   acceptance").
 # - Agreement gate. An assignment can be created, offered or accepted only while its agreement is
 #   ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active` for staff; 409
 #   `job-offer-unavailable` for a provider), so nobody is sent to a visit that is not paid for or
@@ -556,7 +629,8 @@
 # provider only once assigned. Access ends after the visit"; §3.2, §12.4).
 # - An offer (MyJobOffer) has the service and variant, the date, time and duration, the role and
 #   team size, the coverage zone the address falls in, an approximate distance from the provider's
-#   home rounded up to whole kilometres (computed once when the assignment is created and stored,
+#   search point (never the exact home) rounded up to whole kilometres (computed once when the
+#   assignment is created and stored,
 #   JOB OFFERS), and the pay. Never the address, the map pin, the customer's name, notes or form
 #   answers, anything about other providers, or the price.
 # - A job (MyJob, an ACCEPTED assignment) adds, from `detailsAvailableFrom` (`startsAt` -
@@ -668,9 +742,28 @@
 #   CANCELLED (AGREEMENT_ENDED) and ACCEPTED ones of occurrences scheduling kept open (locked)
 #   stay, with their slots showing AGREEMENT_ENDED and escalated, until scheduling ends the
 #   occurrence or staff release the provider; never released silently.
-# - An approved extension (scheduling's EXTENSION) lengthens the commitments of the occurrence's
-#   ACCEPTED assignments under the provider lock if the longer block still fits, and otherwise
-#   flags the slot (Q11).
+# - `ChangeRequestStatusChanged` (scheduling's `agreement` interface; changeRequestId,
+#   agreementId, occurrenceId, kind, from, to): assignment acts only when `to` is APPLIED, and
+#   reads the request with `ChangeRequestService.get(changeRequestId)`.
+#   - kind EXTENSION (an approved overtime extension). Scheduling applies it by lengthening the
+#     occurrence (OccurrenceView `endsAt` includes approved extensions); that changes no
+#     occurrence status and publishes no `OccurrencesGenerated`, so this event is the only
+#     trigger. Assignment reads the request's `occurrenceId` and `extension` and the occurrence's
+#     new `endsAt`, and in one transaction, in the lock order (CONCURRENCY): lengthens the
+#     commitment of each ACCEPTED assignment to the new `endsAt` plus the block's own buffer, under
+#     the provider lock, if the longer block still fits (no overlap, no WORK_LIMIT); otherwise the
+#     commitment keeps its period and the slot shows EXTENSION_NOT_COVERED for staff, escalated at
+#     once when the visit is under way or starts within `unstaffedEscalationHoursBefore` (Q11).
+#     Pending assignments of the occurrence are CANCELLED with reason OCCURRENCE_RETIMED and their
+#     holds RELEASED, as for a retime, because their holds, pay and windows were for the old end;
+#     their slots show OCCURRENCE_RETIMED. The pay stored with an ACCEPTED assignment is not
+#     re-evaluated (PAY SHOWN UP FRONT); what the extra time pays is P1.F1's.
+#   - kind RESCHEDULE: `replacementOccurrenceId` names the occurrence the reschedule created;
+#     assignment creates its staffing record, idempotently, as on `OccurrenceStatusChanged` to
+#     RESCHEDULED (RECORDS), whichever of the two events arrives first.
+#   - Other kinds are handled through the other events (SKIP through `OccurrenceStatusChanged`,
+#     PAUSE through `AgreementStatusChanged` and `OccurrencesGenerated`, SCOPE_CHANGE through
+#     `OccurrencesGenerated`); REPLACEMENT (placements) is Phase 2. This listener ignores them.
 #   OPEN-QUESTION (P1.C0-C, Q14): whether the provider of a rescheduled visit is offered the new
 #   time first is not settled. Placeholder: no carry-over; the earlier provider ranks higher by
 #   continuity, and staff decide.
@@ -699,12 +792,13 @@
 # without a visit record (fulfilment.yaml, THE LIVE BOARD).
 #
 # PRIVACY OF PROVIDER DATA IN ADMIN (Design §7.2, §8.1, §16).
-# - Exact home coordinates are never in a response of this module: distance only, computed in the
-#   backend and rounded to `candidateDistanceRoundingMeters` (and for the provider app to whole
-#   kilometres), and the home coverage zone (`homeZoneId`, which provider.yaml already shows to
-#   staff). The map (P1.C2, decision D4) shows candidates by home zone and the service address by
-#   its map pin, withheld without `booking.view-requests`. The exact home location stays behind
-#   provider.yaml's audited `getProviderHomeLocation`.
+# - Exact home coordinates are never in a response of this module, and no distance in one is
+#   computed from them: distance only, computed in the backend from the provider's search point
+#   (CANDIDATE SEARCH) and rounded to `candidateDistanceRoundingMeters` (and for the provider app
+#   to whole kilometres), and the home coverage zone (`homeZoneId`, which provider.yaml already
+#   shows to staff). The map (P1.C2, decision D4) shows candidates by home zone and the service
+#   address by its map pin, withheld without `booking.view-requests`. The exact home location
+#   stays behind provider.yaml's audited `getProviderHomeLocation`.
 # - Candidate results show what the assignment decision needs (Design §8.1), no more: no phone
 #   number, no documents, no vetting outcome (provider Q25), no individual rating or feedback
 #   (fulfilment Q12: the published rounded average and a count band only, absent below the
@@ -712,18 +806,22 @@
 #   details of a time conflict beyond its kind and times. Every search is recorded in the AuditLog
 #   (who, when, the target, the rounded radius and the provider IDs of both lists; never the
 #   providers' other data) and rate-limited per staff user (CANDIDATE SEARCH). Photos are
-#   short-lived signed URLs, sent with `Cache-Control: no-store`. Staff distances are rounded UP
-#   to a multiple of `candidateDistanceRoundingMeters`, as the provider app's are to whole
-#   kilometres.
+#   short-lived signed URLs, sent with `Cache-Control: no-store`. Staff distances are measured from
+#   the search point and rounded UP to a multiple of `candidateDistanceRoundingMeters`, as the
+#   provider app's are to whole kilometres.
 #   OPEN-QUESTION (P1.C0-C, Q12): the distance rounding (`candidateDistanceRoundingMeters`, 500,
 #   ILLUSTRATIVE; whole kilometres for providers), zone-level map positions, the search rate limit
 #   (`candidateSearchesPerStaffPerHour`, ILLUSTRATIVE), whether workload and rating are shown to
 #   every holder of `assignment.search-candidates` (placeholder: yes, they are what ranks the
 #   list), and what the audit entry of a search keeps (placeholder: the target, the radius and the
-#   result provider IDs) are privacy choices for the owner. A residual risk to weigh: rounded
-#   distances from many known pins (rings one step wide) still narrow a home location down over
-#   many searches; the rate limit and the audit entries make that slow and visible, not
-#   impossible.
+#   result provider IDs, plus an entry when the pin of a searched request moves) are privacy
+#   choices for the owner. The residual risk, stated honestly:
+#   rounding, the rate limit and the audit entries only slow a determined staff user down and
+#   leave a trail; they do not stop one. Moving a request's pin between searches, or comparing
+#   searches from many known pins, finds a provider's search point within about an hour at the
+#   illustrative limit, and a search series among normal work is hard to tell apart in the audit.
+#   What that reveals is the search point only, never the home: staff can learn at most that the
+#   home is within `providerSearchPointMaxOffsetMeters` of it (Q20 sizes the offsets).
 #
 # PROVIDER WITHDRAWAL (Design §6.5: "if the provider can't attend, the customer is told at once
 # and shown the replacement"). `withdrawFromMyJob` releases an ACCEPTED assignment while the
@@ -741,7 +839,8 @@
 # customer's request not to send a provider again "is recorded and respected in assignment", and
 # §12.3 that upheld unsafe-household flags "can block future assignments there", but neither the
 # customer module (P1.R1) nor the support module (P1.G3) exists yet. Placeholder: HOUSEHOLD_BLOCK
-# is a blocker from their modules' published services once they exist, and until then no provider
+# is a blocker from the SPIs assignment publishes, which their modules implement once they exist
+# (MODULE DEPENDENCIES), and until then no provider
 # has it; the preferred status (CONTINUITY) is false until P1.R1. Both causes share the one code,
 # so neither searchers nor a 422 tell a customer's request from an upheld safeguarding flag
 # (Design §12.3 "a protected process"); whether a safeguarding role should see which it is is
@@ -779,9 +878,10 @@
 #   `ProviderHoldEnded` (holdId, ownerType, ownerId, status), when a hold is RELEASED, EXPIRED or
 #     CONVERTED, so booking can show it.
 # Assignment's listeners (ProcessedEvents.processOnce, in the event's market): scheduling's
-# `OccurrencesGenerated`, `OccurrenceStatusChanged` and `AgreementStatusChanged`, and the provider
-# module's events above. Never booking's or fulfilment's (MODULE DEPENDENCIES): those modules
-# listen to assignment's events instead.
+# `OccurrencesGenerated`, `OccurrenceStatusChanged`, `AgreementStatusChanged` and
+# `ChangeRequestStatusChanged` (APPLIED EXTENSION and RESCHEDULE, OCCURRENCE CHANGES), and the
+# provider module's events above. Never booking's or fulfilment's (MODULE DEPENDENCIES): those
+# modules listen to assignment's events instead.
 #
 # CONFIGURATION. Every value below is a per-market configuration value, ILLUSTRATIVE until the
 # owner sets it (AGENTS.md section 5), except the API limits:
@@ -797,6 +897,8 @@
 #   candidateSearchMaxRadiusMeters          30000 (Q4)
 #   candidateDistanceRoundingMeters         500  (Q12)
 #   candidateSearchesPerStaffPerHour        60   (Q12)
+#   providerSearchPointMinOffsetMeters      1000 (Q20)
+#   providerSearchPointMaxOffsetMeters      2000 (Q20)
 #   requestTargetRetentionDays              30   (Q12)
 #   recommendedCandidateCount               3    (Q4)
 #   rankingWeights                          DISTANCE 0.35, CONTINUITY 0.25, RATING 0.15,
@@ -811,7 +913,8 @@
 #   idempotencyKeyRetentionHours            24   (API limit, fulfilment's)
 #
 # AUDIT AND NOTES (AuditLog, Design §15.5). Recorded: every candidate search (the target, the
-# rounded radius and the result provider IDs),
+# rounded radius and the result provider IDs), every change of the map pin of a searched request
+# target (CANDIDATE SEARCH),
 # every staff creation, offer, recorded response, cancellation, release and replacement, every
 # override with its reason code and the flags it covers, every override approval request, every
 # slot change, and every system release on offboarding. The AuditLog and StatusHistory never hold
@@ -869,8 +972,8 @@ paths:
         front). Each shows the area (coverage zone and an approximate distance), never the
         address, the customer or the price (file header, CUSTOMER DATA IN OFFERS AND JOBS, Q8).
         An offer still OFFERED (inside the quiet hours) can be answered already; its window opens
-        at `responseWindowOpensAt`. Sent with `Cache-Control: no-store` (pay and distance from
-        home). Providers only (403 for customer and staff tokens).
+        at `responseWindowOpensAt`. Sent with `Cache-Control: no-store` (pay and an approximate
+        distance). Providers only (403 for customer and staff tokens).
       security:
         - bearerAuth: []
       parameters:
@@ -1237,8 +1340,9 @@ paths:
         ACCEPTED assignment, with AGREEMENT_NOT_ACTIVE or AGREEMENT_ENDED (Q18). ESCALATED ones
         first, then by `startsAt`. Each item shows its agreement's status, its slots, the earliest
         `respondBy` and its attention codes, but no customer name, address or contact. Filters are
-        codes and IDs only. Staff: `assignment.view-assignments` in the market named by `X-Market`
-        (400 without the header).
+        codes and IDs only. Sent with `Cache-Control: no-store`, like every other success
+        response with a body in this module. Staff: `assignment.view-assignments` in the market
+        named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1257,6 +1361,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1472,10 +1578,13 @@ paths:
         (assignable, ranked, with flags) and `notAssignable` (with their blockers), as the file
         header's CANDIDATE SEARCH says, within `radiusMeters` of the service address (default and
         maximum per market). It changes nothing and holds no time: the server re-checks
-        everything when staff assign. Never exact home coordinates or exact distances: every
-        distance, the radius filter, the DISTANCE component, the order and every tie-break use the
-        distance rounded up to `candidateDistanceRoundingMeters`, the radius is rounded up to the
-        same step, and scores are rounded to two decimal places (Q12). Vetting checks follow
+        everything when staff assign. Never exact home coordinates, and no distance computed from
+        them: every distance, the radius filter, the DISTANCE component, the order and every
+        tie-break use the distance from the provider's obfuscated search point (a stored random
+        point between `providerSearchPointMinOffsetMeters` and `providerSearchPointMaxOffsetMeters`
+        from the home, Q20), rounded up to `candidateDistanceRoundingMeters`; the radius is rounded
+        up to the same step, and scores are rounded to two decimal places (Q12). Staff can learn at
+        most where the search point is, never the home. Vetting checks follow
         provider Q25 (withheld as VETTING_DETAILS). A body in POST, so nothing reaches access logs;
         the server never logs it. Every search is recorded in the AuditLog (who, when, the target,
         the rounded radius and the provider IDs of both lists) and rate-limited per staff user
@@ -2123,8 +2232,11 @@ components:
         provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers
         were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be
         made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a
-        provider is still committed to a kept occurrence (Q18).
-      enum: [LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE, HOLD_CONVERSION_FAILED, OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED, REPLACEMENT_DECLINED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE, AGREEMENT_ENDED]
+        provider is still committed to a kept occurrence (Q18). EXTENSION_NOT_COVERED: an approved
+        extension lengthened the visit, but an ACCEPTED provider's commitment could not be
+        lengthened (it would overlap their next block or exceed a work limit; file header,
+        OCCURRENCE CHANGES, Q11).
+      enum: [LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE, HOLD_CONVERSION_FAILED, OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED, REPLACEMENT_DECLINED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE, AGREEMENT_ENDED, EXTENSION_NOT_COVERED]
     HoldConversionFailureReason:
       type: string
       description: >-
@@ -2305,9 +2417,12 @@ components:
           type: integer
           minimum: 1
           description: >-
-            From the provider's home location, rounded up to whole kilometres (Q12), computed once
-            when the assignment was created and stored: never recomputed, so moving the home pin
-            does not change it. Absent when the provider had no home location recorded then.
+            From the provider's search point (a stored random point near, never at, their home
+            location; file header, CANDIDATE SEARCH, Q20) to the service address, rounded up to
+            whole kilometres (Q12), so it can differ from the distance from the home by up to
+            `providerSearchPointMaxOffsetMeters` and the rounding. Computed once when the assignment
+            was created and stored: never recomputed, so moving the home pin does not change it.
+            Absent when the provider had no home location recorded then.
         pay:
           $ref: '#/components/schemas/JobPay'
         offeredAt:
@@ -2834,7 +2949,8 @@ components:
       type: string
       description: >-
         SCORE (default): by score, then by rounded distance, then by workload and provider ID.
-        DISTANCE: by rounded distance, then by score. Never by the exact distance (Q12).
+        DISTANCE: by rounded distance, then by score. Distances are from each provider's search
+        point, never the home, and never exact (Q12, Q20).
       enum: [SCORE, DISTANCE]
     AdminCandidateSearch:
       type: object
@@ -2853,8 +2969,8 @@ components:
             Default `candidateSearchDefaultRadiusMeters`; above `candidateSearchMaxRadiusMeters` is
             answered with 422. Rounded up to a multiple of `candidateDistanceRoundingMeters` before
             use (the result names the radius used), and compared with each provider's rounded
-            distance, never the exact one (Q12). Candidates beyond the default radius carry
-            BEYOND_RADIUS.
+            distance from their search point, never a distance from the home (Q12, Q20).
+            Candidates beyond the default radius carry BEYOND_RADIUS.
         languageCodes:
           type: array
           maxItems: 5
@@ -3027,7 +3143,7 @@ components:
           maximum: 1
           description: >-
             Rounded to two decimal places. DISTANCE is 1 - rounded distance / rounded radius, from
-            the rounded distance only (Q12).
+            the rounded distance from the search point only (Q12, Q20).
         weight:
           type: number
           minimum: 0
@@ -3062,9 +3178,12 @@ components:
           type: integer
           minimum: 0
           description: >-
-            From the home location to the service address's map pin, rounded UP to a multiple of
-            `candidateDistanceRoundingMeters`; the exact distance is never returned or used to order
-            or filter (Q12).
+            From the provider's search point (a stored random point between
+            `providerSearchPointMinOffsetMeters` and `providerSearchPointMaxOffsetMeters` from the
+            home location, never the home itself; file header, CANDIDATE SEARCH, Q20) to the service
+            address's map pin, rounded UP to a multiple of `candidateDistanceRoundingMeters`; no
+            exact distance and no distance from the home is returned or used to order or filter
+            (Q12).
         inCoverage:
           type: boolean
         availability:
@@ -3143,7 +3262,9 @@ components:
         approximateDistanceMeters:
           type: integer
           minimum: 0
-          description: Rounded up to a multiple of `candidateDistanceRoundingMeters` (Q12).
+          description: >-
+            From the provider's search point, never the home, rounded up to a multiple of
+            `candidateDistanceRoundingMeters` (Q12, Q20).
         blockers:
           type: array
           minItems: 1
@@ -3215,6 +3336,8 @@ components:
         What `createAdminAssignment` takes, by `mode` (AssignmentMode): IDENTIFY_CANDIDATE and
         OFFER without `response`, OFFER alone with `alsoSms`, RECORD_ACCEPTANCE always with
         `response`. A body with a field its mode does not allow, or without one it needs, is a 400.
+        Each mode is a flat schema with `additionalProperties: false` (no `allOf`), so every
+        validator, the mock server included, refuses a field the mode does not allow.
         `lockVersion` is the staffing record's.
       oneOf:
         - $ref: '#/components/schemas/AdminAssignmentIdentifyMode'
@@ -3226,10 +3349,11 @@ components:
           IDENTIFY_CANDIDATE: '#/components/schemas/AdminAssignmentIdentifyMode'
           OFFER: '#/components/schemas/AdminAssignmentOfferMode'
           RECORD_ACCEPTANCE: '#/components/schemas/AdminAssignmentRecordMode'
-    AdminAssignmentFields:
+    AdminAssignmentIdentifyMode:
+      description: Hold the provider's time while staff contact them.
       type: object
-      description: The fields every mode of `createAdminAssignment` shares.
       required: [lockVersion, slotId, providerId, mode]
+      additionalProperties: false
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
@@ -3240,48 +3364,60 @@ components:
           type: string
           format: uuid
         mode:
-          $ref: '#/components/schemas/AssignmentMode'
+          type: string
+          enum: [IDENTIFY_CANDIDATE]
         override:
           $ref: '#/components/schemas/AdminOverrideInput'
         note:
           $ref: '#/components/schemas/AssignmentStaffNote'
-    AdminAssignmentIdentifyMode:
-      description: Hold the provider's time while staff contact them.
-      allOf:
-        - $ref: '#/components/schemas/AdminAssignmentFields'
-        - type: object
-          properties:
-            mode:
-              type: string
-              enum: [IDENTIFY_CANDIDATE]
-      unevaluatedProperties: false
     AdminAssignmentOfferMode:
       description: Send the offer.
-      allOf:
-        - $ref: '#/components/schemas/AdminAssignmentFields'
-        - type: object
-          properties:
-            mode:
-              type: string
-              enum: [OFFER]
-            alsoSms:
-              type: boolean
-              default: false
-              description: Also announce the offer by SMS (no customer data in it; communications module).
-      unevaluatedProperties: false
+      type: object
+      required: [lockVersion, slotId, providerId, mode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        slotId:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum: [OFFER]
+        override:
+          $ref: '#/components/schemas/AdminOverrideInput'
+        note:
+          $ref: '#/components/schemas/AssignmentStaffNote'
+        alsoSms:
+          type: boolean
+          default: false
+          description: Also announce the offer by SMS (no customer data in it; communications module).
     AdminAssignmentRecordMode:
       description: The provider already agreed outside the app; `response` says how and when.
-      allOf:
-        - $ref: '#/components/schemas/AdminAssignmentFields'
-        - type: object
-          required: [response]
-          properties:
-            mode:
-              type: string
-              enum: [RECORD_ACCEPTANCE]
-            response:
-              $ref: '#/components/schemas/AdminRecordedAcceptance'
-      unevaluatedProperties: false
+      type: object
+      required: [lockVersion, slotId, providerId, mode, response]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        slotId:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum: [RECORD_ACCEPTANCE]
+        override:
+          $ref: '#/components/schemas/AdminOverrideInput'
+        note:
+          $ref: '#/components/schemas/AssignmentStaffNote'
+        response:
+          $ref: '#/components/schemas/AdminRecordedAcceptance'
     AdminReplacementInput:
       description: >-
         What `replaceAdminAssignment` takes: as AdminAssignmentInput, for the same slot (so no
@@ -3296,10 +3432,10 @@ components:
           IDENTIFY_CANDIDATE: '#/components/schemas/AdminReplacementIdentifyMode'
           OFFER: '#/components/schemas/AdminReplacementOfferMode'
           RECORD_ACCEPTANCE: '#/components/schemas/AdminReplacementRecordMode'
-    AdminReplacementFields:
+    AdminReplacementIdentifyMode:
       type: object
-      description: The fields every mode of `replaceAdminAssignment` shares.
       required: [lockVersion, providerId, mode]
+      additionalProperties: false
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
@@ -3307,44 +3443,51 @@ components:
           type: string
           format: uuid
         mode:
-          $ref: '#/components/schemas/AssignmentMode'
+          type: string
+          enum: [IDENTIFY_CANDIDATE]
         override:
           $ref: '#/components/schemas/AdminOverrideInput'
         note:
           $ref: '#/components/schemas/AssignmentStaffNote'
-    AdminReplacementIdentifyMode:
-      allOf:
-        - $ref: '#/components/schemas/AdminReplacementFields'
-        - type: object
-          properties:
-            mode:
-              type: string
-              enum: [IDENTIFY_CANDIDATE]
-      unevaluatedProperties: false
     AdminReplacementOfferMode:
-      allOf:
-        - $ref: '#/components/schemas/AdminReplacementFields'
-        - type: object
-          properties:
-            mode:
-              type: string
-              enum: [OFFER]
-            alsoSms:
-              type: boolean
-              default: false
-      unevaluatedProperties: false
+      type: object
+      required: [lockVersion, providerId, mode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        providerId:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum: [OFFER]
+        override:
+          $ref: '#/components/schemas/AdminOverrideInput'
+        note:
+          $ref: '#/components/schemas/AssignmentStaffNote'
+        alsoSms:
+          type: boolean
+          default: false
     AdminReplacementRecordMode:
-      allOf:
-        - $ref: '#/components/schemas/AdminReplacementFields'
-        - type: object
-          required: [response]
-          properties:
-            mode:
-              type: string
-              enum: [RECORD_ACCEPTANCE]
-            response:
-              $ref: '#/components/schemas/AdminRecordedAcceptance'
-      unevaluatedProperties: false
+      type: object
+      required: [lockVersion, providerId, mode, response]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        providerId:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum: [RECORD_ACCEPTANCE]
+        override:
+          $ref: '#/components/schemas/AdminOverrideInput'
+        note:
+          $ref: '#/components/schemas/AssignmentStaffNote'
+        response:
+          $ref: '#/components/schemas/AdminRecordedAcceptance'
     AdminAssignmentOfferInput:
       type: object
       required: [lockVersion]
