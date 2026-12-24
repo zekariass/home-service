@@ -56,7 +56,9 @@ import com.homeservice.api.shared.timers.Timers;
  * occurrence, and evaluates it with the policy version the agreement holds (P0.22), against the
  * agreed price: a request the policy does not allow is refused and not recorded; one it allows is
  * recorded with the policy version, the time and the charge, so its cost can be explained later.
- * An expiry timer (P0.10) is scheduled with it.
+ * That evaluation is the only one (P0.22: evaluate once, in the request's transaction): approving,
+ * applying, expiry and billing use the stored result and never call the policy again. An expiry
+ * timer (P0.10) is scheduled with it.
  * <p>
  * <b>Deciding.</b> Operations decide every kind except an extension, which the customer decides
  * (Design §6.6). {@link #approve} records the approval and applies the change in the same
@@ -200,8 +202,8 @@ public class ChangeRequestService {
 	 * it as {@link #APPLIER}.
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the request is
 	 * not awaiting a decision, the actor may not decide it, or its target can no longer change
-	 * @throws ChangeRequestRefusedException if applying it is no longer possible (an extension
-	 * past the policy's maximum, a scope change of a locked one-time order)
+	 * @throws ChangeRequestRefusedException if applying it is no longer possible (a scope change
+	 * of a one-time order whose visit has become locked)
 	 * @throws ChangeRequestNotFoundException if the current market has no such request
 	 */
 	@Transactional
@@ -529,7 +531,7 @@ public class ChangeRequestService {
 					this.agreements.occurrenceEntity(Objects.requireNonNull(request.getOccurrenceId())),
 					OccurrenceEvent.SKIP, actor, source, "skip-requested", request.id());
 			case PAUSE -> applyPause(request, agreement, actor, source, now);
-			case EXTENSION -> applyExtension(request, agreement);
+			case EXTENSION -> applyExtension(request);
 			case SCOPE_CHANGE -> applyScopeChange(request, agreement, actor, source, now);
 			case REPLACEMENT -> {
 				// Finding the replacement is provider assignment's work (P1.C1), from the event.
@@ -580,17 +582,15 @@ public class ChangeRequestService {
 				PAUSE_END_ACTION + ":" + request.id()));
 	}
 
-	/** Re-checks the overtime policy against the extensions approved since, then extends. */
-	private void applyExtension(ChangeRequestEntity request, AgreementEntity agreement) {
+	/**
+	 * Extends the occurrence by what the request asked. The overtime policy was evaluated when the
+	 * extension was requested and is not evaluated again (P0.22: evaluate once). Nothing can have
+	 * extended the occurrence since: only one extension request per occurrence can be open (a
+	 * partial unique index), and approving applies it in the same transaction.
+	 */
+	private void applyExtension(ChangeRequestEntity request) {
 		OccurrenceEntity occurrence = this.agreements.occurrenceEntity(Objects.requireNonNull(request.getOccurrenceId()));
-		Duration extra = Objects.requireNonNull(request.getExtension());
-		ExtensionDecision decision = this.policies.extension(policy(agreement, PolicyKind.OVERTIME),
-				occurrence.getExtension(), extra);
-		if (!decision.allowed()) {
-			throw new ChangeRequestRefusedException(Reason.NOT_ALLOWED_BY_POLICY,
-					"The overtime policy no longer allows it: " + decision.refusal());
-		}
-		occurrence.extend(extra);
+		occurrence.extend(Objects.requireNonNull(request.getExtension()));
 	}
 
 	/**

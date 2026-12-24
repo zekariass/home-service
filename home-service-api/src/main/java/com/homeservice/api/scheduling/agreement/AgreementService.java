@@ -105,6 +105,13 @@ public class AgreementService {
 	 * The policies are the versions in force now for the agreement's policy key, one per kind
 	 * that has one ({@link PolicyService#activeAt}); a kind without one is simply absent, and a
 	 * change request that needs it is refused ({@link PolicyNotConfiguredException}).
+	 * <p>
+	 * A version archived before it took effect (a cancelled schedule, P0.22 open question N3) can
+	 * never be held: refs are taken only here, only through {@code activeAt}, which never returns
+	 * one, and {@link NewAgreement} carries a policy key, not refs. Every version an agreement holds
+	 * was therefore in force when the agreement was made, and keeps deciding for it after it is
+	 * superseded or archived, as the agreement's terms. A future way of passing refs in (an offer
+	 * that pins them) must refuse a version whose archive time is before its effective time.
 	 * @param acceptedBy who accepted the offer (the customer, or staff on their behalf)
 	 * @param source the channel, for example {@code customer-app}
 	 * @throws IllegalArgumentException if the agreed price is finer than its currency allows, or a

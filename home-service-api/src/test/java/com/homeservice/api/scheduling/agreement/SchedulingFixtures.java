@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -126,16 +127,31 @@ final class SchedulingFixtures {
 	}
 
 	ConfigVersion publish(PolicyKind kind, String policyKey, String json) {
-		ConfigType type = this.configTypes.stream()
-			.filter(candidate -> candidate.name().equals(kind.typeName()))
-			.findFirst()
-			.orElseThrow();
+		return publish(kind, policyKey, json, null);
+	}
+
+	/** Publishes a version taking effect at {@code effectiveFrom} (now if null). */
+	ConfigVersion publish(PolicyKind kind, String policyKey, String json, @Nullable Instant effectiveFrom) {
+		ConfigType type = type(kind);
 		ConfigVersion draft = inEthiopia(() -> this.versions.createDraft(type, policyKey, ConfigContent.parse(json),
 				"illustrative values", MAKER));
-		inEthiopia(() -> this.versions.submitForApproval(type, draft.id(), null, MAKER));
+		inEthiopia(() -> this.versions.submitForApproval(type, draft.id(), effectiveFrom, MAKER));
 		ConfigVersion approved = inEthiopia(() -> this.versions.approve(type, draft.id(), CHECKER));
 		assertThat(approved.status()).isEqualTo(Status.PUBLISHED);
 		return approved;
+	}
+
+	/** Archives a policy version, as an administrator withdrawing it. */
+	ConfigVersion archive(PolicyKind kind, ConfigVersion version) {
+		return inEthiopia(() -> this.versions.archive(type(kind), version.id(),
+				new ConfigAction(CHECKER.actor(), CHECKER.source(), "withdrawn in a test")));
+	}
+
+	ConfigType type(PolicyKind kind) {
+		return this.configTypes.stream()
+			.filter(candidate -> candidate.name().equals(kind.typeName()))
+			.findFirst()
+			.orElseThrow();
 	}
 
 	/** A recurring plan on Monday, Wednesday and Friday at 09:00 for 4 hours, from {@code startsOn} for 4 weeks. */

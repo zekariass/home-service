@@ -29,6 +29,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.administration.versioning.ConfigType;
+import com.homeservice.api.administration.versioning.ConfigVersion;
 import com.homeservice.api.administration.versioning.ConfigVersions;
 import com.homeservice.api.scheduling.agreement.ChangeRequestRefusedException.Reason;
 import com.homeservice.api.scheduling.policy.ChargeOutcome;
@@ -154,6 +155,58 @@ class ChangeRequestIntegrationTest {
 		assertThat(requested.providerCompensated()).isTrue();
 		// It expires when the visit starts, before the 24-hour response window ends.
 		assertThat(requested.expiresAt()).isEqualTo(monday.startsAt());
+	}
+
+	@Test
+	void theChargeIsTheOneEvaluatedAtTheRequestAndApprovingNeverEvaluatesAgain() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+		// 25 hours before the visit: free. It expires an hour before the visit.
+		this.clock.fixAt(monday.startsAt().minus(Duration.ofHours(25)));
+		ChangeRequestView requested = request(new NewChangeRequest.Skip(monday.id()), CUSTOMER);
+		assertThat(requested.chargeOutcome()).isEqualTo(ChargeOutcome.FREE);
+
+		// Approved 23 hours before: evaluated now, the policy would charge 50%.
+		this.clock.fixAt(monday.startsAt().minus(Duration.ofHours(23)));
+		ChangeRequestView applied = inEthiopia(
+				() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null));
+
+		assertThat(applied.status()).isEqualTo(ChangeRequestStatus.APPLIED);
+		assertThat(applied.chargeOutcome()).isEqualTo(ChargeOutcome.FREE);
+		assertThat(applied.charge()).isEqualTo(Money.zero("ETB"));
+		assertThat(applied.evaluatedAt()).isEqualTo(requested.evaluatedAt());
+	}
+
+	// --- Policy versions an agreement holds (P0.22 open question N3) ---
+
+	@Test
+	void aPolicyVersionArchivedBeforeItTookEffectIsNeverCapturedByAnAgreement() {
+		ConfigVersion scheduled = this.fixtures.publish(PolicyKind.CANCELLATION, this.policyKey,
+				SchedulingFixtures.CANCELLATION_JSON, NOW.plus(Duration.ofDays(2)));
+		this.fixtures.archive(PolicyKind.CANCELLATION, scheduled);
+		this.clock.fixAt(NOW.plus(Duration.ofDays(3)));
+
+		AgreementView plan = this.fixtures.track(inEthiopia(() -> this.agreements.createFromAcceptedOffer(
+				SchedulingFixtures.fourWeekPlan(this.policyKey, LocalDate.of(2028, 9, 11), HolidayRule.KEEP), CUSTOMER,
+				"customer-app")));
+
+		assertThat(plan.policies().get(PolicyKind.CANCELLATION).ref().number()).isEqualTo(scheduled.number() - 1);
+		ChangeRequestView skip = request(new NewChangeRequest.Skip(visitOn(plan, 13).id()), CUSTOMER);
+		assertThat(skip.policy()).isEqualTo(plan.policies().get(PolicyKind.CANCELLATION));
+	}
+
+	@Test
+	void aPolicyVersionArchivedAfterItTookEffectStillDecidesForTheAgreementsMadeUnderIt() {
+		AgreementView plan = plan();
+		ConfigVersion held = inEthiopia(() -> this.versions.get(this.fixtures.type(PolicyKind.CANCELLATION),
+				plan.policies().get(PolicyKind.CANCELLATION).ref()));
+		this.fixtures.publish(PolicyKind.CANCELLATION, this.policyKey, SchedulingFixtures.CANCELLATION_JSON, null);
+		this.fixtures.archive(PolicyKind.CANCELLATION, held);
+
+		ChangeRequestView skip = request(new NewChangeRequest.Skip(visitOn(plan, 6).id()), CUSTOMER);
+
+		assertThat(skip.policy().ref()).isEqualTo(held.ref());
+		assertThat(skip.chargeOutcome()).isEqualTo(ChargeOutcome.FREE);
 	}
 
 	@Test
