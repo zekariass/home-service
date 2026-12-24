@@ -16,14 +16,17 @@ info:
     `correlationId`. Every response carries the `X-Correlation-Id` header; a caller may send its
     own (1 to 64 letters, digits or hyphens).
 
-    Until identity and access is built (P0.12) only the operations marked public here are
-    reachable; every other request is denied.
+    Operations with `security: []` are public. Every other operation needs an access token
+    (`bearerAuth`, see the identity module) and answers 401 without a valid one. A request to a
+    path that is not in this contract is denied.
 servers:
   - url: http://localhost:8080
     description: Local development (`npm run dev:api`)
 tags:
   - name: markets
     description: Market configuration reference data (markets module)
+  - name: identity
+    description: Sign-in, sessions, step-up verification and maker-checker approvals (identity module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -41,3 +44,26 @@ paths:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1id-types'
   /api/v1/markets/{code}/legal-documents/{type}:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1legal-documents~1%7Btype%7D'
+  /api/v1/auth/otp/challenges:
+    $ref: './modules/identity.yaml#/paths/~1api~1v1~1auth~1otp~1challenges'
+  /api/v1/auth/otp/verifications:
+    $ref: './modules/identity.yaml#/paths/~1api~1v1~1auth~1otp~1verifications'
+  /api/v1/auth/tokens/refresh:
+    $ref: './modules/identity.yaml#/paths/~1api~1v1~1auth~1tokens~1refresh'
+  /api/v1/auth/sessions/current:
+    $ref: './modules/identity.yaml#/paths/~1api~1v1~1auth~1sessions~1current'
+  /api/v1/auth/me:
+    $ref: './modules/identity.yaml#/paths/~1api~1v1~1auth~1me'
+  /api/v1/auth/step-up/challenges:
+    $ref: './modules/identity.yaml#/paths/~1api~1v1~1auth~1step-up~1challenges'
+  /api/v1/auth/step-up/verifications:
+    $ref: './modules/identity.yaml#/paths/~1api~1v1~1auth~1step-up~1verifications'
+  /api/v1/approvals:
+    $ref: './modules/identity.yaml#/paths/~1api~1v1~1approvals'
+  /api/v1/approvals/{approvalId}/decision:
+    $ref: './modules/identity.yaml#/paths/~1api~1v1~1approvals~1%7BapprovalId%7D~1decision'
+# Security schemes must be declared in the root document. Owned by the identity module.
+components:
+  securitySchemes:
+    bearerAuth:
+      $ref: './modules/identity.yaml#/components/securitySchemes/bearerAuth'

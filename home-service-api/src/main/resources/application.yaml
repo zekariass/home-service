@@ -134,6 +134,42 @@ home-service:
         allowed-content-types: jpeg, png
         max-size: 8MB
         minimum-classification: normal
+  identity:
+    # Secrets come from the secrets manager in staging and prod: IDENTITY_TOKEN_SIGNING_KEY (an RSA
+    # private key, PKCS#8 PEM, at least 2048 bits) and IDENTITY_OTP_HASH_KEY (at least 32 random
+    # bytes, Base64). Without them the API refuses to start. The local and test profiles generate
+    # throwaway ones instead (generate-missing-secrets), which is refused in staging and prod.
+    generate-missing-secrets: false
+    # OPEN-QUESTION: https://github.com/zekariass/home-service/issues/16 (question 1).
+    # Every number below is ILLUSTRATIVE. The design asks for OTP rate limits and lockout,
+    # short-lived tokens and fresh verification for sensitive actions (§11, §15.10, §16) but sets
+    # no values; the owner confirms them before launch.
+    otp:
+      # disabled: requesting a code answers 503 until an SMS channel exists (P0.14, P1.G2).
+      sender: disabled
+      code-length: 6
+      code-validity: 5m
+      max-attempts-per-challenge: 5
+      max-failed-attempts-per-phone: 10
+      failed-attempts-window: 60m
+      lockout-duration: 60m
+      resend-interval: 60s
+      max-sends-per-phone: 5
+      send-window: 60m
+      # Per client address. Many phones can share one address behind carrier-grade NAT.
+      max-sends-per-client: 50
+      client-send-window: 10m
+      hash-key: ${IDENTITY_OTP_HASH_KEY:}
+    tokens:
+      issuer: home-service-api
+      access-token-lifetime: 10m
+      staff-access-token-lifetime: 15m
+      refresh-token-lifetime: 30d
+      session-lifetime: 90d
+      signing-key: ${IDENTITY_TOKEN_SIGNING_KEY:}
+      signing-key-id: ${IDENTITY_TOKEN_SIGNING_KEY_ID:}
+    step-up:
+      max-age: 5m
 
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by
@@ -174,6 +210,12 @@ home-service:
     access-key: ${STORAGE_ACCESS_KEY:homeservice}
     secret-key: ${STORAGE_SECRET_KEY:homeservice-local-secret}
     server-side-encryption: aes256
+  identity:
+    generate-missing-secrets: true
+    # Codes are kept in memory, never sent or logged. There is no way yet to read them in local
+    # development; the notifications dev inbox (P0.14) will show them.
+    otp:
+      sender: fake
 
 management:
   endpoint:
@@ -213,6 +255,10 @@ home-service:
     access-key: test
     secret-key: test-secret
     server-side-encryption: aes256
+  identity:
+    generate-missing-secrets: true
+    otp:
+      sender: fake
 
 management:
   endpoint:
