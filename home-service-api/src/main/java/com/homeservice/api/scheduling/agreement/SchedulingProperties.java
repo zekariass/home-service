@@ -10,7 +10,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * {@code application.yaml}. There are no defaults in code: every value is configuration, and the
  * API refuses to start without it.
  * <p>
- * OPEN-QUESTION (P0.25 pull request, open questions 1, 3, 4, 5 and 6): the values configured today
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, open questions 1, 3, 4, 5 and 6): the values configured today
  * are illustrative. The horizon, the lock window, the default holiday rule, the maximum pause and
  * the response windows are business rules that the design leaves open (Design §15.7 says "for
  * example 4 to 8 weeks"; §4.1 "a configurable maximum pause"). Only the refresh interval is an

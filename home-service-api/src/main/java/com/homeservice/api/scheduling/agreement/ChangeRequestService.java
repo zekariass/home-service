@@ -65,7 +65,7 @@ import com.homeservice.api.shared.timers.Timers;
  * outbox. Billing invoices the charge from the event (P0.26); assignment follows the changed
  * occurrences.
  * <p>
- * OPEN-QUESTION (P0.25 pull request, open question 7): the charge is the one evaluated when the
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, open question 7): the charge is the one evaluated when the
  * customer asked, not when operations approved, so a slow approval cannot turn a free change into
  * a paid one. The design does not say which time counts.
  * <p>
@@ -364,7 +364,7 @@ public class ChangeRequestService {
 	/**
 	 * A skip is evaluated with the cancellation policy.
 	 * <p>
-	 * OPEN-QUESTION (P0.25 pull request, open question 2): whether skipping one visit of a plan
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, open question 2): whether skipping one visit of a plan
 	 * costs what cancelling it does. P0.22 has no skip policy; the cancellation policy is the
 	 * nearest, because the visit does not happen.
 	 */

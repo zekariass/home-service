@@ -9,7 +9,7 @@ import java.util.Set;
  * <li>{@link #RESCHEDULE}: an occurrence of a one-time order or plan moves to a new time.
  * Rescheduling policy.</li>
  * <li>{@link #SKIP}: an occurrence of a plan does not happen. Cancellation policy (open question 2
- * of the P0.25 pull request).</li>
+ * of https://github.com/zekariass/home-service/pull/31).</li>
  * <li>{@link #PAUSE}: a plan pauses between two local dates, at most the illustrative maximum
  * pause.</li>
  * <li>{@link #EXTENSION}: an occurrence gets more time (Design §6.6). Overtime policy; the
