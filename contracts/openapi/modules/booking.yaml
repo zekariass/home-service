@@ -119,7 +119,7 @@
 #
 # Enums copied from modules without a contract yet, to be replaced by references once they have
 # one: AgreementKind, AgreementStatus and PolicyKind (scheduling's Java enums), PriceRuleType and
-# PriceCondition (pricing's), InvoiceStatus (billing's contract, PR #39).
+# PriceCondition (pricing's). InvoiceStatus is a reference to billing's contract.
 #
 # Money is a MoneyAmount (decimal string with the currency's exponent). The backend calculates
 # every price; clients only display it. Prices in the examples are ILLUSTRATIVE (Design §5.2).
@@ -2981,10 +2981,6 @@ components:
           $ref: '#/components/schemas/AgreementKind'
         status:
           $ref: '#/components/schemas/AgreementStatus'
-    InvoiceStatus:
-      type: string
-      description: The invoice's status (Design §8.5). Copied from billing's InvoiceStatus (`task/P0.26-billing` at ba5e159, PR #39).
-      enum: [DRAFT, ISSUED, DUE, OVERDUE, PARTLY_PAID, PAID, VOID, WRITTEN_OFF]
     FirstInvoice:
       type: object
       description: >-
@@ -3002,7 +2998,7 @@ components:
           type: string
           format: uuid
         status:
-          $ref: '#/components/schemas/InvoiceStatus'
+          $ref: './billing.yaml#/components/schemas/InvoiceStatus'
         number:
           type: string
           maxLength: 32
