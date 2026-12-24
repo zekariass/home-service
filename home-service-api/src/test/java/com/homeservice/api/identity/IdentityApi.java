@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 import tools.jackson.core.type.TypeReference;
@@ -26,8 +27,16 @@ public final class IdentityApi {
 
 	private final RestClient client;
 
+	/**
+	 * Uses the JDK HTTP client, which never retries. Apache HttpClient, when on the classpath,
+	 * retries 429 and 503 answers after their {@code Retry-After}, which would hide the answer
+	 * under test and wait for up to the lockout duration.
+	 */
 	public IdentityApi(int port) {
-		this.client = RestClient.create("http://localhost:" + port);
+		this.client = RestClient.builder()
+			.requestFactory(new JdkClientHttpRequestFactory())
+			.baseUrl("http://localhost:" + port)
+			.build();
 	}
 
 	public Answer post(String path, @Nullable Object body, @Nullable String market, @Nullable String token) {
