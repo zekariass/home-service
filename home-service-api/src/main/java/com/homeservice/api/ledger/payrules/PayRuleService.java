@@ -37,7 +37,7 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * service looks up: whether the work starts on a public holiday, from the market's business
  * calendar ({@link BusinessCalendarService}, P0.13). See the package documentation for the order.
  * <p>
- * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/PRNUM, open question 5): work is
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 5): work is
  * treated as holiday work when the local date of its start, in the service location's zone, is a
  * public holiday of the market; the whole job then gets the multiplier. Whether a shift that
  * crosses midnight into or out of a holiday is split by hour depends on the employment model

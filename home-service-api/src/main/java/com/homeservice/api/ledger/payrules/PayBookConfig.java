@@ -19,7 +19,7 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * The validator reads the configured currencies, so a pay book whose amounts do not fit its
  * currency (ETB 40.005, UGX 500.5) is refused before it is saved, not when it is evaluated.
  * <p>
- * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/PRNUM, open question 1; Plan §3
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 1; Plan §3
  * decision D1): the provider employment model, and with it every rate, amount, multiplier, share,
  * paid-time step and rounding rule, is not decided. This code holds none of them: a market has no
  * pay book until one is published, and the tests use values labelled illustrative.

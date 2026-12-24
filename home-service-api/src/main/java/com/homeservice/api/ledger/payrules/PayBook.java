@@ -12,6 +12,10 @@ import org.jspecify.annotations.Nullable;
 /**
  * A pay book's content as read by {@link PayBookContent}: internal to this package. The format is
  * documented on {@link PayRuleType}.
+ * <p>
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 4; Design
+ * §10.6): there is no market rounding configuration yet, so each pay book states the rounding mode
+ * and step of its pay lines as required content, and nothing in code picks a default.
  *
  * @param currency the ISO 4217 code of every amount
  * @param roundingMode how each pay line is rounded
@@ -32,7 +36,7 @@ record PayBook(String currency, RoundingMode roundingMode, BigDecimal roundingIn
 	/**
 	 * How elapsed time is rounded before an hourly rate applies.
 	 * <p>
-	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/PRNUM, open question 3): whether
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 3): whether
 	 * paid time counts per minute, per 15 minutes or otherwise, and which way it rounds, depends on
 	 * the employment model (decision D1). Each pay book states both as required content; nothing
 	 * in code picks a default.

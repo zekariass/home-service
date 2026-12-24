@@ -25,7 +25,12 @@ import com.homeservice.api.shared.money.Money;
  * career ladder"), if they have one, matched by {@code certificationLevels} conditions
  * @param start for {@link PayOutcome#COMPLETED}, the start of the worked period; for
  * {@link PayOutcome#LATE_CANCELLED}, the scheduled start
- * @param end the end of the same period, after {@code start}
+ * @param end the end of the same period, after {@code start}.
+ * <p>
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 6): which period
+ * a completed assignment is paid for (actual check-in to check-out, the scheduled window, or the
+ * scheduled window plus approved overtime) is the caller's choice (P1.E1, P1.F1); the pay book
+ * pays exactly the period it is given.
  * @param zone the IANA time zone of the service location: the local date of {@code start} in it
  * decides whether the work is on a public holiday
  * @param outcome how the assignment ended
@@ -33,7 +38,7 @@ import com.homeservice.api.shared.money.Money;
  * {@link PayRuleType#COMMISSION_PERCENTAGE commission percentage}: the amount the commission is
  * taken from, not negative, in the pay book's currency. No other rule type reads it.
  * <p>
- * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/PRNUM, open question 2; Design
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 2; Design
  * §10.8): which amount this is. Design §10.8 says promotions, rounding and customer surcharges
  * must not change provider pay, so it must not be reduced by customer discounts, promotions or
  * service credits. The candidate is the agreed price of the job before customer discounts,
