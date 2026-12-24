@@ -604,19 +604,62 @@ class AgreementSchedulingIntegrationTest {
 	// --- A kept or rescheduled visit holds its start (re-review R1) ---
 
 	@Test
-	void aRescheduleBeyondTheHorizonOntoAFutureSlotLetsRollingGenerationGoOn() {
+	void aRescheduleOntoAPlannedSlotBeyondTheHorizonIsRefused() {
 		ScheduleRule.Weekly mondays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 12, 31),
 				EnumSet.of(DayOfWeek.MONDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
 		AgreementView plan = create(SchedulingFixtures.plan(this.policyKey, mondays, ADDIS_ABABA, HolidayRule.KEEP));
 		// Monday 16 October, 09:00: a slot of the plan beyond the horizon, not generated yet.
 		LocalDateTime october16 = LocalDateTime.of(2028, 10, 16, 9, 0);
-		LocalDateTime october23 = LocalDateTime.of(2028, 10, 23, 9, 0);
 		assertThat(occurrences(plan.id())).extracting(OccurrenceView::slot).doesNotContain(october16);
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.changeRequests.request(
+					new NewChangeRequest.Reschedule(byDate(occurrences(plan.id())).get(day(4)).id(), october16),
+					CUSTOMER, "customer-app", null)))
+			.satisfies(refused -> assertThat(refused.reason())
+				.isEqualTo(ChangeRequestRefusedException.Reason.SLOT_TAKEN));
+	}
+
+	@Test
+	void aRescheduleOntoASlotAScopeChangePlannedSinceItWasRequestedIsRefusedWhenApproved() {
+		ScheduleRule.Weekly mondays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 12, 31),
+				EnumSet.of(DayOfWeek.MONDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		AgreementView plan = create(SchedulingFixtures.plan(this.policyKey, mondays, ADDIS_ABABA, HolidayRule.KEEP));
+		// Tuesday 17 October, 09:00: free when asked for, beyond the horizon.
+		ChangeRequestView reschedule = inEthiopia(() -> this.changeRequests.request(
+				new NewChangeRequest.Reschedule(byDate(occurrences(plan.id())).get(day(4)).id(),
+						LocalDateTime.of(2028, 10, 17, 9, 0)),
+				CUSTOMER, "customer-app", null));
+		ScheduleRule.Weekly mondaysAndTuesdays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 12, 31),
+				EnumSet.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		ChangeRequestView scopeChange = inEthiopia(() -> this.changeRequests.request(
+				new NewChangeRequest.ScopeChange(plan.id(), mondaysAndTuesdays, null), CUSTOMER, "customer-app", null));
+		inEthiopia(() -> this.changeRequests.approve(scopeChange.id(), STAFF, "admin-console", null));
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.changeRequests.approve(reschedule.id(), STAFF, "admin-console", null)))
+			.satisfies(refused -> assertThat(refused.reason())
+				.isEqualTo(ChangeRequestRefusedException.Reason.SLOT_TAKEN));
+	}
+
+	@Test
+	void aSlotWhoseStartARescheduledVisitHoldsAfterItsHolidayIsCancelledLetsRollingGenerationGoOn() {
+		ScheduleRule.Weekly mondays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 12, 31),
+				EnumSet.of(DayOfWeek.MONDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		// Monday 16 October is announced as a holiday: the plan moves its visit to Tuesday 17.
+		LocalDateTime october16 = LocalDateTime.of(2028, 10, 16, 9, 0);
+		LocalDateTime october23 = LocalDateTime.of(2028, 10, 23, 9, 0);
+		this.fixtures.addHoliday(october16.toLocalDate());
+		AgreementView plan = create(
+				SchedulingFixtures.plan(this.policyKey, mondays, ADDIS_ABABA, HolidayRule.MOVE_TO_NEXT_FREE_DAY));
+		// So Monday 16 at 09:00 is free, and a visit is rescheduled to it.
 		ChangeRequestView reschedule = inEthiopia(() -> this.changeRequests.request(
 				new NewChangeRequest.Reschedule(byDate(occurrences(plan.id())).get(day(4)).id(), october16), CUSTOMER,
 				"customer-app", null));
 		UUID replacement = inEthiopia(() -> this.changeRequests.approve(reschedule.id(), STAFF, "admin-console", null))
 			.replacementOccurrenceId();
+		// The holiday is cancelled: the plan's slot is back at Monday 16, 09:00.
+		this.fixtures.removeHoliday(october16.toLocalDate());
 		Timer next = pendingGenerationTimer(plan.id());
 
 		// Tuesday 26 September: the rolling run plans 16 and 23 October.
@@ -630,6 +673,78 @@ class AgreementSchedulingIntegrationTest {
 			assertThat(visit.status()).isEqualTo(OccurrenceStatus.SCHEDULED);
 			assertThat(visit.startsAt()).isEqualTo(october16.atZone(ADDIS_ABABA).toInstant());
 		});
+		this.fixtures.assertNoTwoOpenVisitsAtOnce(plan.id());
+	}
+
+	@Test
+	void anUnlockedVisitAPlanChangeWouldMoveOntoAHeldStartIsCancelledAndReported() {
+		ScheduleRule.Weekly mondays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 10, 1),
+				EnumSet.of(DayOfWeek.MONDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		// Monday 18 is announced as a holiday: its visit moves to Tuesday 19.
+		this.fixtures.addHoliday(day(18));
+		AgreementView plan = create(
+				SchedulingFixtures.plan(this.policyKey, mondays, ADDIS_ABABA, HolidayRule.MOVE_TO_NEXT_FREE_DAY));
+		OccurrenceView moved = byDate(occurrences(plan.id())).get(day(19));
+		assertThat(moved.slot()).isEqualTo(day(18).atTime(9, 0));
+		ChangeRequestView reschedule = inEthiopia(() -> this.changeRequests.request(
+				new NewChangeRequest.Reschedule(byDate(occurrences(plan.id())).get(day(4)).id(), day(18).atTime(9, 0)),
+				CUSTOMER, "customer-app", null));
+		UUID replacement = inEthiopia(() -> this.changeRequests.approve(reschedule.id(), STAFF, "admin-console", null))
+			.replacementOccurrenceId();
+		// The holiday is cancelled, then a plan change would bring the moved visit back to Monday 18.
+		this.fixtures.removeHoliday(day(18));
+		ChangeRequestView scopeChange = inEthiopia(() -> this.changeRequests
+			.request(new NewChangeRequest.ScopeChange(plan.id(), mondays, null), CUSTOMER, "customer-app", null));
+		this.events.clear();
+
+		inEthiopia(() -> this.changeRequests.approve(scopeChange.id(), STAFF, "admin-console", null));
+
+		Instant monday18 = Instant.parse("2028-09-18T06:00:00Z");
+		assertThat(occurrence(moved.id()).status()).isEqualTo(OccurrenceStatus.CANCELLED);
+		assertThat(inEthiopia(() -> this.agreements.occurrenceHistory(moved.id())).getLast().reason())
+			.isEqualTo("slot-taken");
+		assertThat(occurrence(Objects.requireNonNull(replacement))).satisfies(visit -> {
+			assertThat(visit.status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+			assertThat(visit.startsAt()).isEqualTo(monday18);
+		});
+		assertThat(this.events.stream(OccurrencesGenerated.class)).singleElement().satisfies(report -> {
+			assertThat(report.cancelled()).contains(moved.id());
+			assertThat(report.dropped()).containsExactly(monday18);
+			assertThat(report.keptLocked()).containsExactly(replacement);
+		});
+		this.fixtures.assertNoTwoOpenVisitsAtOnce(plan.id());
+	}
+
+	@Test
+	void aVisitThatStaysAfterItsHolidayIsCancelledHoldsItsStartAgainstAScopeChange() {
+		ScheduleRule.Weekly mondays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 10, 1),
+				EnumSet.of(DayOfWeek.MONDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		// Monday 18 to Wednesday 20 are holidays: Monday 18's visit moves to Thursday 21.
+		List<LocalDate> holidays = List.of(day(18), day(19), day(20));
+		holidays.forEach(this.fixtures::addHoliday);
+		AgreementView plan = create(
+				SchedulingFixtures.plan(this.policyKey, mondays, ADDIS_ABABA, HolidayRule.MOVE_TO_NEXT_FREE_DAY));
+		OccurrenceView moved = byDate(occurrences(plan.id())).get(day(21));
+		// Monday 18, 10:00: its slot is past, the moved visit 71 hours ahead (not locked). Then the
+		// holidays are cancelled, and a scope change adds Thursdays from Wednesday 20, 10:00.
+		moveClockTo(Instant.parse("2028-09-18T07:00:00Z"));
+		holidays.forEach(this.fixtures::removeHoliday);
+		ScheduleRule.Weekly mondaysAndThursdays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 10, 1),
+				EnumSet.of(DayOfWeek.MONDAY, DayOfWeek.THURSDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		ChangeRequestView scopeChange = inEthiopia(() -> this.changeRequests.request(
+				new NewChangeRequest.ScopeChange(plan.id(), mondaysAndThursdays, null), CUSTOMER, "customer-app", null));
+		this.events.clear();
+
+		inEthiopia(() -> this.changeRequests.approve(scopeChange.id(), STAFF, "admin-console", null));
+
+		Instant thursday21 = Instant.parse("2028-09-21T06:00:00Z");
+		assertThat(occurrence(moved.id())).satisfies(visit -> {
+			assertThat(visit.status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+			assertThat(visit.startsAt()).isEqualTo(thursday21);
+		});
+		assertThat(occurrences(plan.id())).extracting(OccurrenceView::slot).doesNotContain(day(21).atTime(9, 0));
+		assertThat(this.events.stream(OccurrencesGenerated.class)).singleElement()
+			.satisfies(report -> assertThat(report.dropped()).contains(thursday21));
 		this.fixtures.assertNoTwoOpenVisitsAtOnce(plan.id());
 	}
 

@@ -123,7 +123,10 @@ class OccurrenceGenerator {
 	 * planned at such a start is not generated (an unlocked occurrence that would move there is
 	 * cancelled), and is reported in {@code dropped} with the occurrence in {@code keptLocked}. Two
 	 * open visits of one agreement never start at once (the database refuses it too), so the run
-	 * never fails on it.
+	 * never fails on it. An open future occurrence whose own slot is now planned in the past (its
+	 * holiday was removed) stays where it is and holds its start too. A reschedule cannot take a
+	 * planned start (it is refused), so a slot gives way only after a calendar change, or to a
+	 * locked visit a plan change would move onto.
 	 * <p>
 	 * A <b>one-time order</b> has one visit (Design §4.3): a rescheduled visit, which has no slot,
 	 * is the order's visit. When a scope change plans a new visit, the rescheduled one is cancelled,
@@ -211,6 +214,15 @@ class OccurrenceGenerator {
 
 		OccurrencePlanner.Plan plan = OccurrencePlanner.plan(spans, zone, planFrom, until, isHoliday,
 				agreement.getHolidayRule(), pauses, moveDays, takenByOther);
+		// An open future occurrence whose slot is now planned in the past (its holiday was removed,
+		// or an earlier day freed up) is not changed, so it stays where it is and holds its start.
+		for (OccurrencePlanner.Planned planned : plan.planned()) {
+			OccurrenceEntity existing = bySlot.get(planned.slot());
+			if (planned.startsAt().isBefore(now) && existing != null && existing.getStatus().isOpen()
+					&& !existing.getStartsAt().isBefore(now)) {
+				staying.putIfAbsent(existing.getStartsAt(), existing);
+			}
+		}
 		List<OccurrencePlanner.Planned> toCreate = new ArrayList<>();
 		List<UUID> retimed = new ArrayList<>();
 		List<UUID> cancelled = new ArrayList<>();
@@ -370,6 +382,27 @@ class OccurrenceGenerator {
 					created, retimed, cancelled, result.keptLocked(), dropped));
 		}
 		return result;
+	}
+
+	/**
+	 * Whether the agreement's schedule (every effective version, with its holidays, pauses and
+	 * holiday rule) plans a visit starting at {@code start} that is not generated yet: generation
+	 * would make it later. A slot that already has an occurrence, in any status, is never made
+	 * again. Holiday moves are worked out without the days that occurrences staying where they are
+	 * hold, so a moved visit is found where the plan alone puts it.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	boolean plansVisitAt(AgreementEntity agreement, Instant start) {
+		ZoneId zone = agreement.getTimeZone();
+		int moveDays = this.properties.holidayMoveDays();
+		OccurrencePlanner.Plan plan = OccurrencePlanner.plan(spans(agreement.id()), zone,
+				start.minus(Duration.ofDays(moveDays + 1L)), start.plus(Duration.ofDays(1)),
+				this.calendar.calendar()::isHoliday, agreement.getHolidayRule(), pauses(agreement.id()), moveDays,
+				OccurrencePlanner.NOTHING_TAKEN);
+		return plan.planned()
+			.stream()
+			.anyMatch(planned -> planned.startsAt().equals(start)
+					&& !this.occurrences.existsByAgreementIdAndSlot(agreement.id(), planned.slot()));
 	}
 
 	/** A one-time order's rescheduled visit takes the times a scope change planned, if unlocked. */

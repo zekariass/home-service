@@ -49,6 +49,9 @@ final class SchedulingFixtures {
 
 	static final ZoneId ADDIS_ABABA = ZoneId.of("Africa/Addis_Ababa");
 
+	/** The seeded announced holiday Genna (markets), whose dates tests add. */
+	static final UUID GENNA = UUID.fromString("01a2a7ec-221d-7030-aec7-196d666f3ede");
+
 	/** The payer of every agreement the fixtures make (a fake ID). */
 	static final UUID PAYER = UUID.fromString("01a2a257-0000-7000-8000-00000000c0de");
 
@@ -107,6 +110,8 @@ final class SchedulingFixtures {
 	private final JdbcClient jdbc;
 
 	private final List<UUID> agreementIds = new ArrayList<>();
+
+	private final List<LocalDate> holidaysAdded = new ArrayList<>();
 
 	SchedulingFixtures(ConfigVersions versions, List<ConfigType> configTypes, JdbcClient jdbc) {
 		this.versions = versions;
@@ -211,6 +216,28 @@ final class SchedulingFixtures {
 			this.jdbc.sql("DELETE FROM agreements WHERE id = :agreement").params(ids).update();
 		}
 		this.agreementIds.clear();
+		new ArrayList<>(this.holidaysAdded).forEach(this::removeHoliday);
+	}
+
+	/**
+	 * Makes a date a public holiday in Ethiopia, as administrators announcing one would: a date of
+	 * the seeded announced holiday Genna. Removed again in {@link #deleteCreated()}.
+	 */
+	void addHoliday(LocalDate date) {
+		this.jdbc.sql("INSERT INTO public_holiday_dates (public_holiday_id, observed_on) VALUES (:holiday, :date)")
+			.param("holiday", GENNA)
+			.param("date", date)
+			.update();
+		this.holidaysAdded.add(date);
+	}
+
+	/** Takes a date added with {@link #addHoliday} off the calendar (a cancelled holiday). */
+	void removeHoliday(LocalDate date) {
+		this.jdbc.sql("DELETE FROM public_holiday_dates WHERE public_holiday_id = :holiday AND observed_on = :date")
+			.param("holiday", GENNA)
+			.param("date", date)
+			.update();
+		this.holidaysAdded.remove(date);
 	}
 
 	/** Design §4.3 and review M1: no two open occurrences of an agreement start at the same instant. */

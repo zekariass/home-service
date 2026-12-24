@@ -45,7 +45,7 @@ public class ChangeRequestRefusedException extends RuntimeException {
 		/** An open request of the same kind for the same target exists. */
 		ALREADY_REQUESTED,
 
-		/** The new time or schedule is not possible: in the past, or too soon to change. */
+		/** The new time or schedule is not possible: in the past, too soon to change, or no change. */
 		INVALID_TIME,
 
 		/**
@@ -66,7 +66,7 @@ public class ChangeRequestRefusedException extends RuntimeException {
 		/** A customer who is not the agreement's payer. */
 		NOT_A_PARTY,
 
-		/** A reschedule onto the start of another open visit of the agreement. */
+		/** A reschedule onto the start of another open visit of the agreement, or of one its schedule plans. */
 		SLOT_TAKEN
 
 	}

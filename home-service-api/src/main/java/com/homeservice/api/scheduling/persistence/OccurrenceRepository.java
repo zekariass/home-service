@@ -1,6 +1,7 @@
 package com.homeservice.api.scheduling.persistence;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -13,6 +14,9 @@ import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 public interface OccurrenceRepository extends JpaRepository<OccurrenceEntity, UUID> {
 
 	List<OccurrenceEntity> findByAgreementIdOrderByStartsAtAscIdAsc(UUID agreementId);
+
+	/** Whether an occurrence (in any status) holds the slot: generation never makes another for it. */
+	boolean existsByAgreementIdAndSlot(UUID agreementId, LocalDateTime slot);
 
 	/** An agreement's occurrences starting at or after {@code from}, earliest first. */
 	List<OccurrenceEntity> findByAgreementIdAndStartsAtGreaterThanEqualOrderByStartsAtAscIdAsc(UUID agreementId,

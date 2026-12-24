@@ -533,6 +533,17 @@ class ChangeRequestIntegrationTest {
 	}
 
 	@Test
+	void aRescheduleOntoTheVisitsOwnStartIsRefused() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(
+					new NewChangeRequest.Reschedule(monday.id(), Objects.requireNonNull(monday.slot())), CUSTOMER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.INVALID_TIME));
+	}
+
+	@Test
 	void aRescheduleOntoAnotherOpenVisitsStartIsRefused() {
 		AgreementView plan = plan();
 		OccurrenceView monday = visitOn(plan, 4);

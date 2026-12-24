@@ -460,7 +460,8 @@ public class ChangeRequestService {
 
 	/**
 	 * A reschedule moves one visit to a new time in the future, with the same length, never onto
-	 * another open visit's start ({@link Reason#SLOT_TAKEN}).
+	 * its own start ({@link Reason#INVALID_TIME}) or the start of another visit, generated or only
+	 * planned ({@link Reason#SLOT_TAKEN}).
 	 * <p>
 	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, owner question 3): which
 	 * other constraints the new time has (lead time or the lock window, business hours, not into a
@@ -484,12 +485,17 @@ public class ChangeRequestService {
 	}
 
 	/**
-	 * Two open visits of one agreement never start at the same instant (the database refuses it
-	 * too): a reschedule onto another open visit's start is refused, when it is asked for and when
-	 * it is applied. A slot of the plan not generated yet gives way to the rescheduled visit when it
-	 * is (see {@link OccurrenceGenerator#generate}).
+	 * A reschedule must change the start, and its new start must be free, when it is asked for and
+	 * when it is applied: not another open visit's start (two open visits of one agreement never
+	 * start at once; the database refuses it too), and not the start of a visit the schedule plans
+	 * but has not generated yet (beyond the horizon), which would otherwise give way to the
+	 * rescheduled visit when it is generated, and the customer would lose it unannounced.
 	 */
 	private void requireFreeStart(AgreementEntity agreement, OccurrenceEntity rescheduled, Instant newStart) {
+		if (newStart.equals(rescheduled.getStartsAt())) {
+			throw new ChangeRequestRefusedException(Reason.INVALID_TIME,
+					"The new start is the visit's start: nothing to reschedule");
+		}
 		boolean taken = this.occurrences
 			.findByAgreementIdAndStatusInOrderByStartsAtAscIdAsc(agreement.id(),
 					List.copyOf(OccurrenceStatus.openStatuses()))
@@ -498,6 +504,10 @@ public class ChangeRequestService {
 		if (taken) {
 			throw new ChangeRequestRefusedException(Reason.SLOT_TAKEN,
 					"Another visit of agreement " + agreement.id() + " starts at " + newStart);
+		}
+		if (this.generator.plansVisitAt(agreement, newStart)) {
+			throw new ChangeRequestRefusedException(Reason.SLOT_TAKEN,
+					"The schedule of agreement " + agreement.id() + " plans a visit at " + newStart);
 		}
 	}
 
