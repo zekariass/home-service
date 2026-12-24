@@ -6,6 +6,7 @@ Managed home-services platform, kept in a single repository.
 |---|---|---|
 | [`home-mobile/`](home-mobile/) | Customer mobile app | Expo, React Native, TypeScript |
 | [`home-website/`](home-website/) | Customer website | Next.js |
+| [`home-admin/`](home-admin/) | Admin console for staff (skeleton: shell, market switcher, role-aware navigation, Markets page) | Next.js |
 | [`home-service-api/`](home-service-api/) | Backend REST API | Spring Boot, Java 25 |
 | [`contracts/`](contracts/) | OpenAPI contract of the API, and its tooling | OpenAPI 3.1 |
 | [`packages/`](packages/) | Shared TypeScript packages for the JavaScript apps: [`i18n`](packages/i18n/) (English and Amharic messages), [`design-tokens`](packages/design-tokens/) (placeholder until the brand is decided), [`api-client`](packages/api-client/) (API types generated from the contract) and [`forms`](packages/forms/) (the form definition format; validator to come) | TypeScript |
@@ -52,6 +53,9 @@ Run these from the repository root.
 | `npm run web` | Start the website dev server |
 | `npm run web:build` | Build the website |
 | `npm run web:lint` / `web:typecheck` | Lint or typecheck the website |
+| `npm run admin` | Start the admin console dev server on http://localhost:3001 (loopback only) (see [`home-admin/README.md`](home-admin/README.md)) |
+| `npm run admin:build` | Build the admin console |
+| `npm run admin:lint` / `admin:typecheck` / `admin:test` | Lint, typecheck or test the admin console |
 | `npm run packages:typecheck` / `packages:test` | Typecheck or test every shared package in `packages/` |
 | `npm run i18n:check` | Check the message catalogue: Amharic has every English key, valid ICU syntax, the same arguments |
 | `npm run i18n:needs-review` | List the Amharic messages marked `needs-review` (written by AI, not yet checked by a native speaker) |
@@ -69,11 +73,11 @@ Run these from the repository root.
 | `npm run api-client:generate` / `api-client:check` | Regenerate the API types in `packages/api-client/src/generated/openapi.ts` from the contract, or check that they are current, as CI does. Needs the contract tooling (`npm run install:all`). |
 | `npm run scripts:test` | Test the repository scripts in `scripts/` |
 
-The website, the mobile app and the shared packages share one lockfile (see "JavaScript workspace" below). `contracts/` keeps its own lockfile, and the API is built with Maven.
+The website, the admin console, the mobile app and the shared packages share one lockfile (see "JavaScript workspace" below). `contracts/` keeps its own lockfile, and the API is built with Maven.
 
 ## JavaScript workspace
 
-The website, the mobile app and `packages/*` form one [npm workspace](https://docs.npmjs.com/cli/using-npm/workspaces), declared in the root `package.json`, with **one lockfile**, the root `package-lock.json`. Install from the repository root, never inside an app (that would create a second lockfile). To add a dependency to one app or package, run `npm install <name> -w <workspace>` from the root; in the mobile app use `npx expo install <name>` inside `home-mobile/`, which picks SDK-compatible versions and updates the root lockfile. When `home-admin/` and `home-provider/` are created, add them to `workspaces`.
+The website, the admin console, the mobile app and `packages/*` form one [npm workspace](https://docs.npmjs.com/cli/using-npm/workspaces), declared in the root `package.json`, with **one lockfile**, the root `package-lock.json`. Install from the repository root, never inside an app (that would create a second lockfile). To add a dependency to one app or package, run `npm install <name> -w <workspace>` from the root; in the mobile app use `npx expo install <name>` inside `home-mobile/`, which picks SDK-compatible versions and updates the root lockfile. When `home-provider/` is created, add it to `workspaces`.
 
 The API types in `packages/api-client` are generated from the contract (`npm run api-client:generate`) and committed, so the apps compile without a generation step.
 
@@ -119,6 +123,7 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 |---|---|
 | `api` | `./mvnw -B -ntp verify` in `home-service-api/` on JDK 25, including the Testcontainers integration tests |
 | `website` | Root `npm ci`, then lint, typecheck (`next typegen` then `tsc --noEmit`) and build of `home-website/` |
+| `admin` | Root `npm ci`, then lint, typecheck, unit tests (Vitest) and build of `home-admin/`, a smoke test of the production build (`next start`: no development sign-in, security headers sent), and the append-only check of its navigation registry against the same base as `migrations` |
 | `mobile` | Root `npm ci`, then `npx expo lint` in `home-mobile/`, `npm run mobile:typecheck` (writes `expo-env.d.ts`, then `tsc --noEmit`) and `npx expo export --platform web` |
 | `packages` | Root `npm ci`, then typecheck and test every package in `packages/`, the message catalogue check (`npm run i18n:check`) and the single-React check (`npm run check:react`) |
 | `migrations` | The script tests, then `scripts/check-migrations.mjs`: on a pull request against its base branch, on a push to `main` against `main` before the push |

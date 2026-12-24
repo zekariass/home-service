@@ -1,0 +1,18 @@
+.form {
+  display: flex;
+}
+
+/* Button, tertiary style, small (36 px) as the design allows in Admin. */
+.button {
+  min-height: 36px;
+  padding: var(--space-8) var(--space-12);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-brand);
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--color-bg-brand-subtle);
+}

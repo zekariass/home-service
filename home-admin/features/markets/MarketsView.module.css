@@ -1,0 +1,60 @@
+/* Table, as in "Admin / Market Pack / Uganda draft / 1440": a surface card with a subtle head row. */
+.tableFrame {
+  overflow: hidden;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.table th,
+.table td {
+  padding: var(--space-12) var(--space-16);
+  vertical-align: middle;
+}
+
+.head {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+}
+
+.head th {
+  padding-block: calc(var(--space-8) + var(--space-2)); /* 10px, as in the frame */
+  border-bottom: 1px solid var(--color-border-default);
+}
+
+.row + .row th,
+.row + .row td {
+  border-top: 1px solid var(--color-border-default);
+}
+
+.row th {
+  color: var(--color-text-primary);
+}
+
+.code {
+  display: block;
+  color: var(--color-text-secondary);
+}
+
+.skeletonHead {
+  padding: var(--space-12) var(--space-16);
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+}
+
+.skeletonRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-16);
+}
+
+.skeletonRow + .skeletonRow {
+  border-top: 1px solid var(--color-border-default);
+}

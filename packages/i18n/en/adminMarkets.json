@@ -1,0 +1,18 @@
+{
+  "navigation.label": "Markets",
+  "page.title": "Markets",
+  "page.subtitle": "The active markets and their reference configuration, from the markets module.",
+  "table.caption": "Active markets",
+  "column.market": "Market",
+  "column.currency": "Currency",
+  "column.languages": "Languages",
+  "column.timeZone": "Time zone",
+  "currency.value": "{code} · {exponent, plural, one {# decimal} other {# decimals}}",
+  "language.name": "{code, select, am {Amharic} en {English} other {{name}}}",
+  "empty.title": "No active markets",
+  "empty.body": "Markets appear here once they are launched. Markets that are not live yet are not listed.",
+  "empty.action": "Refresh",
+  "error.title": "We could not load the markets",
+  "error.body": "The API did not answer as expected. Nothing was changed. Try again in a moment.",
+  "loading.label": "Loading markets"
+}

@@ -1,0 +1,18 @@
+[
+  "navigation.label",
+  "page.title",
+  "page.subtitle",
+  "table.caption",
+  "column.market",
+  "column.currency",
+  "column.languages",
+  "column.timeZone",
+  "currency.value",
+  "language.name",
+  "empty.title",
+  "empty.body",
+  "empty.action",
+  "error.title",
+  "error.body",
+  "loading.label"
+]
