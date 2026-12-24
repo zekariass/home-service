@@ -3,7 +3,7 @@
 openapi: 3.1.1
 info:
   title: home-service markets module
-  version: 0.1.0
+  version: 0.2.0
 paths:
   /api/v1/markets:
     get:
@@ -112,6 +112,249 @@ paths:
                   - id: 01a2a257-e902-720c-ae6b-21560f08ddbf
                     name: Addis Ababa
                     timeZone: Africa/Addis_Ababa
+                    names:
+                      - language: am
+                        text: አዲስ አበባ
+                      - language: en
+                        text: Addis Ababa
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/markets/{code}/cities/{cityId}/sub-cities:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+      - name: cityId
+        in: path
+        required: true
+        description: The city's ID, from `listCities`.
+        schema:
+          type: string
+          format: uuid
+        example: 01a2a257-e902-720c-ae6b-21560f08ddbf
+    get:
+      operationId: listSubCities
+      tags: [markets]
+      summary: List the active sub-cities of a city
+      description: >-
+        Public reference data: the sub-cities (kifle ketema) of an active city of an active market,
+        ordered by name, for the address form. A city ID that is not malformed but names no active
+        city of the market is answered with 404, and so is a code that is not an active market's.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The city's active sub-cities.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubCityList'
+              example:
+                items:
+                  - id: 01a2a7ec-2203-7072-8f15-adc36221eb3e
+                    name: Bole
+                    names:
+                      - language: am
+                        text: ቦሌ
+                      - language: en
+                        text: Bole
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/markets/{code}/coverage:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+    get:
+      operationId: getCoverage
+      tags: [markets]
+      summary: Check whether an active market serves a point
+      description: >-
+        Public: the active coverage zones of the market that cover a map pin, smallest first. A
+        point on a zone's boundary is covered. `covered` is false, with no zones, where the market
+        does not serve the point. Coordinates out of range are answered with 400, and a code that
+        is not an active market's with 404.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: latitude
+          in: query
+          required: true
+          description: WGS 84 latitude in decimal degrees.
+          schema:
+            type: number
+            minimum: -90
+            maximum: 90
+          example: 8.995
+        - name: longitude
+          in: query
+          required: true
+          description: WGS 84 longitude in decimal degrees.
+          schema:
+            type: number
+            minimum: -180
+            maximum: 180
+          example: 38.8
+      responses:
+        '200':
+          description: Whether the point is covered, and by which zones.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Coverage'
+              example:
+                covered: true
+                zones:
+                  - id: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+                    cityId: 01a2a257-e902-720c-ae6b-21560f08ddbf
+                    name: Bole (illustrative)
+                    illustrative: true
+                    names:
+                      - language: am
+                        text: ቦሌ (ለማሳያ)
+                      - language: en
+                        text: Bole (illustrative)
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/markets/{code}/address-schema:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+    get:
+      operationId: getAddressSchema
+      tags: [markets]
+      summary: Get the address schema of an active market
+      description: >-
+        Public reference data: the fields of the market's address form, in display order, with
+        their labels. Ethiopia has no postcode field. A code that is not an active market's code is
+        answered with 404.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The market's address fields.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AddressSchema'
+              example:
+                fields:
+                  - key: location
+                    inputType: LOCATION
+                    required: true
+                    maxLength: null
+                    labels:
+                      - language: am
+                        text: የካርታ ምልክት
+                      - language: en
+                        text: Map pin
+                  - key: landmark
+                    inputType: TEXT
+                    required: true
+                    maxLength: 200
+                    labels:
+                      - language: am
+                        text: መለያ ምልክት
+                      - language: en
+                        text: Landmark
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/markets/{code}/id-types:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+    get:
+      operationId: listIdTypes
+      tags: [markets]
+      summary: List the identity document types an active market accepts
+      description: >-
+        Public reference data: the ID types, in display order. A code that is not an active
+        market's code is answered with 404.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The market's ID types.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdTypeList'
+              example:
+                items:
+                  - code: FAYDA
+                    names:
+                      - language: am
+                        text: ፋይዳ ብሔራዊ መታወቂያ
+                      - language: en
+                        text: Fayda national ID
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/markets/{code}/legal-documents/{type}:
+    parameters:
+      - $ref: '#/components/parameters/MarketCode'
+      - name: type
+        in: path
+        required: true
+        description: The document type.
+        schema:
+          type: string
+          enum: [terms, privacy-notice, provider-agreement]
+        example: terms
+    get:
+      operationId: getCurrentLegalDocument
+      tags: [markets]
+      summary: Get the legal document in effect, in one language
+      description: >-
+        Public: the highest version of the document that is in effect now, in the requested
+        language. When that version is not available in the language, the answer is 404, never an
+        older version or another language. An unknown type, or a code that is not an active
+        market's, is also answered with 404.
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: language
+          in: query
+          required: true
+          description: BCP 47 tag of one of the market's languages.
+          schema:
+            type: string
+          example: am
+      responses:
+        '200':
+          description: The document version in effect, in the language.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LegalDocument'
+              example:
+                type: terms
+                version: 1
+                language: en
+                title: Terms of service (example)
+                body: Example text only. Real terms are published after legal review.
+                effectiveFrom: '2027-01-01T00:00:00Z'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '404':
@@ -204,7 +447,7 @@ components:
             $ref: '#/components/schemas/Market'
     City:
       type: object
-      required: [id, name, timeZone]
+      required: [id, name, timeZone, names]
       additionalProperties: false
       properties:
         id:
@@ -212,11 +455,14 @@ components:
           format: uuid
         name:
           type: string
+          description: English reference name.
           example: Addis Ababa
         timeZone:
           type: string
           description: IANA time zone.
           example: Africa/Addis_Ababa
+        names:
+          $ref: '#/components/schemas/LocalizedNames'
     CityList:
       type: object
       required: [items]
@@ -226,3 +472,159 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/City'
+    LocalizedName:
+      type: object
+      required: [language, text]
+      additionalProperties: false
+      properties:
+        language:
+          type: string
+          description: BCP 47 language tag.
+          example: am
+        text:
+          type: string
+          example: አዲስ አበባ
+    LocalizedNames:
+      type: array
+      description: >-
+        The name in each language it has been translated into, ordered by language. Clients show
+        the one in the user's language. Amharic names are under native-speaker review.
+      items:
+        $ref: '#/components/schemas/LocalizedName'
+    SubCity:
+      type: object
+      required: [id, name, names]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: English reference name.
+          example: Bole
+        names:
+          $ref: '#/components/schemas/LocalizedNames'
+    SubCityList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubCity'
+    CoverageZone:
+      type: object
+      required: [id, cityId, name, illustrative, names]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        cityId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: English reference name.
+          example: Bole (illustrative)
+        illustrative:
+          type: boolean
+          description: True for a placeholder zone that is not a real operating area.
+        names:
+          $ref: '#/components/schemas/LocalizedNames'
+    Coverage:
+      type: object
+      required: [covered, zones]
+      additionalProperties: false
+      properties:
+        covered:
+          type: boolean
+          description: Whether any active zone of the market covers the point.
+        zones:
+          type: array
+          description: The zones that cover the point, smallest first. Empty when not covered.
+          items:
+            $ref: '#/components/schemas/CoverageZone'
+    AddressField:
+      type: object
+      required: [key, inputType, required, maxLength, labels]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          pattern: '^[a-z][a-z0-9_]*$'
+          description: Stable field key, for example `sub_city`.
+          example: sub_city
+        inputType:
+          type: string
+          enum: [LOCATION, CITY, SUB_CITY, TEXT]
+          description: >-
+            `LOCATION` is the map pin, the primary input; its value is `latitude,longitude` in
+            decimal degrees. `CITY` is a city ID from `listCities` and `SUB_CITY` a sub-city ID from
+            `listSubCities`. `TEXT` is free text of at most `maxLength` characters.
+        required:
+          type: boolean
+        maxLength:
+          type: [integer, 'null']
+          minimum: 1
+          description: Maximum length of a `TEXT` value; null for the other input types.
+        labels:
+          $ref: '#/components/schemas/LocalizedNames'
+    AddressSchema:
+      type: object
+      required: [fields]
+      additionalProperties: false
+      properties:
+        fields:
+          type: array
+          description: The address fields, in display order.
+          items:
+            $ref: '#/components/schemas/AddressField'
+    IdType:
+      type: object
+      required: [code, names]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          description: Stable code, for example `FAYDA`.
+          example: FAYDA
+        names:
+          $ref: '#/components/schemas/LocalizedNames'
+    IdTypeList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/IdType'
+    LegalDocument:
+      type: object
+      required: [type, version, language, title, body, effectiveFrom]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [terms, privacy-notice, provider-agreement]
+        version:
+          type: integer
+          minimum: 1
+          description: The document's version number. A user's acceptance records this version.
+        language:
+          type: string
+          description: BCP 47 tag of the text.
+          example: am
+        title:
+          type: string
+        body:
+          type: string
+          description: The full text, as published.
+        effectiveFrom:
+          type: string
+          format: date-time
+          description: When this version took effect (UTC).
