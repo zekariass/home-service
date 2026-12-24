@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 
 import com.homeservice.api.administration.versioning.ConfigVersionRef;
 import com.homeservice.api.catalogue.AnsweredForm;
+import com.homeservice.api.catalogue.forms.PricingDimensions;
 import com.homeservice.api.pricing.persistence.PriceSnapshotEntity;
 import com.homeservice.api.pricing.persistence.PriceSnapshotLine;
 import com.homeservice.api.shared.money.CurrencyDefinition;
@@ -24,8 +25,12 @@ final class PriceSnapshots {
 	private PriceSnapshots() {
 	}
 
+	/**
+	 * The entity for a price.
+	 * @param dimensions the dimensions to keep: those of the answers that the price book declares
+	 */
 	static PriceSnapshotEntity entity(PriceQuote quote, UUID priceBookVersionId, AnsweredForm form,
-			Instant pricedAt, Set<PriceCondition> conditions, CurrencyDefinition currency) {
+			PricingDimensions dimensions, Instant pricedAt, Set<PriceCondition> conditions, CurrencyDefinition currency) {
 		List<PriceSnapshotLine> lines = quote.lines()
 			.stream()
 			.map(line -> new PriceSnapshotLine(line.rule(), line.type().name(),
@@ -35,7 +40,7 @@ final class PriceSnapshots {
 		ConfigVersionRef priceBook = quote.priceBook().ref();
 		return new PriceSnapshotEntity(quote.serviceCode(), quote.variantCode(), priceBookVersionId, priceBook.key(),
 				priceBook.number(), quote.priceBook().contentHash(), form.formVersionId(), form.formVersion().key(),
-				form.formVersion().number(), PriceDimensionsJson.write(form.dimensions()), writeConditions(conditions),
+				form.formVersion().number(), PriceDimensionsJson.write(dimensions), writeConditions(conditions),
 				quote.total(), quote.rounding().increment(), quote.rounding().mode().name(),
 				quote.rounding().lineMode().name(), pricedAt, lines, currency);
 	}

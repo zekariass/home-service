@@ -160,6 +160,24 @@ final class PricingFixtures {
 				"\"unit\":\"room\",\"dimension\":\"rooms\"");
 	}
 
+	/**
+	 * The seed form with its {@code household_size} question (dimension {@code people}, which
+	 * {@link #priceBook} does not read) marked {@code child_or_elderly}.
+	 */
+	static JsonNode formWithChildOrElderlyHouseholdSize() {
+		return editedSeedForm("\"unit\":\"person\",\"dimension\":\"people\"",
+				"\"unit\":\"person\",\"dimension\":\"people\",\"sensitivity\":\"child_or_elderly\"");
+	}
+
+	/** {@link #ANSWERS} with a household of 3 as well. */
+	static final String ANSWERS_WITH_HOUSEHOLD = ANSWERS.replace("\"bathrooms\": 2, ",
+			"\"bathrooms\": 2, \"household_size\": 3, ");
+
+	/** Answers validated against a published version of the form. */
+	AnsweredForm answers(int formVersion, String answers) {
+		return inEthiopia(() -> forms.answer(serviceCode, formVersion, json(answers)));
+	}
+
 	/** The seed form with its {@code bedrooms} question marked sensitive. */
 	static JsonNode formWithSensitiveBedrooms() {
 		return editedSeedForm("\"unit\":\"room\",\"dimension\":\"bedrooms\"",

@@ -18,7 +18,8 @@ import com.homeservice.api.catalogue.forms.PricingDimensions;
  * @param quote the price as calculated and stored
  * @param formVersion the form version the answers were given to
  * @param formVersionId that version's ID
- * @param dimensions the pricing dimensions the answers gave
+ * @param dimensions the pricing dimensions the answers gave that the price book declares: all the
+ * price was calculated from (a dimension the book does not read is not kept)
  * @param conditions the conditions that held
  * @param pricedAt the time the price book version in effect was chosen for
  */

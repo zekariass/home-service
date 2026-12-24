@@ -39,9 +39,13 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q5): the owner may
  * relax this so that a version whose test run passes is published without a checker (Design
  * §5.6 alone would allow it). That would be {@link PublishApproval#OPTIONAL} here plus a direct
- * publish in {@link PricingAdministration} that refuses unless {@link PriceTestRun#passed()};
- * removed and changed test cases already count as failures, so it cannot be bypassed by
- * replacing test cases first.
+ * publish in {@link PricingAdministration} that refuses unless {@link PriceTestRun#passed()}.
+ * That alone is <b>not</b> enough: a checker may approve a version whose run shows only removed
+ * test cases (its prices unchanged), and the next version, compared only with that one, could
+ * then change the prices no test case covers any more and publish without a checker. Relaxing
+ * this needs an extra rule, for example that a change to any rule no test case covers still
+ * needs approval, or that every test case since the last approved price change must still be
+ * present.
  * <p>
  * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q8; Plan §3 decision
  * D8): launch prices are not decided. No price book is seeded: a service has no price until one

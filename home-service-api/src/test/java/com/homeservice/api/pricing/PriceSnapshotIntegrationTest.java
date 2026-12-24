@@ -130,7 +130,10 @@ class PriceSnapshotIntegrationTest {
 		assertThat(snapshot.quote().priceBook().contentHash()).isEqualTo(published.contentHash());
 		assertThat(snapshot.formVersion()).isEqualTo(answers.formVersion());
 		assertThat(snapshot.formVersionId()).isEqualTo(answers.formVersionId());
-		assertThat(snapshot.dimensions()).isEqualTo(answers.dimensions());
+		// Only the dimensions the price book declares, with the answers' values.
+		assertThat(answers.dimensions().values()).containsKeys("property_type", "bathrooms", "duration");
+		assertThat(snapshot.dimensions().values()).containsOnlyKeys("bedrooms", "extras", "has_pets", "hours")
+			.allSatisfy((key, value) -> assertThat(value).isEqualTo(answers.dimensions().values().get(key)));
 		assertThat(snapshot.conditions()).containsExactlyInAnyOrder(PriceCondition.SAME_DAY,
 				PriceCondition.PUBLIC_HOLIDAY);
 		assertThat(snapshot.pricedAt()).isEqualTo(START);
@@ -182,6 +185,43 @@ class PriceSnapshotIntegrationTest {
 		// Answers to version 1, now superseded, are still priced (open question Q12).
 		assertThat(inEthiopia(() -> this.pricing.quote(new PriceRequest("regular", this.fixtures.answers(1), Set.of())))
 			.total()).isEqualTo(Money.of("1414.50", "ETB"));
+	}
+
+	/** Open question Q11: a sensitive answer the price book does not read is never stored. */
+	@Test
+	void aDimensionThePriceBookDoesNotReadIsNotStored() {
+		publish(priceBook());
+		this.clock.advance(Duration.ofMinutes(1));
+		this.fixtures.publishForm(PricingFixtures.formWithChildOrElderlyHouseholdSize());
+		AnsweredForm answers = this.fixtures.answers(2, PricingFixtures.ANSWERS_WITH_HOUSEHOLD);
+
+		PriceSnapshotView snapshot = inEthiopia(
+				() -> this.pricing.createSnapshot(new PriceRequest("regular", answers, Set.of())));
+
+		assertThat(answers.dimensions().values()).containsEntry("people", new DimensionValue.Count(3));
+		assertThat(snapshot.dimensions().values()).doesNotContainKey("people");
+		assertThat(this.jdbc.sql("select dimensions from price_snapshots where id = ?")
+			.param(snapshot.id())
+			.query(String.class)
+			.single()).doesNotContain("people").contains("bedrooms");
+		assertThat(inEthiopia(() -> this.pricing.reproduce(snapshot.id()))).isEqualTo(snapshot.quote());
+	}
+
+	/** Open question Q11: a form version that marks a dimension the book reads as sensitive. */
+	@Test
+	void aPriceBookReadingADimensionTheAnswersFormMarksSensitiveIsRefused() {
+		publish(priceBook());
+		this.clock.advance(Duration.ofMinutes(1));
+		this.fixtures.publishForm(PricingFixtures.formWithSensitiveBedrooms());
+		PriceRequest request = new PriceRequest("regular", this.fixtures.answers(2), Set.of());
+
+		assertThatExceptionOfType(PriceBookFormMismatchException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.pricing.quote(request)))
+			.satisfies(ex -> assertThat(ex.problems()).containsExactly("/dimensions/bedrooms: form catalogue.form/"
+					+ service() + "/2 sets it from question 'bedrooms', which is marked sensitive; a price may not "
+					+ "depend on it"));
+		assertThatExceptionOfType(PriceBookFormMismatchException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.pricing.createSnapshot(request)));
 	}
 
 	@Test

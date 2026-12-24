@@ -13,9 +13,9 @@
  * <ul>
  * <li>{@link com.homeservice.api.pricing.PricingService}: what a request costs, and immutable
  * price snapshots ({@link com.homeservice.api.pricing.PriceSnapshotView}) that record the price
- * book version and hash, the form version, the dimensions and the conditions, so that
- * {@link com.homeservice.api.pricing.PricingService#reproduce} calculates the same price from
- * them, years later.</li>
+ * book version and hash, the form version, the dimensions the book declares and the
+ * conditions, so that {@link com.homeservice.api.pricing.PricingService#reproduce} calculates
+ * the same price from them, years later.</li>
  * <li>{@link com.homeservice.api.pricing.PricingAdministration}: drafts, the Admin price preview,
  * the price test run, and publishing through maker-checker approval (Design §9.2), where the
  * checker approves the test run they reviewed, every changed or removed test case included
@@ -25,7 +25,9 @@
  * {@link com.homeservice.api.pricing.PriceLine}, ...) and exceptions.</li>
  * </ul>
  * The config type itself is internal ({@code PricingConfigTypes}): changing a price book through
- * {@code ConfigVersions} directly would skip the price test cases.
+ * {@code ConfigVersions} directly would skip the price test cases, so a price book version
+ * published other than by {@link com.homeservice.api.pricing.PricingAdministration#approve} is
+ * refused ({@code PriceBookApprovalGuard}).
  * <p>
  * <b>Price book and pay book are separate</b> (Design §10.8). Nothing here is read by provider
  * pay rules, and nothing here reads them: promotions, rounding and customer surcharges never

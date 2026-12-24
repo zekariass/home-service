@@ -60,7 +60,9 @@ CREATE TABLE price_snapshots (
     form_version_id       uuid          NOT NULL,
     form_key              text          NOT NULL,
     form_number           integer       NOT NULL CHECK (form_number > 0),
-    -- The pricing dimensions the answers gave, as canonical JSON (never the answers themselves).
+    -- The pricing dimensions the answers gave that the price book declares, as canonical JSON:
+    -- all the price was calculated from. Never the answers themselves, nor dimensions the book
+    -- does not read (for example one set by a sensitive question).
     dimensions            text          NOT NULL CHECK (dimensions IS JSON OBJECT),
     -- The conditions that held (PriceCondition names, in declaration order, comma-separated).
     conditions            varchar(200)  NOT NULL CHECK (conditions ~ '^([A-Z][A-Z_]*(,[A-Z][A-Z_]*)*)?$'),

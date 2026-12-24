@@ -3,6 +3,7 @@ package com.homeservice.api.pricing;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -18,8 +19,10 @@ import com.homeservice.api.catalogue.forms.Sensitivity;
  * dimension the form does not give would otherwise be absent from every request, and the charge,
  * discount or surcharge that reads it would silently drop out of the price.</li>
  * <li>Every code a rule tests is one of the dimension's codes.</li>
- * <li>No dimension is set by a question marked {@code sensitive} or {@code child_or_elderly}:
- * snapshots keep their dimensions for good, and the database does not let them be deleted.</li>
+ * <li>No dimension is set by a question marked {@code sensitive} or {@code child_or_elderly}, or
+ * by a question the form does not have (the check fails closed): snapshots keep the dimensions
+ * the book declares for good, and the database does not let them be deleted. Dimensions the book
+ * does not declare are never stored ({@link PricingService#createSnapshot}).</li>
  * </ul>
  * This checks the dimensions a form declares, not the values: an unanswered conditional question
  * still prices as absent.
@@ -55,13 +58,15 @@ final class PriceBookFormCheck {
 				problems.add("/dimensions/" + entry.getKey() + ": form " + form.formVersion() + " gives a " + spec.kind()
 						+ ", not a " + entry.getValue());
 			}
-			Sensitivity sensitivity = form.form()
-				.question(spec.question())
-				.map(Question::sensitivity)
-				.orElse(Sensitivity.NORMAL);
-			if (NOT_FOR_PRICING.contains(sensitivity)) {
+			Optional<Sensitivity> sensitivity = form.form().question(spec.question()).map(Question::sensitivity);
+			if (sensitivity.isEmpty()) {
+				// Fail closed: without its question, whether the answer is sensitive is unknown.
+				problems.add("/dimensions/" + entry.getKey() + ": form " + form.formVersion() + " has no question '"
+						+ spec.question() + "' to set it, so its sensitivity is unknown");
+			}
+			else if (NOT_FOR_PRICING.contains(sensitivity.get())) {
 				problems.add("/dimensions/" + entry.getKey() + ": form " + form.formVersion() + " sets it from question '"
-						+ spec.question() + "', which is marked " + sensitivity.code()
+						+ spec.question() + "', which is marked " + sensitivity.get().code()
 						+ "; a price may not depend on it");
 			}
 		});

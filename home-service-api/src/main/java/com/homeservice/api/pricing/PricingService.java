@@ -3,7 +3,9 @@ package com.homeservice.api.pricing;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,6 +20,8 @@ import com.homeservice.api.administration.versioning.ConfigVersions;
 import com.homeservice.api.catalogue.AnsweredForm;
 import com.homeservice.api.catalogue.ServiceFormView;
 import com.homeservice.api.catalogue.ServiceForms;
+import com.homeservice.api.catalogue.forms.DimensionValue;
+import com.homeservice.api.catalogue.forms.PricingDimensions;
 import com.homeservice.api.pricing.PricingConfigTypes.PriceBookType;
 import com.homeservice.api.pricing.persistence.PriceSnapshotEntity;
 import com.homeservice.api.pricing.persistence.PriceSnapshotRepository;
@@ -32,9 +36,9 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * <p>
  * <b>Versions.</b> A price is calculated with the service's price book version in effect now
  * ({@link #findPriceBookInEffect}). A snapshot records that version and its content hash, the
- * form version the answers were given to, the dimensions and the conditions, and
- * {@link #reproduce} calculates it again from exactly those, whatever has been published since,
- * and refuses if that does not give the stored price.
+ * form version the answers were given to, the dimensions the book declares and the conditions,
+ * and {@link #reproduce} calculates it again from exactly those, whatever has been published
+ * since, and refuses if that does not give the stored price.
  * <p>
  * <b>Answers.</b> A request carries an {@link AnsweredForm} from
  * {@link ServiceForms#answer}; its dimensions are checked again against its form version
@@ -105,7 +109,10 @@ public class PricingService {
 
 	/**
 	 * Prices a request with the price book version in effect now and stores the price as an
-	 * immutable snapshot, with everything needed to calculate it again.
+	 * immutable snapshot, with everything needed to calculate it again. Of the answers' pricing
+	 * dimensions it stores only those the price book declares: they are all the price was
+	 * calculated from, and a dimension the book does not read, for example one set by a
+	 * sensitive question, is never kept in the snapshot, which cannot be changed or deleted.
 	 * @throws PriceBookNotFoundException if the service has no price book in effect
 	 * @throws PriceBookFormMismatchException if the price book does not fit the answers' form
 	 * version
@@ -118,10 +125,11 @@ public class PricingService {
 		checkAnswers(request.form());
 		Instant now = clock.instant();
 		ConfigVersion version = inEffect(request.serviceCode(), now);
-		PriceQuote quote = price(version, request);
+		PriceBook book = bookFor(version, request);
+		PriceQuote quote = PriceBooks.calculate(book, version, request.serviceCode(), request.input());
 		CurrencyDefinition currency = currencies.require(quote.currency());
-		PriceSnapshotEntity saved = snapshots.saveAndFlush(
-				PriceSnapshots.entity(quote, version.id(), request.form(), now, request.conditions(), currency));
+		PriceSnapshotEntity saved = snapshots.saveAndFlush(PriceSnapshots.entity(quote, version.id(), request.form(),
+				declaredDimensions(book, request.form().dimensions()), now, request.conditions(), currency));
 		return PriceSnapshots.view(saved, currency);
 	}
 
@@ -214,6 +222,11 @@ public class PricingService {
 
 	/** Prices a request with a published version, if the version fits the answers' form version. */
 	private PriceQuote price(ConfigVersion version, PriceRequest request) {
+		return PriceBooks.calculate(bookFor(version, request), version, request.serviceCode(), request.input());
+	}
+
+	/** The published version's price book, if it fits the answers' form version. */
+	private PriceBook bookFor(ConfigVersion version, PriceRequest request) {
 		requirePublished(version);
 		PriceBook book = PriceBooks.read(version, currencies);
 		ServiceFormView form = forms.getPublishedForm(request.serviceCode(), request.form().formVersion().number());
@@ -222,7 +235,14 @@ public class PricingService {
 			throw new PriceBookFormMismatchException(
 					"Price book " + version.ref() + " cannot price answers to form " + form.formVersion(), problems);
 		}
-		return PriceBooks.calculate(book, version, request.serviceCode(), request.input());
+		return book;
+	}
+
+	/** The dimensions the book declares, the only ones a price is calculated from. */
+	static PricingDimensions declaredDimensions(PriceBook book, PricingDimensions dimensions) {
+		Map<String, DimensionValue> declared = new HashMap<>(dimensions.values());
+		declared.keySet().retainAll(book.dimensions().keySet());
+		return new PricingDimensions(declared);
 	}
 
 	private static void requirePublished(ConfigVersion version) {

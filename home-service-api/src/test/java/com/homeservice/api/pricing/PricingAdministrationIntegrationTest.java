@@ -23,6 +23,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.administration.versioning.ConfigApprovalDeniedException;
 import com.homeservice.api.administration.versioning.ConfigVersionConflictException;
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
 import com.homeservice.api.administration.versioning.ConfigVersions;
@@ -156,6 +157,21 @@ class PricingAdministrationIntegrationTest {
 		assertThat(approved.status()).isEqualTo(Status.PUBLISHED);
 		assertThat(lastReason(approved)).contains(reviewed.fingerprint(), "1 of 1 passed");
 		assertThat(inEthiopia(() -> this.pricing.findPriceBookInEffect(service(), START))).contains(approved.version());
+	}
+
+	@Test
+	void aVersionCannotBeApprovedOutsideThePricingModule() {
+		this.fixtures.createServiceWithForm();
+		PriceBookVersionView draft = draft(priceBook());
+		submit(draft);
+
+		// For example after a configuration import: the version store alone skips the test run.
+		assertThatExceptionOfType(ConfigApprovalDeniedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.versions.approve(this.type.configType(), draft.versionId(), CHECKER)))
+			.withMessageContaining("can only be approved through the pricing module");
+		assertThat(inEthiopia(() -> this.administration.get(service(), draft.versionId())).status())
+			.isEqualTo(Status.PENDING_APPROVAL);
+		assertThat(approve(draft, run(draft)).status()).isEqualTo(Status.PUBLISHED);
 	}
 
 	@Test

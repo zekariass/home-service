@@ -20,6 +20,7 @@ import com.homeservice.api.administration.versioning.ConfigAction;
 import com.homeservice.api.administration.versioning.ConfigContent;
 import com.homeservice.api.administration.versioning.ConfigVersion;
 import com.homeservice.api.administration.versioning.ConfigVersionConflictException;
+import com.homeservice.api.administration.versioning.ConfigVersionRef;
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
 import com.homeservice.api.administration.versioning.ConfigVersions;
 import com.homeservice.api.administration.versioning.InvalidConfigContentException;
@@ -201,7 +202,8 @@ public class PricingAdministration {
 			throw new ConfigVersionConflictException("The price test run of " + version.ref()
 					+ " is not the one reviewed; run the test cases again and review them");
 		}
-		ConfigVersion published = versions.approve(type.configType(), versionId, withRun(action, run));
+		ConfigVersion published = PriceBookApprovalGuard.approving(versionId,
+				() -> versions.approve(type.configType(), versionId, withRun(action, run)));
 		// The version store locked the key and the version: make sure nothing changed since the run.
 		checkUnchangedSince(run, published);
 		return view(published);
@@ -298,11 +300,21 @@ public class PricingAdministration {
 	}
 
 	private void checkUnchangedSince(PriceTestRun run, ConfigVersion published) {
-		boolean sameContent = published.content().hash().equals(run.tested().contentHash());
-		boolean sameSuperseded = Objects.equals(latestPublishedOtherThan(published).map(ConfigVersion::ref).orElse(null),
-				run.supersedes());
+		checkUnchangedSince(run, published.ref(), published.content().hash(),
+				latestPublishedOtherThan(published).map(ConfigVersion::ref).orElse(null));
+	}
+
+	/**
+	 * The version published has the content the run tested, and the version it supersedes is
+	 * still the one the run compared it with.
+	 * @throws ConfigVersionConflictException if not
+	 */
+	static void checkUnchangedSince(PriceTestRun run, ConfigVersionRef published, String publishedHash,
+			@Nullable ConfigVersionRef supersededNow) {
+		boolean sameContent = publishedHash.equals(run.tested().contentHash());
+		boolean sameSuperseded = Objects.equals(supersededNow, run.supersedes());
 		if (!sameContent || !sameSuperseded) {
-			throw new ConfigVersionConflictException("Price book " + published.ref()
+			throw new ConfigVersionConflictException("Price book " + published
 					+ " or its published versions changed while its price test cases ran; run them again");
 		}
 	}
