@@ -52,6 +52,16 @@ class MoneyRoundingTests {
 	}
 
 	@Test
+	void theSameIncrementWrittenDifferentlyIsTheSameRule() {
+		assertThat(MoneyRounding.toIncrement(ETB, new BigDecimal("0.050"), RoundingMode.HALF_UP))
+			.isEqualTo(MoneyRounding.toIncrement(ETB, new BigDecimal("0.05"), RoundingMode.HALF_UP));
+		assertThat(MoneyRounding.toIncrement(UGX, new BigDecimal("1E+2"), RoundingMode.HALF_UP))
+			.isEqualTo(MoneyRounding.toIncrement(UGX, new BigDecimal("100"), RoundingMode.HALF_UP));
+		assertThat(MoneyRounding.toIncrement(UGX, new BigDecimal("1E+2"), RoundingMode.HALF_UP).increment())
+			.hasScaleOf(0);
+	}
+
+	@Test
 	void everyPartIsRequired() {
 		assertThatNullPointerException()
 			.isThrownBy(() -> new MoneyRounding(ETB, BigDecimal.ONE, null));

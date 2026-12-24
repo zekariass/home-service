@@ -37,9 +37,17 @@ import org.hibernate.type.SqlTypes;
  * <p>
  * <b>Persistence.</b> Money is a JPA embeddable: two columns, {@code amount numeric(19,4)} and
  * {@code currency char(3)}. Name them per attribute with {@code @AttributeOverride}, for example
- * {@code price_amount} and {@code price_currency}. Storing an amount with more than 4 decimal places
- * or more than 15 integer digits throws instead of being rounded silently by PostgreSQL, so round
- * before storing. Loaded amounts have their trailing zeros removed.
+ * {@code price_amount} and {@code price_currency}. The column itself only guards its own limits: an
+ * amount with more than 4 decimal places or more than 15 integer digits throws instead of being
+ * rounded silently by PostgreSQL. It does <em>not</em> know the currency's exponent, so ETB 14.9985
+ * or UGX 85000.5 would be stored as they are. Entities therefore accept money only through
+ * mutators that call {@link #requireAligned} (after the caller has rounded with a
+ * {@link MoneyRounding}). Loaded amounts have their trailing zeros removed.
+ * <p>
+ * <b>Never in an API response.</b> Money is not a wire format: serialised directly it would expose
+ * its {@code isZero()}-style accessors and send the amount as a JSON number without the currency's
+ * scale. Response records use {@link MoneyAmount} instead; {@code MoneyBoundaryTests} fails the build
+ * when a {@code ..web..} type holds a Money.
  *
  * @param amount the exact amount
  * @param currency the ISO 4217 alphabetic code, three upper-case letters
@@ -138,6 +146,21 @@ public record Money(
 	}
 
 	/**
+	 * Returns this amount if it needs no more decimal places than the currency's exponent, for
+	 * example before an entity stores it. Never rounds.
+	 * @throws ArithmeticException if the amount has more decimal places than the currency allows;
+	 * round it first with a {@link MoneyRounding}
+	 * @throws CurrencyMismatchException if the definition is for another currency
+	 */
+	public Money requireAligned(CurrencyDefinition definition) {
+		if (!isAlignedTo(definition)) {
+			throw new ArithmeticException(this + " has more decimal places than " + definition.code() + " allows ("
+					+ definition.exponent() + "); round it first");
+		}
+		return this;
+	}
+
+	/**
 	 * The same amount expressed at exactly the currency's exponent, for example ETB 1250 becomes
 	 * {@code 1250.00} and UGX 85000.00 becomes {@code 85000}. Never rounds.
 	 * @throws ArithmeticException if the amount has more decimal places than the currency allows;
@@ -208,12 +231,6 @@ public record Money(
 		return currency + " " + amount.toPlainString();
 	}
 
-	private void requireAligned(CurrencyDefinition definition) {
-		if (!isAlignedTo(definition)) {
-			throw new ArithmeticException(this + " has more decimal places than " + definition.code() + " allows ("
-					+ definition.exponent() + "); round it first");
-		}
-	}
 
 	private void requireSameCurrency(String otherCurrency) {
 		if (!currency.equals(otherCurrency)) {

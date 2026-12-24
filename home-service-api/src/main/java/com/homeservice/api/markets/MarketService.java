@@ -1,7 +1,6 @@
 package com.homeservice.api.markets;
 
 import java.util.List;
-import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,17 +42,18 @@ public class MarketService {
 	}
 
 	/**
-	 * Active cities of the active market with this code, ordered by name.
+	 * Active cities of the current market, ordered by name.
 	 * <p>
-	 * Cities are market-scoped, so the query runs inside that market's {@link MarketScope}. The
-	 * method is deliberately not {@code @Transactional}: the scope has to be entered before the
-	 * session opens, and the repository call opens its own.
-	 * @throws MarketNotFoundException if no active market has the code
+	 * Like every published service method, it works in the caller's {@link MarketScope} and never
+	 * enters one itself: the entry point (the request filter, a controller whose path names the
+	 * market, a job, a test) sets the market before the transaction starts.
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException if there is no current
+	 * market
 	 */
-	public List<CityView> findActiveCities(String marketCode) {
-		UUID marketId = markets.findActiveIdByCode(marketCode).orElseThrow(() -> new MarketNotFoundException(marketCode));
-		return MarketScope.call(marketId,
-				() -> cities.findByActiveTrueOrderByName().stream().map(MarketViews::of).toList());
+	@Transactional(readOnly = true)
+	public List<CityView> findActiveCities() {
+		MarketScope.require();
+		return cities.findByActiveTrueOrderByName().stream().map(MarketViews::of).toList();
 	}
 
 }

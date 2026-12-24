@@ -6,11 +6,12 @@ import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
 
+import com.homeservice.api.shared.money.CurrencyDefinition;
 import com.homeservice.api.shared.money.Money;
 
 /**
- * Test-only market-scoped entity with a {@link Money} attribute and a reference code, mapped the
- * way business entities map them (table in {@code db/test-migration}).
+ * Test-only market-scoped entity with a {@link Money} attribute and a reference code, mapped and
+ * guarded the way business entities do it (table in {@code db/test-migration}).
  */
 @Entity
 @Table(name = "test_priced_items")
@@ -33,10 +34,23 @@ public class PricedTestItem extends MarketScopedEntity {
 		this.price = Money.zero("ETB");
 	}
 
-	public PricedTestItem(String reference, String label, Money price) {
+	/**
+	 * Money enters an entity only aligned to its currency's exponent, which the column cannot
+	 * check: the caller rounds first, and the entity refuses anything finer.
+	 */
+	public PricedTestItem(String reference, String label, Money price, CurrencyDefinition currency) {
 		this.reference = reference;
 		this.label = label;
-		this.price = price;
+		this.price = price.requireAligned(currency);
+	}
+
+	/** Test-only: skips the alignment check, to prove the column's own guard. */
+	static PricedTestItem withUncheckedPrice(String reference, Money price) {
+		PricedTestItem item = new PricedTestItem();
+		item.reference = reference;
+		item.label = "Unchecked fixture";
+		item.price = price;
+		return item;
 	}
 
 	public String getReference() {
@@ -51,8 +65,8 @@ public class PricedTestItem extends MarketScopedEntity {
 		return price;
 	}
 
-	public void reprice(Money price) {
-		this.price = price;
+	public void reprice(Money price, CurrencyDefinition currency) {
+		this.price = price.requireAligned(currency);
 	}
 
 }

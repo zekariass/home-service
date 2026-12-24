@@ -12,7 +12,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -23,8 +22,9 @@ import com.homeservice.api.markets.persistence.LanguageEntity;
 import com.homeservice.api.markets.persistence.MarketEntity;
 import com.homeservice.api.markets.persistence.MarketRepository;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.market.MarketScopeRequiredException;
 
-/** The service's own logic, with the repositories mocked: mapping, not-found and market scoping. */
+/** The service's own logic, with the repositories mocked: mapping, not-found and the market-scope rule. */
 class MarketServiceTests {
 
 	static final UUID ETHIOPIA = UUID.fromString("01a2a257-e900-707e-b680-b0b449442485");
@@ -59,28 +59,20 @@ class MarketServiceTests {
 	}
 
 	@Test
-	void citiesAreReadInsideTheMarketsScope() {
-		given(markets.findActiveIdByCode("ET")).willReturn(Optional.of(ETHIOPIA));
-		AtomicReference<Optional<UUID>> scopeDuringQuery = new AtomicReference<>();
+	void citiesAreThoseOfTheCallersMarketScope() {
 		CityEntity addis = city(ADDIS_ABABA, "Addis Ababa");
-		given(cities.findByActiveTrueOrderByName()).willAnswer(invocation -> {
-			scopeDuringQuery.set(MarketScope.current());
-			return List.of(addis);
-		});
+		given(cities.findByActiveTrueOrderByName()).willReturn(List.of(addis));
 
-		List<CityView> result = service.findActiveCities("ET");
+		List<CityView> result = MarketScope.call(ETHIOPIA, () -> service.findActiveCities());
 
-		assertThat(scopeDuringQuery.get()).contains(ETHIOPIA);
-		assertThat(MarketScope.current()).isEmpty();
 		assertThat(result).containsExactly(
 				new CityView(ADDIS_ABABA, ETHIOPIA, "Addis Ababa", ZoneId.of("Africa/Addis_Ababa"), true));
 	}
 
+	/** Published services never enter a market scope themselves; the caller must have set one. */
 	@Test
-	void citiesOfAnUnknownMarketAreNotFoundAndNotQueried() {
-		given(markets.findActiveIdByCode("ZZ")).willReturn(Optional.empty());
-
-		assertThatThrownBy(() -> service.findActiveCities("ZZ")).isInstanceOf(MarketNotFoundException.class);
+	void citiesWithoutACurrentMarketAreAProgrammingErrorNotAnEmptyList() {
+		assertThatThrownBy(service::findActiveCities).isInstanceOf(MarketScopeRequiredException.class);
 		verify(cities, never()).findByActiveTrueOrderByName();
 	}
 

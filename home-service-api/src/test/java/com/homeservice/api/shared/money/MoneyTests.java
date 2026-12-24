@@ -192,6 +192,17 @@ class MoneyTests {
 		}
 
 		@Test
+		void requireAlignedPassesAlignedAmountsAndRefusesTheRest() {
+			Money birr = Money.of("14.90", "ETB");
+
+			assertThat(birr.requireAligned(ETB)).isSameAs(birr);
+			assertThat(Money.of("85000", "UGX").requireAligned(UGX)).isEqualTo(Money.of("85000", "UGX"));
+			assertThatThrownBy(() -> Money.of("14.9985", "ETB").requireAligned(ETB)).isInstanceOf(ArithmeticException.class);
+			assertThatThrownBy(() -> Money.of("85000.5", "UGX").requireAligned(UGX)).isInstanceOf(ArithmeticException.class);
+			assertThatThrownBy(() -> birr.requireAligned(UGX)).isInstanceOf(CurrencyMismatchException.class);
+		}
+
+		@Test
 		void alignedAmountsConvertToMinorUnits() {
 			assertThat(Money.of("1250.00", "ETB").isAlignedTo(ETB)).isTrue();
 			assertThat(Money.of("1250.00", "ETB").toMinorUnits(ETB)).isEqualTo(125_000);

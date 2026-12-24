@@ -39,6 +39,16 @@ class MarketScopeTests {
 		assertThat(MarketScope.current()).isEmpty();
 	}
 
+	/**
+	 * Hibernate checks this for its own "current sessions"; for Spring's transaction-bound sessions
+	 * the guard in {@code insideATransactionTheMarketCannotChange} does the same job.
+	 */
+	@Test
+	void hibernateIsAskedToRejectASessionReusedUnderAnotherMarket() {
+		assertThat(new MarketTenantResolver().validateExistingCurrentSessions()).isTrue();
+		assertThat(new MarketTenantResolver().isRoot(ETHIOPIA)).isFalse();
+	}
+
 	@Test
 	void hibernateIsGivenTheCurrentMarket() {
 		MarketScope.run(UGANDA,

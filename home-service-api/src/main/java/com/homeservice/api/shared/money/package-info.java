@@ -10,6 +10,9 @@
  * is never hardcoded and never taken from {@code java.util.Currency}.</li>
  * <li>{@link com.homeservice.api.shared.money.CurrencyDefinitions}: looks up a currency's
  * definition. The markets module implements it, so this package does not depend on markets.</li>
+ * <li>{@link com.homeservice.api.shared.money.MoneyAmount}: money as it crosses the API, the
+ * amount as a string at the currency's exponent. Request and response records use it, never
+ * {@code Money}.</li>
  * </ul>
  */
 @NamedInterface("money")

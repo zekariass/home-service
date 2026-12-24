@@ -1,11 +1,14 @@
 package com.homeservice.api.markets.web;
 
+import java.util.UUID;
+
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.homeservice.api.markets.MarketService;
+import com.homeservice.api.shared.market.MarketScope;
 
 /**
  * Public, read-only market reference data. Unknown or inactive market codes are answered with a
@@ -31,9 +34,14 @@ class MarketController {
 		return MarketResponse.from(markets.getActiveMarket(code));
 	}
 
+	/**
+	 * The path names the market, so this entry point enters its scope (before the service's
+	 * transaction starts) instead of using the request's {@code X-Market} header.
+	 */
 	@GetMapping("/{code}/cities")
 	CityListResponse listCities(@PathVariable String code) {
-		return CityListResponse.from(markets.findActiveCities(code));
+		UUID marketId = markets.getActiveMarket(code).id();
+		return CityListResponse.from(MarketScope.call(marketId, markets::findActiveCities));
 	}
 
 }

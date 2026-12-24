@@ -21,10 +21,16 @@ class MarketTenantResolver implements CurrentTenantIdentifierResolver<UUID> {
 		return MarketScope.current().orElse(MarketScope.NO_MARKET);
 	}
 
-	/** Spring manages session lifecycles; there are no Hibernate "current sessions" to check. */
+	/**
+	 * A session reused while a different market is current must fail rather than keep the old
+	 * market. Hibernate checks this for sessions it hands out as "current sessions"
+	 * ({@code SessionFactory.getCurrentSession()}). Spring's transaction-bound sessions do not
+	 * go through that check; for them {@link MarketScope} refuses to change the market while a
+	 * transaction is active.
+	 */
 	@Override
 	public boolean validateExistingCurrentSessions() {
-		return false;
+		return true;
 	}
 
 	/** No market sees every market's rows. Cross-market reads go through jOOQ or per-market scopes. */

@@ -12,8 +12,10 @@ import java.util.random.RandomGenerator;
  * {@link #next} draws codes until one is not taken, normally on the first draw. Pass a check
  * against the current market, for example {@code code -> requests.existsByReference(code.value())}
  * on a market-scoped repository. The unique constraint on {@code (market_id, reference)} remains
- * the final guard: two concurrent transactions that draw the same code in the same market (a
- * chance of about one in 34 billion per pair) fail one insert, which is retried as a whole.
+ * the final guard: if two concurrent transactions draw the same code in the same market (a chance
+ * of about one in 34 billion per pair), the second insert fails with a
+ * {@code DataIntegrityViolationException} and its transaction rolls back. Nothing retries that
+ * automatically; the operation fails and the caller (or the client) may repeat it.
  */
 public class ReferenceCodeGenerator {
 

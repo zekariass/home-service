@@ -25,7 +25,8 @@ import java.util.Objects;
  * pass both explicitly; nothing in the code base picks a business default.
  *
  * @param currency the currency whose amounts this rule rounds
- * @param increment the step to round to, a positive multiple of the currency's minor unit
+ * @param increment the step to round to, a positive multiple of the currency's minor unit; stored
+ * without trailing zeros
  * @param mode how to round an amount that falls between two steps, including negative amounts
  * (for example {@code HALF_UP} rounds -2.5 to -3 and {@code CEILING} rounds it to -2)
  */
@@ -38,7 +39,12 @@ public record MoneyRounding(CurrencyDefinition currency, BigDecimal increment, R
 		if (increment.signum() <= 0) {
 			throw new IllegalArgumentException("Rounding increment must be positive: " + increment);
 		}
-		if (increment.stripTrailingZeros().scale() > currency.exponent()) {
+		// Normalised, so that rules for 0.05 and 0.050 (or 100 and 1E+2) are equal.
+		increment = increment.stripTrailingZeros();
+		if (increment.scale() < 0) {
+			increment = increment.setScale(0);
+		}
+		if (increment.scale() > currency.exponent()) {
 			throw new IllegalArgumentException("Rounding increment " + increment.toPlainString()
 					+ " is finer than the minor unit of " + currency.code() + " (exponent " + currency.exponent()
 					+ ")");

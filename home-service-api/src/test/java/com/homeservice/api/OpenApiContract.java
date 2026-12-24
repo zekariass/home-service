@@ -65,6 +65,11 @@ public final class OpenApiContract {
 		return new Response(this, response);
 	}
 
+	/** A schema or other node by reference relative to the root file, for example {@code ./modules/shared.yaml#/components/schemas/Problem}. */
+	public Node at(String ref) {
+		return resolve(Map.of("$ref", ref), ROOT);
+	}
+
 	private Map<String, Object> paths() {
 		return map(document(ROOT).get("paths"), "paths");
 	}

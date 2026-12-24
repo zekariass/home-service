@@ -30,14 +30,38 @@ components:
       name: X-Market
       in: header
       required: false
+      x-provisional: Replaced by identity and access (P0.12); its removal is expected and announced.
       description: >-
-        Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). Provisional:
-        P0.12 replaces it with the market the signed-in user is permitted to act in. A value that
-        is not a known market's code is answered with 400.
+        PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act
+        in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for
+        example `ET`). A value that is not a known market's code is answered with 400.
       schema:
         type: string
         pattern: '^[A-Z]{2}$'
   schemas:
+    MoneyAmount:
+      type: object
+      description: >-
+        An amount of money. `amount` is a decimal string with exactly the currency's exponent of
+        decimal places (ETB 2, UGX 0), never a JSON number, so clients never parse it into floating
+        point and UGX never shows minor units. Clients display it; they never calculate prices.
+      required: [amount, currency]
+      additionalProperties: false
+      properties:
+        amount:
+          type: string
+          pattern: '^-?[0-9]+(\.[0-9]+)?$'
+          example: '1250.00'
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: ISO 4217 code.
+          example: ETB
+      examples:
+        - amount: '1250.00'
+          currency: ETB
+        - amount: '85000'
+          currency: UGX
     Problem:
       type: object
       description: >-

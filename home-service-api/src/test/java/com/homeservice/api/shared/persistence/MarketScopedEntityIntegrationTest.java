@@ -22,6 +22,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.money.CurrencyDefinition;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.reference.ReferenceCode;
 import com.homeservice.api.shared.reference.ReferenceCodeFormat;
@@ -47,6 +49,9 @@ class MarketScopedEntityIntegrationTest {
 
 	@Autowired
 	ReferenceCodeGenerator references;
+
+	@Autowired
+	CurrencyDefinitions currencies;
 
 	@Autowired
 	TestClock clock;
@@ -84,8 +89,19 @@ class MarketScopedEntityIntegrationTest {
 	}
 
 	@Test
+	void anAmountFinerThanTheCurrencysExponentNeverReachesTheColumn() {
+		assertThatThrownBy(() -> save(ETHIOPIA, "TS-0000-0000", Money.of("14.9985", "ETB")))
+			.isInstanceOf(ArithmeticException.class);
+		assertThatThrownBy(() -> save(UGANDA, "TS-0000-0000", Money.of("85000.5", "UGX")))
+			.isInstanceOf(ArithmeticException.class);
+
+		assertThat(jdbc.sql("select count(*) from test_priced_items").query(Integer.class).single()).isZero();
+	}
+
+	@Test
 	void anAmountTheColumnWouldRoundIsRejectedInsteadOfStored() {
-		assertThatThrownBy(() -> save(ETHIOPIA, "TS-0000-0000", Money.of("10.12345", "ETB")))
+		assertThatThrownBy(() -> MarketScope.call(ETHIOPIA,
+				() -> items.save(PricedTestItem.withUncheckedPrice("TS-0000-0000", Money.of("10.12345", "ETB")))))
 			.rootCause()
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("more than 4 decimal places");
@@ -113,7 +129,7 @@ class MarketScopedEntityIntegrationTest {
 
 		clock.advance(Duration.ofMinutes(5));
 		MarketScope.run(ETHIOPIA, () -> transaction
-			.executeWithoutResult(status -> items.findById(id).orElseThrow().reprice(Money.of("120.00", "ETB"))));
+			.executeWithoutResult(status -> items.findById(id).orElseThrow().reprice(Money.of("120.00", "ETB"), currencies.require("ETB"))));
 
 		PricedTestItem item = MarketScope.call(ETHIOPIA, () -> items.findById(id).orElseThrow());
 		assertThat(item.getCreatedAt()).isEqualTo(created);
@@ -128,9 +144,9 @@ class MarketScopedEntityIntegrationTest {
 		PricedTestItem first = MarketScope.call(ETHIOPIA, () -> items.findById(id).orElseThrow());
 		PricedTestItem second = MarketScope.call(ETHIOPIA, () -> items.findById(id).orElseThrow());
 
-		first.reprice(Money.of("110.00", "ETB"));
+		first.reprice(Money.of("110.00", "ETB"), currencies.require("ETB"));
 		MarketScope.run(ETHIOPIA, () -> items.save(first));
-		second.reprice(Money.of("90.00", "ETB"));
+		second.reprice(Money.of("90.00", "ETB"), currencies.require("ETB"));
 
 		assertThatThrownBy(() -> MarketScope.run(ETHIOPIA, () -> items.save(second)))
 			.isInstanceOf(OptimisticLockingFailureException.class);
@@ -158,7 +174,8 @@ class MarketScopedEntityIntegrationTest {
 	}
 
 	private PricedTestItem save(UUID market, String reference, Money price) {
-		return MarketScope.call(market, () -> items.save(new PricedTestItem(reference, "Fixture item", price)));
+		CurrencyDefinition currency = currencies.require(price.currency());
+		return MarketScope.call(market, () -> items.save(new PricedTestItem(reference, "Fixture item", price, currency)));
 	}
 
 }

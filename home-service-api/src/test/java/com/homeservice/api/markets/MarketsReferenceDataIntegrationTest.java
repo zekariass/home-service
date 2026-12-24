@@ -17,6 +17,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.CurrencyDefinition;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
@@ -82,7 +83,8 @@ class MarketsReferenceDataIntegrationTest {
 		assertThat(ethiopia.languages()).containsExactly(new LanguageView("am", "Amharic", "Ethi"),
 				new LanguageView("en", "English", "Latn"));
 		assertThat(ethiopia.timeZone()).isEqualTo(ZoneId.of("Africa/Addis_Ababa"));
-		assertThat(markets.findActiveCities("ET")).extracting(CityView::name).containsExactly("Addis Ababa");
+		assertThat(MarketScope.call(ethiopia.id(), () -> markets.findActiveCities())).extracting(CityView::name)
+			.containsExactly("Addis Ababa");
 	}
 
 	@Test

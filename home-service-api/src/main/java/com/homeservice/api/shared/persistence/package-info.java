@@ -7,6 +7,8 @@
  * version, and UTC creation and update times from the application {@code Clock}.</li>
  * <li>{@link com.homeservice.api.shared.persistence.BaseEntity}: the same without
  * {@code market_id}, only for platform-wide reference data (Design §15.9), such as markets.</li>
+ * <li>{@link com.homeservice.api.shared.persistence.UnscopedQuery}: the explicit, reviewed
+ * exception for a native query that is not limited to the current market.</li>
  * </ul>
  */
 @NamedInterface("persistence")
