@@ -3,6 +3,8 @@ package com.homeservice.api.ledger;
 import static com.homeservice.api.ledger.LedgerAccountType.CUSTOMER_RECEIPTS;
 import static com.homeservice.api.ledger.LedgerAccountType.PLATFORM_REVENUE;
 import static com.homeservice.api.ledger.LedgerAccountType.PROVIDER_PAYABLES_AVAILABLE;
+import static com.homeservice.api.ledger.LedgerAccountType.PROVIDER_PAYABLES_PENDING;
+import static com.homeservice.api.ledger.LedgerAccountType.TAXES_WITHHELD;
 import static com.homeservice.api.ledger.LedgerTestSupport.ETHIOPIA;
 import static com.homeservice.api.ledger.LedgerTestSupport.UGANDA;
 import static com.homeservice.api.ledger.LedgerTestSupport.messages;
@@ -10,9 +12,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -26,15 +32,19 @@ import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.AuditEntry;
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.ledger.persistence.EarningJdbcRepository;
+import com.homeservice.api.ledger.persistence.LedgerJdbcRepository;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.market.MarketScopeRequiredException;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.TransitionRejectedException;
@@ -77,6 +87,21 @@ class EarningsIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	PlatformTransactionManager transactionManager;
+
+	@Autowired
+	EarningJdbcRepository earningRepository;
+
+	@Autowired
+	LedgerJdbcRepository ledgerRepository;
+
+	@Autowired
+	LedgerPoster poster;
+
+	@Autowired
+	CurrencyDefinitions currencies;
 
 	@AfterEach
 	void releaseClock() {
@@ -314,6 +339,103 @@ class EarningsIntegrationTest {
 	}
 
 	@Test
+	void theDatabaseLetsAnEarningMoveOnlyAlongTheTableWithItsVersionRaisedByOne() {
+		EarningView pending = record(UuidV7.next(), "91.00");
+
+		assertRejected("update ledger_earnings set status = 'PAID', version = version + 1 where id = :id", pending.id(),
+				"an earning cannot move from PENDING to PAID");
+		assertRejected("update ledger_earnings set status = 'IN_PAYOUT', version = version + 1 where id = :id",
+				pending.id(), "an earning cannot move from PENDING to IN_PAYOUT");
+		assertRejected("update ledger_earnings set status = 'AVAILABLE' where id = :id", pending.id(),
+				"a status change must raise the version by one");
+		assertRejected("update ledger_earnings set status = 'AVAILABLE', version = version + 2 where id = :id",
+				pending.id(), "a status change must raise the version by one");
+		assertThat(inEthiopia(() -> this.earnings.getEarning(pending.id()))).isEqualTo(pending);
+	}
+
+	/**
+	 * A status change that the table allows still needs its ledger transaction in the same database
+	 * transaction, and a new earning its accrual: both are checked at commit.
+	 */
+	@Test
+	void theDatabaseRefusesAnEarningChangeOrRecordWithoutItsLedgerTransaction() {
+		EarningView pending = record(UuidV7.next(), "92.00");
+		UUID unposted = UuidV7.next();
+
+		Throwable changed = catchThrowable(() -> LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> this.jdbc.sql("update ledger_earnings set status = 'AVAILABLE', version = version + 1 where id = :id")
+					.param("id", pending.id())
+					.update()));
+		Throwable recorded = catchThrowable(() -> LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> insertEarning(unposted, "92.00", "0", "92.00")));
+
+		assertThat(messages(changed)).contains("earning " + pending.id() + " changed to AVAILABLE without its ledger transaction");
+		assertThat(messages(recorded)).contains("earning " + unposted + " was recorded without its accrual in the ledger");
+		assertThat(inEthiopia(() -> this.earnings.getEarning(pending.id()))).isEqualTo(pending);
+		assertThat(earningRows(unposted)).isZero();
+	}
+
+	@Test
+	void theDatabaseRefusesEarningAmountsFinerThanTheCurrency() {
+		UUID earningId = UuidV7.next();
+
+		Throwable failure = catchThrowable(() -> LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> insertEarning(earningId, "10.005", "0.001", "10.004")));
+
+		assertThat(messages(failure)).contains("earning " + earningId + " has amounts with more decimal places");
+		assertThat(earningRows(earningId)).isZero();
+	}
+
+	/**
+	 * A market with a withholding rate (a test value, not a business rule), through a service
+	 * built directly with that setting: the accrual has three lines, the tax is owed to the tax
+	 * authority, and a reversal gives it back, all accepted by the database's checks.
+	 */
+	@Test
+	void withAWithholdingRateTheAccrualOwesTheTaxAndAReversalGivesItBack() {
+		LedgerProperties withholding = new LedgerProperties(Map.of(ETHIOPIA,
+				new LedgerProperties.Market(new BigDecimal("0.02"), RoundingMode.HALF_UP, null)));
+		EarningsService service = new EarningsService(this.earningRepository, this.ledgerRepository, this.poster,
+				withholding, this.currencies, this.statusHistory, this.auditLog, this.clock);
+		UUID provider = UuidV7.next();
+		LedgerAccount taxes = LedgerAccount.platform(TAXES_WITHHELD, "ETB");
+		Money taxesBefore = inEthiopia(() -> this.ledger.balance(taxes));
+		Money revenueBefore = inEthiopia(() -> this.ledger.balance(LedgerAccount.platform(PLATFORM_REVENUE, "ETB")));
+
+		EarningView earning = LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> service.recordEarning(new NewEarning("test:" + UuidV7.next(), provider, occurrence(), "pay-rule-v1",
+						etb("1000.00"), this.clock.instant()), PAY_RULES, SOURCE));
+		EarningView small = LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> service.recordEarning(new NewEarning("test:" + UuidV7.next(), provider, occurrence(), "pay-rule-v1",
+						etb("99.99"), this.clock.instant()), PAY_RULES, SOURCE));
+
+		assertThat(earning.withheld()).isEqualTo(etb("20.00"));
+		assertThat(earning.net()).isEqualTo(etb("980.00"));
+		assertThat(small.withheld()).isEqualTo(etb("2.00"));
+		assertThat(small.net()).isEqualTo(etb("97.99"));
+		assertThat(postings(earning.id()).getFirst().lines()).containsExactly(
+				PostingLine.debit(LedgerAccount.platform(PLATFORM_REVENUE, "ETB"), etb("1000.00")),
+				PostingLine.credit(LedgerAccount.provider(PROVIDER_PAYABLES_PENDING, provider, "ETB"), etb("980.00")),
+				PostingLine.credit(taxes, etb("20.00")));
+		assertThat(inEthiopia(() -> this.ledger.balance(taxes))).isEqualTo(taxesBefore.plus(etb("22.00")));
+		assertThat(balances(provider)).isEqualTo(balances(provider, "1077.99", "0", "0"));
+
+		LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> service.apply(earning.id(), EarningEvent.RELEASE, PAYOUT_JOB, SOURCE, null));
+		EarningTransitionOutcome reversed = LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> service.apply(earning.id(), EarningEvent.REVERSE, FINANCE, SOURCE, "Dispute upheld (test)"));
+
+		assertThat(reversed.posting().lines()).containsExactly(
+				PostingLine.debit(LedgerAccount.provider(PROVIDER_PAYABLES_AVAILABLE, provider, "ETB"), etb("980.00")),
+				PostingLine.debit(taxes, etb("20.00")),
+				PostingLine.credit(LedgerAccount.platform(PLATFORM_REVENUE, "ETB"), etb("1000.00")));
+		assertThat(inEthiopia(() -> this.ledger.balance(taxes))).isEqualTo(taxesBefore.plus(etb("2.00")));
+		assertThat(balances(provider)).isEqualTo(balances(provider, "97.99", "0", "0"));
+		assertThat(inEthiopia(() -> this.ledger.balance(LedgerAccount.platform(PLATFORM_REVENUE, "ETB"))))
+			.isEqualTo(revenueBefore.minus(etb("99.99")));
+	}
+
+	@Test
 	void untilTheOwnerDecidesNothingIsWithheldFromAnEarning() {
 		// Every market uses the illustrative policy until the owner decides: nothing is withheld.
 		EarningView earning = record(UuidV7.next(), "1000.00");
@@ -327,6 +449,34 @@ class EarningsIntegrationTest {
 		Throwable failure = catchThrowable(() -> this.jdbc.sql(sql).param("id", id).update());
 		assertThat(failure).isInstanceOf(DataAccessException.class);
 		assertThat(messages(failure)).contains(message);
+	}
+
+	/** Inserts an earning row directly, as a bug or a manual change might, without its accrual. */
+	private int insertEarning(UUID id, String gross, String withheld, String net) {
+		OffsetDateTime at = OffsetDateTime.parse("2026-12-20T10:00:00Z");
+		return this.jdbc.sql("""
+				insert into ledger_earnings (id, market_id, source_key, provider_id, reference_type, reference_id,
+				  status, currency, gross_amount, withheld_amount, net_amount, work_completed_at, available_at,
+				  version, created_at, updated_at)
+				values (:id, :marketId, :sourceKey, :providerId, 'scheduling.occurrence', :referenceId,
+				  'PENDING', 'ETB', :gross, :withheld, :net, :at, :at, 0, :at, :at)""")
+			.param("id", id)
+			.param("marketId", ETHIOPIA)
+			.param("sourceKey", "manual-test:" + id)
+			.param("providerId", UuidV7.next())
+			.param("referenceId", UuidV7.next())
+			.param("gross", new BigDecimal(gross))
+			.param("withheld", new BigDecimal(withheld))
+			.param("net", new BigDecimal(net))
+			.param("at", at)
+			.update();
+	}
+
+	private long earningRows(UUID id) {
+		return this.jdbc.sql("select count(*) from ledger_earnings where id = :id")
+			.param("id", id)
+			.query(Long.class)
+			.single();
 	}
 
 	/** An earning in {@code state}, reached through the service, whose hold ends at {@code availableAt}. */

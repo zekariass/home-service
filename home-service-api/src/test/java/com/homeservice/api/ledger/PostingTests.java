@@ -44,7 +44,7 @@ class PostingTests {
 		assertThatExceptionOfType(InvalidPostingException.class)
 			.isThrownBy(() -> posting(List.of(PostingLine.debit(RECEIPTS_ETB, etb("1000.00")),
 					PostingLine.credit(REVENUE_ETB, etb("999.99")))))
-			.withMessage("A posting must balance: payment-received debits ETB 1000.00 but credits ETB 999.99");
+			.withMessage("A posting must balance: the debits and credits of payment-received differ");
 	}
 
 	@Test
@@ -62,7 +62,7 @@ class PostingTests {
 		assertThatExceptionOfType(InvalidPostingException.class)
 			.isThrownBy(() -> posting(List.of(PostingLine.debit(RECEIPTS_ETB, etb("100.00")),
 					PostingLine.credit(revenueUgx, Money.of("100", "UGX")))))
-			.withMessage("A posting has one currency: payment-received is in ETB but has a line of UGX 100");
+			.withMessage("A posting has one currency: payment-received is in ETB but has a line in UGX");
 	}
 
 	@Test
@@ -74,6 +74,24 @@ class PostingTests {
 		assertThatExceptionOfType(InvalidPostingException.class)
 			.isThrownBy(() -> PostingLine.debit(RECEIPTS_ETB, Money.of("100", "UGX")))
 			.withMessageContaining("is not in its account's currency ETB");
+	}
+
+	@Test
+	void messagesNeverContainAmountsOrProviderIds() {
+		UUID provider = UuidV7.next();
+		LedgerAccount pending = LedgerAccount.provider(PROVIDER_PAYABLES_PENDING, provider, "ETB");
+
+		assertThat(pending).hasToString("PROVIDER_PAYABLES_PENDING ETB (provider account)");
+		assertThat(RECEIPTS_ETB).hasToString("CUSTOMER_RECEIPTS ETB");
+		assertThatExceptionOfType(InvalidPostingException.class)
+			.isThrownBy(() -> PostingLine.credit(pending, etb("-731.25")))
+			.withMessageNotContaining("731")
+			.withMessageNotContaining(provider.toString());
+		assertThatExceptionOfType(InvalidPostingException.class)
+			.isThrownBy(() -> posting(List.of(PostingLine.debit(RECEIPTS_ETB, etb("731.25")),
+					PostingLine.credit(pending, etb("731.20")))))
+			.withMessageNotContaining("731")
+			.withMessageNotContaining(provider.toString());
 	}
 
 	@Test

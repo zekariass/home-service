@@ -21,6 +21,11 @@ import com.homeservice.api.shared.money.MoneyRounding;
  * "in a dispute window", but neither the rate, its rounding, nor the window is decided (D1, D6
  * and the tax advisor; P1.F1 owns the dispute window). Until they are, every market uses
  * {@link #ILLUSTRATIVE}: no withholding and no hold. These are placeholders, not business rules.
+ * <p>
+ * The <em>shape</em> of withholding is a placeholder too: a flat rate times the gross pay of each
+ * earning, rounded once. The employment model (D1) may instead need PAYE-style bands, thresholds,
+ * exemptions or aggregation per pay period, which would replace {@link #withholdingOn}, not just
+ * its rate.
  * Configure real values per market under {@code homeservice.ledger.markets.<market id>}.
  *
  * @param withholdingRate the share of gross pay withheld as tax, at least 0 and below 1

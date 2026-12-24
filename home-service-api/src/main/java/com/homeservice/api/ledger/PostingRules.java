@@ -51,12 +51,26 @@ import com.homeservice.api.shared.money.Money;
  * against it when it accrues, so revenue is net of provider pay. A different treatment (deferred
  * revenue until the service is delivered, provider pay as cost of service, VAT on the platform
  * fee only) changes these rules, not the ledger's mechanism.
+ * <ul>
+ * <li><b>VAT.</b> There is no output-tax account, and none is added before D6. Until D6 is
+ * decided, VAT-inclusive customer receipts must not be posted with {@code payment-received} as it
+ * is; once it is, {@code payment-received} gains an output-tax line (and the chart an account).</li>
+ * <li><b>Negative revenue.</b> Debiting provider pay to revenue can make revenue negative, for
+ * example when a late-cancellation share, guaranteed hours or postpaid work accrues pay before,
+ * or without, a matching customer payment.</li>
+ * </ul>
  * <p>
  * OPEN-QUESTION: (P0.27 pull request, open question 4) withholding is taken when the earning
  * accrues and handed back if it is reversed; whether it is instead taken at payout, and how it is
- * remitted to the tax authority, is not decided. Gateway fees on refunds and payouts, tips going
- * through a hold, and recovering pay already paid out (a paid earning cannot be reversed) are
- * also open.
+ * remitted to the tax authority, is not decided. Also open:
+ * <ul>
+ * <li>gateway fees on refunds and payouts;</li>
+ * <li>whether tips go through a hold or withholding (tips have no states yet), and how tips are
+ * paid out (no tip payout rule yet);</li>
+ * <li>refunding a tip: {@code refund-issued} debits REFUNDS, a contra-revenue account, although a
+ * tip never was revenue, so a tip refund needs its own rule (debit TIPS_PAYABLE) once decided;</li>
+ * <li>recovering pay already paid out (a paid earning cannot be reversed).</li>
+ * </ul>
  */
 final class PostingRules {
 

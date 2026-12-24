@@ -61,7 +61,7 @@ public record Posting(String rule, LedgerReference reference, String sourceKey, 
 		for (PostingLine line : lines) {
 			if (!line.amount().currency().equals(currency)) {
 				throw new InvalidPostingException("A posting has one currency: " + rule + " is in " + currency
-						+ " but has a line of " + line.amount());
+						+ " but has a line in " + line.amount().currency());
 			}
 			if (line.side() == EntrySide.DEBIT) {
 				debits = debits.plus(line.amount());
@@ -71,8 +71,8 @@ public record Posting(String rule, LedgerReference reference, String sourceKey, 
 			}
 		}
 		if (!debits.equals(credits)) {
-			throw new InvalidPostingException(
-					"A posting must balance: " + rule + " debits " + debits + " but credits " + credits);
+			// No amounts in the message: it may reach logs.
+			throw new InvalidPostingException("A posting must balance: the debits and credits of " + rule + " differ");
 		}
 	}
 

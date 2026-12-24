@@ -6,7 +6,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 /**
  * A business event was posted again with the same source key but different content (another
  * amount, account or reference). The ledger keeps the first posting and writes nothing; the
- * caller has a bug or two events share a key.
+ * caller has a bug or two events share a key. The message names the source key and what differs
+ * (never amounts or provider IDs), so it is safe to log.
  */
 @ResponseStatus(code = HttpStatus.CONFLICT, reason = "This event was already recorded with different content.")
 public class LedgerIdempotencyConflictException extends RuntimeException {

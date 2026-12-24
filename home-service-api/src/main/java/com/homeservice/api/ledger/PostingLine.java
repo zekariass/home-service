@@ -18,11 +18,12 @@ public record PostingLine(LedgerAccount account, EntrySide side, Money amount) {
 		Objects.requireNonNull(side, "side");
 		Objects.requireNonNull(amount, "amount");
 		if (!amount.isPositive()) {
-			throw new InvalidPostingException("A posting line's amount must be positive: " + amount + " on " + account);
+			// Messages name the account type and currency only: amounts and provider IDs never reach logs.
+			throw new InvalidPostingException("A posting line's amount must be positive (" + account.type() + ")");
 		}
 		if (!amount.currency().equals(account.currency())) {
-			throw new InvalidPostingException(
-					"A posting line's amount " + amount + " is not in its account's currency " + account.currency());
+			throw new InvalidPostingException("A posting line in " + amount.currency()
+					+ " is not in its account's currency " + account.currency() + " (" + account.type() + ")");
 		}
 	}
 

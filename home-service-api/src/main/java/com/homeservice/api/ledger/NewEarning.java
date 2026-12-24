@@ -12,8 +12,9 @@ import com.homeservice.api.shared.money.Money;
  * A provider earning to record, as calculated by the pay rules (P0.24) for completed work.
  *
  * @param sourceKey the business event, for idempotency, for example
- * {@code scheduling.occurrence:<id>:provider:<id>}: recording the same key twice returns the first
- * earning
+ * {@code scheduling.occurrence:<id>:pay}: recording the same key twice returns the first earning.
+ * It appears in logs and error messages, so it never contains personal data such as a provider's
+ * ID or name
  * @param providerId the provider who earned it
  * @param reference the record it is for: an order, visit, placement or payment
  * @param payRuleVersion the version of the pay rule it was calculated with, if known
@@ -34,7 +35,7 @@ public record NewEarning(String sourceKey, UUID providerId, LedgerReference refe
 					"Source key must be 1 to " + Posting.MAX_SOURCE_KEY_LENGTH + " characters: '" + sourceKey + "'");
 		}
 		if (!gross.isPositive()) {
-			throw new IllegalArgumentException("An earning's gross pay must be positive: " + gross);
+			throw new IllegalArgumentException("An earning's gross pay must be positive: " + sourceKey);
 		}
 		if (payRuleVersion != null && payRuleVersion.isBlank()) {
 			throw new IllegalArgumentException("payRuleVersion must not be blank");

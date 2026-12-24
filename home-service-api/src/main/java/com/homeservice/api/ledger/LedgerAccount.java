@@ -31,6 +31,15 @@ public record LedgerAccount(LedgerAccountType type, @Nullable UUID providerId, S
 		return new LedgerAccount(type, null, currency);
 	}
 
+	/**
+	 * For logs and messages: the type and currency, never the provider's ID (personal financial
+	 * data must not reach logs).
+	 */
+	@Override
+	public String toString() {
+		return this.type + " " + this.currency + ((this.providerId != null) ? " (provider account)" : "");
+	}
+
 	/** A provider's account, for example their {@code PROVIDER_PAYABLES_AVAILABLE} in ETB. */
 	public static LedgerAccount provider(LedgerAccountType type, UUID providerId, String currency) {
 		return new LedgerAccount(type, Objects.requireNonNull(providerId, "providerId"), currency);

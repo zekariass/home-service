@@ -17,15 +17,28 @@
 --   * Every transaction balances: per transaction and currency, debits equal credits, and it has
 --     at least two entries. Deferred constraint triggers check this at commit, so a transaction
 --     that does not balance fails as a whole.
+--   * A transaction is closed once its database transaction ends: entries can only be added by
+--     the database transaction that created it (created_txid, the top-level transaction ID, also
+--     inside savepoints). So balanced lines cannot be appended to an old transaction later.
 --   * A transaction has one currency: entries reference (transaction, market, currency) and
---     (account, market, currency), so an entry in another currency or market is rejected.
---   * Entry amounts are aligned to their currency's exponent (no ETB 10.005, no UGX 0.5).
+--     (account, market, currency), so an entry in another currency or market is rejected. A
+--     transaction of an earning is in the earning's currency, and a reversal in the currency of
+--     the transaction it reverses.
+--   * A reversal reverses an ordinary transaction: never another reversal, never an earning's
+--     transaction (an earning is reversed through its own state machine).
+--   * Stored amounts are aligned to their currency's exponent (no ETB 10.005, no UGX 0.5), on
+--     entries and earnings. Note that a numeric(19,4) column rounds an input with more than four
+--     decimal places before any check sees it (ETB 10.00001 is stored as 10.0000), so the
+--     application's Money.requireAligned is the primary guard; the database checks the stored
+--     value.
 --   * Accounts, transactions and entries are append-only: UPDATE, DELETE and TRUNCATE are
 --     rejected for every role, including the table owner. Corrections are reversing
 --     transactions. Deployments should also grant the application role only SELECT and INSERT on
 --     these tables (follow-up for the deployment task).
---   * Earnings can change only their status, version and updated_at, never leave a final status
---     (PAID, REVERSED) and are never deleted.
+--   * Earnings can change only their status, version and updated_at, only along the earning
+--     transition table (EarningTransitions), with the version raised by exactly one, and are never
+--     deleted. Recording an earning and every status change must post its ledger transaction in
+--     the same database transaction (deferred checks).
 --
 -- Like the administration module's append-only tables, a future retention or backfill job that
 -- must change rows has to run as the table owner with ALTER TABLE ... DISABLE TRIGGER inside its
@@ -116,6 +129,9 @@ CREATE TABLE ledger_transactions (
     reason                  text,
     correlation_id          text,
     posted_at               timestamptz NOT NULL,
+    -- The top-level database transaction that created the row (set by a trigger, whatever the
+    -- insert says). Entries are only accepted from that database transaction.
+    created_txid            xid8        NOT NULL DEFAULT pg_current_xact_id(),
     CONSTRAINT ledger_transactions_source UNIQUE (market_id, source_key),
     CONSTRAINT ledger_transactions_market UNIQUE (id, market_id),
     -- Target of the entries' foreign key: an entry is in its transaction's market and currency.
@@ -205,6 +221,74 @@ BEGIN
 END;
 $$;
 
+-- A new transaction: stamped with the current database transaction, in its earning's currency, and
+-- reversing only an ordinary transaction in the same currency.
+CREATE FUNCTION ledger_transactions_check_insert() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+DECLARE
+    earning_currency  char(3);
+    reversed_currency char(3);
+    reversed_earning  uuid;
+    reversed_reverses uuid;
+BEGIN
+    NEW.created_txid := pg_current_xact_id();
+    IF NEW.earning_id IS NOT NULL THEN
+        SELECT currency INTO earning_currency FROM ledger_earnings WHERE id = NEW.earning_id;
+        IF earning_currency IS DISTINCT FROM NEW.currency THEN
+            RAISE EXCEPTION 'ledger transaction % is not in its earning''s currency', NEW.id
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+    IF NEW.reverses_transaction_id IS NOT NULL THEN
+        SELECT currency, earning_id, reverses_transaction_id
+          INTO reversed_currency, reversed_earning, reversed_reverses
+          FROM ledger_transactions WHERE id = NEW.reverses_transaction_id;
+        IF reversed_reverses IS NOT NULL THEN
+            RAISE EXCEPTION 'ledger transaction % would reverse a reversal', NEW.id
+                USING ERRCODE = 'check_violation';
+        END IF;
+        IF reversed_earning IS NOT NULL THEN
+            RAISE EXCEPTION 'ledger transaction % would reverse a transaction of an earning; reverse the earning',
+                NEW.id
+                USING ERRCODE = 'check_violation';
+        END IF;
+        IF reversed_currency IS DISTINCT FROM NEW.currency THEN
+            RAISE EXCEPTION 'ledger transaction % is not in the currency of the transaction it reverses', NEW.id
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER ledger_transactions_checked_insert
+    BEFORE INSERT ON ledger_transactions
+    FOR EACH ROW EXECUTE FUNCTION ledger_transactions_check_insert();
+
+-- Entries can only be added by the database transaction that created their ledger transaction.
+-- SQLSTATE 23001 (restrict_violation) with this message.
+CREATE FUNCTION ledger_entries_require_open_transaction() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+DECLARE
+    parent_txid xid8;
+BEGIN
+    SELECT created_txid INTO parent_txid FROM ledger_transactions WHERE id = NEW.transaction_id;
+    IF parent_txid IS NOT NULL AND parent_txid <> pg_current_xact_id() THEN
+        RAISE EXCEPTION 'ledger transaction % is closed: entries can only be added when it is posted',
+            NEW.transaction_id
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    -- A missing parent is left to the foreign key.
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER ledger_entries_open_transaction_only
+    BEFORE INSERT ON ledger_entries
+    FOR EACH ROW EXECUTE FUNCTION ledger_entries_require_open_transaction();
+
 -- Deferred to commit, when every entry of the transaction has been inserted. The check on the
 -- transaction row also catches a transaction without any entries.
 CREATE CONSTRAINT TRIGGER ledger_transactions_balanced
@@ -241,7 +325,30 @@ CREATE TRIGGER ledger_entries_no_truncate
     BEFORE TRUNCATE ON ledger_entries
     FOR EACH STATEMENT EXECUTE FUNCTION ledger_reject_change();
 
--- Earnings: only the status moves (with version and updated_at), never out of a final status.
+-- Earnings: amounts aligned to the currency on insert.
+CREATE FUNCTION ledger_earnings_check_insert() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+DECLARE
+    currency_exponent integer;
+BEGIN
+    SELECT exponent INTO currency_exponent FROM currencies WHERE code = NEW.currency;
+    IF NEW.gross_amount <> round(NEW.gross_amount, currency_exponent)
+       OR NEW.withheld_amount <> round(NEW.withheld_amount, currency_exponent)
+       OR NEW.net_amount <> round(NEW.net_amount, currency_exponent) THEN
+        RAISE EXCEPTION 'earning % has amounts with more decimal places than its currency allows', NEW.id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER ledger_earnings_checked_insert
+    BEFORE INSERT ON ledger_earnings
+    FOR EACH ROW EXECUTE FUNCTION ledger_earnings_check_insert();
+
+-- Earnings: only the status moves (with version and updated_at), only along the transition table,
+-- and the version rises by exactly one per change. Keep the pairs in step with EarningTransitions.
 CREATE FUNCTION ledger_earnings_guard_change() RETURNS trigger
     LANGUAGE plpgsql
 AS $$
@@ -264,6 +371,17 @@ BEGIN
         RAISE EXCEPTION 'ledger_earnings: an earning in status % cannot change', OLD.status
             USING ERRCODE = 'restrict_violation';
     END IF;
+    IF (OLD.status, NEW.status) NOT IN (
+            ('PENDING', 'AVAILABLE'), ('AVAILABLE', 'IN_PAYOUT'), ('IN_PAYOUT', 'AVAILABLE'),
+            ('IN_PAYOUT', 'PAID'), ('PENDING', 'REVERSED'), ('AVAILABLE', 'REVERSED')) THEN
+        RAISE EXCEPTION 'ledger_earnings: an earning cannot move from % to %', OLD.status, NEW.status
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF NEW.version <> OLD.version + 1 THEN
+        RAISE EXCEPTION 'ledger_earnings: a status change must raise the version by one (% to %)',
+            OLD.version, NEW.version
+            USING ERRCODE = 'restrict_violation';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -271,6 +389,35 @@ $$;
 CREATE TRIGGER ledger_earnings_guarded
     BEFORE UPDATE OR DELETE ON ledger_earnings
     FOR EACH ROW EXECUTE FUNCTION ledger_earnings_guard_change();
+
+-- At commit: a new earning has its accrual, and each status change its ledger transaction (source
+-- key ending in :<new version>, see PostingRules), so the earning's state and its money move
+-- together.
+CREATE FUNCTION ledger_earnings_require_posting() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NOT EXISTS (SELECT 1 FROM ledger_transactions
+                       WHERE earning_id = NEW.id AND market_id = NEW.market_id
+                         AND posting_rule = 'earning-accrued') THEN
+            RAISE EXCEPTION 'earning % was recorded without its accrual in the ledger', NEW.id
+                USING ERRCODE = 'check_violation';
+        END IF;
+    ELSIF NOT EXISTS (SELECT 1 FROM ledger_transactions
+                      WHERE earning_id = NEW.id AND market_id = NEW.market_id
+                        AND source_key LIKE '%:ledger.earning:' || NEW.id::text || ':' || NEW.version::text) THEN
+        RAISE EXCEPTION 'earning % changed to % without its ledger transaction', NEW.id, NEW.status
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER ledger_earnings_posted
+    AFTER INSERT OR UPDATE ON ledger_earnings
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION ledger_earnings_require_posting();
 
 CREATE TRIGGER ledger_earnings_no_truncate
     BEFORE TRUNCATE ON ledger_earnings

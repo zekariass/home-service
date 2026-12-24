@@ -97,7 +97,7 @@ public class EarningsService {
 		Money withheld = policy.withholdingOn(gross, currency);
 		Money net = gross.minus(withheld);
 		if (!net.isPositive()) {
-			throw new IllegalArgumentException("An earning's net pay must be positive: " + gross + " less " + withheld);
+			throw new IllegalArgumentException("An earning's net pay after withholding must be positive: " + earning.sourceKey());
 		}
 		Instant workCompletedAt = earning.workCompletedAt().truncatedTo(ChronoUnit.MICROS);
 		Instant now = this.clock.instant();
@@ -109,7 +109,7 @@ public class EarningsService {
 						"Source key " + earning.sourceKey() + " conflicted but no earning has it"));
 			if (!existing.matches(earning)) {
 				throw new LedgerIdempotencyConflictException(earning.sourceKey(),
-						"earning " + existing.id() + " is for another provider, reference, pay rule, amount or time");
+						"earning " + existing.id() + " has another provider, reference, pay rule, amount or time");
 			}
 			return existing;
 		}
@@ -125,6 +125,12 @@ public class EarningsService {
 	 * status, records it in the status history, and runs the row's side effects (the ledger
 	 * posting, and the audit entry for a reversal), all in one transaction. The earning is locked
 	 * for the transaction, so concurrent events on one earning apply one after the other.
+	 * <p>
+	 * <b>Not idempotent per business event.</b> Applying the same event twice is a second
+	 * transition (rejected by the table if the earning has already left the state, applied again
+	 * if it has come back, for example ADD_TO_PAYOUT after a failed payout). Event consumers wrap
+	 * the call in {@code ProcessedEvents.processOnce} (shared events, P0.10) with the event's ID,
+	 * or treat "already in the target state" as done.
 	 * @param source the channel, in lower-case kebab case, for example {@code admin-console}
 	 * @param reason why, required for {@link EarningEvent#REVERSE} (never personal data)
 	 * @throws EarningNotFoundException if the market has no such earning
@@ -148,22 +154,23 @@ public class EarningsService {
 		this.statusHistory.recordTransition(EarningTransitions.RECORD_TYPE, earningId, marketId, result, source, reason,
 				now);
 		EarningView after = requireEarning(marketId, earningId);
-		LedgerTransactionView posting = null;
+		// The posting runs first whatever the row's side-effect order, because the audit entry names it.
+		if (!result.sideEffects().contains(EarningTransitions.POST_TO_LEDGER)) {
+			throw new IllegalStateException("Every earning transition posts to the ledger, but " + result.from() + " --"
+					+ event + "--> has no " + EarningTransitions.POST_TO_LEDGER + " side effect");
+		}
+		LedgerTransactionView posting = this.poster
+			.post(PostingRules.earningTransition(before, result.from(), event, after.version()), actor, reason)
+			.transaction();
 		for (SideEffect sideEffect : result.sideEffects()) {
-			if (sideEffect.equals(EarningTransitions.POST_TO_LEDGER)) {
-				posting = this.poster
-					.post(PostingRules.earningTransition(before, result.from(), event, after.version()), actor, reason)
-					.transaction();
+			if (sideEffect.equals(EarningTransitions.AUDIT)) {
+				this.auditLog.append(auditRecord(after, result, marketId, posting));
 			}
-			else if (sideEffect.equals(EarningTransitions.AUDIT)) {
-				this.auditLog.append(auditRecord(after, result, marketId, Objects.requireNonNull(posting, "posting")));
-			}
-			else {
+			else if (!sideEffect.equals(EarningTransitions.POST_TO_LEDGER)) {
 				throw new IllegalStateException("Unknown side effect " + sideEffect + " in " + result.table());
 			}
 		}
-		return new EarningTransitionOutcome(after, result, Objects.requireNonNull(posting,
-				"Every earning transition posts to the ledger: " + result.from() + " --" + event + "-->"));
+		return new EarningTransitionOutcome(after, result, posting);
 	}
 
 	/**

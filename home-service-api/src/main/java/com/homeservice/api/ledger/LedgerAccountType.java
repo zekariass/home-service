@@ -12,14 +12,22 @@ package com.homeservice.api.ledger;
 public enum LedgerAccountType {
 
 	/**
-	 * Money received from customers through the gateways and not yet paid out or refunded. Net of
-	 * gateway fees. Paying a provider out of it reduces it.
+	 * Money received from customers through the gateways and not yet paid out or refunded, net of
+	 * gateway fees. For now this is a single gateway clearing account: refunds and provider payouts
+	 * are paid out of it too. Separate accounts per gateway, settlement and payout clearing come with
+	 * reconciliation and payout batches (P1.F2).
 	 */
 	CUSTOMER_RECEIPTS(EntrySide.DEBIT, false),
 
 	/**
 	 * The platform's revenue: customer payments, less the provider pay accrued against them. The
 	 * platform margin is reported from it (Design §10.8), never configured.
+	 * <p>
+	 * OPEN-QUESTION: (P0.27 pull request, open question 3) the revenue treatment is not decided:
+	 * when revenue is recognised, whether provider pay is netted from it (agent) or is a cost of
+	 * service (principal), and how VAT is separated. See {@code PostingRules}. Because pay is
+	 * debited here, the balance can go negative, for example when a late-cancellation share,
+	 * guaranteed hours or postpaid work accrues pay before (or without) a customer payment.
 	 */
 	PLATFORM_REVENUE(EntrySide.CREDIT, false),
 

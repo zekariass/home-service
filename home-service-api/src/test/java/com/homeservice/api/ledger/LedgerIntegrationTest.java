@@ -22,6 +22,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
@@ -354,10 +355,88 @@ class LedgerIntegrationTest {
 		assertRejected("delete from ledger_accounts where id in"
 				+ " (select account_id from ledger_entries where transaction_id = :id)", id,
 				"ledger_accounts is append-only: DELETE is not allowed");
-		assertThatExceptionOfType(DataAccessException.class)
-			.isThrownBy(() -> this.jdbc.sql("truncate ledger_entries").update())
-			.withMessageContaining("ledger_entries is append-only: TRUNCATE is not allowed");
+		assertRejected("update ledger_transactions set created_txid = pg_current_xact_id() where id = :id", id,
+				"ledger_transactions is append-only: UPDATE is not allowed");
 		assertThat(inEthiopia(() -> this.ledger.getTransaction(id))).isEqualTo(posted);
+	}
+
+	/**
+	 * TRUNCATE skips row triggers, so each table has a statement trigger. Run inside a transaction
+	 * that is always rolled back, so a missing trigger cannot wipe the shared test database. CASCADE
+	 * is needed for tables that other ledger tables reference; the named table's trigger fires first.
+	 */
+	@Test
+	void noLedgerTableCanBeTruncated() {
+		inEthiopia(() -> this.ledger.recordPaymentReceived(payment(), etb("3.00"), GATEWAY));
+
+		for (String table : List.of("ledger_entries", "ledger_transactions", "ledger_accounts", "ledger_earnings")) {
+			Throwable failure = LedgerTestSupport.failureOfRolledBack(this.transactionManager, this.jdbc,
+					"truncate " + table + " cascade");
+			assertThat(messages(failure)).as("truncate %s", table)
+				.contains(table + " is append-only: TRUNCATE is not allowed");
+		}
+		assertThat(transactionCount(null)).isPositive();
+	}
+
+	/**
+	 * A committed transaction is closed: balanced lines appended to it later, in another database
+	 * transaction, are refused with SQLSTATE 23001 (restrict_violation), and nothing changes.
+	 */
+	@Test
+	void balancedLinesCannotBeAppendedToACommittedTransaction() {
+		LedgerTransactionView posted = inEthiopia(() -> this.ledger.recordPaymentReceived(payment(), etb("70.00"), GATEWAY));
+		UUID receipts = accountId(RECEIPTS);
+		UUID revenue = accountId(REVENUE);
+
+		Throwable failure = catchThrowable(() -> LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA, () -> {
+			insertEntry(posted.id(), 3, revenue, "DEBIT", "1000.00", "ETB");
+			return insertEntry(posted.id(), 4, receipts, "CREDIT", "1000.00", "ETB");
+		}));
+
+		assertThat(LedgerTestSupport.sqlState(failure)).isEqualTo("23001");
+		assertThat(messages(failure)).contains("ledger transaction " + posted.id() + " is closed");
+		assertThat(inEthiopia(() -> this.ledger.getTransaction(posted.id()))).isEqualTo(posted);
+	}
+
+	@Test
+	void theDatabaseRefusesToReverseAReversal() {
+		LedgerTransactionView original = inEthiopia(() -> this.ledger.recordPaymentReceived(payment(), etb("8.00"), GATEWAY));
+		LedgerTransactionView reversal = inEthiopia(() -> this.ledger.reverse(original.id(), FINANCE, "Duplicate"));
+		UUID receipts = accountId(RECEIPTS);
+		UUID revenue = accountId(REVENUE);
+		UUID transactionId = UuidV7.next();
+
+		Throwable failure = catchThrowable(() -> LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA, () -> {
+			this.jdbc.sql("""
+					insert into ledger_transactions (id, market_id, source_key, posting_rule, reference_type, reference_id,
+					  currency, reverses_transaction_id, actor_type, actor_id, posted_at)
+					values (:id, :marketId, :sourceKey, 'reversal', 'ledger.transaction', :reversed, 'ETB', :reversed,
+					  'STAFF', 'staff-test', :postedAt)""")
+				.param("id", transactionId)
+				.param("marketId", ETHIOPIA)
+				.param("sourceKey", "manual-test:" + transactionId)
+				.param("reversed", reversal.id())
+				.param("postedAt", OffsetDateTime.parse("2026-12-20T10:00:00Z"))
+				.update();
+			insertEntry(transactionId, 1, receipts, "DEBIT", "8.00", "ETB");
+			return insertEntry(transactionId, 2, revenue, "CREDIT", "8.00", "ETB");
+		}));
+
+		assertThat(messages(failure)).contains("ledger transaction " + transactionId + " would reverse a reversal");
+		assertThat(rowCount(transactionId)).isZero();
+	}
+
+	@Test
+	void onlyStaffOrTheSystemMayReverseATransaction() {
+		LedgerTransactionView original = inEthiopia(() -> this.ledger.recordPaymentReceived(payment(), etb("9.00"), GATEWAY));
+
+		assertThatExceptionOfType(LedgerReversalNotAllowedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.ledger.reverse(original.id(), GATEWAY, "Gateway says so")))
+			.withMessage("Only staff or the system may reverse a ledger transaction, not GATEWAY");
+		assertThatExceptionOfType(LedgerReversalNotAllowedException.class).isThrownBy(
+				() -> inEthiopia(() -> this.ledger.reverse(original.id(), Actor.provider("provider-1"), "Mine")));
+		assertThat(inEthiopia(() -> this.ledger.reverse(original.id(), Actor.system("reconciliation"), "Duplicate"))
+			.reversesTransactionId()).isEqualTo(original.id());
 	}
 
 	private void assertRejected(String sql, UUID id, String message) {
@@ -422,7 +501,14 @@ class LedgerIntegrationTest {
 					.single();
 	}
 
-	private long transactionCount(String sourceKey) {
+	/** Transactions with this source key in Ethiopia, or all of Ethiopia's for {@code null}. */
+	private long transactionCount(@Nullable String sourceKey) {
+		if (sourceKey == null) {
+			return this.jdbc.sql("select count(*) from ledger_transactions where market_id = :marketId")
+				.param("marketId", ETHIOPIA)
+				.query(Long.class)
+				.single();
+		}
 		return this.jdbc.sql("select count(*) from ledger_transactions where market_id = :marketId and source_key = :key")
 			.param("marketId", ETHIOPIA)
 			.param("key", sourceKey)

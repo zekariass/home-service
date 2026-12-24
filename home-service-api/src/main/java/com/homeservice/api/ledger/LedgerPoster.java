@@ -27,7 +27,15 @@ import com.homeservice.api.shared.statemachine.Actor;
  * <p>
  * <b>Idempotency.</b> A posting whose source key the market already has is not written again: the
  * stored transaction is returned if it has the same content, and
- * {@link LedgerIdempotencyConflictException} is thrown if it does not.
+ * {@link LedgerIdempotencyConflictException} is thrown if it does not. This relies on PostgreSQL's
+ * default READ COMMITTED isolation: {@code INSERT ... ON CONFLICT DO NOTHING} waits for a
+ * concurrent transaction holding the same source key, and the following {@code SELECT}, a new
+ * statement, sees that transaction's committed row. Under REPEATABLE READ or SERIALIZABLE the
+ * replay would fail with a serialization error instead, so callers must not raise the isolation
+ * level around a posting.
+ * <p>
+ * Messages name source keys, rules and transaction IDs, never amounts, lines or provider IDs, so
+ * personal financial data does not reach logs.
  */
 @Component
 class LedgerPoster {
@@ -99,22 +107,24 @@ class LedgerPoster {
 
 	private static void requireSameContent(LedgerTransactionView existing, Posting posting) {
 		if (!existing.postingRule().equals(posting.rule())) {
-			throw conflict(posting, "rule " + existing.postingRule() + " instead of " + posting.rule());
+			throw conflict(posting, existing, "another posting rule");
 		}
 		if (!existing.reference().equals(posting.reference())) {
-			throw conflict(posting, "reference " + existing.reference() + " instead of " + posting.reference());
+			throw conflict(posting, existing, "another reference");
 		}
 		if (!Objects.equals(existing.earningId(), posting.earningId())
 				|| !Objects.equals(existing.reversesTransactionId(), posting.reversesTransactionId())) {
-			throw conflict(posting, "another earning or reversed transaction");
+			throw conflict(posting, existing, "another earning or reversed transaction");
 		}
 		if (!existing.lines().equals(posting.lines())) {
-			throw conflict(posting, "lines " + existing.lines() + " instead of " + posting.lines());
+			throw conflict(posting, existing, "other lines");
 		}
 	}
 
-	private static LedgerIdempotencyConflictException conflict(Posting posting, String what) {
-		return new LedgerIdempotencyConflictException(posting.sourceKey(), what);
+	private static LedgerIdempotencyConflictException conflict(Posting posting, LedgerTransactionView existing,
+			String what) {
+		return new LedgerIdempotencyConflictException(posting.sourceKey(),
+				"transaction " + existing.id() + " has " + what);
 	}
 
 	/**

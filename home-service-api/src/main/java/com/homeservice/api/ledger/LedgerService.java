@@ -1,9 +1,11 @@
 package com.homeservice.api.ledger;
 
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -15,6 +17,7 @@ import com.homeservice.api.ledger.persistence.LedgerJdbcRepository;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.ActorType;
 
 /**
  * The ledger (Design §10.8): records the money side of business events with the posting rules,
@@ -36,6 +39,9 @@ import com.homeservice.api.shared.statemachine.Actor;
  */
 @Service
 public class LedgerService {
+
+	/** Who may correct the ledger. Customers, providers and gateways never reverse entries. */
+	private static final Set<ActorType> REVERSING_ACTORS = EnumSet.of(ActorType.STAFF, ActorType.SYSTEM);
 
 	private final LedgerPoster poster;
 
@@ -80,11 +86,15 @@ public class LedgerService {
 	 * @param reason why, kept on the reversing transaction (never personal data)
 	 * @throws LedgerTransactionNotFoundException if the market has no such transaction
 	 * @throws LedgerReversalNotAllowedException if it belongs to an earning (reverse the earning
-	 * instead) or is itself a reversal
+	 * instead), is itself a reversal, or the actor is not staff or the system
 	 */
 	@Transactional
 	public LedgerTransactionView reverse(UUID transactionId, Actor actor, String reason) {
 		Objects.requireNonNull(actor, "actor");
+		if (!REVERSING_ACTORS.contains(actor.type())) {
+			throw new LedgerReversalNotAllowedException(
+					"Only staff or the system may reverse a ledger transaction, not " + actor.type());
+		}
 		if (reason == null || reason.isBlank()) {
 			throw new IllegalArgumentException("A reversal needs a reason");
 		}
