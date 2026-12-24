@@ -56,9 +56,9 @@ class BillingContractIntegrationTest {
 
 	static final Instant NOW = Instant.parse("2029-03-05T06:00:00Z");
 
-	static final String ONE = "/api/v1/invoices/{invoiceId}";
+	static final String ONE = "/api/v1/admin/invoices/{invoiceId}";
 
-	static final String LIST = "/api/v1/invoices";
+	static final String LIST = "/api/v1/admin/invoices";
 
 	@LocalServerPort
 	int port;
@@ -142,7 +142,7 @@ class BillingContractIntegrationTest {
 			case "unknown" -> UuidV7.next().toString();
 			default -> id;
 		};
-		String path = endpoint.equals("one") ? "/api/v1/invoices/" + value : "/api/v1/invoices?agreementId=" + value;
+		String path = endpoint.equals("one") ? "/api/v1/admin/invoices/" + value : "/api/v1/admin/invoices?agreementId=" + value;
 		String token = switch (who) {
 			case "viewer" -> this.viewer;
 			case "other" -> this.otherStaff;
@@ -163,7 +163,7 @@ class BillingContractIntegrationTest {
 
 	@Test
 	void anInvoiceIsShownWithItsLinesCreditNotesAndPaymentsAsDecimalStrings() {
-		Actual actual = get("/api/v1/invoices/" + this.invoice.id(), "ET", this.viewer);
+		Actual actual = get("/api/v1/admin/invoices/" + this.invoice.id(), "ET", this.viewer);
 
 		assertThat(actual.status()).isEqualTo(200);
 		Map<?, ?> body = JsonMapper.shared().readValue(actual.body(), Map.class);
@@ -190,7 +190,7 @@ class BillingContractIntegrationTest {
 		String ugandaViewer = token(this.identity.staffUser("test-billing-viewer-ug-" + UuidV7.next(), List.of("UG"),
 				"billing.view-invoices"));
 
-		Actual actual = get("/api/v1/invoices/" + invoice.id(), "UG", ugandaViewer);
+		Actual actual = get("/api/v1/admin/invoices/" + invoice.id(), "UG", ugandaViewer);
 
 		assertThat(actual.status()).isEqualTo(200);
 		Map<?, ?> body = JsonMapper.shared().readValue(actual.body(), Map.class);
@@ -201,7 +201,7 @@ class BillingContractIntegrationTest {
 	}
 
 	@ParameterizedTest(name = "{0} {1}")
-	@CsvSource({ "/api/v1/invoices, 200", "/api/v1/invoices/{invoiceId}, 200" })
+	@CsvSource({ "/api/v1/admin/invoices, 200", "/api/v1/admin/invoices/{invoiceId}, 200" })
 	void documentedExamplesMatchTheirSchemas(String contractPath, int status) {
 		OpenApiContract.Response documented = this.contract.response("GET", contractPath, status);
 		String mediaType = documented.mediaTypes().iterator().next();

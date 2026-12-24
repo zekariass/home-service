@@ -1,11 +1,14 @@
 # Contract of the billing module (billing and payments, Design §10, §15.2). Owned by the billing module.
-# Implemented by com.homeservice.api.billing.web.InvoiceController.
+# Implemented by com.homeservice.api.billing.web.AdminInvoiceController.
 #
 # Invoices and credit notes (P0.26, Design §10.11). Staff read an agreement's invoices and one invoice
 # with its lines, credit notes and payments, in the market named by X-Market, with the
 # billing.view-invoices permission. Invoices are issued, credited and paid through the module's Java
-# API (billing schedules, the payment module); there are no write endpoints yet. Customers reading
-# their own invoices come with the customer app and website.
+# API (billing schedules, the payment module); there are no write endpoints yet.
+#
+# Paths: staff-console operations on resources customers also access live under /api/v1/admin/, with
+# their own staff schemas (Admin*). Customers reading their own invoices come later, with the customer
+# app and website, under /api/v1/invoices and their own schemas.
 #
 # Money is a MoneyAmount (shared.yaml): a decimal string with the currency's exact decimals.
 openapi: 3.1.1
@@ -13,9 +16,9 @@ info:
   title: home-service billing module
   version: 0.1.0
 paths:
-  /api/v1/invoices:
+  /api/v1/admin/invoices:
     get:
-      operationId: listInvoices
+      operationId: listAdminInvoices
       tags: [billing]
       summary: List an agreement's invoices
       description: >-
@@ -46,7 +49,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/InvoiceList'
+                $ref: '#/components/schemas/AdminInvoiceList'
               example:
                 items:
                   - id: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
@@ -80,11 +83,11 @@ paths:
           $ref: './identity.yaml#/components/responses/Unauthorized'
         '403':
           $ref: './identity.yaml#/components/responses/Forbidden'
-  /api/v1/invoices/{invoiceId}:
+  /api/v1/admin/invoices/{invoiceId}:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
     get:
-      operationId: getInvoice
+      operationId: getAdminInvoice
       tags: [billing]
       summary: Read an invoice with its lines, credit notes and payments
       description: >-
@@ -108,7 +111,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Invoice'
+                $ref: '#/components/schemas/AdminInvoice'
               example:
                 id: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
                 agreementId: 01941f6e-1000-7a00-8b00-0c0d0e0f1011
@@ -199,7 +202,7 @@ components:
     CreditNoteReason:
       type: string
       enum: [PARTIAL_REFUND, GOODWILL, PLACEMENT_GAP, CORRECTION]
-    InvoiceSummary:
+    AdminInvoiceSummary:
       type: object
       description: >-
         An invoice without its lines, credit notes and payments. `number`, `issuedAt`, `dueAt` and
@@ -257,7 +260,7 @@ components:
           $ref: './shared.yaml#/components/schemas/MoneyAmount'
         balance:
           $ref: './shared.yaml#/components/schemas/MoneyAmount'
-    Invoice:
+    AdminInvoice:
       type: object
       description: An invoice with its lines, the credit notes against it and the payments allocated to it.
       required: [id, agreementId, kind, status, payerCustomerId, total, credited, paid, balance, lines, creditNotes,
@@ -379,7 +382,7 @@ components:
         allocatedAt:
           type: string
           format: date-time
-    InvoiceList:
+    AdminInvoiceList:
       type: object
       required: [items]
       additionalProperties: false
@@ -387,4 +390,4 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/InvoiceSummary'
+            $ref: '#/components/schemas/AdminInvoiceSummary'
