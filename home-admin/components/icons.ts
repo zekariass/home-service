@@ -16,6 +16,12 @@ export const icons = {
   "alert-circle": { src: "/icons/alert-circle-sm.svg", inset: "8.33%", outset: "-8.57%" },
   "alert-circle-large": { src: "/icons/alert-circle-lg.svg", inset: "8.33%", outset: "-3.33%" },
   refresh: { src: "/icons/refresh.svg", inset: "12.5%", outset: "-6.67%" },
+  edit: { src: "/icons/edit.svg", inset: "11.99% 12.5% 16.67% 12.5%", outset: "-7.01% -6.67%" },
+  "edit-active": { src: "/icons/edit-active.svg", inset: "11.99% 12.5% 16.67% 12.5%", outset: "-7.01% -6.67%" },
+  "check-small": { src: "/icons/check-sm.svg", inset: "25% 16.67% 29.17% 16.67%", outset: "-15.58% -10.71%" },
+  "edit-warning-small": { src: "/icons/edit-warning-sm.svg", inset: "11.99% 12.5% 16.67% 12.5%", outset: "-10.01% -9.52%" },
+  sparkles: { src: "/icons/sparkles.svg", inset: "12.5%", outset: "-6.67%" },
+  "alert-circle-medium": { src: "/icons/alert-circle-md.svg", inset: "8.33%", outset: "-6%" },
 } as const satisfies Record<string, { src: string; inset: string; outset: string }>;
 
 export type IconName = keyof typeof icons;
