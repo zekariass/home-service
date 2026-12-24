@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.market.MarketScopeRequiredException;
 import com.homeservice.api.shared.money.CurrencyDefinition;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
@@ -30,6 +31,10 @@ import com.homeservice.api.shared.money.UnknownCurrencyException;
  */
 @IntegrationTest
 class MarketsReferenceDataIntegrationTest {
+
+	static final UUID ETHIOPIA = UUID.fromString("01a2a257-e900-707e-b680-b0b449442485");
+
+	static final UUID UGANDA = UUID.fromString("01a2a257-e901-71c7-8714-5553c9e209db");
 
 	@Autowired
 	MarketService markets;
@@ -102,6 +107,24 @@ class MarketsReferenceDataIntegrationTest {
 			.containsEntry("active", false);
 		assertThat(languages).containsExactly("en");
 		assertThatThrownBy(() -> markets.getActiveMarket("UG")).isInstanceOf(MarketNotFoundException.class);
+	}
+
+	/** The published lookup finds a market being set up, so modules can validate its configuration. */
+	@Test
+	void anInactiveMarketIsFoundByIdAndAsTheCurrentMarket() {
+		MarketView expected = new MarketView(UGANDA, "UG", "Uganda", new CurrencyView("UGX", 0, "Ugandan Shilling"),
+				List.of(new LanguageView("en", "English", "Latn")), ZoneId.of("Africa/Kampala"), false);
+
+		assertThat(markets.findMarket(UGANDA)).contains(expected);
+		assertThat(MarketScope.call(UGANDA, () -> markets.currentMarket())).isEqualTo(expected);
+		assertThat(MarketScope.call(ETHIOPIA, () -> markets.findMarket(UGANDA))).contains(expected);
+		assertThat(MarketScope.call(ETHIOPIA, () -> markets.currentMarket()).code()).isEqualTo("ET");
+	}
+
+	@Test
+	void anUnknownMarketIdIsNotFoundAndTheCurrentMarketNeedsAScope() {
+		assertThat(markets.findMarket(UuidV7.next())).isEmpty();
+		assertThatThrownBy(() -> markets.currentMarket()).isInstanceOf(MarketScopeRequiredException.class);
 	}
 
 	@Test

@@ -1,6 +1,7 @@
 package com.homeservice.api.markets;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -53,6 +54,33 @@ public class MarketService {
 	public MarketView getActiveMarket(String code) {
 		return markets.findByCodeAndActiveTrue(code).map(MarketViews::of)
 			.orElseThrow(() -> new MarketNotFoundException(code));
+	}
+
+	/**
+	 * The market with this ID, whatever its status: a market being set up (inactive) is found too,
+	 * so callers can read its currency and languages while they validate its configuration. Check
+	 * {@link MarketView#active()} where only a live market will do.
+	 * <p>
+	 * Markets are platform reference data, not market-scoped, so this works with or without a
+	 * current market.
+	 */
+	@Transactional(readOnly = true)
+	public Optional<MarketView> findMarket(UUID marketId) {
+		return markets.findWithConfigurationById(marketId).map(MarketViews::of);
+	}
+
+	/**
+	 * The current market, whatever its status (active or being set up).
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException if there is no current
+	 * market
+	 * @throws IllegalStateException if the current market's ID names no market, which only a
+	 * caller that entered the scope with a wrong ID can cause
+	 */
+	@Transactional(readOnly = true)
+	public MarketView currentMarket() {
+		UUID marketId = MarketScope.require();
+		return markets.findWithConfigurationById(marketId).map(MarketViews::of)
+			.orElseThrow(() -> new IllegalStateException("The current market " + marketId + " does not exist"));
 	}
 
 	/**
