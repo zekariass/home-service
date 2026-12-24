@@ -1,37 +1,53 @@
 # Contract of the fulfilment module: visit-day progression (en route, check-in, start,
 # completion), check-in codes and the GPS fallback, late check-in and no-show alerts, the live
-# operations board, completion evidence, and ratings and feedback (Design §4.3, §6.5, §6.7, §7.2,
-# §7.5, §8.1, §8.3, §8.5, §9.1, §12.1 to §12.3, §15.2, §15.7, §15.8; Plan P1.E0-C). Owned by the
-# fulfilment module. Not implemented yet: every operation is `x-implementation: planned` until
-# P1.E1 implements it and removes the marker. P1.E2 (live board in Admin) and P1.K2 (visit day in
-# the provider app) build against the mock server meanwhile. Written against main before P0.29
-# merged, as P1.A0-C and P1.B0-C were.
+# operations board, completion evidence, no-access reports, and ratings and feedback (Design §4.3,
+# §6.5, §6.7, §7.2, §7.5, §8.1, §8.3, §8.5, §9.1, §12.1 to §12.3, §15.2, §15.7, §15.8; Plan
+# P1.E0-C). Owned by the fulfilment module. Not implemented yet: every operation is
+# `x-implementation: planned` until P1.E1 implements it and removes the marker. P1.E2 (live board
+# in Admin) and P1.K2 (visit day in the provider app) build against the mock server meanwhile.
+# Written against main before P0.29 merged, as P1.A0-C and P1.B0-C were.
 #
 # MODULE OWNERSHIP (decision proposed by P1.E0-C, for the owner to confirm in review)
 # - The OCCURRENCE and its single status belong to the scheduling module (AGENTS.md: "agreements
 #   live in scheduling"; Design §15.2). Design §8.5 lists one occurrence status domain, and
 #   AGENTS.md makes every status domain one transition table, so the occurrence keeps ONE table,
-#   `scheduling.occurrence` (scheduling's OccurrenceLifecycle), and scheduling stores the status,
+#   `scheduling.occurrence` (scheduling's OccurrenceLifecycle): scheduling stores the status,
 #   writes its StatusHistory and publishes `OccurrenceStatusChanged`. Who drives which rows:
 #     scheduling (P0.25, on main): SCHEDULED or PROVIDER_CONFIRMED -> SKIPPED, RESCHEDULED,
-#       CANCELLED (applied change requests, plan changes, cancelled agreements);
-#     provider assignment (P1.C1): SCHEDULED -> PROVIDER_CONFIRMED, and back when the provider is
-#       released without a replacement;
-#     fulfilment (this contract, P1.E1): the visit-day rows below, PROVIDER_CONFIRMED -> EN_ROUTE ->
-#       ARRIVED -> IN_PROGRESS -> COMPLETED, and the exceptions MISSED and NO_ACCESS.
+#       CANCELLED (applied change requests, plan changes, cancelled agreements); this contract
+#       asks scheduling to add the same rows from EN_ROUTE (below);
+#     provider assignment (P1.C1): SCHEDULED -> PROVIDER_CONFIRMED, and the release and
+#       replacement rows below;
+#     fulfilment (this contract, P1.E1): the visit-day rows below.
 #   Fulfilment never writes scheduling's tables, and scheduling never writes fulfilment's. For
-#   its rows, fulfilment checks its own evidence (a check-in code, a GPS fix, a staff decision)
-#   in its own tables and then asks scheduling to apply the event through a published scheduling
-#   service, in the same transaction (Follow-ups: scheduling publishes that service and holds the
-#   rows; the transition table stays in scheduling's package). Every response here that shows an
-#   occurrence status reads it through scheduling's published OccurrenceView.
+#   its rows, fulfilment checks its own evidence (a check-in code, a GPS fix, a staff decision) in
+#   its own tables and then calls a published scheduling service in the same transaction, for
+#   example `OccurrenceVisitDay.apply(occurrenceId, VisitDayEvent, Actor, VisitDayFacts)`
+#   (Follow-ups: scheduling's OccurrenceEvent and table are package-private, so scheduling
+#   publishes that entry point and holds the rows). Scheduling must not depend on fulfilment, so
+#   the table can re-test only the state, the actor and the facts the caller passes in
+#   (`VisitDayFacts`, for example "check-in evidence accepted"); fulfilment is responsible for
+#   those facts, and the entry point is documented as fulfilment's to call. Every response here
+#   that shows an occurrence status reads it through scheduling's published OccurrenceView.
 # - The VISIT RECORD belongs to fulfilment: one per occurrence, identified by the occurrence's ID
 #   (hence `/visits/{occurrenceId}`), created when the occurrence first becomes PROVIDER_CONFIRMED.
 #   It holds the check-in code, check-in attempts and the accepted check-in (method, evidence,
-#   verification), the team's attendance, the start and completion facts, completion photos and
-#   the customer's photo consent, the no-access report, the visit alerts, and its own
-#   `lockVersion`, which changes with every change to the visit, whoever or whatever causes it,
-#   including each visit-day transition fulfilment asks scheduling to apply.
+#   verification), the GPS fixes, the team's attendance, the start and completion facts,
+#   completion photos and the customer's photo consent, the no-access reports, the visit alerts,
+#   the staff notes, and its own `lockVersion`. The lockVersion changes with every change to the
+#   visit, whoever or whatever causes it: fulfilment's own changes, each visit-day transition, and
+#   (through listeners on `OccurrenceStatusChanged` and the assignment module's events) every
+#   status change of the occurrence and every change of its lead or team. So a staff change sent
+#   with a lockVersion read before a skip, a release or a replacement of the lead gets 409
+#   `concurrent-change`.
+# - When the lead is RELEASED OR REPLACED before check-in: the visit record, its check-in code, its
+#   wrong-attempt counts and its late check-in timer stay with the occurrence (the released
+#   provider never received the code; the counts protect the visit, not the provider); a PENDING
+#   no-access report of the released lead is WITHDRAWN by the system; the new lead's actions are
+#   checked as any lead's.
+# - The service address's map pin (for the GPS distance) is read from the booking request the
+#   agreement's accepted offer came from, through booking's published service (P1.A1); the
+#   agreement keeps no address today (Follow-ups).
 # - RATINGS. OPEN-QUESTION (P1.E0-C, Q14): Design §15.2 lists ratings in the reviews, support and
 #   safety module (`support`), while Plan P1.E0-C and P1.E1 put ratings and feedback in this
 #   contract and task. Placeholder: the rating operations are here and P1.E1 builds them in
@@ -44,10 +60,13 @@
 #   X-Market header naming another market is answered with 403) and sees only the visits of
 #   agreements where they are the payer or the recipient customer; any other occurrence ID is
 #   answered with 404, never 403, so an ID never tells whether it exists. Staff and provider
-#   tokens are answered with 403.
+#   tokens are answered with 403. What happens in the household is the RECIPIENT's (on main every
+#   agreement has a recipient customer, the payer by default): only the recipient receives the
+#   check-in code, grants photo consent, sees completion photos and rates the visit. The payer of
+#   a gift sees the progress and the completion note, and can refuse (never grant) photos.
 # - /api/v1/provider/...: the signed-in PROVIDER (provider app), with the My* schemas, as
-#   provider.yaml (P1.B0-C). Nothing under the prefix names a provider: every operation acts on
-#   the signed-in provider, found from the token. A provider sees a visit only while they hold an
+#   provider.yaml. Nothing under the prefix names a provider: every operation acts on the
+#   signed-in provider, found from the token. A provider sees a visit only while they hold an
 #   ACCEPTED assignment on its occurrence, as LEAD or HELPER (assignment module, P1.C0-C); any
 #   other occurrence ID, including one they were released from, is answered with 404. Only the
 #   LEAD performs visit-day actions (Design §8.1: "the lead checks the team in"); a helper is
@@ -55,127 +74,197 @@
 #   details (address, access notes, instructions, how to reach the customer) are the assignment
 #   contract's job view (P1.C0-C, P1.K1), not repeated here.
 # - /api/v1/admin/...: STAFF in Admin, with the Admin* schemas, in the market named by `X-Market`
-#   (required: a missing header is answered with 400), with the permission each operation names
-#   (403 without it, with the same generic body for every refusal). Every staff change sends the
-#   visit's (or the alert's, or the rating's) `lockVersion`.
+#   (required: a missing header is answered with 400), with the permissions each operation names
+#   (403 without them, with the same generic body for every refusal). Every staff change sends
+#   the visit's (or the alert's, or the rating's) `lockVersion`. A manage permission never implies
+#   a view permission: an operation that returns a record also needs the permission to read it
+#   (as provider.yaml pairs its manage and view permissions).
 #   OPEN-QUESTION (P1.E0-C, Q1): which roles hold these permissions is open (identity seeds no
-#   roles; Design §9.2 is illustrative). Proposed codes:
-#     fulfilment.view-visits            the live board, visit records and alerts
-#     fulfilment.manage-visits          record a check-in or progress for a provider, verify or
-#                                       reject a GPS check-in, mark a visit missed, decide a
-#                                       no-access report, acknowledge and resolve alerts
-#     fulfilment.view-check-in-locations  the exact coordinates of a GPS check-in (audited)
+#   roles; Design §9.2 is illustrative), and so is whether a no-access decision, which may later
+#   carry money consequences (Q8), needs maker-checker approval (identity's approvals; placeholder:
+#   no, but its own permission). Proposed codes:
+#     fulfilment.view-visits              the live board, visit records and alerts
+#     fulfilment.manage-visits            record a check-in or progress for a provider, verify or
+#                                         reject a GPS check-in, mark a visit missed, acknowledge
+#                                         and resolve alerts (with fulfilment.view-visits)
+#     fulfilment.decide-no-access         confirm or reject a no-access report, and resolve a
+#                                         NO_ACCESS_CHARGE_UNDECIDED alert (with view-visits)
+#     fulfilment.view-gps-fixes           the exact coordinates of GPS fixes (audited)
 #     fulfilment.view-completion-photos   completion photos (signed URLs, audited)
-#     fulfilment.view-ratings           individual ratings and their written feedback
-#     fulfilment.moderate-ratings       hide and restore a rating
+#     fulfilment.view-ratings             individual ratings, their feedback and their customer
+#     fulfilment.moderate-ratings         hide and restore a rating (with view-ratings)
 #
-# VISIT-DAY TRANSITIONS. Proposed rows of the `scheduling.occurrence` table that fulfilment
-# drives, the input to P1.E1 (event and actor in brackets; "system" is fulfilment reacting to a
-# timer or another transition). Each row's guards are checked by fulfilment before it asks
-# scheduling to apply the event, and again by the table:
+# VISIT-DAY TRANSITIONS. Proposed rows of the `scheduling.occurrence` table, the input to P1.E1,
+# P1.C1 and a scheduling follow-up (event and actor in brackets; "system" is a module reacting to
+# a timer or another transition). Rows fulfilment drives, with guards fulfilment checks before it
+# asks scheduling to apply the event:
 #   PROVIDER_CONFIRMED -depart-> EN_ROUTE [provider: the lead; staff recording it]; guard: the
 #     occurrence starts within `enRouteOpensBeforeMinutes`. Optional (Design §7.2): a provider
 #     may check in straight from PROVIDER_CONFIRMED.
+#   EN_ROUTE -undo-depart-> PROVIDER_CONFIRMED [staff, for example a departure tapped by mistake
+#     or a lead who turned back].
 #   PROVIDER_CONFIRMED or EN_ROUTE -check-in-> ARRIVED [provider: the lead, with a valid code, QR
 #     value or GPS fix; staff, recording an operations-verified check-in]; guard: inside the
 #     check-in window (from `checkInOpensBeforeMinutes` before `startsAt` until `endsAt`).
 #   ARRIVED -start-> IN_PROGRESS [provider: the lead; staff recording it].
 #   IN_PROGRESS -complete-> COMPLETED [provider: the lead; staff recording it]; guard: every
 #     named completion photo passed its content check.
-#   PROVIDER_CONFIRMED or EN_ROUTE -mark-missed-> MISSED [staff]; guard: the check-in window has
-#     opened and there is no check-in.
+#   PROVIDER_CONFIRMED or EN_ROUTE -mark-missed-> MISSED [staff]; guard: `lateCheckInAlertMinutes`
+#     after `startsAt` have passed and there is no check-in.
 #   ARRIVED or IN_PROGRESS -reject-check-in-> MISSED [staff, rejecting a GPS check-in that is
 #     PENDING_VERIFICATION]; a rejection after COMPLETED does not change the status (Q5).
-#   PROVIDER_CONFIRMED or EN_ROUTE -confirm-no-access-> NO_ACCESS [staff, confirming the lead's
-#     no-access report].
-#   MISSED, NO_ACCESS and COMPLETED are final for fulfilment. A missed visit is replaced through
-#   the replacement flow (Design §6.5): a scheduling change request or a new assignment, not a
-#   transition here.
-# Fulfilment's own records have two small lifecycles, also proposals:
+#   PROVIDER_CONFIRMED or EN_ROUTE -confirm-no-access-> NO_ACCESS [staff with
+#     fulfilment.decide-no-access, confirming the lead's PENDING no-access report].
+# Rows proposed for the other modules, so that EN_ROUTE is never a trap (Follow-ups):
+#   EN_ROUTE -release-lead-> SCHEDULED and EN_ROUTE -replace-lead-> PROVIDER_CONFIRMED
+#     [assignment, P1.C1: the lead is released without, or with, a replacement], like the
+#     PROVIDER_CONFIRMED rows assignment adds;
+#   EN_ROUTE -skip-> SKIPPED, -reschedule-> RESCHEDULED, -cancel-> CANCELLED [scheduling: staff,
+#     system], like its rows from SCHEDULED and PROVIDER_CONFIRMED, so a customer's late skip or
+#     reschedule (charged by the policy when requested), an operations reschedule and a cancelled
+#     agreement still apply after "depart" (scheduling's `occurrenceChangeable` widens to
+#     EN_ROUTE).
+#   An occurrence that is ARRIVED or IN_PROGRESS when its agreement is cancelled is left to finish
+#   (COMPLETED) or to be marked MISSED by a rejected check-in; no row cancels work in progress.
+#   MISSED, NO_ACCESS and COMPLETED are final, so the no-show stays on record (Design §18: no-show
+#   rate). The replacement flow of Design §6.5 after a no-show (or a confirmed no-access the
+#   customer wants redone) is a NEW occurrence that scheduling creates for the same agreement,
+#   linked by `replacesOccurrenceId` (already on scheduling's OccurrenceView), assigned by
+#   assignment like any other (Follow-ups: scheduling's "replacement occurrence" operation, which
+#   does not exist for one-time orders and plans yet).
+# Fulfilment's own records have four small lifecycles, each a transition table with StatusHistory
+# in fulfilment (proposals):
 #   Check-in verification: (check-in by CODE or QR) -> VERIFIED [system]; (check-in by GPS) ->
 #     PENDING_VERIFICATION [system]; (staff-recorded check-in, method OPERATIONS) -> VERIFIED
 #     [staff]; PENDING_VERIFICATION -verify-> VERIFIED [staff]; PENDING_VERIFICATION -reject->
 #     REJECTED [staff].
+#   No-access report decision: (report) -> PENDING [provider: the lead]; PENDING -confirm->
+#     CONFIRMED [staff with fulfilment.decide-no-access]; PENDING -reject-> REJECTED [same];
+#     PENDING -withdraw-> WITHDRAWN [system: the lead checked in after all, was released or
+#     replaced, or the occurrence was skipped, rescheduled or cancelled].
 #   Visit alert: (raise) -> OPEN [system]; OPEN -acknowledge-> ACKNOWLEDGED [staff]; OPEN or
 #     ACKNOWLEDGED -resolve-> RESOLVED [staff with an outcome; system when the condition ends,
 #     for example a late provider checking in]. RESOLVED is final.
+#   Rating visibility: (create) -> VISIBLE [customer]; VISIBLE -hide-> HIDDEN [staff with
+#     fulfilment.moderate-ratings]; HIDDEN -restore-> VISIBLE [same].
 #   OPEN-QUESTION (P1.E0-C, Q2): Design §8.5 lists the occurrence states but not these
 #   transitions or guards. In particular: that MISSED is set by staff, never automatically by a
-#   timer; that NO_ACCESS needs staff to confirm the provider's report, because it can charge the
-#   customer (Q8); that a rejected GPS check-in turns an ARRIVED or IN_PROGRESS visit into MISSED;
-#   that a check-in is allowed straight from PROVIDER_CONFIRMED; and that the alert lifecycle above
-#   is right, are proposals for the owner to confirm.
+#   timer, and not before `lateCheckInAlertMinutes` after the start; that NO_ACCESS needs staff to
+#   confirm the provider's report; that a rejected GPS check-in turns an ARRIVED or IN_PROGRESS
+#   visit into MISSED; that a check-in is allowed straight from PROVIDER_CONFIRMED; the EN_ROUTE
+#   rows for assignment and scheduling; that a replacement after MISSED is a new linked
+#   occurrence; and the four lifecycles above, are proposals for the owner to confirm.
 #
 # CHECK-IN CODE (Design §6.5, Plan P1.E1: "a wrong check-in code is rejected and rate-limited").
 # - Generated by fulfilment when the visit record is created (the occurrence first becomes
 #   PROVIDER_CONFIRMED): 4 digits (Design §6.5) drawn uniformly from a cryptographically secure
 #   random source, and a separate QR value of at least 128 random bits (base64url) for the QR
 #   alternative. Neither is unique or meaningful. Both are stored encrypted (or derived with a
-#   keyed hash from a server secret), never in plain text, never logged, never put in an event,
-#   a timeline entry, an audit detail or an error message.
-# - Delivered only to the customer: `getMyCheckInCode` (payer or recipient customer, with
-#   `Cache-Control: no-store`), and the QR value as a QR code on the same screen.
+#   keyed hash from a server secret), never in plain text, never logged, never put in an event, a
+#   timeline entry, an audit detail, an idempotency record or an error message.
+# - Delivered only to the RECIPIENT customer: `getMyCheckInCode` (with `Cache-Control:
+#   no-store`), and the QR value as a QR code on the same screen. Clients tell the customer to
+#   show it in person only, never to read it out on the phone or send it in a message: a code
+#   given remotely lets a provider check in without being there.
 #   OPEN-QUESTION (P1.E0-C, Q3): customers who booked by phone, WhatsApp or Telegram may have no
-#   app or website session on the visit day. Placeholder: the code is also sent by SMS with the
-#   visit-day reminder (communications module, Follow-ups), and never through staff: no staff
-#   response contains it, so an operator can never read it out to a provider. A customer who
-#   cannot show it is checked in by GPS or by operations.
+#   app or website session on the visit day. Placeholder: the code is also sent by SMS on the
+#   visit day only (never earlier), to the recipient's verified account phone number only
+#   (communications module, Follow-ups), and never through staff: no staff response contains it,
+#   so an operator can never read it out to a provider. A recycled phone number would receive it,
+#   which is part of this question. A customer who cannot show it is checked in by GPS or by
+#   operations.
 # - Never returned to the provider: no provider (or staff) schema has the code or the QR value,
 #   and a wrong attempt is answered with the same generic 422 whatever was wrong, without the
 #   number of attempts left.
-# - Verified by `checkInToMyVisit` for the occurrence in the path only, by a constant-time
-#   comparison, for the lead provider only. An occurrence the provider is not assigned to is
-#   answered with 404 before anything is compared, and is not counted, so the endpoint is no
-#   oracle for other visits. The code is single-use: it is spent by the accepted check-in.
-# - Rate limits, checked BEFORE the code is compared, so a locked code rejects even the right code
-#   and a lock can't be probed: at most `checkInCodeMaxWrongAttempts` wrong codes or QR values per
-#   visit within `checkInCodeLockMinutes`, after which code and QR check-in for that visit is
-#   answered with 429 and `Retry-After` until the lock period ends; and at most
-#   `providerWrongCodeAttemptsPerHour` wrong attempts per provider across all their visits. Each
-#   lock raises a CHECK_IN_CODE_LOCKED alert on the live board, and the customer's
-#   `getMyCheckInCode` shows `lockedUntil`. The provider can still check in by GPS while locked.
-#   OPEN-QUESTION (P1.E0-C, Q4): the values are not in the design; see the configuration table
-#   below. Whether the customer may also issue a new code is not settled (placeholder: no).
+# - Order of checks in `checkInToMyVisit`, each answered before the next is looked at: 401 (no
+#   token); 403 (not a provider token, or another market); 404 (the provider holds no ACCEPTED
+#   assignment on the occurrence); 403 `not-visit-lead` (a helper); 400 or 422 (malformed body,
+#   unknown helper assignments); 409 `fulfilment-state-conflict` (state) or `check-in-window`
+#   (outside the window); for CODE and QR only: 409 `check-in-code-disabled` (the visit's total
+#   cap was reached), 429 `check-in-code-locked` (the visit's lock period, or the provider's
+#   hourly limit); and only then the constant-time comparison: 422 `check-in-code-invalid`, or
+#   the check-in. Only a comparison that fails counts as a wrong attempt; a request refused at an
+#   earlier step is not compared and not counted, so a helper, another provider or a request
+#   outside the window can neither guess nor lock a visit. The code is single-use: the accepted
+#   check-in spends it.
+# - Limits (values in the configuration table, Q4):
+#   - per visit, rolling: `checkInCodeMaxWrongAttempts` wrong attempts within
+#     `checkInCodeLockMinutes` lock code and QR check-in for the rest of that period (429 with
+#     `Retry-After`) and raise a CHECK_IN_CODE_LOCKED alert;
+#   - per visit, in total: after `checkInCodeMaxWrongAttemptsPerVisit` wrong attempts, code and QR
+#     check-in are disabled for that visit for good (409 `check-in-code-disabled`): only a GPS
+#     check-in (verified by operations) or an operations check-in remain, and a
+#     CHECK_IN_CODE_DISABLED alert is raised. So at most that many guesses are ever compared for a
+#     visit, however slowly they come;
+#   - per provider: at most `providerWrongCodeAttemptsPerHour` wrong attempts across all their
+#     visits (429 with `Retry-After`); reaching it raises a PROVIDER_CODE_LIMIT_REACHED alert on
+#     the visit where it was reached;
+#   - an accepted code or QR check-in that followed at least `checkInCodeReviewAfterWrongAttempts`
+#     wrong attempts on the visit is VERIFIED but raises a CHECK_IN_AFTER_WRONG_CODES alert, so a
+#     person looks at every check-in that may have been guessed.
+#   The customer's `getMyCheckInCode` shows `lockedUntil` and `disabled`.
+#   OPEN-QUESTION (P1.E0-C, Q4): the check-in window (opening `checkInOpensBeforeMinutes` before
+#   `startsAt` and closing at `endsAt`) and every limit above are guard choices the design does not
+#   make; the values are per-market configuration labelled illustrative (configuration table).
+#   Also open: whether the customer may issue a new code (placeholder: no; GPS or operations
+#   remain), and whether a visit whose code was disabled should block the provider's later code
+#   check-ins elsewhere (placeholder: no, the alerts let operations decide).
 #
-# GPS FALLBACK (Design §6.5: "where there is no signal, the provider can check in by GPS, with ops
+# GPS FIXES (Design §6.5: "where there is no signal, the provider can check in by GPS, with ops
 # verification as the fallback"). The lead sends a GPS fix (latitude, longitude, the device's
-# accuracy estimate and the fix time) and a reason. The server computes the distance from the
-# service address's map pin (PostGIS, in fulfilment's transaction, read through the scheduling or
-# booking published service) and stores the check-in as PENDING_VERIFICATION: the occurrence
-# becomes ARRIVED so the work can start, and a CHECK_IN_NEEDS_VERIFICATION alert asks operations
-# to verify it (for example by calling the customer). GPS fixes can be faked on a phone, so a GPS
-# check-in is never treated as verified on its own.
+# accuracy estimate and the fix time) with a GPS check-in, and optionally with a no-access report.
+# The server computes the distance from the service address's map pin (PostGIS) and stores a GPS
+# check-in as PENDING_VERIFICATION: the occurrence becomes ARRIVED so the work can start, and a
+# CHECK_IN_NEEDS_VERIFICATION alert asks operations to verify it (for example by calling the
+# customer). GPS fixes can be faked on a phone, so a GPS check-in is never treated as verified on
+# its own.
 #   Privacy (Design §12.2, §12.3, §16): the provider's exact position is personal data.
-#   - Stored: the fix as received, the computed distance in whole metres, and the reported
-#     accuracy. No other location is collected by this contract: no tracking while en route
-#     (Q15), no location with progress events, completion or ratings.
-#   - Visible: the distance and accuracy to staff with `fulfilment.view-visits` (enough to verify
-#     a check-in); the exact coordinates only through `getAdminCheckInLocation`, with
-#     `fulfilment.view-check-in-locations`, recorded in the AuditLog as an access (who, which
-#     check-in, when; never the coordinates) and sent with `Cache-Control: no-store`. Never to the
-#     customer, never back to the provider, never in the live board, events or logs.
-#   - Kept: the exact coordinates are deleted `gpsLocationRetentionDays` after the check-in is
-#     verified or rejected (a timer `fulfilment.check-in-location-purge:<checkInId>`), keeping
-#     the distance, accuracy and decision as evidence; `retainedUntil` says when.
-#   OPEN-QUESTION (P1.E0-C, Q5): the retention period, who may see exact coordinates, whether a
-#   fix within some radius could be accepted without operations, and what a rejected check-in
-#   means for a visit already COMPLETED (placeholder: the status stays COMPLETED, the rejection
-#   is recorded, and P1.F1 keeps the provider's earning pending while the check-in is
-#   PENDING_VERIFICATION or REJECTED) are privacy and pay questions the design does not settle.
-#   The placeholders are the conservative ones: every GPS check-in needs a person, and the
-#   coordinates are kept only long enough to review a dispute.
+#   - Stored, per fix (each with its own ID): the coordinates rounded by the server to 5 decimal
+#     places (about 1 metre), the distance in whole metres, the reported accuracy, the device's
+#     fix time and the server's time of receipt. A fix whose `fixedAt` is more than
+#     `gpsFixMaxAgeMinutes` before the server receives it, or more than `gpsFixMaxClockSkewMinutes`
+#     after, is refused (422 `gps_fix_stale`), so last week's fix taken at the same door cannot be
+#     replayed. No other location is collected by this contract: no tracking while en route (Q15),
+#     no location with progress events, completion or ratings.
+#   - Visible: the distance, accuracy and age of each fix to staff with `fulfilment.view-visits`
+#     (enough to verify a check-in); the exact coordinates only through `listAdminVisitGpsFixes`,
+#     with `fulfilment.view-gps-fixes`, recorded in the AuditLog as an access naming the fixes
+#     returned (who, which fixes, when; never the coordinates) and sent with `Cache-Control:
+#     no-store`. Never to the customer, never back to the provider, never on the live board, in
+#     events or in logs.
+#   - Kept: each fix's coordinates are deleted by the timer `fulfilment.gps-fix-purge:<fixId>`,
+#     scheduled when the fix is stored, due `gpsLocationMaxRetentionDays` after it was stored, and
+#     moved earlier, to `gpsLocationRetentionDays` after the decision, when its check-in or report
+#     is decided. So an undecided fix is never kept longer than the maximum. The distance, accuracy
+#     and decision stay as evidence; `retainedUntil` says when the coordinates go.
+#   OPEN-QUESTION (P1.E0-C, Q5): the retention periods, the maximum age, who may see exact
+#   coordinates, whether a fix within some radius could be accepted without operations, and what
+#   a rejected check-in means for a visit already COMPLETED (placeholder: the status stays
+#   COMPLETED, the rejection is recorded, and P1.F1 keeps the provider's earning pending while the
+#   check-in is PENDING_VERIFICATION or REJECTED) are privacy and pay questions the design does
+#   not settle. The placeholders are the conservative ones: every GPS check-in needs a person, and
+#   the coordinates are kept only long enough to review a dispute.
 #
 # OFFLINE AND RETRIES (P1.K2: a whole visit on a low-end Android phone with a throttled network).
-# Every provider action and every customer create carries an `Idempotency-Key` header: a retry
-# with the same key and the same body returns the first answer (status and body) for
-# `idempotencyKeyRetentionHours`, instead of a 409 for a transition that already happened; the
-# same key with a different body is a 422 `idempotency-key-reused`. Keys are per caller and per
-# operation. A provider action may carry `recordedAt`, the device's time of the action, which is
-# stored as a claim and shown to staff; every window, deadline and timer uses the server's clock
-# when the request arrives, never the device's.
+# Every provider action and the customer's rating carry an `Idempotency-Key` header. The server
+# keeps, per caller, operation and key, a fingerprint of the request (an HMAC with a server secret
+# over the method, the path and the canonical body; never the raw body, which can hold a code or a
+# GPS fix, and never a plain hash, which a 4-digit code would let anyone reverse) and the first
+# answer's status and body. A retry with the same key and the same fingerprint, within
+#   `idempotencyKeyRetentionHours`, gets that first answer again instead of a 409 for a transition
+#   that already happened; a retry while the first request is still being handled gets 409
+#   `idempotency-request-in-progress`; the same key with a different fingerprint (another body or
+#   another occurrence's path) gets 422 `idempotency-key-reused`. Only final answers are kept:
+#   2xx, and 4xx other than 409 `concurrent-change` and 429 (a 5xx, a concurrent change or a lock
+#   leaves nothing behind, so the retry runs afresh). A replayed upload request returns the same
+#   `photoId` with a freshly signed upload instruction, never a stored URL. A provider action may
+#   carry `recordedAt`, the device's time of the action, which is stored as a claim and shown to
+#   staff; every window, deadline and timer uses the server's clock when the request arrives,
+#   never the device's.
 #   OPEN-QUESTION (P1.E0-C, Q6): whether an action recorded offline inside the check-in window but
 #   received after it closed should be accepted is not settled. Placeholder: no; it is answered
-#   with 409 `check-in-window`, and operations record the check-in from the provider's call.
+#   with 409 `check-in-window` (and a GPS fix older than the maximum age with 422), and operations
+#   record the check-in from the provider's call.
 #   OPEN-QUESTION (P1.E0-C, Q16): no Idempotency-Key convention is merged (booking's Q19).
 #   Placeholder: the IdempotencyKey header defined in this file, to move to shared.yaml
 #   (Follow-ups).
@@ -183,11 +272,12 @@
 # CONCURRENCY. Two check-ins of one visit at the same time (two devices, or a code and a GPS fix):
 # exactly one is accepted; the other gets 409, `fulfilment-state-conflict` if the visit is already
 # ARRIVED, otherwise `concurrent-change`. Guidance for P1.E1: a partial unique index allows one
-# accepted check-in per visit, the occurrence row is versioned by scheduling and the visit row by
-# fulfilment, and the transition and its StatusHistory row commit together. The same holds for two
-# completions, two starts, a completion racing a staff "mark missed", and two staff decisions
-# (stale `lockVersion`: 409 `concurrent-change`). A transition the current state does not allow is
-# 409 `fulfilment-state-conflict`: retrying does not help.
+# accepted check-in per visit and one PENDING no-access report per visit, the occurrence row is
+# versioned by scheduling and the visit row by fulfilment, and each transition and its
+# StatusHistory row commit together. The same holds for two completions, two starts, a completion
+# racing a staff "mark missed", and two staff decisions (stale `lockVersion`: 409
+# `concurrent-change`). A transition the current state does not allow is 409
+# `fulfilment-state-conflict`: retrying does not help.
 #
 # LATE CHECK-IN AND NO-SHOW ALERTS (Design §8.3: "Provider no-show or late check-in: alert 15
 # minutes after the window starts; replacement flow"; Plan P1.E1). When the visit record is
@@ -207,129 +297,177 @@
 #   window wider than the start time is not modelled yet), and whether a no-show is ever marked
 #   automatically (placeholder: never; staff mark MISSED).
 #
-# LATE CANCELLATION AND NO ACCESS (Design §7.5: "when a customer cancels or denies access late, the
-# provider receives a configured share of their pay"; §10.7; Plan P1.E1). This contract defines no
-# amount, percentage, window or rule. A customer's cancellation of an occurrence is a scheduling
-# change request (CANCEL; scheduling's contract, Follow-ups). P1.E1 reacts to
-# `OccurrenceStatusChanged` to CANCELLED (from a customer's change request) and to NO_ACCESS
-# (confirmed here): it evaluates the agreement's CANCELLATION policy version (the agreement's
-# policy snapshot; policy configuration P0.22) for the customer fee, which billing issues as an
-# ADDITIONAL invoice with a LATE_CANCELLATION_FEE line, and the pay book's late-cancellation share
-# rule (P0.24) for the provider's share, which the ledger posts. The visit lists the resulting
-# invoice in `charges`; the provider's share appears in their earnings (P1.F), never here.
-#   OPEN-QUESTION (P1.E0-C, Q8): whether a confirmed NO_ACCESS is charged like a late
-#   cancellation, whether a provider who had not set off gets the share, and what happens when no
-#   policy or pay rule is configured, are money rules. Placeholder: NO_ACCESS is evaluated with
-#   the same CANCELLATION policy and late-cancellation share rule as a cancellation at the
-#   occurrence's `startsAt`; with no configured policy or rule there is no fee and no share
-#   (never a guessed amount), and an alert asks finance to decide.
+# LATE CANCELLATION, LATE SKIP AND NO ACCESS (Design §7.5: "when a customer cancels or denies
+# access late, the provider receives a configured share of their pay"; §10.7; Plan P1.E1).
+# - A late cancellation or late skip is NOT fulfilment's. On main, the customer's skip or
+#   reschedule is a scheduling change request (ChangeRequestKind SKIP, RESCHEDULE; there is no
+#   CANCEL kind), and cancelling a one-time order cancels its agreement. Scheduling evaluates the
+#   agreement's CANCELLATION policy version once, when the change is requested, and stores the
+#   charge and the tier (P0.22: "evaluate once"); billing invoices the stored charge from
+#   scheduling's event (P0.26), and the ledger posts the provider's late-cancellation share (pay
+#   book rule, P0.24) when the stored tier is `providerCompensated`. Fulfilment evaluates no policy,
+#   issues no invoice and posts no share for them, and this contract shows none of those charges.
+# - A customer who denies access or is absent is NO_ACCESS, a visit-day exception that is
+#   fulfilment's, and explicitly "not a cancellation under this policy" (scheduling's PolicyKind
+#   CANCELLATION). No policy kind or pay rule for it exists yet.
+#   OPEN-QUESTION (P1.E0-C, Q8): whether a confirmed NO_ACCESS charges the customer, what the
+#   provider is owed, through which policy kind and pay rule, and whether such a decision needs
+#   maker-checker, are money rules the design leaves open. Placeholder: confirming NO_ACCESS
+#   creates no customer fee and no provider share; it raises a NO_ACCESS_CHARGE_UNDECIDED alert
+#   for finance (resolved with `fulfilment.decide-no-access`, which records the review, not an
+#   amount), until the owner decides. Also part of this question: that the report is possible only
+#   from `noAccessReportAfterMinutes` after `startsAt` (the customer was due to be home), and that
+#   there is at most one PENDING report at a time (after a rejection the lead can report again).
 #
 # COMPLETION AND EVIDENCE (Design §6.5, §7.2: "optional photos at completion, shown only when the
 # service is configured for it and the customer consents"). The lead completes the visit; staff
-# can record it for them. Completion photos, when allowed: the customer has granted consent for
-# this visit (`setMyCompletionPhotoConsent`), and the service is configured for them. Each photo
-# is a file of purpose COMPLETION_PHOTO in P0.16's private storage, classified SENSITIVE (the
-# inside of a home), uploaded with a presigned PUT bound to its declared type, size and SHA-256
-# (`createMyCompletionPhotoUpload`, only while IN_PROGRESS, at most `completionPhotoMaxCount`),
-# bound to this visit and purpose, and checked when the visit is completed: `completeMyVisit`
-# names the photos to keep; each must have passed its content check (422 otherwise); unnamed
-# uploads are deleted. After completion the photos are frozen: none can be added, replaced or
-# removed. Downloads are short-lived signed URLs, issued only after the access policy allows it,
-# recorded by P0.16's FileAccessRecorder, and sent with `Cache-Control: no-store`: to the customer
-# (`getMyVisitCompletion`) and to staff with `fulfilment.view-completion-photos`
-# (`listAdminCompletionPhotos`); never to the provider after upload. Withdrawing consent before
-# completion deletes the uploads; withdrawing it afterwards deletes the photos.
+# can record it for them. Completion photos, when allowed: the recipient customer has granted
+# consent for this visit (`setMyCompletionPhotoConsent`; the payer of a gift can refuse but not
+# grant, and a refusal by either wins), and the service is configured for them. Each photo is a
+# file of purpose COMPLETION_PHOTO in P0.16's private storage, classified SENSITIVE (the inside of
+# a home), uploaded with a presigned PUT bound to its declared type, size (at most P0.16's 8 MiB
+# for completion photos) and SHA-256 (`createMyCompletionPhotoUpload`, only while IN_PROGRESS, at
+# most `completionPhotoMaxCount`), bound to this visit and purpose, and checked when the visit is
+# completed: `completeMyVisit` names the photos to keep; each must have passed its content check
+# (422 otherwise). Every photo not named is deleted, and so are all uploads when staff record the
+# completion (`recordAdminVisitProgress`, no photos) or the visit ends otherwise (MISSED,
+# NO_ACCESS, skipped, rescheduled, cancelled). After completion the photos are frozen: none can
+# be added, replaced or removed. Downloads are short-lived signed URLs, issued only after the
+# access policy allows it, recorded by P0.16's FileAccessRecorder, and sent with `Cache-Control:
+# no-store`: to the recipient customer (`getMyVisitCompletion`) and to staff with
+# `fulfilment.view-completion-photos` (`listAdminCompletionPhotos`); never to the provider after
+# upload, never to the payer of a gift. Withdrawing consent before completion deletes the
+# uploads; withdrawing it afterwards deletes the photos.
+#   Services of the enhanced-safeguarding risk tier (childcare, elderly assistance) can never be
+#   configured for completion photos (P0.16's open question: such photos would need the
+#   CHILD_OR_ELDERLY classification).
 #   OPEN-QUESTION (P1.E0-C, Q9): where a service is "configured" for completion photos (no
 #   catalogue field yet; placeholder: a per-market list of service codes, `completionPhotoServices`,
 #   empty by default, so no photos until someone decides), whether consent is per visit or per
-#   agreement (placeholder: per visit), how long photos are kept (placeholder: P0.16's SENSITIVE
-#   retention) and whether deletion after completion is allowed while a complaint is open, are
-#   privacy questions.
+#   agreement (placeholder: per visit, the recipient's), how long photos are kept (placeholder:
+#   P0.16's SENSITIVE retention), whether deletion after completion is allowed while a complaint
+#   is open, and whether safeguarding-tier services could ever have photos (placeholder: never),
+#   are privacy questions.
 #   OPEN-QUESTION (P1.E0-C, Q10): Design §6.1 step 15 has a customer "completion confirmation".
 #   Placeholder: `confirmMyVisitCompletion` records the confirmation on the visit and changes no
 #   status; a visit is COMPLETED when the provider completes it. Whether a missing confirmation, or
 #   a reported issue, holds the provider's earning in its dispute window is P1.F1's question.
 #
 # RATINGS AND FEEDBACK (Design §6.7, §7.2, §12.1, §18).
-# - Who rates whom: the customer rates the visit, overall and on the market's rating aspects
-#   (Design §6.7: "punctuality, quality, conduct"), with optional written feedback, once, after it
-#   is COMPLETED and within `ratingWindowDays`. A second rating of the same visit is 409
+# - Who rates whom: the recipient customer rates the visit, overall and on the market's rating
+#   aspects (Design §6.7: "punctuality, quality, conduct"), with optional written feedback, once,
+#   after it is COMPLETED and within `ratingWindowDays`. A second rating of the same visit is 409
 #   `fulfilment-state-conflict` (a retry with the same Idempotency-Key returns the first). For a
 #   team job the rating counts for every provider who was assigned and present.
-# - Providers see feedback only in aggregate (Design §7.2: "to protect customer privacy"):
-#   `getMyProviderRatingSummary` gives averages over `providerRatingSummaryPeriodDays`, only when
-#   there are at least `providerRatingSummaryMinimumCount` visible ratings, recomputed once a day
-#   (`asOf`), so a provider cannot tell a rating from the visit they just did. No provider schema
-#   has a single rating, its feedback text, its customer or its date.
+# - Providers see feedback only in aggregate (Design §7.2: "to protect customer privacy").
+#   `getMyProviderRatingSummary` returns the PUBLISHED summary, which protects single ratings in
+#   three ways: it is republished only once at least `providerRatingSummaryBatchSize` new visible
+#   ratings (or moderation changes) have accumulated since the last publication, so a change
+#   between two publications reveals at most the average of a batch, never one rating or its day;
+#   it gives the number of ratings only as a band, never exactly; and each average (overall and
+#   per aspect) is shown only when at least `providerRatingSummaryMinimumCount` ratings contribute
+#   to it, so a rarely rated aspect never shows one customer's score. Publication happens in the
+#   transaction of the rating or moderation that completes a batch (no scheduled job). This
+#   reduces, but cannot remove, what a provider with very few customers could infer; that residue
+#   is part of Q12. No provider schema has a single rating, its feedback text, its customer or its
+#   date.
 # - Staff with `fulfilment.view-ratings` see individual ratings with their feedback; without it,
 #   the visit's rating is withheld (`withheld: [RATING]`). Staff with `fulfilment.moderate-ratings`
-#   hide a rating (with a reason; it then counts in no aggregate and no ranking) or restore it.
-#   Ratings are never edited or deleted, by anyone.
-# - Feedback is free text: never logged, never put in events; the input tells the customer not to
-#   include contact details.
+#   (and view-ratings) hide a rating (with a reason; it then counts in no aggregate and no ranking
+#   from the next publication) or restore it. Ratings are never edited or deleted, by anyone.
+# - Feedback is free text: never logged, never put in events or the audit log; the input tells the
+#   customer not to include contact details.
 #   OPEN-QUESTION (P1.E0-C, Q11): the design does not settle the scale (placeholder: whole numbers
 #   1 to 5), the aspect codes (placeholder: per-market `ratingAspects`, illustrative `punctuality`,
-#   `quality`, `conduct` from §6.7), the window (`ratingWindowDays`), who rates when the payer and
-#   recipient differ (placeholder: the recipient customer if there is one, else the payer; one
-#   rating per visit), whether customers can edit (placeholder: no), whether providers rate
-#   customers (placeholder: not in this contract; a provider's safety concern about a household is
-#   a support case, Design §12.3), and whether missed visits can be rated (placeholder: no).
-#   OPEN-QUESTION (P1.E0-C, Q12): the minimum count, the period and the daily refresh that protect
-#   customers' anonymity are privacy values, labelled illustrative.
+#   `quality`, `conduct` from §6.7), the window (`ratingWindowDays`), who rates (placeholder: the
+#   recipient customer; one rating per visit), whether customers can edit (placeholder: no),
+#   whether providers rate customers (placeholder: not in this contract; a provider's safety
+#   concern about a household is a support case, Design §12.3), and whether missed visits can be
+#   rated (placeholder: no).
+#   OPEN-QUESTION (P1.E0-C, Q12): the minimum count, the batch size, the summary period and the
+#   count bands that protect customers' anonymity are privacy values, labelled illustrative, and
+#   whether providers with too few ratings should see anything at all.
 #   OPEN-QUESTION (P1.E0-C, Q13): moderation reasons, whether the customer is told a rating was
 #   hidden (placeholder: no), and whether ratings are ever shown publicly as reviews (Design §12.1;
 #   placeholder: not in this contract), are not settled.
 #
+# THE LIVE BOARD (Design §9.1, Plan P1.E2). `getAdminLiveBoard` returns the day's visits and the
+# market's open alerts with a `changesCursor`; the client polls `listAdminLiveBoardChanges` every
+# `pollAfterSeconds`. The cursor is opaque and bound (signed, or stored on the server) to the
+# market, the day, the city filter and the staff user it was issued to; every poll re-checks the
+# market and the permission, a cursor from another market or user, or a malformed one, is a 400,
+# and an expired one a 410. Guidance for P1.E1: feed the board from a commit-ordered change log
+# that fulfilment writes in its own transactions and from after-commit listeners on scheduling's
+# and assignment's events, so a provider's check-in appears in the first poll after it commits
+# and an outside change a few seconds later, and never lose a change that commits out of order
+# (for example poll with an overlap and deduplicate by item version). The board shows no customer
+# names, contact details or addresses, and no check-in or no-access coordinates. Occurrences
+# without a confirmed provider appear with `hasVisitRecord: false`; they have no visit record yet
+# (`getAdminVisit` answers 404), so P1.E2 links them to the assignment queue (P1.C2).
+#
 # NOT IN THIS CONTRACT. SOS (Design §12.3, Plan P1.G3) is the support module's: the provider app's
-# SOS button and its live-board alert come with P1.G3, which adds its alerts to the live board.
-# OPEN-QUESTION (P1.E0-C, Q18): how SOS alerts appear on this board (placeholder: P1.G3 adds an
-# alert kind and the board shows it first) is P1.G3's to settle with the owner. Also out: overtime
-# extensions and tips (Phase 2, Design §6.6, §6.7, §17), "report an issue" (support cases, P1.G3),
-# placement attendance (Phase 2), and the provider's en-route location sharing with the customer
-# (Design §6.5). OPEN-QUESTION (P1.E0-C, Q15): live location sharing while en route is a privacy
-# question (what is shared, with whom, for how long). Placeholder: none; EN_ROUTE is a status only.
+# SOS button and its live-board alert, with the provider's location, come with P1.G3, behind its
+# own permission. OPEN-QUESTION (P1.E0-C, Q18): how SOS alerts and their location appear on this
+# board (placeholder: P1.G3 adds an alert kind, shown first, with its location behind a support
+# permission; the board's own items never carry coordinates) is P1.G3's to settle with the owner.
+# Also out: overtime extensions and tips (Phase 2, Design §6.6, §6.7, §17), "report an issue"
+# (support cases, P1.G3), placement attendance (Phase 2), and the provider's en-route location
+# sharing with the customer (Design §6.5). OPEN-QUESTION (P1.E0-C, Q15): live location sharing
+# while en route is a privacy question (what is shared, with whom, for how long). Placeholder:
+# none; EN_ROUTE is a status only.
 # OPEN-QUESTION (P1.E0-C, Q17): team check-in. Placeholder: the lead checks in and lists the
 # helpers present (`presentHelperAssignmentIds`); each helper's attendance is recorded on their
 # assignment as PRESENT, or NOT_RECORDED; whether helpers also confirm their own arrival is open.
 #
 # CONFIGURATION. Every value below is a per-market configuration value, ILLUSTRATIVE until the
 # owner sets it (AGENTS.md section 5), except the last two, which are limits of the API:
-#   lateCheckInAlertMinutes             15   (Design §8.3 example, Plan P1.E1; Q7)
-#   checkInOpensBeforeMinutes           60   (Q4)
-#   enRouteOpensBeforeMinutes           180  (Q2)
-#   checkInCodeMaxWrongAttempts         5    per visit per lock period (Q4)
-#   checkInCodeLockMinutes              15   (Q4)
-#   providerWrongCodeAttemptsPerHour    10   across all of a provider's visits (Q4)
-#   gpsLocationRetentionDays            30   after the check-in is decided (Q5)
-#   completionPhotoServices             none (Q9)
-#   completionPhotoMaxCount             6    (Q9)
-#   ratingWindowDays                    14   (Q11)
-#   ratingAspects                       punctuality, quality, conduct (Q11)
-#   providerRatingSummaryMinimumCount   5    (Q12)
-#   providerRatingSummaryPeriodDays     90   (Q12)
-#   idempotencyKeyRetentionHours        24   (API limit)
-#   livePollSeconds                     10   (API limit; the board's polling interval)
+#   lateCheckInAlertMinutes                 15   (Design §8.3 example, Plan P1.E1; Q7)
+#   checkInOpensBeforeMinutes               60   (Q4; the window closes at `endsAt`, also Q4)
+#   enRouteOpensBeforeMinutes               180  (Q2)
+#   checkInCodeMaxWrongAttempts             5    per visit per lock period (Q4)
+#   checkInCodeLockMinutes                  15   (Q4)
+#   checkInCodeMaxWrongAttemptsPerVisit     10   in total, then code and QR are disabled (Q4)
+#   checkInCodeReviewAfterWrongAttempts     3    an accepted check-in after this many is reviewed (Q4)
+#   providerWrongCodeAttemptsPerHour        10   across all of a provider's visits (Q4)
+#   noAccessReportAfterMinutes              15   after `startsAt` (Q8)
+#   gpsFixMaxAgeMinutes                     10   (Q5)
+#   gpsFixMaxClockSkewMinutes               2    (Q5)
+#   gpsLocationRetentionDays                14   after the decision (Q5)
+#   gpsLocationMaxRetentionDays             30   after storing, decided or not (Q5)
+#   completionPhotoServices                 none (Q9)
+#   completionPhotoMaxCount                 6    (Q9)
+#   ratingWindowDays                        14   (Q11)
+#   ratingAspects                           punctuality, quality, conduct (Q11)
+#   providerRatingSummaryMinimumCount       5    per average (Q12)
+#   providerRatingSummaryBatchSize          5    new ratings per publication (Q12)
+#   providerRatingSummaryPeriodDays         90   (Q12)
+#   idempotencyKeyRetentionHours            24   (API limit)
+#   livePollSeconds                         10   (API limit; the board's polling interval)
 #
-# AUDIT (AuditLog, Design §15.5). Recorded: every staff-recorded check-in, start or completion,
-# every verification and rejection of a check-in, every "mark missed", every no-access decision,
-# every rating moderation, every alert resolution by staff, and every read of exact check-in
-# coordinates. Completion photo downloads, granted or refused, are recorded by P0.16's
-# FileAccessRecorder. Free-text notes and reasons are never logged and must not hold health
+# AUDIT AND NOTES (AuditLog, Design §15.5). Recorded: every staff-recorded check-in, start,
+# completion and undone departure, every verification and rejection of a check-in, every "mark
+# missed", every no-access decision, every rating moderation, every alert resolution by staff, and
+# every read of exact GPS coordinates. Completion photo downloads, granted or refused, are recorded
+# by P0.16's FileAccessRecorder. The AuditLog and StatusHistory are append-only, so they never
+# hold free text: their entries carry IDs, reason and outcome codes and a reference to the note.
+# Staff notes, provider notes and feedback are kept on the visit and the rating, where they can be
+# erased (for example on a data-subject request), are never logged, and must not hold health
 # details, ID numbers or contact details; every description says so.
 #
 # Conflicts (409): `urn:home-service:problem:concurrent-change` (shared.yaml ConcurrentChange):
 # reload and retry. `urn:home-service:problem:fulfilment-state-conflict`: the visit's or the
-# occurrence's state does not allow this; retrying does not help. `urn:home-service:problem:check-in-window`:
-# outside the check-in or en-route window.
+# occurrence's state does not allow this; retrying does not help.
+# `urn:home-service:problem:check-in-window`: outside the check-in, en-route, no-access or
+# mark-missed window. `urn:home-service:problem:check-in-code-disabled`: code and QR check-in are
+# disabled for the visit. `urn:home-service:problem:idempotency-request-in-progress`: the same
+# Idempotency-Key is still being handled.
 #
 # Reused from other modules rather than redeclared: LockVersion, LockVersionInput, InputError,
 # InvalidInputProblem and the Limit and Cursor parameters from booking (to move to shared.yaml,
-# Follow-ups); Code (service codes) from catalogue; InvoiceId's schema and InvoiceStatus from
-# billing; Unauthorized, Forbidden and the RetryAfter header from identity. OccurrenceStatus and
+# Follow-ups); the NoStore header and UploadInstruction from provider; Code (service codes) from
+# catalogue; Unauthorized, Forbidden and the RetryAfter header from identity. OccurrenceStatus and
 # AssignmentRole are copied from modules with no contract yet (scheduling's Java enum; the
-# assignment module, P1.C0-C), to be replaced by references once they have one. The upload
-# instruction is this module's own (`CompletionPhotoUploadInstruction`) because provider.yaml
-# (P1.B0-C) is not merged; both should move to shared.yaml (Follow-ups).
+# assignment module, P1.C0-C), to be replaced by references once they have one.
 #
 # Every name, coordinate, code and ID in the examples is fake.
 openapi: 3.1.1
@@ -366,7 +504,7 @@ paths:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
             Cache-Control:
-              $ref: '#/components/headers/NoStore'
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -395,10 +533,13 @@ paths:
         on arrival (Design §6.5). Only while the occurrence is PROVIDER_CONFIRMED or EN_ROUTE and
         there is no check-in yet; otherwise 409 `fulfilment-state-conflict` (no code before a
         provider is confirmed, and none after it was spent). `lockedUntil` is set while code
-        check-in is locked after too many wrong attempts. The code is a secret: the response is
-        sent with `Cache-Control: no-store`, and clients never log it or keep it after the
-        visit. Customers only, the payer or the recipient (403 for staff and provider tokens:
-        nobody else ever receives the code); another customer's occurrence is answered with 404.
+        check-in is locked after too many wrong attempts, and `disabled` once the visit's total
+        cap was reached (the provider then checks in by GPS or through operations). The code is
+        a secret: the response is sent with `Cache-Control: no-store`, clients never log it or
+        keep it after the visit, and they tell the customer to show it in person only, never by
+        phone or message. The recipient customer only (403 for the payer of a gift, and for
+        staff and provider tokens: nobody else ever receives the code); another customer's
+        occurrence is answered with 404.
       security:
         - bearerAuth: []
       parameters:
@@ -411,7 +552,7 @@ paths:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
             Cache-Control:
-              $ref: '#/components/headers/NoStore'
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -443,9 +584,12 @@ paths:
         default. Can be set until the visit is COMPLETED, MISSED or NO_ACCESS; withdrawing consent
         before completion deletes the photos uploaded so far, and withdrawing it after completion
         deletes the photos (Q9). Granting it for a service not configured for completion photos is
-        a 409 `fulfilment-state-conflict`. Idempotent: setting the same value again changes
-        nothing. Customers only, the payer or the recipient (403 for staff and provider tokens);
-        another customer's occurrence is answered with 404.
+        a 409 `fulfilment-state-conflict`, and so is granting it for a service of the
+        enhanced-safeguarding tier. Idempotent: setting the same value again changes nothing.
+        Only the recipient customer can grant consent; the payer of a gift can only refuse it (403
+        when granting). Consent counts only while the recipient has granted it and the payer has
+        not refused it, and `granted` in the answer is that effective value (Q9). 403 for staff
+        and provider tokens; another customer's occurrence is answered with 404.
       security:
         - bearerAuth: []
       parameters:
@@ -495,8 +639,9 @@ paths:
         with short-lived download URLs (each download is recorded by P0.16's FileAccessRecorder),
         and the customer's confirmation, if given. Only once the occurrence is COMPLETED (409
         `fulfilment-state-conflict` before). Sent with `Cache-Control: no-store`, because of the
-        signed URLs. Customers only, the payer or the recipient (403 for staff and provider
-        tokens); another customer's occurrence is answered with 404.
+        signed URLs. The photos are the recipient's: for the payer of a gift, `photos` is always
+        empty. Customers only, the payer or the recipient (403 for staff and provider tokens);
+        another customer's occurrence is answered with 404.
       security:
         - bearerAuth: []
       parameters:
@@ -509,7 +654,7 @@ paths:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
             Cache-Control:
-              $ref: '#/components/headers/NoStore'
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -539,9 +684,9 @@ paths:
         Records the customer's completion confirmation (Design §6.1 step 15) on a COMPLETED visit.
         It changes no status (Q10). A visit that is not COMPLETED is a 409
         `fulfilment-state-conflict`; confirming again returns the visit unchanged. A problem with
-        the work is reported as a support case (P1.G3), not here. Customers only, the payer or the
-        recipient (403 for staff and provider tokens); another customer's occurrence is answered
-        with 404.
+        the work is reported as a support case (P1.G3), not here. The recipient customer only (403
+        for the payer of a gift, and for staff and provider tokens); another customer's occurrence
+        is answered with 404.
       security:
         - bearerAuth: []
       parameters:
@@ -554,7 +699,7 @@ paths:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
             Cache-Control:
-              $ref: '#/components/headers/NoStore'
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -618,7 +763,7 @@ paths:
       description: >-
         Rates the visit overall and on the market's rating aspects, with optional written feedback
         (Design §6.7). Only for a COMPLETED visit, within `ratingWindowDays` of its completion, by
-        the customer who rates it (the recipient if there is one, else the payer; Q11), once: a
+        the recipient customer (Q11; 403 for the payer of a gift), once: a
         visit already rated, or not COMPLETED, or past the window, is a 409
         `fulfilment-state-conflict`. Aspect codes must be the market's `ratingAspects` (422), each
         at most once. Ratings cannot be changed afterwards (Q11). The provider never sees this
@@ -803,13 +948,17 @@ paths:
       summary: Check in on arrival, with the customer's code, their QR code or a GPS fix
       description: >-
         PROVIDER_CONFIRMED or EN_ROUTE to ARRIVED (Design §6.5), inside the check-in window (409
-        `check-in-window` outside it). With `method` CODE (the 4 digits the customer shows) or QR
-        (the scanned value), the check-in is VERIFIED; a wrong code or QR value is a 422
-        `check-in-code-invalid` that says nothing more, and counts towards the lock; while
-        locked, code and QR attempts are answered with 429 and `Retry-After` before anything is
-        compared. With `method` GPS, the fix and a reason are stored, the check-in is
-        PENDING_VERIFICATION and operations verify it (see the file header for what is stored,
-        who sees it and for how long). The lead lists the helpers present
+        `check-in-window` outside it). The checks run in the order the file header gives (404,
+        403, 409, 429, then the comparison), and only a failed comparison counts as a wrong
+        attempt. With `method` CODE (the 4 digits the customer shows) or QR (the scanned value),
+        the check-in is VERIFIED (and reviewed through a CHECK_IN_AFTER_WRONG_CODES alert when
+        wrong attempts preceded it); a wrong code or QR value is a 422 `check-in-code-invalid`
+        that says nothing more; while locked, code and QR attempts are answered with 429 and
+        `Retry-After`, and once the visit's total cap is reached with 409
+        `check-in-code-disabled`, before anything is compared. With `method` GPS, the fix (422
+        when stale) and a reason are stored, the check-in is PENDING_VERIFICATION and operations
+        verify it (see the file header for what is stored, who sees it and for how long). A
+        PENDING no-access report of the visit is withdrawn. The lead lists the helpers present
         (`presentHelperAssignmentIds`, Q17). Any other state, including a visit already checked
         in, is a 409 `fulfilment-state-conflict`; of two concurrent check-ins exactly one is
         accepted. Request bodies of this operation are never logged. The response never contains
@@ -958,7 +1107,7 @@ paths:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
             Cache-Control:
-              $ref: '#/components/headers/NoStore'
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1045,12 +1194,15 @@ paths:
       summary: Report that the provider cannot get in
       description: >-
         Reports that the lead is at the service address but cannot get in (Design §7.5, §8.5 "no
-        access"), with a reason and optionally a GPS fix as evidence (stored and kept as a GPS
-        check-in's, see the file header). It raises a NO_ACCESS_REPORTED alert; the occurrence
-        stays PROVIDER_CONFIRMED or EN_ROUTE until staff confirm the report
-        (`decideAdminNoAccessReport`), because a confirmed NO_ACCESS can charge the customer (Q8).
-        Only while the occurrence is PROVIDER_CONFIRMED or EN_ROUTE, inside the check-in window,
-        once per visit (409 otherwise). A provider who feels unsafe uses the SOS button (P1.G3),
+        access"), with a reason and optionally a GPS fix as evidence (stored and kept as any GPS
+        fix, see the file header; 422 when stale). The report is PENDING and raises a
+        NO_ACCESS_REPORTED alert; the occurrence stays PROVIDER_CONFIRMED or EN_ROUTE until staff
+        decide the report (`decideAdminNoAccessReport`), and the lead can still check in
+        meanwhile, which withdraws the report. Only while the occurrence is PROVIDER_CONFIRMED or
+        EN_ROUTE, from `noAccessReportAfterMinutes` after `startsAt` (409 `check-in-window`
+        before) until the check-in window closes, and while no other report is PENDING (409
+        `fulfilment-state-conflict`); after a rejection the lead can report again (Q8). A
+        provider who feels unsafe uses the SOS button (P1.G3),
         not this report. Providers only, the lead (403 `not-visit-lead` for a helper; 403 for
         customer and staff tokens); an occurrence the provider is not assigned to is answered with
         404.
@@ -1101,12 +1253,14 @@ paths:
       tags: [fulfilment]
       summary: "Get the signed-in provider's rating summary (aggregate only)"
       description: >-
-        Averages of the visible ratings of the provider's visits over the last
-        `providerRatingSummaryPeriodDays`, recomputed once a day (Design §7.2: providers see
-        customer feedback in aggregate). Below `providerRatingSummaryMinimumCount` ratings, the
-        averages and the count are left out (`belowMinimumCount: true`), so no single rating can be
-        recognised (Q12). Never a single rating, its feedback, its customer or its date. Providers
-        only (403 for customer and staff tokens).
+        The published summary of the visible ratings of the provider's visits over the last
+        `providerRatingSummaryPeriodDays` (Design §7.2: providers see customer feedback in
+        aggregate). It is republished only after `providerRatingSummaryBatchSize` new ratings or
+        moderation changes, gives the number of ratings as a band, and shows an average (overall
+        or per aspect) only when at least `providerRatingSummaryMinimumCount` ratings contribute
+        to it; the file header says what this protects and what it cannot (Q12). Never a single
+        rating, its feedback, its customer or its date. Providers only (403 for customer and
+        staff tokens).
       security:
         - bearerAuth: []
       parameters:
@@ -1143,7 +1297,9 @@ paths:
         The live operations board (Design §9.1, Plan P1.E2): the visits of one local day in the
         market named by `X-Market`, earliest first, with their occurrence status, check-in status,
         lead provider and open alerts, and `openAlerts`, every open or acknowledged alert of the
-        market, most urgent first. No customer names, phone numbers, addresses or coordinates.
+        market, most urgent first. No customer names, phone numbers or addresses, and no check-in
+        or no-access coordinates. Occurrences without a confirmed provider appear with
+        `hasVisitRecord: false` (they link to the assignment queue, not to `getAdminVisit`).
         To update without a page reload, the client polls `listAdminLiveBoardChanges` with
         `changesCursor` every `pollAfterSeconds`. SOS alerts join the board with P1.G3 (Q18). Staff:
         `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
@@ -1182,9 +1338,13 @@ paths:
       description: >-
         The board items and alerts that changed since `cursor` (from `getAdminLiveBoard` or the
         previous call), with the same day and city as the board it came from, and a new cursor.
-        A provider's check-in appears in the first poll after it commits. A cursor older than the
-        change history kept (an API limit of at least an hour) is answered with 410
-        `live-board-cursor-expired`: reload the board. Staff: `fulfilment.view-visits` in the
+        The cursor is opaque and bound to the market, day, city filter and staff user it was
+        issued to: one from another market or user, or a malformed one, is a 400, and the market
+        and the permission are checked again on every poll. A provider's check-in appears in the
+        first poll after it commits; changes made by scheduling and assignment follow through
+        their events, a few seconds later. A cursor older than the change history kept (an API
+        limit of at least an hour) is answered with 410 `live-board-cursor-expired`: reload the
+        board. Staff: `fulfilment.view-visits` in the
         market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -1229,9 +1389,10 @@ paths:
       summary: Get a visit (staff)
       description: >-
         The visit record: occurrence status, assignments and attendance, the check-in (method,
-        times, verification, distance and accuracy of a GPS fix, wrong-attempt count and lock;
-        never the code and never the exact coordinates), start and completion, the customer's
-        photo consent and confirmation, the no-access report, alerts, charges and the rating. The
+        times, verification, distance, accuracy and age of a GPS fix, wrong-attempt counts, lock
+        and disabled state; never the code and never the exact coordinates), start and
+        completion, the customer's photo consent and confirmation, the no-access reports, alerts
+        and the rating. The
         rating is left out without `fulfilment.view-ratings` (`withheld: [RATING]`). An occurrence
         with no visit record yet (no provider confirmed) is answered with 404. Staff:
         `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
@@ -1275,7 +1436,7 @@ paths:
         confirmed the arrival themselves (for example by calling the customer). Inside the
         check-in window (409 `check-in-window`); `arrivedAt` must lie between the window's opening
         and now (422). Any other state is a 409 `fulfilment-state-conflict`. Recorded in the
-        AuditLog. Staff: `fulfilment.manage-visits` in the market named by `X-Market` (400 without
+        AuditLog. Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without
         the header).
       security:
         - bearerAuth: []
@@ -1326,9 +1487,10 @@ paths:
       description: >-
         Decides a check-in that is PENDING_VERIFICATION: VERIFY makes it VERIFIED; REJECT makes it
         REJECTED and, while the occurrence is ARRIVED or IN_PROGRESS, moves it to MISSED (Q2, Q5).
-        Either resolves the CHECK_IN_NEEDS_VERIFICATION alert and starts the coordinates'
-        retention period. A check-in that is not PENDING_VERIFICATION is a 409
-        `fulfilment-state-conflict`. Recorded in the AuditLog. Staff: `fulfilment.manage-visits` in
+        Either resolves the CHECK_IN_NEEDS_VERIFICATION alert and brings the fix's coordinate
+        purge forward to `gpsLocationRetentionDays` after the decision. A check-in that is not
+        PENDING_VERIFICATION is a 409
+        `fulfilment-state-conflict`. Recorded in the AuditLog. Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in
         the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -1367,21 +1529,23 @@ paths:
           $ref: '#/components/responses/FulfilmentConflict'
         '422':
           $ref: '#/components/responses/FulfilmentInvalidInput'
-  /api/v1/admin/visits/{occurrenceId}/check-in-location:
+  /api/v1/admin/visits/{occurrenceId}/gps-fixes:
     parameters:
       - $ref: '#/components/parameters/OccurrenceId'
     get:
-      operationId: getAdminCheckInLocation
+      operationId: listAdminVisitGpsFixes
       x-implementation: planned
       tags: [fulfilment]
-      summary: "Get the exact coordinates of a GPS check-in (staff, audited)"
+      summary: "List the exact coordinates of a visit's GPS fixes (staff, audited)"
       description: >-
-        The exact GPS fix of the visit's check-in or no-access report, for verifying it. Every
-        call, granted or refused, is recorded in the AuditLog as an access (who, which visit, when;
-        never the coordinates), and the response is sent with `Cache-Control: no-store`. 404 when
-        the visit has no GPS fix or its coordinates were already deleted at the end of their
-        retention period (Q5). Staff: `fulfilment.view-check-in-locations` in the market named by
-        `X-Market` (400 without the header).
+        The exact coordinates of each GPS fix of the visit whose coordinates are still kept, oldest
+        first, each with its ID and source (the GPS check-in, or a no-access report; a visit can
+        have several), for verifying them. Every call, granted or refused, is recorded in the
+        AuditLog as an access naming the fixes returned (who, which fixes, when; never the
+        coordinates), and the response is sent with `Cache-Control: no-store`. A fix whose
+        coordinates were deleted at the end of their retention period is left out (Q5); its
+        distance and accuracy stay on the visit. Staff: `fulfilment.view-gps-fixes` and
+        `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1389,19 +1553,19 @@ paths:
         - $ref: './shared.yaml#/components/parameters/Market'
       responses:
         '200':
-          description: The coordinates.
+          description: The fixes.
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
             Cache-Control:
-              $ref: '#/components/headers/NoStore'
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AdminCheckInLocation'
+                $ref: '#/components/schemas/AdminGpsFixList'
               examples:
-                location:
-                  $ref: '#/components/examples/AdminCheckInLocation'
+                fixes:
+                  $ref: '#/components/examples/AdminGpsFixList'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1420,11 +1584,13 @@ paths:
       summary: "Record a provider's departure, start or completion (staff)"
       description: >-
         Records for the provider, for example when their app cannot reach the server: DEPART
-        (PROVIDER_CONFIRMED to EN_ROUTE), START (ARRIVED to IN_PROGRESS) or COMPLETE (IN_PROGRESS
-        to COMPLETED, with no photos). A check-in is recorded with `recordAdminVisitCheckIn`, never
-        here. `occurredAt` must not be in the future, nor before the previous step (422). Any other
-        state is a 409 `fulfilment-state-conflict`. Recorded in the AuditLog with the note. Staff:
-        `fulfilment.manage-visits` in the market named by `X-Market` (400 without the header).
+        (PROVIDER_CONFIRMED to EN_ROUTE), UNDO_DEPART (EN_ROUTE back to PROVIDER_CONFIRMED, for a
+        departure tapped by mistake or a lead who turned back), START (ARRIVED to IN_PROGRESS) or
+        COMPLETE (IN_PROGRESS to COMPLETED, with no photos: any uploads are deleted). A check-in
+        is recorded with `recordAdminVisitCheckIn`, never here. `occurredAt` must not be in the
+        future, nor before the previous step (422). Any other state is a 409
+        `fulfilment-state-conflict`. Recorded in the AuditLog (the note stays on the visit). Staff:
+        `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1472,12 +1638,14 @@ paths:
       tags: [fulfilment]
       summary: Mark a visit missed (provider no-show) (staff)
       description: >-
-        PROVIDER_CONFIRMED or EN_ROUTE to MISSED (Design §8.5: provider no-show), once the check-in
-        window has opened and there is no check-in (409 `check-in-window` before it opens; 409
-        `fulfilment-state-conflict` in any other state). Resolves the visit's open LATE_CHECK_IN
-        alert with outcome MARKED_MISSED. A replacement is arranged through the replacement flow
-        (scheduling and assignment), not here. Recorded in the AuditLog. Staff:
-        `fulfilment.manage-visits` in the market named by `X-Market` (400 without the header).
+        PROVIDER_CONFIRMED or EN_ROUTE to MISSED (Design §8.5: provider no-show), once
+        `lateCheckInAlertMinutes` after `startsAt` have passed and there is no check-in (409
+        `check-in-window` before; 409 `fulfilment-state-conflict` in any other state; Q2).
+        Resolves the visit's open LATE_CHECK_IN alert with outcome MARKED_MISSED and deletes any
+        uploads. MISSED is final: a replacement is a new occurrence linked by
+        `replacesOccurrenceId`, created by scheduling and assigned by assignment, not a transition
+        here. Recorded in the AuditLog. Staff:
+        `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1523,13 +1691,16 @@ paths:
       tags: [fulfilment]
       summary: "Confirm or reject a provider's no-access report (staff)"
       description: >-
-        Decides the visit's open no-access report. CONFIRM moves the occurrence to NO_ACCESS
-        (Design §8.5), which may lead to a customer fee and a provider share through the policy and
-        pay rules (Q8; never an amount set here). REJECT leaves the occurrence as it is, so the
-        provider can still check in. Either resolves the NO_ACCESS_REPORTED alert. No open report,
-        or an occurrence no longer PROVIDER_CONFIRMED or EN_ROUTE, is a 409
-        `fulfilment-state-conflict`. Recorded in the AuditLog. Staff: `fulfilment.manage-visits` in
-        the market named by `X-Market` (400 without the header).
+        Decides the visit's PENDING no-access report. CONFIRM moves the occurrence to NO_ACCESS
+        (Design §8.5) and deletes any uploads; it creates no customer fee and no provider share,
+        and raises a NO_ACCESS_CHARGE_UNDECIDED alert for finance, until the owner decides how no
+        access is charged (Q8). REJECT leaves the occurrence as it is, so the provider can still
+        check in or report again. Either resolves the NO_ACCESS_REPORTED alert and brings the
+        report's GPS purge forward. No PENDING report, or an occurrence no longer
+        PROVIDER_CONFIRMED or EN_ROUTE, is a 409 `fulfilment-state-conflict`. Recorded in the
+        AuditLog (the note stays on the visit). Staff: `fulfilment.decide-no-access` and
+        `fulfilment.view-visits` in the market named by `X-Market` (400 without the header; Q1
+        on maker-checker).
       security:
         - bearerAuth: []
       parameters:
@@ -1593,7 +1764,7 @@ paths:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
             Cache-Control:
-              $ref: '#/components/headers/NoStore'
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1617,7 +1788,7 @@ paths:
       description: >-
         OPEN to ACKNOWLEDGED: the caller takes the alert, so other operators see someone is on it.
         An alert that is not OPEN is a 409 `fulfilment-state-conflict`. Staff:
-        `fulfilment.manage-visits` in the market named by `X-Market` (400 without the header).
+        `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1666,9 +1837,11 @@ paths:
         OPEN or ACKNOWLEDGED to RESOLVED, with the outcome. Resolving changes no visit or
         occurrence status: staff mark a visit missed, decide a report or arrange a replacement with
         their own operations, which resolve the alert themselves. An outcome the alert's kind does
-        not allow is a 422; a RESOLVED alert is a 409 `fulfilment-state-conflict`. Recorded in the
-        AuditLog. Staff: `fulfilment.manage-visits` in the market named by `X-Market` (400 without
-        the header).
+        not allow is a 422; a RESOLVED alert is a 409 `fulfilment-state-conflict`. A
+        NO_ACCESS_CHARGE_UNDECIDED alert is resolved only with outcome FINANCE_REVIEWED and only
+        with `fulfilment.decide-no-access` (it records the review, never a charge; Q8). Recorded
+        in the AuditLog (the note stays on the alert). Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the
+        market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1771,11 +1944,12 @@ paths:
       summary: Hide or restore a rating (staff)
       description: >-
         HIDE takes a rating out of every aggregate, ranking and provider summary (from the next
-        daily refresh), for example feedback with abuse or personal details; RESTORE brings it
+        publication), for example feedback with abuse or personal details; RESTORE brings it
         back. The rating itself is never changed or deleted. Hiding a hidden rating, or restoring a
-        visible one, is a 409 `fulfilment-state-conflict`. Recorded in the AuditLog with the reason
-        (Q13). Staff: `fulfilment.moderate-ratings` in the market named by `X-Market` (400 without
-        the header).
+        visible one, is a 409 `fulfilment-state-conflict`. Recorded in StatusHistory and the
+        AuditLog with the reason code (the note stays on the rating; Q13). Staff:
+        `fulfilment.moderate-ratings` and `fulfilment.view-ratings` in the market named by
+        `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1863,22 +2037,17 @@ components:
       required: true
       description: >-
         A value the client generates once per intended action (for example a UUID) and repeats on
-        every retry of it, also after the app was offline. A retry with the same key and the same
-        body gets the first answer again, for `idempotencyKeyRetentionHours`; the same key with a
-        different body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the
-        operation. Q16: to move to shared.yaml.
+        every retry of it, also after the app was offline. A retry with the same key, path and body
+        gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the
+        first is still being handled is a 409 `idempotency-request-in-progress`; the same key with
+        another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and
+        the operation. The server keeps only an HMAC fingerprint of the request, never its body,
+        and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the
+        details). Q16: to move to shared.yaml.
       schema:
         type: string
         pattern: '^[A-Za-z0-9-]{16,64}$'
       example: 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
-  headers:
-    NoStore:
-      description: >-
-        `no-store`: the response holds a secret (a check-in code, a signed URL) or exact
-        coordinates, which no browser, proxy or app cache may keep.
-      schema:
-        type: string
-        enum: [no-store]
   schemas:
     OccurrenceStatus:
       type: string
@@ -1929,8 +2098,10 @@ components:
       type: object
       description: >-
         A GPS fix from the provider's phone: WGS 84 coordinates in decimal degrees, the device's
-        accuracy estimate, and when the fix was taken (device time, a claim). Personal data: never
-        logged.
+        accuracy estimate, and when the fix was taken (device time, a claim). The server rounds the
+        coordinates to 5 decimal places before storing them, and refuses a fix taken more than
+        `gpsFixMaxAgeMinutes` before it arrives, or more than `gpsFixMaxClockSkewMinutes` after
+        (422 `gps_fix_stale`). Personal data: never logged.
       required: [latitude, longitude, accuracyMeters, fixedAt]
       additionalProperties: false
       properties:
@@ -2047,38 +2218,18 @@ components:
         sizeBytes:
           type: integer
           minimum: 1
-          maximum: 10485760
-          description: The size in bytes; the limit is P0.16's for COMPLETION_PHOTO (at most 10 MiB here).
+          maximum: 8388608
+          description: The size in bytes, at most P0.16's limit for COMPLETION_PHOTO (8 MiB).
         sha256:
           type: string
           pattern: '^[0-9a-f]{64}$'
           description: Lower-case hex SHA-256 of the file.
-    CompletionPhotoUploadInstruction:
-      type: object
-      description: >-
-        A presigned upload: send the file with an HTTP PUT to `url`, with exactly `headers`, before
-        `expiresAt`. The URL is a secret: never log it.
-      required: [method, url, headers, expiresAt]
-      additionalProperties: false
-      properties:
-        method:
-          type: string
-          enum: [PUT]
-        url:
-          type: string
-          format: uri
-        headers:
-          type: object
-          description: Headers covered by the signature; the upload fails if any is missing or different.
-          additionalProperties:
-            type: array
-            items:
-              type: string
-        expiresAt:
-          type: string
-          format: date-time
     MyCompletionPhotoUpload:
       type: object
+      description: >-
+        A completion photo awaiting its upload, with provider.yaml's presigned upload instruction.
+        Its content is checked when `completeMyVisit` names it. A replayed request (same
+        Idempotency-Key) returns the same `photoId` with a freshly signed instruction.
       required: [photoId, upload]
       additionalProperties: false
       properties:
@@ -2086,7 +2237,7 @@ components:
           type: string
           format: uuid
         upload:
-          $ref: '#/components/schemas/CompletionPhotoUploadInstruction'
+          $ref: './provider.yaml#/components/schemas/UploadInstruction'
     MyCompletionInput:
       type: object
       additionalProperties: false
@@ -2150,8 +2301,12 @@ components:
           $ref: '#/components/schemas/NoAccessDecisionStatus'
     NoAccessDecisionStatus:
       type: string
-      description: PENDING until operations decide; CONFIRMED moves the occurrence to NO_ACCESS.
-      enum: [PENDING, CONFIRMED, REJECTED]
+      description: >-
+        A no-access report's status (its own transition table, see the file header): PENDING until
+        operations decide; CONFIRMED moved the occurrence to NO_ACCESS; REJECTED; WITHDRAWN by the
+        system when the lead checked in after all, was released or replaced, or the occurrence
+        was skipped, rescheduled or cancelled.
+      enum: [PENDING, CONFIRMED, REJECTED, WITHDRAWN]
     MyProviderVisit:
       type: object
       description: >-
@@ -2217,29 +2372,51 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MyProviderVisit'
+    RatingCountBand:
+      type: object
+      description: >-
+        A range the number of ratings falls in, never the exact number (Q12). `max` is absent for
+        the top band. The bands are configuration, for example 5 to 9, 10 to 24, 25 to 49 and 50
+        or more (illustrative).
+      required: [min]
+      additionalProperties: false
+      properties:
+        min:
+          type: integer
+          minimum: 0
+        max:
+          type: integer
+          minimum: 0
     MyProviderRatingSummary:
       type: object
       description: >-
-        The provider's rating aggregate (Q12). Averages are decimal strings with one decimal place.
-        With `belowMinimumCount: true`, `ratingCount`, `overallAverage` and `aspects` are absent.
-      required: [asOf, periodDays, minimumRatingCount, belowMinimumCount]
+        The provider's published rating aggregate (Q12). Averages are decimal strings with one
+        decimal place. Each average is present only when at least `minimumRatingCount` ratings
+        contribute to it: an aspect below that is left out of `aspects`. With
+        `belowMinimumCount: true`, `ratingCountBand`, `overallAverage` and `aspects` are absent.
+        The summary changes only when it is republished, after at least `batchSize` new ratings
+        or moderation changes, so the difference between two publications never isolates one
+        rating.
+      required: [periodDays, minimumRatingCount, batchSize, belowMinimumCount]
       additionalProperties: false
       properties:
-        asOf:
+        publishedOn:
           type: string
           format: date
-          description: The day the summary was computed (it is refreshed once a day).
+          description: The day of the last publication; absent before the first.
         periodDays:
           type: integer
           minimum: 1
         minimumRatingCount:
           type: integer
           minimum: 1
+        batchSize:
+          type: integer
+          minimum: 1
         belowMinimumCount:
           type: boolean
-        ratingCount:
-          type: integer
-          minimum: 0
+        ratingCountBand:
+          $ref: '#/components/schemas/RatingCountBand'
         overallAverage:
           $ref: '#/components/schemas/RatingAverage'
         aspects:
@@ -2333,7 +2510,7 @@ components:
       properties:
         firstName:
           type: string
-          example: Selam
+          example: Example
         role:
           $ref: '#/components/schemas/AssignmentRole'
         photoUrl:
@@ -2415,7 +2592,10 @@ components:
           $ref: '#/components/schemas/CustomerVisitRatingState'
     CustomerCheckInCode:
       type: object
-      description: The check-in code and its QR value. A secret for the customer only; never log or keep it.
+      description: >-
+        The check-in code and its QR value. A secret for the recipient customer only: show it to
+        the provider in person, never read it out on the phone or send it in a message; never log
+        or keep it.
       required: [code, qrValue, validFrom, validUntil]
       additionalProperties: false
       properties:
@@ -2440,6 +2620,13 @@ components:
           description: >-
             Set while code and QR check-in are locked after too many wrong attempts; the customer may
             want to contact support.
+        disabled:
+          type: boolean
+          description: >-
+            True once the visit's total cap of wrong attempts was reached: code and QR check-in are
+            off for this visit, and the provider checks in by GPS or through operations. Absent
+            otherwise.
+          enum: [true]
     CompletionPhotoConsentInput:
       type: object
       required: [granted]
@@ -2450,8 +2637,9 @@ components:
     CompletionPhotoConsent:
       type: object
       description: >-
-        The customer's consent to completion photos for this visit (Q9). `decidedAt` is absent while
-        the customer has not decided (no consent).
+        The effective consent to completion photos for this visit (Q9): granted by the recipient
+        customer and not refused by the payer of a gift. `decidedAt` is the last decision by
+        either, absent while nobody has decided (no consent).
       required: [granted]
       additionalProperties: false
       properties:
@@ -2511,10 +2699,15 @@ components:
       type: string
       description: >-
         LATE_CHECK_IN: no check-in `lateCheckInAlertMinutes` after the start (Design §8.3).
-        CHECK_IN_NEEDS_VERIFICATION: a GPS check-in awaits operations. CHECK_IN_CODE_LOCKED: too
-        many wrong codes. NO_ACCESS_REPORTED: the provider cannot get in. CHARGE_NOT_CONFIGURED: a
-        late cancellation or no access with no configured policy or pay rule (Q8). P1.G3 adds SOS.
-      enum: [LATE_CHECK_IN, CHECK_IN_NEEDS_VERIFICATION, CHECK_IN_CODE_LOCKED, NO_ACCESS_REPORTED, CHARGE_NOT_CONFIGURED]
+        CHECK_IN_NEEDS_VERIFICATION: a GPS check-in awaits operations. CHECK_IN_CODE_LOCKED: the
+        visit's lock period started. CHECK_IN_CODE_DISABLED: the visit's total cap of wrong
+        attempts was reached. PROVIDER_CODE_LIMIT_REACHED: the provider reached their hourly limit
+        of wrong attempts (raised on the visit where it happened). CHECK_IN_AFTER_WRONG_CODES: a
+        code or QR check-in was accepted after `checkInCodeReviewAfterWrongAttempts` wrong
+        attempts. NO_ACCESS_REPORTED: the provider cannot get in. NO_ACCESS_CHARGE_UNDECIDED: a
+        confirmed no access, for which no fee and no share exist until the owner decides (Q8).
+        P1.G3 adds SOS (Q18).
+      enum: [LATE_CHECK_IN, CHECK_IN_NEEDS_VERIFICATION, CHECK_IN_CODE_LOCKED, CHECK_IN_CODE_DISABLED, PROVIDER_CODE_LIMIT_REACHED, CHECK_IN_AFTER_WRONG_CODES, NO_ACCESS_REPORTED, NO_ACCESS_CHARGE_UNDECIDED]
     VisitAlertStatus:
       type: string
       enum: [OPEN, ACKNOWLEDGED, RESOLVED]
@@ -2522,17 +2715,19 @@ components:
       type: string
       description: >-
         How an alert ended. By the system: CHECKED_IN_LATE (LATE_CHECK_IN), CHECK_IN_VERIFIED and
-        CHECK_IN_REJECTED (CHECK_IN_NEEDS_VERIFICATION), NO_ACCESS_CONFIRMED and NO_ACCESS_REJECTED
-        (NO_ACCESS_REPORTED), MARKED_MISSED (LATE_CHECK_IN), OCCURRENCE_CLOSED (any, when the
-        occurrence is skipped, rescheduled or cancelled). By staff with `resolveAdminVisitAlert`:
-        REPLACEMENT_ARRANGED and PROVIDER_ON_THE_WAY (LATE_CHECK_IN), CUSTOMER_CONTACTED
-        (CHECK_IN_CODE_LOCKED), CHARGE_DECIDED (CHARGE_NOT_CONFIGURED), and OTHER (any, with a
+        CHECK_IN_REJECTED (CHECK_IN_NEEDS_VERIFICATION), NO_ACCESS_CONFIRMED, NO_ACCESS_REJECTED
+        and NO_ACCESS_WITHDRAWN (NO_ACCESS_REPORTED), MARKED_MISSED (LATE_CHECK_IN),
+        OCCURRENCE_CLOSED (any, when the occurrence is skipped, rescheduled or cancelled). By staff
+        with `resolveAdminVisitAlert`: REPLACEMENT_ARRANGED and PROVIDER_ON_THE_WAY
+        (LATE_CHECK_IN), CUSTOMER_CONTACTED (the code alerts and CHECK_IN_AFTER_WRONG_CODES),
+        FINANCE_REVIEWED (NO_ACCESS_CHARGE_UNDECIDED, with `fulfilment.decide-no-access`; a record
+        of the review, never a charge), and OTHER (any but NO_ACCESS_CHARGE_UNDECIDED, with a
         note).
-      enum: [CHECKED_IN_LATE, CHECK_IN_VERIFIED, CHECK_IN_REJECTED, NO_ACCESS_CONFIRMED, NO_ACCESS_REJECTED, MARKED_MISSED, OCCURRENCE_CLOSED, REPLACEMENT_ARRANGED, PROVIDER_ON_THE_WAY, CUSTOMER_CONTACTED, CHARGE_DECIDED, OTHER]
+      enum: [CHECKED_IN_LATE, CHECK_IN_VERIFIED, CHECK_IN_REJECTED, NO_ACCESS_CONFIRMED, NO_ACCESS_REJECTED, NO_ACCESS_WITHDRAWN, MARKED_MISSED, OCCURRENCE_CLOSED, REPLACEMENT_ARRANGED, PROVIDER_ON_THE_WAY, CUSTOMER_CONTACTED, FINANCE_REVIEWED, OTHER]
     StaffOutcome:
       type: string
       description: The outcomes staff can choose when resolving an alert themselves (VisitAlertOutcome).
-      enum: [REPLACEMENT_ARRANGED, PROVIDER_ON_THE_WAY, CUSTOMER_CONTACTED, CHARGE_DECIDED, OTHER]
+      enum: [REPLACEMENT_ARRANGED, PROVIDER_ON_THE_WAY, CUSTOMER_CONTACTED, FINANCE_REVIEWED, OTHER]
     AdminVisitAlert:
       type: object
       required: [id, occurrenceId, kind, status, raisedAt, lockVersion]
@@ -2568,7 +2763,7 @@ components:
           $ref: '#/components/schemas/VisitAlertOutcome'
         note:
           type: string
-          description: The resolving note. Free text, never logged.
+          description: The resolving note. Free text, kept on the alert (erasable), never logged or audited.
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
     AdminVisitAssignment:
@@ -2593,11 +2788,19 @@ components:
       type: object
       description: >-
         What staff with `fulfilment.view-visits` see of a GPS fix: the distance from the service
-        address's map pin and the device's accuracy. The exact coordinates are only in
-        `getAdminCheckInLocation` while `locationRetainedUntil` has not passed.
-      required: [distanceMeters, accuracyMeters, fixedAt]
+        address's map pin, the device's accuracy and the fix's age when it arrived. The exact
+        coordinates are only in `listAdminVisitGpsFixes`, under the same `fixId`, until
+        `locationRetainedUntil`.
+      required: [fixId, distanceMeters, accuracyMeters, fixedAt, receivedAt, locationRetainedUntil]
       additionalProperties: false
       properties:
+        fixId:
+          type: string
+          format: uuid
+        receivedAt:
+          type: string
+          format: date-time
+          description: When the server received the fix; `receivedAt` minus `fixedAt` is its age.
         distanceMeters:
           type: integer
           minimum: 0
@@ -2613,7 +2816,9 @@ components:
         locationRetainedUntil:
           type: string
           format: date-time
-          description: When the exact coordinates are deleted; absent until the check-in is decided (Q5).
+          description: >-
+            When the exact coordinates are deleted: `gpsLocationMaxRetentionDays` after the fix was
+            stored, brought forward when its check-in or report is decided (Q5).
     StaffConfirmationChannel:
       type: string
       description: How operations confirmed the provider's arrival.
@@ -2662,7 +2867,7 @@ components:
     AdminCheckInAttempts:
       type: object
       description: Wrong code and QR attempts on this visit, for spotting probing (never the values tried).
-      required: [wrongAttempts]
+      required: [wrongAttempts, codeCheckInDisabled]
       additionalProperties: false
       properties:
         wrongAttempts:
@@ -2671,11 +2876,17 @@ components:
         lockedUntil:
           type: string
           format: date-time
+        codeCheckInDisabled:
+          type: boolean
+          description: Whether the visit's total cap was reached (code and QR check-in off).
     AdminNoAccessReport:
       type: object
-      required: [reason, reportedAt, decision]
+      required: [id, reason, reportedAt, decision]
       additionalProperties: false
       properties:
+        id:
+          type: string
+          format: uuid
         reason:
           $ref: '#/components/schemas/NoAccessReason'
         reportedAt:
@@ -2683,7 +2894,7 @@ components:
           format: date-time
         note:
           type: string
-          description: The provider's note. Free text, never logged.
+          description: The provider's note. Free text, kept on the visit (erasable), never logged or audited.
         gps:
           $ref: '#/components/schemas/GpsEvidence'
         decision:
@@ -2718,25 +2929,6 @@ components:
         customerConfirmedAt:
           type: string
           format: date-time
-    VisitChargeReason:
-      type: string
-      enum: [LATE_CANCELLATION, NO_ACCESS]
-    AdminVisitCharge:
-      type: object
-      description: >-
-        An invoice the policy produced for this visit's late cancellation or no access (Q8). The
-        amount is on the invoice (billing); the provider's share is in their earnings (ledger).
-      required: [reason, invoiceId, invoiceStatus]
-      additionalProperties: false
-      properties:
-        reason:
-          $ref: '#/components/schemas/VisitChargeReason'
-        invoiceId:
-          type: string
-          format: uuid
-          description: The billing invoice (`getAdminInvoice`).
-        invoiceStatus:
-          $ref: './billing.yaml#/components/schemas/InvoiceStatus'
     AdminVisitRating:
       type: object
       required: [ratingId, overall, visibility]
@@ -2759,7 +2951,7 @@ components:
         A visit as staff see it. Never the check-in code or QR value, never exact coordinates. A
         response that leaves something out lists it in `withheld`, whatever the record holds, so it
         never tells whether there is anything behind it.
-      required: [occurrenceId, agreementId, customerId, serviceCode, occurrenceStatus, startsAt, endsAt, timeZone, assignments, checkInAttempts, completionPhotoConsent, alerts, charges, lockVersion]
+      required: [occurrenceId, agreementId, payerCustomerId, recipientCustomerId, serviceCode, occurrenceStatus, startsAt, endsAt, timeZone, assignments, checkInAttempts, completionPhotoConsent, noAccessReports, alerts, lockVersion]
       additionalProperties: false
       properties:
         occurrenceId:
@@ -2768,10 +2960,15 @@ components:
         agreementId:
           type: string
           format: uuid
-        customerId:
+        payerCustomerId:
           type: string
           format: uuid
-          description: The customer who rates and receives the code (the recipient if any, else the payer).
+        recipientCustomerId:
+          type: string
+          format: uuid
+          description: >-
+            The customer in the household (the payer unless it is a gift): receives the check-in
+            code, grants photo consent and rates the visit.
         serviceCode:
           $ref: './catalogue.yaml#/components/schemas/Code'
         occurrenceStatus:
@@ -2803,17 +3000,16 @@ components:
           $ref: '#/components/schemas/AdminVisitCompletion'
         completionPhotoConsent:
           $ref: '#/components/schemas/CompletionPhotoConsent'
-        noAccessReport:
-          $ref: '#/components/schemas/AdminNoAccessReport'
+        noAccessReports:
+          type: array
+          description: Every no-access report of the visit, newest first.
+          items:
+            $ref: '#/components/schemas/AdminNoAccessReport'
         alerts:
           type: array
           description: Every alert of the visit, newest first.
           items:
             $ref: '#/components/schemas/AdminVisitAlert'
-        charges:
-          type: array
-          items:
-            $ref: '#/components/schemas/AdminVisitCharge'
         rating:
           $ref: '#/components/schemas/AdminVisitRating'
         withheld:
@@ -2823,22 +3019,38 @@ components:
             $ref: '#/components/schemas/VisitWithheldSection'
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
-    AdminCheckInLocation:
+    AdminGpsFix:
       type: object
-      description: The exact GPS fix of a check-in or no-access report. Personal data; audited; never cache or log it.
-      required: [occurrenceId, source, latitude, longitude, accuracyMeters, fixedAt, distanceMeters]
+      description: >-
+        The exact coordinates of one GPS fix (rounded to 5 decimal places), of the GPS check-in or
+        of a no-access report. Personal data; audited; never cache or log it.
+      required: [fixId, occurrenceId, source, latitude, longitude, accuracyMeters, fixedAt, receivedAt, distanceMeters, retainedUntil]
       additionalProperties: false
       properties:
+        fixId:
+          type: string
+          format: uuid
         occurrenceId:
           type: string
           format: uuid
         source:
           type: string
           enum: [CHECK_IN, NO_ACCESS_REPORT]
+        sourceId:
+          type: string
+          format: uuid
+          description: The check-in's or the no-access report's ID.
         latitude:
           type: number
+          minimum: -90
+          maximum: 90
         longitude:
           type: number
+          minimum: -180
+          maximum: 180
+        receivedAt:
+          type: string
+          format: date-time
         accuracyMeters:
           type: integer
           minimum: 0
@@ -2851,13 +3063,29 @@ components:
         retainedUntil:
           type: string
           format: date-time
-          description: When the coordinates are deleted; absent until the check-in or report is decided.
-    AdminLiveBoardItem:
+          description: When the coordinates are deleted (GpsEvidence `locationRetainedUntil`).
+    AdminGpsFixList:
       type: object
-      description: One visit on the board. No customer names, contact details, addresses or coordinates.
-      required: [occurrenceId, agreementId, serviceCode, occurrenceStatus, startsAt, endsAt, timeZone, openAlerts]
+      required: [items]
       additionalProperties: false
       properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminGpsFix'
+    AdminLiveBoardItem:
+      type: object
+      description: >-
+        One visit on the board. No customer names, contact details or addresses, and no check-in
+        or no-access coordinates.
+      required: [occurrenceId, agreementId, serviceCode, occurrenceStatus, startsAt, endsAt, timeZone, hasVisitRecord, openAlerts]
+      additionalProperties: false
+      properties:
+        hasVisitRecord:
+          type: boolean
+          description: >-
+            False for an occurrence without a confirmed provider: it has no visit record yet
+            (`getAdminVisit` answers 404), so P1.E2 links it to the assignment queue (P1.C2).
         occurrenceId:
           type: string
           format: uuid
@@ -2963,11 +3191,23 @@ components:
           $ref: './booking.yaml#/components/schemas/LockVersion'
         note:
           $ref: '#/components/schemas/StaffNote'
+    IdempotencyKeyReusedProblem:
+      description: The problem for an Idempotency-Key used with another path or body (shared Problem, no `errors`).
+      allOf:
+        - $ref: './shared.yaml#/components/schemas/Problem'
+        - type: object
+          required: [type]
+          properties:
+            type:
+              const: urn:home-service:problem:idempotency-key-reused
     StaffNote:
       type: string
       minLength: 1
       maxLength: 500
-      description: Why, for the timeline and the audit log. Free text, never logged; no contact or health details, no ID numbers.
+      description: >-
+        Why, for the visit's timeline. Free text, kept on the visit, where it can be erased; never
+        logged, and never in the append-only AuditLog or StatusHistory, which only reference it. No
+        contact or health details, no ID numbers.
     AdminCheckInInput:
       type: object
       required: [lockVersion, arrivedAt, confirmedThrough, note]
@@ -3006,7 +3246,7 @@ components:
           $ref: './booking.yaml#/components/schemas/LockVersion'
         event:
           type: string
-          enum: [DEPART, START, COMPLETE]
+          enum: [DEPART, UNDO_DEPART, START, COMPLETE]
         occurredAt:
           type: string
           format: date-time
@@ -3085,7 +3325,7 @@ components:
             $ref: '#/components/schemas/RatingAspectScore'
         feedback:
           type: string
-          description: The customer's feedback. Free text, never logged.
+          description: The customer's feedback. Free text, kept on the rating (erasable), never logged or audited.
         submittedAt:
           type: string
           format: date-time
@@ -3116,13 +3356,16 @@ components:
   responses:
     FulfilmentConflict:
       description: >-
-        409, with one of three problem types. `urn:home-service:problem:concurrent-change` (the
+        409, with one of five problem types. `urn:home-service:problem:concurrent-change` (the
         shared ConcurrentChange response): a stale `lockVersion`, or another request changed the
         visit or occurrence at the same time; reload and retry.
         `urn:home-service:problem:fulfilment-state-conflict`: the visit's or the occurrence's state
         does not allow this, for example a second check-in or a rating of a visit already rated;
-        retrying does not help. `urn:home-service:problem:check-in-window`: outside the check-in or
-        en-route window.
+        retrying does not help. `urn:home-service:problem:check-in-window`: outside the check-in,
+        en-route, no-access or mark-missed window. `urn:home-service:problem:check-in-code-disabled`:
+        code and QR check-in are off for this visit (GPS or operations remain).
+        `urn:home-service:problem:idempotency-request-in-progress`: a request with the same
+        Idempotency-Key is still being handled; retry shortly.
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
@@ -3135,6 +3378,10 @@ components:
               $ref: '#/components/examples/FulfilmentStateConflictProblem'
             checkInWindow:
               $ref: '#/components/examples/CheckInWindowProblem'
+            codeDisabled:
+              $ref: '#/components/examples/CheckInCodeDisabledProblem'
+            inProgress:
+              $ref: '#/components/examples/IdempotencyInProgressProblem'
             concurrentChange:
               $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
     VisitForbidden:
@@ -3201,24 +3448,33 @@ components:
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     FulfilmentInvalidInput:
       description: >-
-        422: well-formed but not acceptable, with the list of what is wrong (booking's
-        InvalidInputProblem), for example an unknown rating aspect, a photo that failed its content
-        check or a time in the future; or `urn:home-service:problem:idempotency-key-reused`.
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors`), for example an unknown rating aspect, a
+        photo that failed its content check, a stale GPS fix (`gps_fix_stale`) or a time in the
+        future. Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without
+        `errors`): this Idempotency-Key was used with another path or body.
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
       content:
         application/problem+json:
           schema:
-            $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
-          example:
-            title: Unprocessable Content
-            status: 422
-            detail: The input is not acceptable.
-            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
-            errors:
-              - pointer: /aspects/0/code
-                code: unknown_rating_aspect
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: '#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            invalidInput:
+              summary: Not acceptable, with what is wrong
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The input is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /aspects/0/code
+                    code: unknown_rating_aspect
+            idempotencyKeyReused:
+              $ref: '#/components/examples/IdempotencyKeyReusedProblem'
     LiveBoardCursorExpired:
       description: >-
         410 `urn:home-service:problem:live-board-cursor-expired`: the cursor is older than the change
@@ -3253,6 +3509,22 @@ components:
         status: 409
         detail: Check-in for this visit is not open yet.
         correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    CheckInCodeDisabledProblem:
+      summary: Code and QR check-in are off for this visit
+      value:
+        type: urn:home-service:problem:check-in-code-disabled
+        title: Code check-in not available
+        status: 409
+        detail: Code check-in is no longer available for this visit. Check in by GPS or call operations.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    IdempotencyInProgressProblem:
+      summary: The same Idempotency-Key is still being handled
+      value:
+        type: urn:home-service:problem:idempotency-request-in-progress
+        title: Request in progress
+        status: 409
+        detail: A request with this Idempotency-Key is still being handled. Retry shortly.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     IdempotencyKeyReusedProblem:
       summary: The same Idempotency-Key with a different body
       value:
@@ -3271,7 +3543,7 @@ components:
         endsAt: '2027-01-12T10:00:00Z'
         timeZone: Africa/Addis_Ababa
         providers:
-          - firstName: Selam
+          - firstName: Example
             role: LEAD
             photoUrl: https://files.example.test/photos/fake-provider.jpg?signature=fake
         checkIn:
@@ -3293,7 +3565,7 @@ components:
         endsAt: '2027-01-12T10:00:00Z'
         timeZone: Africa/Addis_Ababa
         providers:
-          - firstName: Selam
+          - firstName: Example
             role: LEAD
         checkIn:
           checkedInAt: '2027-01-12T05:56:00Z'
@@ -3544,13 +3816,16 @@ components:
             Content-Length: ['482113']
           expiresAt: '2027-01-12T07:15:00Z'
     MyProviderRatingSummary:
-      summary: Enough ratings for a summary
+      summary: Enough ratings for a summary; one aspect left out (too few ratings)
       value:
-        asOf: '2027-01-12'
+        publishedOn: '2027-01-12'
         periodDays: 90
         minimumRatingCount: 5
+        batchSize: 5
         belowMinimumCount: false
-        ratingCount: 23
+        ratingCountBand:
+          min: 10
+          max: 24
         overallAverage: '4.6'
         aspects:
           - code: punctuality
@@ -3560,9 +3835,9 @@ components:
     MyProviderRatingSummaryBelowMinimum:
       summary: Too few ratings to show
       value:
-        asOf: '2027-01-12'
         periodDays: 90
         minimumRatingCount: 5
+        batchSize: 5
         belowMinimumCount: true
     AdminLiveBoard:
       summary: Two visits, one late
@@ -3576,11 +3851,12 @@ components:
             startsAt: '2027-01-12T06:00:00Z'
             endsAt: '2027-01-12T10:00:00Z'
             timeZone: Africa/Addis_Ababa
+            hasVisitRecord: true
             cityId: 0194a1b2-3c00-7d00-8e00-000000000901
             lead:
               assignmentId: 0194a1b2-3c00-7d00-8e00-000000000301
               providerId: 0194a1b2-3c00-7d00-8e00-000000000401
-              displayName: Selam T.
+              displayName: Example P.
               role: LEAD
               attendance: PRESENT
             teamSize: 1
@@ -3595,11 +3871,12 @@ components:
             startsAt: '2027-01-12T06:00:00Z'
             endsAt: '2027-01-12T09:00:00Z'
             timeZone: Africa/Addis_Ababa
+            hasVisitRecord: true
             cityId: 0194a1b2-3c00-7d00-8e00-000000000901
             lead:
               assignmentId: 0194a1b2-3c00-7d00-8e00-000000000303
               providerId: 0194a1b2-3c00-7d00-8e00-000000000403
-              displayName: Hana G.
+              displayName: Example H.
               role: LEAD
               attendance: NOT_RECORDED
             teamSize: 1
@@ -3630,11 +3907,12 @@ components:
             startsAt: '2027-01-12T06:00:00Z'
             endsAt: '2027-01-12T09:00:00Z'
             timeZone: Africa/Addis_Ababa
+            hasVisitRecord: true
             cityId: 0194a1b2-3c00-7d00-8e00-000000000901
             lead:
               assignmentId: 0194a1b2-3c00-7d00-8e00-000000000303
               providerId: 0194a1b2-3c00-7d00-8e00-000000000403
-              displayName: Hana G.
+              displayName: Example H.
               role: LEAD
               attendance: PRESENT
             teamSize: 1
@@ -3659,7 +3937,8 @@ components:
       value:
         occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
         agreementId: 0194a1b2-3c00-7d00-8e00-000000000201
-        customerId: 0194a1b2-3c00-7d00-8e00-000000000801
+        payerCustomerId: 0194a1b2-3c00-7d00-8e00-000000000801
+        recipientCustomerId: 0194a1b2-3c00-7d00-8e00-000000000801
         serviceCode: house-cleaning
         occurrenceStatus: ARRIVED
         startsAt: '2027-01-12T06:00:00Z'
@@ -3668,7 +3947,7 @@ components:
         assignments:
           - assignmentId: 0194a1b2-3c00-7d00-8e00-000000000301
             providerId: 0194a1b2-3c00-7d00-8e00-000000000401
-            displayName: Selam T.
+            displayName: Example P.
             role: LEAD
             attendance: PRESENT
         checkIn:
@@ -3678,15 +3957,20 @@ components:
           recordedAt: '2027-01-12T06:03:00Z'
           late: false
           gps:
+            fixId: 0194a1b2-3c00-7d00-8e00-000000001201
             distanceMeters: 40
             accuracyMeters: 25
             fixedAt: '2027-01-12T06:03:00Z'
+            receivedAt: '2027-01-12T06:04:00Z'
             reason: CUSTOMER_CANNOT_SHOW_CODE
+            locationRetainedUntil: '2027-02-11T06:04:00Z'
           verification: PENDING_VERIFICATION
         checkInAttempts:
           wrongAttempts: 0
+          codeCheckInDisabled: false
         completionPhotoConsent:
           granted: false
+        noAccessReports: []
         alerts:
           - id: 0194a1b2-3c00-7d00-8e00-000000000702
             occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
@@ -3694,7 +3978,6 @@ components:
             status: OPEN
             raisedAt: '2027-01-12T06:04:00Z'
             lockVersion: 0
-        charges: []
         withheld: [RATING]
         lockVersion: 3
     AdminVisitAlertAcknowledged:
@@ -3708,16 +3991,21 @@ components:
         acknowledgedAt: '2027-01-12T06:16:00Z'
         acknowledgedByStaffId: 0194a1b2-3c00-7d00-8e00-000000001101
         lockVersion: 1
-    AdminCheckInLocation:
-      summary: Exact coordinates of a GPS check-in (fake)
+    AdminGpsFixList:
+      summary: The exact coordinates of a GPS check-in (fake)
       value:
-        occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
-        source: CHECK_IN
-        latitude: 9.0
-        longitude: 38.75
-        accuracyMeters: 25
-        fixedAt: '2027-01-12T06:03:00Z'
-        distanceMeters: 40
+        items:
+          - fixId: 0194a1b2-3c00-7d00-8e00-000000001201
+            occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
+            source: CHECK_IN
+            sourceId: 0194a1b2-3c00-7d00-8e00-000000001001
+            latitude: 9.0
+            longitude: 38.75
+            accuracyMeters: 25
+            fixedAt: '2027-01-12T06:03:00Z'
+            receivedAt: '2027-01-12T06:04:00Z'
+            distanceMeters: 40
+            retainedUntil: '2027-02-11T06:04:00Z'
     AdminRatingPage:
       summary: One low rating
       value:

@@ -2279,6 +2279,659 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/visits/{occurrenceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a visit's progress (customer)
+         * @description The visit-day view of one of the signed-in customer's occurrences (Design §6.1 step 14, §6.5): the occurrence status, the assigned provider's first name and photo, when they checked in, started and completed, and whether the customer can still rate it. Available for every occurrence of an agreement where the customer is the payer or the recipient, from the moment it is generated (before a provider is confirmed, `providers` is empty). No location, no check-in evidence and no alerts. The photo URL is short-lived and the response is sent with `Cache-Control: no-store`. Customers only (403 for staff and provider tokens); another customer's occurrence is answered with 404.
+         */
+        get: operations["getMyVisit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/check-in-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the check-in code to show the provider (customer)
+         * @description The visit's 4-digit check-in code and its QR value, which the customer shows the provider on arrival (Design §6.5). Only while the occurrence is PROVIDER_CONFIRMED or EN_ROUTE and there is no check-in yet; otherwise 409 `fulfilment-state-conflict` (no code before a provider is confirmed, and none after it was spent). `lockedUntil` is set while code check-in is locked after too many wrong attempts, and `disabled` once the visit's total cap was reached (the provider then checks in by GPS or through operations). The code is a secret: the response is sent with `Cache-Control: no-store`, clients never log it or keep it after the visit, and they tell the customer to show it in person only, never by phone or message. The recipient customer only (403 for the payer of a gift, and for staff and provider tokens: nobody else ever receives the code); another customer's occurrence is answered with 404.
+         */
+        get: operations["getMyCheckInCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/photo-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Allow or refuse completion photos for a visit (customer)
+         * @description Records whether the provider may take completion photos in this visit (Design §6.5: only when the service is configured for it and the customer consents; Q9). Refusal is the default. Can be set until the visit is COMPLETED, MISSED or NO_ACCESS; withdrawing consent before completion deletes the photos uploaded so far, and withdrawing it after completion deletes the photos (Q9). Granting it for a service not configured for completion photos is a 409 `fulfilment-state-conflict`, and so is granting it for a service of the enhanced-safeguarding tier. Idempotent: setting the same value again changes nothing. Only the recipient customer can grant consent; the payer of a gift can only refuse it (403 when granting). Consent counts only while the recipient has granted it and the payer has not refused it, and `granted` in the answer is that effective value (Q9). 403 for staff and provider tokens; another customer's occurrence is answered with 404.
+         */
+        put: operations["setMyCompletionPhotoConsent"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a completed visit's completion report (customer)
+         * @description When the visit was completed, the provider's note to the customer, the completion photos with short-lived download URLs (each download is recorded by P0.16's FileAccessRecorder), and the customer's confirmation, if given. Only once the occurrence is COMPLETED (409 `fulfilment-state-conflict` before). Sent with `Cache-Control: no-store`, because of the signed URLs. The photos are the recipient's: for the payer of a gift, `photos` is always empty. Customers only, the payer or the recipient (403 for staff and provider tokens); another customer's occurrence is answered with 404.
+         */
+        get: operations["getMyVisitCompletion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/completion-confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm that a visit was completed (customer)
+         * @description Records the customer's completion confirmation (Design §6.1 step 15) on a COMPLETED visit. It changes no status (Q10). A visit that is not COMPLETED is a 409 `fulfilment-state-conflict`; confirming again returns the visit unchanged. A problem with the work is reported as a support case (P1.G3), not here. The recipient customer only (403 for the payer of a gift, and for staff and provider tokens); another customer's occurrence is answered with 404.
+         */
+        post: operations["confirmMyVisitCompletion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the customer's own rating of a visit
+         * @description The rating the customer gave this visit. 404 if there is none yet (or the occurrence is not the customer's). A hidden rating (moderation) is still shown to its author, as given (Q13). Customers only (403 for staff and provider tokens).
+         */
+        get: operations["getMyVisitRating"];
+        put?: never;
+        /**
+         * Rate a completed visit (customer)
+         * @description Rates the visit overall and on the market's rating aspects, with optional written feedback (Design §6.7). Only for a COMPLETED visit, within `ratingWindowDays` of its completion, by the recipient customer (Q11; 403 for the payer of a gift), once: a visit already rated, or not COMPLETED, or past the window, is a 409 `fulfilment-state-conflict`. Aspect codes must be the market's `ratingAspects` (422), each at most once. Ratings cannot be changed afterwards (Q11). The provider never sees this rating, only an aggregate (Q12). Customers only (403 for staff and provider tokens); another customer's occurrence is answered with 404.
+         */
+        post: operations["createMyVisitRating"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in provider's visits on a day
+         * @description The visits of one local day (in each occurrence's own time zone) on which the signed-in provider holds an ACCEPTED assignment, as lead or helper, earliest first, with their progress and the actions the provider can take now. For the visit-day screen; the job details are the assignment contract's (P1.C0-C). Providers only (403 for customer and staff tokens).
+         */
+        get: operations["listMyProviderVisits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits/{occurrenceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in provider's visits
+         * @description One visit the signed-in provider holds an ACCEPTED assignment on, as lead or helper, with its progress and `allowedActions`. Never the check-in code, the customer's rating or any location. Providers only (403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404.
+         */
+        get: operations["getMyProviderVisit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits/{occurrenceId}/departure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set off for a visit (en route)
+         * @description PROVIDER_CONFIRMED to EN_ROUTE (Design §6.5, §7.2; optional). Only once the occurrence starts within `enRouteOpensBeforeMinutes` (409 `check-in-window` before); any other state is a 409 `fulfilment-state-conflict`. No location is sent or shared (Q15). Providers only, the lead (403 `not-visit-lead` for a helper; 403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404.
+         */
+        post: operations["departForMyVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits/{occurrenceId}/check-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check in on arrival, with the customer's code, their QR code or a GPS fix
+         * @description PROVIDER_CONFIRMED or EN_ROUTE to ARRIVED (Design §6.5), inside the check-in window (409 `check-in-window` outside it). The checks run in the order the file header gives (404, 403, 409, 429, then the comparison), and only a failed comparison counts as a wrong attempt. With `method` CODE (the 4 digits the customer shows) or QR (the scanned value), the check-in is VERIFIED (and reviewed through a CHECK_IN_AFTER_WRONG_CODES alert when wrong attempts preceded it); a wrong code or QR value is a 422 `check-in-code-invalid` that says nothing more; while locked, code and QR attempts are answered with 429 and `Retry-After`, and once the visit's total cap is reached with 409 `check-in-code-disabled`, before anything is compared. With `method` GPS, the fix (422 when stale) and a reason are stored, the check-in is PENDING_VERIFICATION and operations verify it (see the file header for what is stored, who sees it and for how long). A PENDING no-access report of the visit is withdrawn. The lead lists the helpers present (`presentHelperAssignmentIds`, Q17). Any other state, including a visit already checked in, is a 409 `fulfilment-state-conflict`; of two concurrent check-ins exactly one is accepted. Request bodies of this operation are never logged. The response never contains the code. Providers only, the lead (403 `not-visit-lead` for a helper; 403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404, and no attempt is counted for it.
+         */
+        post: operations["checkInToMyVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits/{occurrenceId}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start the work
+         * @description ARRIVED to IN_PROGRESS (Design §6.5, §7.2). Any other state is a 409 `fulfilment-state-conflict`. Providers only, the lead (403 `not-visit-lead` for a helper; 403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404.
+         */
+        post: operations["startMyVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits/{occurrenceId}/completion-photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get an upload URL for a completion photo
+         * @description Creates a completion photo of this visit (file purpose COMPLETION_PHOTO, classified SENSITIVE) and returns a presigned PUT bound to the declared content type, size and SHA-256. Only while the occurrence is IN_PROGRESS, the service is configured for completion photos and the customer has granted consent for this visit, and up to `completionPhotoMaxCount` photos (409 `fulfilment-state-conflict` otherwise; Q9). The photo is bound to this visit and purpose: it can only be named by `completeMyVisit` of the same visit, and its content is checked then. The upload URL is a secret: the response is sent with `Cache-Control: no-store`. Providers only, the lead (403 `not-visit-lead` for a helper; 403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404.
+         */
+        post: operations["createMyCompletionPhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits/{occurrenceId}/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete the visit
+         * @description IN_PROGRESS to COMPLETED (Design §6.5, §7.2). `photoIds` names the completion photos to keep; each must be a photo of this visit whose upload passed its content check (422 `/photoIds/n` otherwise), and every other photo of the visit is deleted. After completion the photos are frozen. The completion starts the customer's rating window, and the earnings flow (P1.F1). Any other state is a 409 `fulfilment-state-conflict`; of two concurrent completions, or a completion racing a staff decision, exactly one succeeds. Providers only, the lead (403 `not-visit-lead` for a helper; 403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404.
+         */
+        post: operations["completeMyVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits/{occurrenceId}/no-access-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report that the provider cannot get in
+         * @description Reports that the lead is at the service address but cannot get in (Design §7.5, §8.5 "no access"), with a reason and optionally a GPS fix as evidence (stored and kept as any GPS fix, see the file header; 422 when stale). The report is PENDING and raises a NO_ACCESS_REPORTED alert; the occurrence stays PROVIDER_CONFIRMED or EN_ROUTE until staff decide the report (`decideAdminNoAccessReport`), and the lead can still check in meanwhile, which withdraws the report. Only while the occurrence is PROVIDER_CONFIRMED or EN_ROUTE, from `noAccessReportAfterMinutes` after `startsAt` (409 `check-in-window` before) until the check-in window closes, and while no other report is PENDING (409 `fulfilment-state-conflict`); after a rejection the lead can report again (Q8). A provider who feels unsafe uses the SOS button (P1.G3), not this report. Providers only, the lead (403 `not-visit-lead` for a helper; 403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404.
+         */
+        post: operations["reportMyVisitNoAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/rating-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the signed-in provider's rating summary (aggregate only)
+         * @description The published summary of the visible ratings of the provider's visits over the last `providerRatingSummaryPeriodDays` (Design §7.2: providers see customer feedback in aggregate). It is republished only after `providerRatingSummaryBatchSize` new ratings or moderation changes, gives the number of ratings as a band, and shows an average (overall or per aspect) only when at least `providerRatingSummaryMinimumCount` ratings contribute to it; the file header says what this protects and what it cannot (Q12). Never a single rating, its feedback, its customer or its date. Providers only (403 for customer and staff tokens).
+         */
+        get: operations["getMyProviderRatingSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/live-board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the live operations board (today's visits)
+         * @description The live operations board (Design §9.1, Plan P1.E2): the visits of one local day in the market named by `X-Market`, earliest first, with their occurrence status, check-in status, lead provider and open alerts, and `openAlerts`, every open or acknowledged alert of the market, most urgent first. No customer names, phone numbers or addresses, and no check-in or no-access coordinates. Occurrences without a confirmed provider appear with `hasVisitRecord: false` (they link to the assignment queue, not to `getAdminVisit`). To update without a page reload, the client polls `listAdminLiveBoardChanges` with `changesCursor` every `pollAfterSeconds`. SOS alerts join the board with P1.G3 (Q18). Staff: `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminLiveBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/live-board/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get what changed on the live board since the last poll
+         * @description The board items and alerts that changed since `cursor` (from `getAdminLiveBoard` or the previous call), with the same day and city as the board it came from, and a new cursor. The cursor is opaque and bound to the market, day, city filter and staff user it was issued to: one from another market or user, or a malformed one, is a 400, and the market and the permission are checked again on every poll. A provider's check-in appears in the first poll after it commits; changes made by scheduling and assignment follow through their events, a few seconds later. A cursor older than the change history kept (an API limit of at least an hour) is answered with 410 `live-board-cursor-expired`: reload the board. Staff: `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminLiveBoardChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a visit (staff)
+         * @description The visit record: occurrence status, assignments and attendance, the check-in (method, times, verification, distance, accuracy and age of a GPS fix, wrong-attempt counts, lock and disabled state; never the code and never the exact coordinates), start and completion, the customer's photo consent and confirmation, the no-access reports, alerts and the rating. The rating is left out without `fulfilment.view-ratings` (`withheld: [RATING]`). An occurrence with no visit record yet (no provider confirmed) is answered with 404. Staff: `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminVisit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}/check-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record an operations-verified check-in (staff)
+         * @description The operations fallback of Design §6.5: PROVIDER_CONFIRMED or EN_ROUTE to ARRIVED, with method OPERATIONS and verification VERIFIED by the recording staff member, after operations confirmed the arrival themselves (for example by calling the customer). Inside the check-in window (409 `check-in-window`); `arrivedAt` must lie between the window's opening and now (422). Any other state is a 409 `fulfilment-state-conflict`. Recorded in the AuditLog. Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["recordAdminVisitCheckIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}/check-in-verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify or reject a GPS check-in (staff)
+         * @description Decides a check-in that is PENDING_VERIFICATION: VERIFY makes it VERIFIED; REJECT makes it REJECTED and, while the occurrence is ARRIVED or IN_PROGRESS, moves it to MISSED (Q2, Q5). Either resolves the CHECK_IN_NEEDS_VERIFICATION alert and brings the fix's coordinate purge forward to `gpsLocationRetentionDays` after the decision. A check-in that is not PENDING_VERIFICATION is a 409 `fulfilment-state-conflict`. Recorded in the AuditLog. Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["decideAdminCheckInVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}/gps-fixes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the exact coordinates of a visit's GPS fixes (staff, audited)
+         * @description The exact coordinates of each GPS fix of the visit whose coordinates are still kept, oldest first, each with its ID and source (the GPS check-in, or a no-access report; a visit can have several), for verifying them. Every call, granted or refused, is recorded in the AuditLog as an access naming the fixes returned (who, which fixes, when; never the coordinates), and the response is sent with `Cache-Control: no-store`. A fix whose coordinates were deleted at the end of their retention period is left out (Q5); its distance and accuracy stay on the visit. Staff: `fulfilment.view-gps-fixes` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminVisitGpsFixes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a provider's departure, start or completion (staff)
+         * @description Records for the provider, for example when their app cannot reach the server: DEPART (PROVIDER_CONFIRMED to EN_ROUTE), UNDO_DEPART (EN_ROUTE back to PROVIDER_CONFIRMED, for a departure tapped by mistake or a lead who turned back), START (ARRIVED to IN_PROGRESS) or COMPLETE (IN_PROGRESS to COMPLETED, with no photos: any uploads are deleted). A check-in is recorded with `recordAdminVisitCheckIn`, never here. `occurredAt` must not be in the future, nor before the previous step (422). Any other state is a 409 `fulfilment-state-conflict`. Recorded in the AuditLog (the note stays on the visit). Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["recordAdminVisitProgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}/missed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a visit missed (provider no-show) (staff)
+         * @description PROVIDER_CONFIRMED or EN_ROUTE to MISSED (Design §8.5: provider no-show), once `lateCheckInAlertMinutes` after `startsAt` have passed and there is no check-in (409 `check-in-window` before; 409 `fulfilment-state-conflict` in any other state; Q2). Resolves the visit's open LATE_CHECK_IN alert with outcome MARKED_MISSED and deletes any uploads. MISSED is final: a replacement is a new occurrence linked by `replacesOccurrenceId`, created by scheduling and assigned by assignment, not a transition here. Recorded in the AuditLog. Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["markAdminVisitMissed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}/no-access-decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm or reject a provider's no-access report (staff)
+         * @description Decides the visit's PENDING no-access report. CONFIRM moves the occurrence to NO_ACCESS (Design §8.5) and deletes any uploads; it creates no customer fee and no provider share, and raises a NO_ACCESS_CHARGE_UNDECIDED alert for finance, until the owner decides how no access is charged (Q8). REJECT leaves the occurrence as it is, so the provider can still check in or report again. Either resolves the NO_ACCESS_REPORTED alert and brings the report's GPS purge forward. No PENDING report, or an occurrence no longer PROVIDER_CONFIRMED or EN_ROUTE, is a 409 `fulfilment-state-conflict`. Recorded in the AuditLog (the note stays on the visit). Staff: `fulfilment.decide-no-access` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header; Q1 on maker-checker).
+         */
+        post: operations["decideAdminNoAccessReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}/completion-photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a visit's completion photos (staff)
+         * @description The completion photos of a COMPLETED visit, with short-lived download URLs issued only after the access policy allows it; every download, granted or refused, is recorded by P0.16's FileAccessRecorder. Sent with `Cache-Control: no-store`. A visit that is not COMPLETED has none (empty list). Staff: `fulfilment.view-completion-photos` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminCompletionPhotos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visit-alerts/{alertId}/acknowledgement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alertId: components["parameters"]["AlertId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take ownership of a visit alert (staff)
+         * @description OPEN to ACKNOWLEDGED: the caller takes the alert, so other operators see someone is on it. An alert that is not OPEN is a 409 `fulfilment-state-conflict`. Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["acknowledgeAdminVisitAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visit-alerts/{alertId}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alertId: components["parameters"]["AlertId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a visit alert with its outcome (staff)
+         * @description OPEN or ACKNOWLEDGED to RESOLVED, with the outcome. Resolving changes no visit or occurrence status: staff mark a visit missed, decide a report or arrange a replacement with their own operations, which resolve the alert themselves. An outcome the alert's kind does not allow is a 422; a RESOLVED alert is a 409 `fulfilment-state-conflict`. A NO_ACCESS_CHARGE_UNDECIDED alert is resolved only with outcome FINANCE_REVIEWED and only with `fulfilment.decide-no-access` (it records the review, never a charge; Q8). Recorded in the AuditLog (the note stays on the alert). Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["resolveAdminVisitAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List ratings, for moderation and quality follow-up (staff)
+         * @description Ratings in the market named by `X-Market`, newest first, with their feedback, filtered by provider, maximum overall score and visibility. Staff: `fulfilment.view-ratings` in the market (400 without the header).
+         */
+        get: operations["listAdminRatings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ratings/{ratingId}/moderation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ratingId: components["parameters"]["RatingId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hide or restore a rating (staff)
+         * @description HIDE takes a rating out of every aggregate, ranking and provider summary (from the next publication), for example feedback with abuse or personal details; RESTORE brings it back. The rating itself is never changed or deleted. Hiding a hidden rating, or restoring a visible one, is a 409 `fulfilment-state-conflict`. Recorded in StatusHistory and the AuditLog with the reason code (the note stays on the rating; Q13). Staff: `fulfilment.moderate-ratings` and `fulfilment.view-ratings` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["moderateAdminRating"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4513,6 +5166,732 @@ export interface components {
             /** @description What the provider is told about why the leave was declined. */
             messageToProvider: string;
         };
+        /**
+         * @description Where the occurrence is in its own lifecycle (Design §8.5), as the scheduling module keeps it (copied from scheduling's OccurrenceStatus). MISSED: the provider did not come (no-show). NO_ACCESS: the provider could not get in (the customer's side). RESCHEDULED: replaced by a new, linked occurrence.
+         * @enum {string}
+         */
+        OccurrenceStatus: "SCHEDULED" | "PROVIDER_CONFIRMED" | "EN_ROUTE" | "ARRIVED" | "IN_PROGRESS" | "COMPLETED" | "MISSED" | "NO_ACCESS" | "SKIPPED" | "RESCHEDULED" | "CANCELLED";
+        /**
+         * @description A provider's role on a team job (Design §4.3, §8.1). Copied from the assignment module (P1.C0-C).
+         * @enum {string}
+         */
+        AssignmentRole: "LEAD" | "HELPER";
+        /** @description An assigned provider as the customer sees them (Design §6.1 step 14: photo and first name). Verification badges come from the provider module (Follow-ups). */
+        CustomerVisitProvider: {
+            /** @example Example */
+            firstName: string;
+            role: components["schemas"]["AssignmentRole"];
+            /**
+             * Format: uri
+             * @description A short-lived signed URL of the profile photo; absent without a photo. Never log it.
+             */
+            photoUrl?: string;
+        };
+        /**
+         * @description CODE: the customer's 4-digit code. QR: the customer's QR code. GPS: a GPS fix, verified by operations. OPERATIONS: recorded by staff after operations confirmed the arrival.
+         * @enum {string}
+         */
+        CheckInMethod: "CODE" | "QR" | "GPS" | "OPERATIONS";
+        /** @description When the provider checked in and how. No location and no verification details. */
+        CustomerCheckIn: {
+            /** Format: date-time */
+            checkedInAt: string;
+            method: components["schemas"]["CheckInMethod"];
+        };
+        /** @description The effective consent to completion photos for this visit (Q9): granted by the recipient customer and not refused by the payer of a gift. `decidedAt` is the last decision by either, absent while nobody has decided (no consent). */
+        CompletionPhotoConsent: {
+            granted: boolean;
+            /** Format: date-time */
+            decidedAt?: string;
+        };
+        /**
+         * @description A rating aspect of the market (`ratingAspects`, Q11), for example `punctuality`, `quality` or `conduct`. Clients show the aspect's name in the customer's language.
+         * @example punctuality
+         */
+        RatingAspectCode: string;
+        CustomerVisitRatingState: {
+            rated: boolean;
+            /** @description Whether this customer can rate the visit now (COMPLETED, in the window, not rated yet, Q11). */
+            canRate: boolean;
+            /**
+             * Format: date-time
+             * @description The end of the rating window, once the visit is COMPLETED.
+             */
+            rateBy?: string;
+            /** @description The market's rating aspects to ask about. */
+            aspects?: components["schemas"]["RatingAspectCode"][];
+        };
+        CustomerVisit: {
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId?: string;
+            occurrenceStatus: components["schemas"]["OccurrenceStatus"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @example Africa/Addis_Ababa */
+            timeZone: string;
+            /** @description The assigned providers, lead first; empty before a provider is confirmed. */
+            providers: components["schemas"]["CustomerVisitProvider"][];
+            checkIn?: components["schemas"]["CustomerCheckIn"];
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /**
+             * Format: date-time
+             * @description When the customer confirmed the completion (Q10).
+             */
+            completionConfirmedAt?: string;
+            completionPhotoConsent: components["schemas"]["CompletionPhotoConsent"];
+            rating: components["schemas"]["CustomerVisitRatingState"];
+        };
+        /** @description The check-in code and its QR value. A secret for the recipient customer only: show it to the provider in person, never read it out on the phone or send it in a message; never log or keep it. */
+        CustomerCheckInCode: {
+            code: string;
+            /** @description Shown as a QR code for the provider to scan. */
+            qrValue: string;
+            /**
+             * Format: date-time
+             * @description When the check-in window opens.
+             */
+            validFrom: string;
+            /**
+             * Format: date-time
+             * @description When the check-in window closes.
+             */
+            validUntil: string;
+            /**
+             * Format: date-time
+             * @description Set while code and QR check-in are locked after too many wrong attempts; the customer may want to contact support.
+             */
+            lockedUntil?: string;
+            /**
+             * @description True once the visit's total cap of wrong attempts was reached: code and QR check-in are off for this visit, and the provider checks in by GPS or through operations. Absent otherwise.
+             * @enum {boolean}
+             */
+            disabled?: true;
+        };
+        CompletionPhotoConsentInput: {
+            granted: boolean;
+        };
+        /** @description A completion photo with a short-lived download URL. The URL is a secret; never log or share it. */
+        CompletionPhoto: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            contentType: "image/jpeg" | "image/png";
+            /** Format: uri */
+            url: string;
+            /** Format: date-time */
+            urlExpiresAt: string;
+        };
+        CustomerVisitCompletion: {
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: date-time */
+            completedAt: string;
+            noteForCustomer?: string;
+            photos: components["schemas"]["CompletionPhoto"][];
+            /** Format: date-time */
+            confirmedAt?: string;
+        };
+        /** @description A score, a whole number from 1 (worst) to 5 (best). Q11. */
+        RatingScore: number;
+        RatingAspectScore: {
+            code: components["schemas"]["RatingAspectCode"];
+            score: components["schemas"]["RatingScore"];
+        };
+        CustomerRating: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            overall: components["schemas"]["RatingScore"];
+            aspects: components["schemas"]["RatingAspectScore"][];
+            feedback?: string;
+            /** Format: date-time */
+            submittedAt: string;
+        };
+        CustomerRatingInput: {
+            overall: components["schemas"]["RatingScore"];
+            aspects?: components["schemas"]["RatingAspectScore"][];
+            /** @description Written feedback for home-service (never shown to the provider word for word). Please do not include phone numbers, addresses or other personal details. Never logged. */
+            feedback?: string;
+        };
+        /** @description The problem for an Idempotency-Key used with another path or body (shared Problem, no `errors`). */
+        IdempotencyKeyReusedProblem: components["schemas"]["Problem"] & {
+            /** @constant */
+            type: "urn:home-service:problem:idempotency-key-reused";
+        };
+        /**
+         * @description VERIFIED: by the customer's code or QR value, or by operations. PENDING_VERIFICATION: a GPS check-in awaiting operations. REJECTED: operations rejected it.
+         * @enum {string}
+         */
+        CheckInVerification: "VERIFIED" | "PENDING_VERIFICATION" | "REJECTED";
+        /** @description The accepted check-in, as the provider sees it. Never the code and never a location. */
+        MyCheckIn: {
+            method: components["schemas"]["CheckInMethod"];
+            /**
+             * Format: date-time
+             * @description When the server accepted it.
+             */
+            checkedInAt: string;
+            verification: components["schemas"]["CheckInVerification"];
+        };
+        /**
+         * @description Why the provider cannot get in. Safety concerns go to the SOS button (P1.G3), not here.
+         * @enum {string}
+         */
+        NoAccessReason: "NO_ONE_HOME" | "ENTRY_REFUSED" | "ADDRESS_NOT_FOUND" | "OTHER";
+        /**
+         * @description A no-access report's status (its own transition table, see the file header): PENDING until operations decide; CONFIRMED moved the occurrence to NO_ACCESS; REJECTED; WITHDRAWN by the system when the lead checked in after all, was released or replaced, or the occurrence was skipped, rescheduled or cancelled.
+         * @enum {string}
+         */
+        NoAccessDecisionStatus: "PENDING" | "CONFIRMED" | "REJECTED" | "WITHDRAWN";
+        MyNoAccessReport: {
+            reason: components["schemas"]["NoAccessReason"];
+            /** Format: date-time */
+            reportedAt: string;
+            decision: components["schemas"]["NoAccessDecisionStatus"];
+        };
+        /**
+         * @description An action the signed-in provider can take on the visit now, computed by the backend from the state, the windows and their role. A hint for the app: the server still checks every action, and answers 409 when the state has moved on.
+         * @enum {string}
+         */
+        VisitAction: "DEPART" | "CHECK_IN" | "START" | "ADD_COMPLETION_PHOTO" | "COMPLETE" | "REPORT_NO_ACCESS";
+        /** @description A visit as the assigned provider sees it: progress only. Job details are the assignment contract's; the customer's rating is never here. */
+        MyProviderVisit: {
+            /** Format: uuid */
+            occurrenceId: string;
+            occurrenceStatus: components["schemas"]["OccurrenceStatus"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /**
+             * @description IANA time zone of the service location.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            role: components["schemas"]["AssignmentRole"];
+            /** Format: date-time */
+            checkInOpensAt: string;
+            /** Format: date-time */
+            checkInClosesAt: string;
+            /** Format: date-time */
+            departedAt?: string;
+            checkIn?: components["schemas"]["MyCheckIn"];
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /** @description Photos named at completion, or uploaded so far while IN_PROGRESS. */
+            completionPhotoCount?: number;
+            /** @description Whether the service is configured for completion photos and the customer consented (Q9). */
+            completionPhotosAllowed?: boolean;
+            noAccessReport?: components["schemas"]["MyNoAccessReport"];
+            allowedActions: components["schemas"]["VisitAction"][];
+        };
+        MyProviderVisitList: {
+            items: components["schemas"]["MyProviderVisit"][];
+        };
+        /**
+         * Format: date-time
+         * @description When the provider did this on their phone (device time, for example while offline). Stored as a claim and shown to staff; windows and timers use the server's time of arrival.
+         */
+        RecordedAt: string;
+        MyVisitActionInput: {
+            recordedAt?: components["schemas"]["RecordedAt"];
+        };
+        /** @description The assignments of the helpers present at check-in (Design §8.1; Q17). Each must be an ACCEPTED HELPER assignment of this occurrence (422 otherwise). Absent or empty for a one-provider visit. */
+        PresentHelperAssignmentIds: string[];
+        /** @description A check-in with the customer's 4-digit code. */
+        MyCodeCheckInInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "CODE";
+            /** @description The code the customer shows. Never logged, never echoed. */
+            code: string;
+            presentHelperAssignmentIds?: components["schemas"]["PresentHelperAssignmentIds"];
+            recordedAt?: components["schemas"]["RecordedAt"];
+        };
+        /** @description A check-in with the value of the customer's QR code. */
+        MyQrCheckInInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "QR";
+            /** @description The scanned value. Never logged, never echoed. */
+            qrValue: string;
+            presentHelperAssignmentIds?: components["schemas"]["PresentHelperAssignmentIds"];
+            recordedAt?: components["schemas"]["RecordedAt"];
+        };
+        /** @description A GPS fix from the provider's phone: WGS 84 coordinates in decimal degrees, the device's accuracy estimate, and when the fix was taken (device time, a claim). The server rounds the coordinates to 5 decimal places before storing them, and refuses a fix taken more than `gpsFixMaxAgeMinutes` before it arrives, or more than `gpsFixMaxClockSkewMinutes` after (422 `gps_fix_stale`). Personal data: never logged. */
+        GpsFixInput: {
+            latitude: number;
+            longitude: number;
+            accuracyMeters: number;
+            /** Format: date-time */
+            fixedAt: string;
+        };
+        /**
+         * @description Why the provider checks in by GPS rather than with the customer's code.
+         * @enum {string}
+         */
+        GpsFallbackReason: "CUSTOMER_CANNOT_SHOW_CODE" | "CUSTOMER_NOT_PRESENT" | "CODE_LOCKED" | "NO_NETWORK" | "OTHER";
+        /** @description The GPS fallback, verified by operations afterwards. */
+        MyGpsCheckInInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            method: "GPS";
+            location: components["schemas"]["GpsFixInput"];
+            reason: components["schemas"]["GpsFallbackReason"];
+            presentHelperAssignmentIds?: components["schemas"]["PresentHelperAssignmentIds"];
+            recordedAt?: components["schemas"]["RecordedAt"];
+        };
+        /** @description A check-in by the lead, with one of three kinds of evidence. */
+        MyCheckInInput: components["schemas"]["MyCodeCheckInInput"] | components["schemas"]["MyQrCheckInInput"] | components["schemas"]["MyGpsCheckInInput"];
+        /** @description The photo to upload; the upload URL is bound to these values. */
+        MyCompletionPhotoInput: {
+            /** @enum {string} */
+            contentType: "image/jpeg" | "image/png";
+            /** @description The size in bytes, at most P0.16's limit for COMPLETION_PHOTO (8 MiB). */
+            sizeBytes: number;
+            /** @description Lower-case hex SHA-256 of the file. */
+            sha256: string;
+        };
+        /** @description A completion photo awaiting its upload, with provider.yaml's presigned upload instruction. Its content is checked when `completeMyVisit` names it. A replayed request (same Idempotency-Key) returns the same `photoId` with a freshly signed instruction. */
+        MyCompletionPhotoUpload: {
+            /** Format: uuid */
+            photoId: string;
+            upload: components["schemas"]["UploadInstruction"];
+        };
+        MyCompletionInput: {
+            /** @description The completion photos of this visit to keep, each uploaded and passing its content check. */
+            photoIds?: string[];
+            /** @description Shown to the customer and staff, for example what was done. Free text: never logged, and never contact details, health details or ID numbers. */
+            noteForCustomer?: string;
+            recordedAt?: components["schemas"]["RecordedAt"];
+        };
+        MyNoAccessReportInput: {
+            reason: components["schemas"]["NoAccessReason"];
+            location?: components["schemas"]["GpsFixInput"];
+            /** @description For operations. Free text, never logged; no contact or health details. */
+            note?: string;
+            recordedAt?: components["schemas"]["RecordedAt"];
+        };
+        /** @description A range the number of ratings falls in, never the exact number (Q12). `max` is absent for the top band. The bands are configuration, for example 5 to 9, 10 to 24, 25 to 49 and 50 or more (illustrative). */
+        RatingCountBand: {
+            min: number;
+            max?: number;
+        };
+        /** @example 4.6 */
+        RatingAverage: string;
+        /** @description The provider's published rating aggregate (Q12). Averages are decimal strings with one decimal place. Each average is present only when at least `minimumRatingCount` ratings contribute to it: an aspect below that is left out of `aspects`. With `belowMinimumCount: true`, `ratingCountBand`, `overallAverage` and `aspects` are absent. The summary changes only when it is republished, after at least `batchSize` new ratings or moderation changes, so the difference between two publications never isolates one rating. */
+        MyProviderRatingSummary: {
+            /**
+             * Format: date
+             * @description The day of the last publication; absent before the first.
+             */
+            publishedOn?: string;
+            periodDays: number;
+            minimumRatingCount: number;
+            batchSize: number;
+            belowMinimumCount: boolean;
+            ratingCountBand?: components["schemas"]["RatingCountBand"];
+            overallAverage?: components["schemas"]["RatingAverage"];
+            aspects?: {
+                code: components["schemas"]["RatingAspectCode"];
+                average: components["schemas"]["RatingAverage"];
+            }[];
+        };
+        /**
+         * @description PRESENT: the provider was checked in (the lead) or listed as present by the lead (a helper). NOT_RECORDED: nobody recorded them as present (Q17).
+         * @enum {string}
+         */
+        Attendance: "PRESENT" | "NOT_RECORDED";
+        AdminVisitAssignment: {
+            /** Format: uuid */
+            assignmentId: string;
+            /** Format: uuid */
+            providerId: string;
+            /** @description The provider's display name, as the provider module publishes it. */
+            displayName?: string;
+            role: components["schemas"]["AssignmentRole"];
+            attendance: components["schemas"]["Attendance"];
+        };
+        /**
+         * @description LATE_CHECK_IN: no check-in `lateCheckInAlertMinutes` after the start (Design §8.3). CHECK_IN_NEEDS_VERIFICATION: a GPS check-in awaits operations. CHECK_IN_CODE_LOCKED: the visit's lock period started. CHECK_IN_CODE_DISABLED: the visit's total cap of wrong attempts was reached. PROVIDER_CODE_LIMIT_REACHED: the provider reached their hourly limit of wrong attempts (raised on the visit where it happened). CHECK_IN_AFTER_WRONG_CODES: a code or QR check-in was accepted after `checkInCodeReviewAfterWrongAttempts` wrong attempts. NO_ACCESS_REPORTED: the provider cannot get in. NO_ACCESS_CHARGE_UNDECIDED: a confirmed no access, for which no fee and no share exist until the owner decides (Q8). P1.G3 adds SOS (Q18).
+         * @enum {string}
+         */
+        VisitAlertKind: "LATE_CHECK_IN" | "CHECK_IN_NEEDS_VERIFICATION" | "CHECK_IN_CODE_LOCKED" | "CHECK_IN_CODE_DISABLED" | "PROVIDER_CODE_LIMIT_REACHED" | "CHECK_IN_AFTER_WRONG_CODES" | "NO_ACCESS_REPORTED" | "NO_ACCESS_CHARGE_UNDECIDED";
+        /** @enum {string} */
+        VisitAlertStatus: "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+        /**
+         * @description How an alert ended. By the system: CHECKED_IN_LATE (LATE_CHECK_IN), CHECK_IN_VERIFIED and CHECK_IN_REJECTED (CHECK_IN_NEEDS_VERIFICATION), NO_ACCESS_CONFIRMED, NO_ACCESS_REJECTED and NO_ACCESS_WITHDRAWN (NO_ACCESS_REPORTED), MARKED_MISSED (LATE_CHECK_IN), OCCURRENCE_CLOSED (any, when the occurrence is skipped, rescheduled or cancelled). By staff with `resolveAdminVisitAlert`: REPLACEMENT_ARRANGED and PROVIDER_ON_THE_WAY (LATE_CHECK_IN), CUSTOMER_CONTACTED (the code alerts and CHECK_IN_AFTER_WRONG_CODES), FINANCE_REVIEWED (NO_ACCESS_CHARGE_UNDECIDED, with `fulfilment.decide-no-access`; a record of the review, never a charge), and OTHER (any but NO_ACCESS_CHARGE_UNDECIDED, with a note).
+         * @enum {string}
+         */
+        VisitAlertOutcome: "CHECKED_IN_LATE" | "CHECK_IN_VERIFIED" | "CHECK_IN_REJECTED" | "NO_ACCESS_CONFIRMED" | "NO_ACCESS_REJECTED" | "NO_ACCESS_WITHDRAWN" | "MARKED_MISSED" | "OCCURRENCE_CLOSED" | "REPLACEMENT_ARRANGED" | "PROVIDER_ON_THE_WAY" | "CUSTOMER_CONTACTED" | "FINANCE_REVIEWED" | "OTHER";
+        AdminVisitAlert: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            kind: components["schemas"]["VisitAlertKind"];
+            status: components["schemas"]["VisitAlertStatus"];
+            /** Format: date-time */
+            raisedAt: string;
+            /** Format: date-time */
+            acknowledgedAt?: string;
+            /** Format: uuid */
+            acknowledgedByStaffId?: string;
+            /** Format: date-time */
+            resolvedAt?: string;
+            /**
+             * Format: uuid
+             * @description Absent when the system resolved it.
+             */
+            resolvedByStaffId?: string;
+            outcome?: components["schemas"]["VisitAlertOutcome"];
+            /** @description The resolving note. Free text, kept on the alert (erasable), never logged or audited. */
+            note?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description One visit on the board. No customer names, contact details or addresses, and no check-in or no-access coordinates. */
+        AdminLiveBoardItem: {
+            /** @description False for an occurrence without a confirmed provider: it has no visit record yet (`getAdminVisit` answers 404), so P1.E2 links it to the assignment queue (P1.C2). */
+            hasVisitRecord: boolean;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            serviceCode: components["schemas"]["Code"];
+            occurrenceStatus: components["schemas"]["OccurrenceStatus"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @example Africa/Addis_Ababa */
+            timeZone: string;
+            /** Format: uuid */
+            cityId?: string;
+            /** Format: uuid */
+            subCityId?: string;
+            lead?: components["schemas"]["AdminVisitAssignment"];
+            teamSize?: number;
+            checkInMethod?: components["schemas"]["CheckInMethod"];
+            /** Format: date-time */
+            checkedInAt?: string;
+            checkInVerification?: components["schemas"]["CheckInVerification"];
+            /** @description The visit's OPEN and ACKNOWLEDGED alerts. */
+            openAlerts: components["schemas"]["AdminVisitAlert"][];
+        };
+        AdminLiveBoard: {
+            /** Format: date */
+            date: string;
+            /** @description The day's visits, earliest first, including SCHEDULED occurrences without a confirmed provider. */
+            items: components["schemas"]["AdminLiveBoardItem"][];
+            /** @description Every OPEN or ACKNOWLEDGED alert of the market (any day), most urgent first: OPEN before ACKNOWLEDGED, then oldest first. */
+            openAlerts: components["schemas"]["AdminVisitAlert"][];
+            changesCursor: string;
+            /** @description How long to wait before polling for changes (`livePollSeconds`). */
+            pollAfterSeconds: number;
+        };
+        AdminLiveBoardChanges: {
+            /** @description Board items that changed or joined the board, in full. */
+            items: components["schemas"]["AdminLiveBoardItem"][];
+            /** @description Occurrences that left the board, for example rescheduled to another day. */
+            removedOccurrenceIds: string[];
+            /** @description Alerts of the market that were raised or changed, in full; a RESOLVED one leaves `openAlerts`. */
+            alerts: components["schemas"]["AdminVisitAlert"][];
+            nextCursor: string;
+            pollAfterSeconds: number;
+        };
+        /**
+         * @description How operations confirmed the provider's arrival.
+         * @enum {string}
+         */
+        StaffConfirmationChannel: "CALL_WITH_CUSTOMER" | "CALL_WITH_PROVIDER" | "SUPERVISOR_ON_SITE" | "OTHER";
+        /** @description What staff with `fulfilment.view-visits` see of a GPS fix: the distance from the service address's map pin, the device's accuracy and the fix's age when it arrived. The exact coordinates are only in `listAdminVisitGpsFixes`, under the same `fixId`, until `locationRetainedUntil`. */
+        GpsEvidence: {
+            /** Format: uuid */
+            fixId: string;
+            /**
+             * Format: date-time
+             * @description When the server received the fix; `receivedAt` minus `fixedAt` is its age.
+             */
+            receivedAt: string;
+            distanceMeters: number;
+            accuracyMeters: number;
+            /**
+             * Format: date-time
+             * @description The device's time of the fix (a claim).
+             */
+            fixedAt: string;
+            reason?: components["schemas"]["GpsFallbackReason"];
+            /**
+             * Format: date-time
+             * @description When the exact coordinates are deleted: `gpsLocationMaxRetentionDays` after the fix was stored, brought forward when its check-in or report is decided (Q5).
+             */
+            locationRetainedUntil: string;
+        };
+        /** @description The visit's accepted check-in, as staff see it. Never the code. */
+        AdminCheckIn: {
+            /** Format: uuid */
+            id: string;
+            method: components["schemas"]["CheckInMethod"];
+            /**
+             * Format: date-time
+             * @description When the server accepted it, or the arrival time staff recorded.
+             */
+            checkedInAt: string;
+            /**
+             * Format: date-time
+             * @description The provider's device time of the check-in (a claim).
+             */
+            recordedAt?: string;
+            /** @description Whether it came after the LATE_CHECK_IN alert time. */
+            late?: boolean;
+            /**
+             * Format: uuid
+             * @description With method OPERATIONS.
+             */
+            recordedByStaffId?: string;
+            confirmedThrough?: components["schemas"]["StaffConfirmationChannel"];
+            gps?: components["schemas"]["GpsEvidence"];
+            verification: components["schemas"]["CheckInVerification"];
+            /** Format: uuid */
+            decidedByStaffId?: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /** @description The staff note of the recording or decision. Free text, never logged. */
+            note?: string;
+        };
+        /** @description Wrong code and QR attempts on this visit, for spotting probing (never the values tried). */
+        AdminCheckInAttempts: {
+            wrongAttempts: number;
+            /** Format: date-time */
+            lockedUntil?: string;
+            /** @description Whether the visit's total cap was reached (code and QR check-in off). */
+            codeCheckInDisabled: boolean;
+        };
+        AdminVisitCompletion: {
+            /** Format: date-time */
+            completedAt: string;
+            /**
+             * Format: date-time
+             * @description The provider's device time (a claim).
+             */
+            recordedAt?: string;
+            /**
+             * Format: uuid
+             * @description When staff recorded it (`recordAdminVisitProgress`).
+             */
+            recordedByStaffId?: string;
+            noteForCustomer?: string;
+            photoCount: number;
+            /** Format: date-time */
+            customerConfirmedAt?: string;
+        };
+        AdminNoAccessReport: {
+            /** Format: uuid */
+            id: string;
+            reason: components["schemas"]["NoAccessReason"];
+            /** Format: date-time */
+            reportedAt: string;
+            /** @description The provider's note. Free text, kept on the visit (erasable), never logged or audited. */
+            note?: string;
+            gps?: components["schemas"]["GpsEvidence"];
+            decision: components["schemas"]["NoAccessDecisionStatus"];
+            /** Format: uuid */
+            decidedByStaffId?: string;
+            /** Format: date-time */
+            decidedAt?: string;
+        };
+        /**
+         * @description VISIBLE ratings count in aggregates; HIDDEN ones (moderated) do not.
+         * @enum {string}
+         */
+        RatingVisibility: "VISIBLE" | "HIDDEN";
+        AdminVisitRating: {
+            /** Format: uuid */
+            ratingId: string;
+            overall: components["schemas"]["RatingScore"];
+            visibility: components["schemas"]["RatingVisibility"];
+        };
+        /**
+         * @description RATING: the rating, without `fulfilment.view-ratings`.
+         * @enum {string}
+         */
+        VisitWithheldSection: "RATING";
+        /** @description A visit as staff see it. Never the check-in code or QR value, never exact coordinates. A response that leaves something out lists it in `withheld`, whatever the record holds, so it never tells whether there is anything behind it. */
+        AdminVisit: {
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            /** Format: uuid */
+            payerCustomerId: string;
+            /**
+             * Format: uuid
+             * @description The customer in the household (the payer unless it is a gift): receives the check-in code, grants photo consent and rates the visit.
+             */
+            recipientCustomerId: string;
+            serviceCode: components["schemas"]["Code"];
+            occurrenceStatus: components["schemas"]["OccurrenceStatus"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @example Africa/Addis_Ababa */
+            timeZone: string;
+            assignments: components["schemas"]["AdminVisitAssignment"][];
+            /** Format: date-time */
+            departedAt?: string;
+            checkIn?: components["schemas"]["AdminCheckIn"];
+            checkInAttempts: components["schemas"]["AdminCheckInAttempts"];
+            /** Format: date-time */
+            startedAt?: string;
+            completion?: components["schemas"]["AdminVisitCompletion"];
+            completionPhotoConsent: components["schemas"]["CompletionPhotoConsent"];
+            /** @description Every no-access report of the visit, newest first. */
+            noAccessReports: components["schemas"]["AdminNoAccessReport"][];
+            /** @description Every alert of the visit, newest first. */
+            alerts: components["schemas"]["AdminVisitAlert"][];
+            rating?: components["schemas"]["AdminVisitRating"];
+            withheld?: components["schemas"]["VisitWithheldSection"][];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description Why, for the visit's timeline. Free text, kept on the visit, where it can be erased; never logged, and never in the append-only AuditLog or StatusHistory, which only reference it. No contact or health details, no ID numbers. */
+        StaffNote: string;
+        AdminCheckInInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: date-time
+             * @description When the provider arrived, as operations confirmed it.
+             */
+            arrivedAt: string;
+            confirmedThrough: components["schemas"]["StaffConfirmationChannel"];
+            presentHelperAssignmentIds?: components["schemas"]["PresentHelperAssignmentIds"];
+            note: components["schemas"]["StaffNote"];
+        };
+        AdminCheckInVerificationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "VERIFY" | "REJECT";
+            note: components["schemas"]["StaffNote"];
+        };
+        /** @description The exact coordinates of one GPS fix (rounded to 5 decimal places), of the GPS check-in or of a no-access report. Personal data; audited; never cache or log it. */
+        AdminGpsFix: {
+            /** Format: uuid */
+            fixId: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** @enum {string} */
+            source: "CHECK_IN" | "NO_ACCESS_REPORT";
+            /**
+             * Format: uuid
+             * @description The check-in's or the no-access report's ID.
+             */
+            sourceId?: string;
+            latitude: number;
+            longitude: number;
+            /** Format: date-time */
+            receivedAt: string;
+            accuracyMeters: number;
+            /** Format: date-time */
+            fixedAt: string;
+            distanceMeters: number;
+            /**
+             * Format: date-time
+             * @description When the coordinates are deleted (GpsEvidence `locationRetainedUntil`).
+             */
+            retainedUntil: string;
+        };
+        AdminGpsFixList: {
+            items: components["schemas"]["AdminGpsFix"][];
+        };
+        AdminVisitProgressInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            event: "DEPART" | "UNDO_DEPART" | "START" | "COMPLETE";
+            /** Format: date-time */
+            occurredAt: string;
+            note: components["schemas"]["StaffNote"];
+        };
+        AdminNoteInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            note: components["schemas"]["StaffNote"];
+        };
+        AdminNoAccessDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "CONFIRM" | "REJECT";
+            note: components["schemas"]["StaffNote"];
+        };
+        CompletionPhotoList: {
+            items: components["schemas"]["CompletionPhoto"][];
+        };
+        /**
+         * @description The outcomes staff can choose when resolving an alert themselves (VisitAlertOutcome).
+         * @enum {string}
+         */
+        StaffOutcome: "REPLACEMENT_ARRANGED" | "PROVIDER_ON_THE_WAY" | "CUSTOMER_CONTACTED" | "FINANCE_REVIEWED" | "OTHER";
+        AdminAlertResolutionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            outcome: components["schemas"]["StaffOutcome"];
+            /** @description Required with OTHER (422). Free text, never logged; no contact or health details. */
+            note?: string;
+        };
+        /**
+         * @description Q13.
+         * @enum {string}
+         */
+        RatingModerationReason: "ABUSIVE" | "CONTAINS_PERSONAL_DATA" | "NOT_ABOUT_THE_VISIT" | "RESTORED_AFTER_REVIEW" | "OTHER";
+        AdminRating: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            customerId: string;
+            /** @description The providers the rating counts for (assigned and present). */
+            providerIds: string[];
+            overall: components["schemas"]["RatingScore"];
+            aspects: components["schemas"]["RatingAspectScore"][];
+            /** @description The customer's feedback. Free text, kept on the rating (erasable), never logged or audited. */
+            feedback?: string;
+            /** Format: date-time */
+            submittedAt: string;
+            visibility: components["schemas"]["RatingVisibility"];
+            /** Format: uuid */
+            moderatedByStaffId?: string;
+            /** Format: date-time */
+            moderatedAt?: string;
+            moderationReason?: components["schemas"]["RatingModerationReason"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminRatingPage: {
+            items: components["schemas"]["AdminRating"][];
+            /** @description Absent on the last page. */
+            nextCursor?: string;
+        };
+        AdminRatingModerationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            action: "HIDE" | "RESTORE";
+            reason: components["schemas"]["RatingModerationReason"];
+            /** @description Free text, never logged. */
+            note?: string;
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -4724,6 +6103,94 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"];
             };
         };
+        /** @description 409, with one of five problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the visit or occurrence at the same time; reload and retry. `urn:home-service:problem:fulfilment-state-conflict`: the visit's or the occurrence's state does not allow this, for example a second check-in or a rating of a visit already rated; retrying does not help. `urn:home-service:problem:check-in-window`: outside the check-in, en-route, no-access or mark-missed window. `urn:home-service:problem:check-in-code-disabled`: code and QR check-in are off for this visit (GPS or operations remain). `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
+        FulfilmentConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`), for example an unknown rating aspect, a photo that failed its content check, a stale GPS fix (`gps_fix_stale`) or a time in the future. Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without `errors`): this Idempotency-Key was used with another path or body. */
+        FulfilmentInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 403: a customer or staff token, an X-Market naming another market, or problem type `urn:home-service:problem:not-visit-lead`: the provider is a helper on this visit, and only the lead acts on it. */
+        VisitForbidden: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:not-visit-lead",
+                 *       "title": "Only the lead provider can do this",
+                 *       "status": 403,
+                 *       "detail": "Only the lead provider of this visit can record its progress.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422. `urn:home-service:problem:check-in-code-invalid`: the code or QR value is wrong; it counts towards the lock, and the answer is the same whatever was wrong. Otherwise the input is not acceptable (InvalidInputProblem, for example a helper assignment that is not on this visit), or `urn:home-service:problem:idempotency-key-reused`. */
+        CheckInRejected: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 429 `urn:home-service:problem:check-in-code-locked`: too many wrong codes on this visit, or by this provider; code and QR check-in are refused, even with the right code, until `Retry-After` seconds have passed. GPS check-in is still possible. */
+        CheckInLocked: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:check-in-code-locked",
+                 *       "title": "Too many attempts",
+                 *       "status": 429,
+                 *       "detail": "Code check-in is locked for this visit. Try again later or check in by GPS.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 410 `urn:home-service:problem:live-board-cursor-expired`: the cursor is older than the change history kept; reload the board with `getAdminLiveBoard`. */
+        LiveBoardCursorExpired: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:live-board-cursor-expired",
+                 *       "title": "Board changes expired",
+                 *       "status": 410,
+                 *       "detail": "Reload the live board.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -4808,6 +6275,22 @@ export interface components {
         CalendarTo: string;
         /** @description Only leave requests in one of these statuses (the queue defaults to REQUESTED). */
         LeaveStatusFilter: components["schemas"]["LeaveRequestStatus"][];
+        /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+        OccurrenceId: string;
+        /**
+         * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+         * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+         */
+        IdempotencyKey: string;
+        /**
+         * @description The local date, in each occurrence's own time zone (default: today in the market's time zone).
+         * @example 2027-01-12
+         */
+        VisitDate: string;
+        /** @description Only visits in this city of the market (markets module's `listCities`). */
+        CityIdFilter: string;
+        AlertId: string;
+        RatingId: string;
     };
     requestBodies: never;
     headers: {
@@ -9656,6 +11139,1226 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["ProviderConflict"];
+        };
+    };
+    getMyVisit: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The visit. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyCheckInCode: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The check-in code. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerCheckInCode"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+        };
+    };
+    setMyCompletionPhotoConsent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "granted": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["CompletionPhotoConsentInput"];
+            };
+        };
+        responses: {
+            /** @description The consent now recorded. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "granted": true,
+                     *       "decidedAt": "2027-01-11T17:20:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CompletionPhotoConsent"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+        };
+    };
+    getMyVisitCompletion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The completion report. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerVisitCompletion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+        };
+    };
+    confirmMyVisitCompletion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The visit, with the confirmation. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+        };
+    };
+    getMyVisitRating: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rating. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerRating"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMyVisitRating: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerRatingInput"];
+            };
+        };
+        responses: {
+            /** @description The rating. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerRating"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    listMyProviderVisits: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The local date, in each occurrence's own time zone (default: today in the market's time zone).
+                 * @example 2027-01-12
+                 */
+                date?: components["parameters"]["VisitDate"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's visits on that day. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderVisitList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMyProviderVisit: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The visit. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    departForMyVisit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "recordedAt": "2027-01-12T05:20:00Z"
+                 *     }
+                 */
+                "application/json": components["schemas"]["MyVisitActionInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, en route. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["VisitForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    checkInToMyVisit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyCheckInInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, ARRIVED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["VisitForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["CheckInRejected"];
+            429: components["responses"]["CheckInLocked"];
+        };
+    };
+    startMyVisit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "recordedAt": "2027-01-12T06:05:00Z"
+                 *     }
+                 */
+                "application/json": components["schemas"]["MyVisitActionInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, IN_PROGRESS. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["VisitForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    createMyCompletionPhotoUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "contentType": "image/jpeg",
+                 *       "sizeBytes": 482113,
+                 *       "sha256": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b"
+                 *     }
+                 */
+                "application/json": components["schemas"]["MyCompletionPhotoInput"];
+            };
+        };
+        responses: {
+            /** @description The photo, awaiting its upload. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyCompletionPhotoUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["VisitForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    completeMyVisit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyCompletionInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, COMPLETED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["VisitForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    reportMyVisitNoAccess: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyNoAccessReportInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, with the report awaiting a decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["VisitForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    getMyProviderRatingSummary: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The summary. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderRatingSummary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminLiveBoard: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The local date, in each occurrence's own time zone (default: today in the market's time zone).
+                 * @example 2027-01-12
+                 */
+                date?: components["parameters"]["VisitDate"];
+                /** @description Only visits in this city of the market (markets module's `listCities`). */
+                cityId?: components["parameters"]["CityIdFilter"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The board. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLiveBoard"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listAdminLiveBoardChanges: {
+        parameters: {
+            query: {
+                /** @description The `changesCursor` of the board, or the `nextCursor` of the previous call. */
+                cursor: string;
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The changes. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLiveBoardChanges"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            410: components["responses"]["LiveBoardCursorExpired"];
+        };
+    };
+    getAdminVisit: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The visit. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    recordAdminVisitCheckIn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "arrivedAt": "2027-01-12T06:10:00Z",
+                 *       "confirmedThrough": "CALL_WITH_CUSTOMER",
+                 *       "note": "Customer confirmed by phone that the provider is at the door."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminCheckInInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, ARRIVED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    decideAdminCheckInVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "decision": "VERIFY",
+                 *       "note": "Customer confirmed the arrival by phone."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminCheckInVerificationInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, with the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    listAdminVisitGpsFixes: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fixes. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGpsFixList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    recordAdminVisitProgress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 4,
+                 *       "event": "COMPLETE",
+                 *       "occurredAt": "2027-01-12T09:55:00Z",
+                 *       "note": "Provider phoned in; the app had no connection."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminVisitProgressInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, after the step. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    markAdminVisitMissed: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "note": "Provider unreachable 45 minutes after the start."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminNoteInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, MISSED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    decideAdminNoAccessReport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "decision": "CONFIRM",
+                 *       "note": "Customer did not answer three calls; gate locked."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminNoAccessDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The visit, with the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisit"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    listAdminCompletionPhotos: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photos. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompletionPhotoList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    acknowledgeAdminVisitAlert: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                alertId: components["parameters"]["AlertId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The alert, ACKNOWLEDGED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisitAlert"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+        };
+    };
+    resolveAdminVisitAlert: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                alertId: components["parameters"]["AlertId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1,
+                 *       "outcome": "REPLACEMENT_ARRANGED",
+                 *       "note": "Replacement provider confirmed for 11:00."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminAlertResolutionInput"];
+            };
+        };
+        responses: {
+            /** @description The alert, RESOLVED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisitAlert"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    listAdminRatings: {
+        parameters: {
+            query?: {
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Only ratings of visits this provider was assigned to. */
+                providerId?: string;
+                /** @description Only ratings with an overall score at most this, for example 2 to find low ratings. */
+                maxOverall?: components["schemas"]["RatingScore"];
+                /** @description Only visible or only hidden ratings. */
+                visibility?: components["schemas"]["RatingVisibility"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of ratings. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRatingPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    moderateAdminRating: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                ratingId: components["parameters"]["RatingId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "action": "HIDE",
+                 *       "reason": "CONTAINS_PERSONAL_DATA",
+                 *       "note": "Feedback included a phone number."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminRatingModerationInput"];
+            };
+        };
+        responses: {
+            /** @description The rating, after moderation. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRating"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FulfilmentConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
         };
     };
 }

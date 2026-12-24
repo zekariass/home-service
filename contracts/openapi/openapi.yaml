@@ -284,8 +284,8 @@ paths:
     $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1check-in'
   /api/v1/admin/visits/{occurrenceId}/check-in-verification:
     $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1check-in-verification'
-  /api/v1/admin/visits/{occurrenceId}/check-in-location:
-    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1check-in-location'
+  /api/v1/admin/visits/{occurrenceId}/gps-fixes:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1gps-fixes'
   /api/v1/admin/visits/{occurrenceId}/progress:
     $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1progress'
   /api/v1/admin/visits/{occurrenceId}/missed:
