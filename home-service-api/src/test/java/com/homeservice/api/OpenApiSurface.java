@@ -1,5 +1,6 @@
 package com.homeservice.api;
 
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -50,6 +51,15 @@ import com.homeservice.api.OpenApiContract.Node;
  * annotations ({@code @NotNull}, {@code @NotBlank}, {@code @Size}, {@code @Min}, {@code @Max},
  * {@code @Pattern}), which springdoc reads.
  * <p>
+ * <b>External JSON Schemas</b> are opaque: where the contract refers to a schema in a file outside
+ * the root document's folder ({@code contracts/openapi/}), such as
+ * {@code contracts/forms/form-definition.schema.json}, only whether the value is there is compared
+ * (in a response, whether it is guaranteed; in a request, its {@code required} and {@code nullable}
+ * flags), not its type or what is inside it. Such a schema describes a JSON document the code
+ * handles as a tree (a {@code JsonNode}), so springdoc cannot derive its shape; the module's
+ * behaviour tests verify real responses against the external schema (for example
+ * {@code CatalogueContractIntegrationTest}).
+ * <p>
  * Not compared, because springdoc cannot derive them from the code: descriptions, examples, limits
  * and patterns of responses, error (4xx and 5xx) responses, response headers and response media
  * types, integer and number formats ({@code int32}, {@code int64}), and other string formats (such as
@@ -81,6 +91,9 @@ public final class OpenApiSurface {
 	private static final String MAY_BE_NULL_OR_MISSING = ", may be null or missing";
 
 	private static final String MAY_BE_NULL = ", may be null";
+
+	/** The type of an external JSON Schema, followed by its reference in parentheses. */
+	private static final String EXTERNAL = "external JSON Schema";
 
 	private final OpenApiContract document;
 
@@ -164,13 +177,29 @@ public final class OpenApiSurface {
 			Set<String> facts = new TreeSet<>(documented.keySet());
 			facts.addAll(implemented.keySet());
 			List<String> oneSided = new ArrayList<>();
+			List<String> external = new ArrayList<>();
 			for (String fact : facts) {
 				if (oneSided.stream().anyMatch(parent -> isBelow(fact, parent))) {
 					// Already reported with the response, property or item it belongs to.
 					continue;
 				}
+				if (external.stream().anyMatch(parent -> isBelow(fact, parent) && !fact.startsWith(parent + FLAG))) {
+					// Inside an external JSON Schema: not compared, only its flags are.
+					continue;
+				}
 				String expected = documented.get(fact);
 				String actual = implemented.get(fact);
+				if (expected != null && expected.startsWith(EXTERNAL)) {
+					external.add(fact);
+					if (actual == null) {
+						differences.add(operation + ": " + fact + " is in the contract (" + expected + "), but not implemented");
+					}
+					else if (!guarantee(expected).equals(guarantee(actual))) {
+						differences.add(operation + ": " + fact + " is " + expected + " in the contract, but " + actual
+								+ " in the implementation");
+					}
+					continue;
+				}
 				if (isRequestSide(fact) && looserIsAllowed(fact, expected, actual)) {
 					continue;
 				}
@@ -189,6 +218,14 @@ public final class OpenApiSurface {
 			}
 		}
 		return differences;
+	}
+
+	/** What a fact's value says about presence and null, without the type: "", ", may be null", .... */
+	private static String guarantee(String value) {
+		if (value.endsWith(MAY_BE_NULL_OR_MISSING)) {
+			return MAY_BE_NULL_OR_MISSING;
+		}
+		return value.endsWith(MAY_BE_NULL) ? MAY_BE_NULL : "";
 	}
 
 	private static boolean isRequestSide(String fact) {
@@ -304,6 +341,11 @@ public final class OpenApiSurface {
 	private void flatten(Node schema, String at, @Nullable Boolean listedAsRequired, Map<String, String> facts,
 			Deque<String> visiting) {
 		boolean request = at.startsWith("request ");
+		String external = externalReference(schema);
+		if (external != null) {
+			facts.put(at, describeNode(EXTERNAL + " (" + external + ")", false, listedAsRequired, request, at, facts));
+			return;
+		}
 		String ref = (schema.node().get("$ref") instanceof String value) ? schema.file() + value : null;
 		if (ref != null && visiting.contains(ref)) {
 			facts.put(at, describeNode("recursive", false, listedAsRequired, request, at, facts));
@@ -329,10 +371,32 @@ public final class OpenApiSurface {
 		}
 	}
 
+	/**
+	 * The reference of a schema that is a {@code $ref} into a file outside the root document's
+	 * folder, an external JSON Schema; {@code null} for any other schema.
+	 */
+	private @Nullable String externalReference(Node schema) {
+		if (!(schema.node().get("$ref") instanceof String ref)) {
+			return null;
+		}
+		int hash = ref.indexOf('#');
+		String file = (hash < 0) ? ref : ref.substring(0, hash);
+		if (file.isEmpty()) {
+			return null;
+		}
+		Path target = schema.file().resolveSibling(file).normalize();
+		return target.startsWith(document.root().getParent()) ? null : ref;
+	}
+
 	/** Flattens X of a nullable union, marking its own fact as nullable. */
 	private void flattenNullable(Node member, String at, @Nullable Boolean listedAsRequired, Map<String, String> facts,
 			Deque<String> visiting) {
 		boolean request = at.startsWith("request ");
+		String external = externalReference(member);
+		if (external != null) {
+			facts.put(at, describeNode(EXTERNAL + " (" + external + ")", true, listedAsRequired, request, at, facts));
+			return;
+		}
 		String ref = (member.node().get("$ref") instanceof String value) ? member.file() + value : null;
 		if (ref != null && visiting.contains(ref)) {
 			facts.put(at, describeNode("recursive", true, listedAsRequired, request, at, facts));

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fixture for com.homeservice.api.OpenApiSurfaceTests: an external JSON Schema",
+  "type": "object",
+  "required": ["questions"],
+  "properties": {
+    "questions": { "type": "array", "items": { "type": ["string", "integer"] } },
+    "ui": { "type": "object" }
+  },
+  "allOf": [{ "if": { "required": ["ui"] }, "then": { "required": ["questions"] } }]
+}
