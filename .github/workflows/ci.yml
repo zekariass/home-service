@@ -142,10 +142,14 @@ jobs:
           fi
           node home-admin/scripts/check-navigation-append-only.mjs "$base"
 
+  # The customer app (home-mobile/, P1.M0): lint, typecheck, unit and component tests (Jest
+  # with jest-expo, including the shell rendered in Amharic and the font coverage of its
+  # messages), and an Android export that bundles the whole app with Metro and Hermes, with no
+  # native toolchain. The app has no web target.
   mobile:
     name: mobile
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -167,13 +171,13 @@ jobs:
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run mobile:typecheck
-      # Bundles the whole app with Metro and renders its routes (app.json: web.output
-      # "server"), with no native toolchain. Web is the one platform that can be fully
-      # exported here; native-only files (no .web variant) are covered by lint and tsc.
-      - name: Build
+      - name: Test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run mobile:test
+      - name: Build (Android export)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: home-mobile
-        run: npx expo export --platform web
+        run: npx expo export --platform android
 
   # The provider app (home-provider/, P0.09): lint, typecheck, unit and component tests (Jest
   # with jest-expo, including the shell rendered in Amharic), and an Android export that bundles
