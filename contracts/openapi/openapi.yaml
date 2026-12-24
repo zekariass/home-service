@@ -43,6 +43,8 @@ tags:
     description: Provider records, recruitment pipeline, documents, skills, coverage and availability (provider module)
   - name: fulfilment
     description: Visit day (en route, check-in, start, completion), visit alerts, the live operations board and ratings (fulfilment module)
+  - name: assignment
+    description: Assignment queue, team slots, candidate search, holds, assignments with overrides, job offers and provider responses (assignment module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -304,6 +306,44 @@ paths:
     $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1ratings~1%7BratingId%7D~1moderation'
   /api/v1/payments/webhooks/{gateway}/{marketCode}:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1payments~1webhooks~1%7Bgateway%7D~1%7BmarketCode%7D'
+  /api/v1/provider/job-offers:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1provider~1job-offers'
+  /api/v1/provider/job-offers/{assignmentId}:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1provider~1job-offers~1%7BassignmentId%7D'
+  /api/v1/provider/job-offers/{assignmentId}/acceptance:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1provider~1job-offers~1%7BassignmentId%7D~1acceptance'
+  /api/v1/provider/job-offers/{assignmentId}/decline:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1provider~1job-offers~1%7BassignmentId%7D~1decline'
+  /api/v1/provider/jobs:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1provider~1jobs'
+  /api/v1/provider/jobs/{assignmentId}:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1provider~1jobs~1%7BassignmentId%7D'
+  /api/v1/provider/jobs/{assignmentId}/withdrawal:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1provider~1jobs~1%7BassignmentId%7D~1withdrawal'
+  /api/v1/admin/assignment-queue:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignment-queue'
+  /api/v1/admin/occurrence-staffing/{occurrenceId}:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1occurrence-staffing~1%7BoccurrenceId%7D'
+  /api/v1/admin/occurrence-staffing/{occurrenceId}/slots:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1occurrence-staffing~1%7BoccurrenceId%7D~1slots'
+  /api/v1/admin/occurrence-staffing/{occurrenceId}/assignments:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1occurrence-staffing~1%7BoccurrenceId%7D~1assignments'
+  /api/v1/admin/candidate-searches:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1candidate-searches'
+  /api/v1/admin/assignments/{assignmentId}:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignments~1%7BassignmentId%7D'
+  /api/v1/admin/assignments/{assignmentId}/offer:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignments~1%7BassignmentId%7D~1offer'
+  /api/v1/admin/assignments/{assignmentId}/response:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignments~1%7BassignmentId%7D~1response'
+  /api/v1/admin/assignments/{assignmentId}/cancellation:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignments~1%7BassignmentId%7D~1cancellation'
+  /api/v1/admin/assignments/{assignmentId}/release:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignments~1%7BassignmentId%7D~1release'
+  /api/v1/admin/assignments/{assignmentId}/replacement:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignments~1%7BassignmentId%7D~1replacement'
+  /api/v1/admin/provider-schedules/{providerId}:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1provider-schedules~1%7BproviderId%7D'
   /api/v1/markets/{code}/payment-methods:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1payment-methods'
   /api/v1/invoices/{invoiceId}/checkout:
