@@ -35,6 +35,8 @@ tags:
     description: Sign-in, sessions, step-up verification and maker-checker approvals (identity module)
   - name: catalogue
     description: Service catalogue and service forms (catalogue module)
+  - name: pricing
+    description: Price books, price test cases and their maker-checker publication (pricing module)
   - name: booking
     description: Service requests and offers, from submission to acceptance (booking module)
   - name: billing
@@ -88,6 +90,30 @@ paths:
     $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1catalogue~1services~1%7BserviceCode%7D'
   /api/v1/markets/{code}/catalogue/services/{serviceCode}/form:
     $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1catalogue~1services~1%7BserviceCode%7D~1form'
+  /api/v1/admin/catalogue/services:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1admin~1catalogue~1services'
+  /api/v1/admin/catalogue/services/{serviceCode}:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1admin~1catalogue~1services~1%7BserviceCode%7D'
+  /api/v1/admin/catalogue/services/{serviceCode}/form-versions:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1admin~1catalogue~1services~1%7BserviceCode%7D~1form-versions'
+  /api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1admin~1catalogue~1services~1%7BserviceCode%7D~1form-versions~1%7BversionId%7D'
+  /api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}/publication:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1admin~1catalogue~1services~1%7BserviceCode%7D~1form-versions~1%7BversionId%7D~1publication'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions:
+    $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}:
+    $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/test-runs:
+    $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D~1test-runs'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/preview:
+    $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D~1preview'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/submission:
+    $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D~1submission'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/decision:
+    $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D~1decision'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/discard:
+    $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D~1discard'
   /api/v1/requests:
     $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests'
   /api/v1/requests/{requestId}:

@@ -510,6 +510,368 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/catalogue/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the services of the market, for staff
+         * @description Staff: every service of the market named by `X-Market`, active or not, in display order (category, then service), with its texts as edited (including the `needsReview` flag) and the form version in effect. `category` keeps the services of one category; an unknown category gives an empty list. Staff only, with `catalogue.view-services` in the market (403 otherwise; customers and providers are answered with 403). A missing `X-Market` header is answered with 400. OPEN-QUESTION (P0.29b, Q1): the permission codes are proposed here, and which roles hold them is open (identity seeds no roles).
+         */
+        get: operations["listAdminCatalogueServices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/catalogue/services/{serviceCode}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a service with its variants and form versions, for staff
+         * @description Staff: one service of the market named by `X-Market`, active or not, with every variant (active or not), the coverage zones it is available in, the form version in effect and the form version being prepared (a draft or one awaiting publication), if any. The service record itself is not versioned: its form (here) and its price book (pricing module) are (Design §5.6). Staff only, with `catalogue.view-services` in the market (403 otherwise). A service the market does not have is answered with 404, and a missing `X-Market` header with 400.
+         */
+        get: operations["getAdminCatalogueService"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/catalogue/services/{serviceCode}/form-versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List every version of a service's form
+         * @description Staff: every version of the service's customer form (Design §5.5, §5.6), oldest first, in every status, without their definitions (read one version for its definition). Old versions stay readable for good. Staff only, with `catalogue.view-services` in the market named by `X-Market` (403 otherwise). A service the market does not have is answered with 404.
+         */
+        get: operations["listAdminServiceFormVersions"];
+        put?: never;
+        /**
+         * Start the next version of a service's form as a draft
+         * @description Staff: starts the next version of the service's form as a DRAFT, with a whole definition in the format of `contracts/forms/form-definition.schema.json` (usually the version in effect, edited). The backend checks the definition (422 with every problem, each with its JSON pointer). A form has at most one open version (a draft): another one is answered with 409 `config-version-conflict`. Staff only, with `catalogue.manage-forms` and `catalogue.view-services` in the market named by `X-Market` (403 otherwise). The `Idempotency-Key` makes a retry return the first answer instead of a 409.
+         */
+        post: operations["createAdminServiceFormDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's form.
+                 * @example 01a2a96c-a780-7101-8000-000000000002
+                 */
+                versionId: components["parameters"]["FormVersionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one version of a service's form
+         * @description Staff: one version of the service's form, in any status, with its whole definition as edited (texts keep their `needsReview` flag). Staff only, with `catalogue.view-services` in the market named by `X-Market` (403 otherwise). A version that is not one of this service's form versions in the market is answered with 404.
+         */
+        get: operations["getAdminServiceFormVersion"];
+        /**
+         * Replace a draft form version's definition
+         * @description Staff: replaces the whole definition (and the change summary) of a DRAFT version, with the `lockVersion` the editor read: a stale one is answered with 409 `concurrent-change`, so two editors never overwrite each other. A version that is not a draft is answered with 409 `config-version-state-conflict`, and an invalid definition with 422. Staff only, with `catalogue.manage-forms` and `catalogue.view-services` in the market named by `X-Market` (403 otherwise).
+         */
+        put: operations["updateAdminServiceFormDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}/publication": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's form.
+                 * @example 01a2a96c-a780-7101-8000-000000000002
+                 */
+                versionId: components["parameters"]["FormVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a draft form version
+         * @description Staff: publishes a DRAFT version, with the `lockVersion` the publisher read, in effect from `effectiveFrom` (in the future) or from now if it is left out. A published version is never changed again; the version it supersedes stays readable, and requests answered with it keep it. Publication is recorded in the status history and the AuditLog (`config.version.published`). A stale `lockVersion` is answered with 409 `concurrent-change`, a version that is not a draft with 409 `config-version-state-conflict`, and an `effectiveFrom` in the past with 422. Staff only, with `catalogue.publish-forms` and `catalogue.view-services` in the market named by `X-Market` (403 otherwise). OPEN-QUESTION (P0.29b, Q2): Design §9.2 makes pricing changes maker-checker actions but does not name form changes, and P0.21 publishes a form directly. Placeholder: a direct publication by a holder of `catalogue.publish-forms`. A form change can change a price only through its pricing dimensions, and a price book whose dimensions the new form no longer gives is refused when it is approved (pricing).
+         */
+        post: operations["publishAdminServiceFormVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/pricing/price-books/{serviceCode}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List every version of a service's price book
+         * @description Staff: every version of the service's price book, oldest first, in every status, without their content (read one version for it). Old versions stay readable for good. Staff only, with `pricing.view-price-books` in the market named by `X-Market` (403 otherwise). A service the market does not have is answered with 404; a service without a price book gives an empty list.
+         */
+        get: operations["listAdminPriceBookVersions"];
+        put?: never;
+        /**
+         * Start the next version of a service's price book as a draft
+         * @description Staff: starts the next version of the service's price book as a DRAFT, with whole content in the price book format (usually the version in effect, edited). The backend checks the content (422 with every problem, each with its JSON pointer into `content`), including that its variants are active variants of the service and that every test case can be priced; whether the test cases give their expected prices is the test run's question, so a draft whose prices changed can be saved. A price book has at most one open version: another one is answered with 409 `config-version-conflict`. Staff only, with `pricing.manage-price-books` and `pricing.view-price-books` in the market named by `X-Market` (403 otherwise).
+         */
+        post: operations["createAdminPriceBookDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one version of a service's price book
+         * @description Staff: one version of the service's price book, in any status, with its content, the form version its dimensions are checked against, and, once it was sent for approval, its approval request. Staff only, with `pricing.view-price-books` in the market named by `X-Market` (403 otherwise). A version that is not one of this service's price book versions in the market is answered with 404.
+         */
+        get: operations["getAdminPriceBookVersion"];
+        /**
+         * Replace a draft price book version's content
+         * @description Staff: replaces the whole content (and the change summary) of a DRAFT version, with the `lockVersion` the editor read: a stale one is answered with 409 `concurrent-change`. A version that is not a draft is answered with 409 `config-version-state-conflict`, and content the backend refuses with 422, as for `createAdminPriceBookDraft`. Staff only, with `pricing.manage-price-books` and `pricing.view-price-books` in the market named by `X-Market` (403 otherwise).
+         */
+        put: operations["updateAdminPriceBookDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/test-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the price test cases against a version
+         * @description Staff: runs the price test cases against a version in any status (see the file header): its own cases and, when the price book has a published version other than this one, every case of the latest such version. Each result shows the expected total, the computed price with its lines (when the case could be priced) and whether it passed. The run is computed now and not stored; it changes nothing, so it needs no Idempotency-Key. Its `fingerprint` is what the checker approves with. Staff only, with `pricing.view-price-books` in the market named by `X-Market` (403 otherwise). A version of another service, or none, is answered with 404.
+         */
+        post: operations["runAdminPriceTestCases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Price a sample input with a version
+         * @description Staff: Admin's price preview (Design §9.1). Prices one sample input (a variant, pricing dimension values and conditions, the shape of a test case's input) with a version in any status, a draft included, and stores nothing. An input the version cannot price (an unknown variant, a missing or wrong dimension value) is answered with 422. Staff only, with `pricing.view-price-books` in the market named by `X-Market` (403 otherwise).
+         */
+        post: operations["previewAdminPrice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a draft price book version for approval
+         * @description Staff, the maker: sends a DRAFT version for maker-checker approval, with the `lockVersion` they read, to take effect at `effectiveFrom` (in the future) once approved, or at the approval if it is left out (see the file header). The backend runs the test cases first: if one of the version's own cases fails, nothing changes and it is answered with 422 `price-test-cases-failed`, with the run. A book that no longer matches the catalogue or the form in effect at that time is answered with 422 and each problem. On success the version is PENDING_APPROVAL and frozen, its approval request is recorded (identity), and the submission is in the status history and the AuditLog with the run's summary. A stale `lockVersion` is answered with 409 `concurrent-change`, and a version that is not a draft with 409 `config-version-state-conflict`. Staff only, with `pricing.manage-price-books` and `pricing.view-price-books` in the market named by `X-Market` (403 otherwise). OPEN-QUESTION (P0.29b, Q5): whether a maker may schedule a price change for later, and how far ahead, is not settled (Design §5.6: "publishing makes it active from a set time"). Placeholder: any future time; offers and agreements already made keep their price snapshots.
+         */
+        post: operations["submitAdminPriceBookVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject a price book version awaiting approval
+         * @description Staff, the checker: decides a PENDING_APPROVAL version (see the file header). APPROVE needs `reviewedTestRun`, the fingerprint of the run they reviewed, and publishes the version: from then on new prices come from it, and the version it supersedes stays readable. A run that now comes out differently is answered with 409 `price-test-run-changed` (run and review again), and a book that no longer matches the catalogue or the form with 422. REJECT needs a `reason` and leaves the version REJECTED. The decision is recorded on the identity approval request, in the status history and in the AuditLog, with the run's summary. A version that is not awaiting approval is answered with 409 `config-version-state-conflict`. Staff only, with `pricing.approve-price-books` and `pricing.view-price-books` in the market named by `X-Market`, and never a maker of the version (403 otherwise).
+         */
+        post: operations["decideAdminPriceBookVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abandon a draft price book version
+         * @description Staff: abandons a DRAFT version, with the `lockVersion` they read; it stays readable as DISCARDED, and a new draft can be started. A stale `lockVersion` is answered with 409 `concurrent-change`, and a version that is not a draft with 409 `config-version-state-conflict` (a version awaiting approval is withdrawn by rejecting it). Staff only, with `pricing.manage-price-books` and `pricing.view-price-books` in the market named by `X-Market` (403 otherwise).
+         */
+        post: operations["discardAdminPriceBookDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/requests": {
         parameters: {
             query?: never;
@@ -3927,6 +4289,413 @@ export interface components {
             /** @description The definition, both layers, as published, except that translated texts carry no needsReview flag: that is an editorial marker, left out of the public API as for every catalogue text. The dimension keys and sensitivities are part of it. */
             definition: components["schemas"]["form-definition.schema"];
         };
+        /** @description A catalogue text as staff edit it: CatalogueText with its editorial flag. `needsReview` is true for an AI-written or unchecked translation until a native speaker has checked it (AGENTS.md); it never reaches customers. */
+        AdminCatalogueText: {
+            /**
+             * @description BCP 47 language tag.
+             * @example en
+             */
+            language: string;
+            name: string;
+            description: string;
+            needsReview: boolean;
+        };
+        /** @description One version of a service's form (P0.21): the reference a request, a price book version or a snapshot keeps, to read that version again. */
+        AdminFormVersionRef: {
+            serviceCode: components["schemas"]["Code"];
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+        };
+        AdminCatalogueServiceSummary: {
+            code: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            riskTier: components["schemas"]["Code"];
+            /** @description The models the service allows, in the order of `ServiceModel`. */
+            models: components["schemas"]["ServiceModel"][];
+            /** @description Whether it is sample data rather than a real offer. */
+            illustrative: boolean;
+            /** @description Whether customers see it (in an active category). */
+            active: boolean;
+            texts: components["schemas"]["AdminCatalogueText"][];
+            /** @description The form version in effect now. Absent when the service has no published form in effect. */
+            formInEffect?: components["schemas"]["AdminFormVersionRef"];
+        };
+        AdminCatalogueServiceList: {
+            items: components["schemas"]["AdminCatalogueServiceSummary"][];
+        };
+        AdminCatalogueVariant: {
+            code: components["schemas"]["Code"];
+            sortOrder: number;
+            active: boolean;
+            texts: components["schemas"]["AdminCatalogueText"][];
+        };
+        AdminCatalogueService: {
+            code: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            riskTier: components["schemas"]["Code"];
+            /** @description The models the service allows, in the order of `ServiceModel`. */
+            models: components["schemas"]["ServiceModel"][];
+            /** @description Whether it is sample data rather than a real offer. */
+            illustrative: boolean;
+            /** @description Whether customers see it (in an active category). */
+            active: boolean;
+            texts: components["schemas"]["AdminCatalogueText"][];
+            /** @description Every variant, active or not, in display order. A price book prices the active ones. */
+            variants: components["schemas"]["AdminCatalogueVariant"][];
+            /** @description The coverage zones the service is available in, ordered by ID. */
+            zoneIds: string[];
+            /** @description The form version in effect now. Absent when there is none. */
+            formInEffect?: components["schemas"]["AdminFormVersionRef"];
+            /** @description The form version being prepared: a draft, or a version published to take effect later. Absent when there is none. */
+            formInPreparation?: components["schemas"]["AdminFormVersionRef"];
+        };
+        /**
+         * @description The status of a configuration version (P0.20's ConfigVersionLifecycle, Design §5.6). DRAFT: being edited, the only status whose content can change. PENDING_APPROVAL: sent for maker-checker approval, frozen. PUBLISHED: never changed again; in effect from its `effectiveFrom` until a later published version takes over (see `inEffect`). ARCHIVED: withdrawn after it was superseded, or cancelled before it took effect. REJECTED: refused by the checker. DISCARDED: a draft abandoned before publication. Every version stays readable for good.
+         * @enum {string}
+         */
+        AdminConfigVersionStatus: "DRAFT" | "PENDING_APPROVAL" | "PUBLISHED" | "ARCHIVED" | "REJECTED" | "DISCARDED";
+        /** @description The record's optimistic-lock version. Send the one you read with a change; a stale one is answered with 409 `concurrent-change` (reload and retry), so two operators never overwrite each other. */
+        LockVersion: number;
+        /** @description One version of a service's form, without its definition. `lockVersion` changes with every edit of a draft; send it with the next change. */
+        AdminServiceFormVersionSummary: {
+            serviceCode: components["schemas"]["Code"];
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+            status: components["schemas"]["AdminConfigVersionStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Whether this is the version in effect now. */
+            inEffect: boolean;
+            /**
+             * Format: date-time
+             * @description When a published version takes, or took, effect (UTC). Absent before publication.
+             */
+            effectiveFrom?: string;
+            /** @description The maker's note on what changed. Never personal data. */
+            changeSummary?: string;
+            /** @description SHA-256 of the canonical definition, which snapshots and audit entries record. */
+            contentHash: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        AdminServiceFormVersionList: {
+            items: components["schemas"]["AdminServiceFormVersionSummary"][];
+        };
+        AdminServiceFormDraftInput: {
+            /** @description The whole definition, in the format of `contracts/forms/form-definition.schema.json`. */
+            definition: components["schemas"]["form-definition.schema"];
+            /** @description What changes, for the version's history. Never personal data. */
+            changeSummary?: string;
+        };
+        /** @description One version of a service's form (AdminServiceFormVersionSummary) with its whole definition, as edited. */
+        AdminServiceFormVersion: {
+            serviceCode: components["schemas"]["Code"];
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+            status: components["schemas"]["AdminConfigVersionStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Whether this is the version in effect now. */
+            inEffect: boolean;
+            /**
+             * Format: date-time
+             * @description When a published version takes, or took, effect (UTC). Absent before publication.
+             */
+            effectiveFrom?: string;
+            /** @description The maker's note on what changed. Never personal data. */
+            changeSummary?: string;
+            /** @description SHA-256 of the canonical definition, which snapshots and audit entries record. */
+            contentHash: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description The definition, both layers, in the format of `contracts/forms/form-definition.schema.json`, with the `needsReview` flags of its translated texts. */
+            definition: components["schemas"]["form-definition.schema"];
+        };
+        InputError: {
+            /** @description JSON pointer to the value in the request body, for example `/form/answers/bedrooms`. */
+            pointer: string;
+            /** @description A stable error code for the client's own translated message, for example `required`, `out_of_range`, `outside_coverage` or `provider_not_eligible`; form answers use the codes of `packages/forms`. */
+            code: string;
+        };
+        /** @description RFC 9457 problem details (shared Problem) with the list of what is wrong. */
+        InvalidInputProblem: components["schemas"]["Problem"] & {
+            errors: components["schemas"]["InputError"][];
+        };
+        /** @description The problem for an Idempotency-Key used with another path or body (shared Problem, no `errors`). */
+        IdempotencyKeyReusedProblem: components["schemas"]["Problem"] & {
+            /** @constant */
+            type: "urn:home-service:problem:idempotency-key-reused";
+        };
+        AdminServiceFormDraftUpdate: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description The whole definition, replacing the draft's. */
+            definition: components["schemas"]["form-definition.schema"];
+            /** @description What changes, for the version's history. Never personal data. */
+            changeSummary?: string;
+        };
+        AdminServiceFormPublication: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: date-time
+             * @description When the version takes effect (UTC), in the future. Left out, it takes effect now.
+             */
+            effectiveFrom?: string;
+            /** @description Why, for the status history and the AuditLog. Never personal data. */
+            reason?: string;
+        };
+        /** @description One version of a service's price book, without its content. `lockVersion` changes with every edit of a draft; send it with the next change. */
+        AdminPriceBookVersionSummary: {
+            serviceCode: components["schemas"]["Code"];
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+            status: components["schemas"]["AdminConfigVersionStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Whether this is the version new prices come from now. */
+            inEffect: boolean;
+            /**
+             * Format: date-time
+             * @description When a published version takes, or took, effect (UTC). Absent before publication.
+             */
+            effectiveFrom?: string;
+            /**
+             * Format: date-time
+             * @description The time the maker asked for when sending it for approval, if any.
+             */
+            requestedEffectiveFrom?: string;
+            /** @description The maker's note on what changed. Never personal data. */
+            changeSummary?: string;
+            /** @description SHA-256 of the canonical content, which price snapshots and audit entries record. */
+            contentHash: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description Its maker-checker approval request (identity), once it was sent for approval. Absent for a draft. */
+            approval?: components["schemas"]["Approval"];
+        };
+        AdminPriceBookVersionList: {
+            items: components["schemas"]["AdminPriceBookVersionSummary"][];
+        };
+        /**
+         * @description The pricing rule type that made a price line (Design §5.6). Copied from pricing's PriceRuleType.
+         * @enum {string}
+         */
+        PriceRuleType: "BASE" | "PER_UNIT" | "TIERED" | "MINIMUM" | "SURCHARGE" | "DISCOUNT" | "ROUNDING" | "TAX";
+        /** @description One rule. Every rule has a type, a code (lower-case words joined by hyphens, unique in the book) and labels by language code (English required; in an active market only its languages). The other properties depend on the type: BASE and MINIMUM `amount`; PER_UNIT `dimension` and `rate`; TIERED `dimension`, `mode` (FLAT, PER_UNIT or GRADUATED) and `tiers` (each `upTo` and `amount`, the last without `upTo`); SURCHARGE and DISCOUNT `amount` or `percent`; ROUNDING `increment`, `mode` and `lineMode`; TAX `rate`, `inclusive` and `mode`. A charge, minimum, surcharge or discount may have `when`: the `variants`, `conditions` and dimension tests (`equals`, `in`, `includes`, `atLeast`, `atMost`) that must all hold for it to apply. Amounts are DecimalAmount strings. The backend refuses anything else, with the pointer to it. */
+        AdminPriceRule: {
+            type: components["schemas"]["PriceRuleType"];
+            code: components["schemas"]["Code"];
+            /** @description The rule's text by language code (two or three lower-case letters), shown on the price breakdown. */
+            labels: {
+                en: string;
+            } & {
+                [key: string]: string;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * @description A fact about when the work happens that a surcharge can depend on (Design §5.2). Copied from pricing's PriceCondition.
+         * @enum {string}
+         */
+        PriceCondition: "URGENT" | "SAME_DAY" | "PUBLIC_HOLIDAY" | "OUT_OF_HOURS";
+        /** @description What a price is calculated from: a variant, pricing-dimension values and the conditions that hold. A COUNT value is an integer, CODE a string, FLAG a boolean and CODES an array of strings. Never raw form answers: those become dimensions through the form version. */
+        AdminPriceInput: {
+            variant: components["schemas"]["Code"];
+            dimensions: {
+                [key: string]: number | boolean | string | string[];
+            };
+            conditions?: components["schemas"]["PriceCondition"][];
+        };
+        /** @description An amount inside a price book: a decimal string in the book's currency, with no more decimal places than the currency has (ETB 2, UGX 0), never a JSON number. */
+        DecimalAmount: string;
+        /** @description A price test case (Design §5.6): a name unique in the version, a sample input, and the total it must give, optionally with its lines (each line's rule code and amount). */
+        AdminPriceTestCase: {
+            name: string;
+            input: components["schemas"]["AdminPriceInput"];
+            expected: {
+                total: components["schemas"]["DecimalAmount"];
+                lines?: {
+                    rule: string;
+                    amount: components["schemas"]["DecimalAmount"];
+                }[];
+            };
+        };
+        /** @description A price book version's content, in the price book format, version 1 (pricing's PriceBookReader, which the backend checks it with; a JSON Schema of the format is a follow-up). `currency` is the market's. `variants` are the variant codes it prices. `dimensions` names every pricing dimension a rule or test case reads, with its kind (COUNT, CODE, FLAG or CODES), keys of the service's form. `rules` are grouped in the order of the rule types, which is the evaluation order (BASE, PER_UNIT, TIERED, MINIMUM, SURCHARGE, DISCOUNT, ROUNDING, TAX), with exactly one ROUNDING rule and at least one charge. `testCases` are the price test cases. Every amount, percentage, rounding mode and increment comes from here: the backend has no default. */
+        AdminPriceBookContent: {
+            /** @description ISO 4217 code; the market's currency. */
+            currency: string;
+            variants: components["schemas"]["Code"][];
+            /** @description The pricing dimensions the book reads, by key, with their kind. */
+            dimensions: {
+                [key: string]: "COUNT" | "CODE" | "FLAG" | "CODES";
+            };
+            rules: components["schemas"]["AdminPriceRule"][];
+            testCases: components["schemas"]["AdminPriceTestCase"][];
+        };
+        AdminPriceBookDraftInput: {
+            content: components["schemas"]["AdminPriceBookContent"];
+            /** @description What changes, for the version's history and the checker. Never personal data. */
+            changeSummary?: string;
+        };
+        /** @description One version of a service's price book (AdminPriceBookVersionSummary) with its content and the form version it is checked against. */
+        AdminPriceBookVersion: {
+            serviceCode: components["schemas"]["Code"];
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+            status: components["schemas"]["AdminConfigVersionStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Whether this is the version new prices come from now. */
+            inEffect: boolean;
+            /**
+             * Format: date-time
+             * @description When a published version takes, or took, effect (UTC). Absent before publication.
+             */
+            effectiveFrom?: string;
+            /**
+             * Format: date-time
+             * @description The time the maker asked for when sending it for approval, if any.
+             */
+            requestedEffectiveFrom?: string;
+            /** @description The maker's note on what changed. Never personal data. */
+            changeSummary?: string;
+            /** @description SHA-256 of the canonical content, which price snapshots and audit entries record. */
+            contentHash: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description Its maker-checker approval request (identity), once it was sent for approval. Absent for a draft. */
+            approval?: components["schemas"]["Approval"];
+            content: components["schemas"]["AdminPriceBookContent"];
+            /** @description The service's form version (P0.21) whose pricing dimensions this version's are checked against: the one in effect at its effective time, or now for a version not yet published. Absent when the service has no form in effect then, which submission refuses for a book with dimensions. */
+            formVersion?: components["schemas"]["AdminFormVersionRef"];
+        };
+        PriceBookVersionRef: {
+            /** @description The price book's key, the service code. */
+            key: string;
+            version: number;
+        };
+        /** @description Identifies a test run's outcome: the tested and superseded versions and every result with the prices it gave (SHA-256, lower-case hex). */
+        Fingerprint: string;
+        /**
+         * @description PASSED: the computed price is the expected one. CHANGED: it differs. NOT_PRICED: the tested version cannot price the case's input (for example an unknown variant). REMOVED: a case of the superseded version that the tested version no longer has. INPUT_CHANGED: the tested version has a case of that name with another input. Only PASSED passes.
+         * @enum {string}
+         */
+        AdminPriceTestCaseOutcome: "PASSED" | "CHANGED" | "NOT_PRICED" | "REMOVED" | "INPUT_CHANGED";
+        /**
+         * @description An amount of money. `amount` is a decimal string with exactly the currency's exponent of decimal places (ETB 2, UGX 0), never a JSON number, so clients never parse it into floating point and UGX never shows minor units. Clients display it; they never calculate prices.
+         * @example {
+         *       "amount": "1250.00",
+         *       "currency": "ETB"
+         *     }
+         * @example {
+         *       "amount": "85000",
+         *       "currency": "UGX"
+         *     }
+         */
+        MoneyAmount: {
+            /** @example 1250.00 */
+            amount: string;
+            /**
+             * @description ISO 4217 code.
+             * @example ETB
+             */
+            currency: string;
+        };
+        /** @description One line of the price breakdown. */
+        OfferPriceLine: {
+            /** @description The code of the rule that made the line, unique in its price book. */
+            rule: string;
+            type: components["schemas"]["PriceRuleType"];
+            /** @description The line's text in each language, from the price book (the shape of catalogue names). */
+            labels: components["schemas"]["CatalogueName"][];
+            /** @description The units charged, for a per-unit or tiered line. */
+            quantity?: number;
+            unitAmount?: components["schemas"]["MoneyAmount"];
+            /** @description The percentage applied, for a percentage surcharge, discount or tax, as a decimal string. */
+            percent?: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /** @description A tax already included in the price, shown but not added to the total. */
+            informational: boolean;
+        };
+        /** @description A price the backend calculated: the total and the breakdown, each line as on an offer (booking's OfferPriceLine). The total is the exact sum of the lines that are not informational. */
+        AdminPriceQuote: {
+            total: components["schemas"]["MoneyAmount"];
+            lines: components["schemas"]["OfferPriceLine"][];
+        };
+        /** @description One test case's result: where it is defined, its expected total, the price the tested version computed (absent when the case was not priced, with `problem` saying why) and the outcome. */
+        AdminPriceTestCaseResult: {
+            /** @description The version whose test case it is (the tested version, or the published version it supersedes). */
+            definedIn: components["schemas"]["PriceBookVersionRef"];
+            name: string;
+            outcome: components["schemas"]["AdminPriceTestCaseOutcome"];
+            expectedTotal: components["schemas"]["MoneyAmount"];
+            computed?: components["schemas"]["AdminPriceQuote"];
+            /** @description Why the case was not priced, for the maker (developer-facing English). Absent when it was priced. */
+            problem?: string;
+        };
+        /** @description The price test cases run against a version (see the file header): the tested version's results first, then the superseded version's. `passed` is true when every result passed, `ownTestCasesPassed` when every result of the tested version's own cases did (which submission requires). `summary` is the line the status history and the AuditLog record: the fingerprint and how many passed, never prices. */
+        AdminPriceTestRun: {
+            tested: components["schemas"]["PriceBookVersionRef"];
+            /** @description The tested content's hash. */
+            contentHash: string;
+            /** @description The latest published version other than the tested one, whose cases were also run. Absent when there is none. */
+            supersedes?: components["schemas"]["PriceBookVersionRef"];
+            fingerprint: components["schemas"]["Fingerprint"];
+            passed: boolean;
+            ownTestCasesPassed: boolean;
+            summary: string;
+            results: components["schemas"]["AdminPriceTestCaseResult"][];
+        };
+        /** @description The problem for a version whose own test cases do not all give their expected prices: the shared Problem with the run, so the maker sees each case's expected and computed price. */
+        PriceTestCasesFailedProblem: components["schemas"]["Problem"] & {
+            /** @constant */
+            type: "urn:home-service:problem:price-test-cases-failed";
+            testRun: components["schemas"]["AdminPriceTestRun"];
+        };
+        AdminPriceBookDraftUpdate: {
+            lockVersion: components["schemas"]["LockVersion"];
+            content: components["schemas"]["AdminPriceBookContent"];
+            /** @description What changes, for the version's history and the checker. Never personal data. */
+            changeSummary?: string;
+        };
+        AdminPriceBookSubmission: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: date-time
+             * @description When the version is to take effect once approved (UTC), in the future. Left out, at the approval.
+             */
+            effectiveFrom?: string;
+            /** @description For the checker, the status history and the AuditLog. Never personal data. */
+            note?: string;
+        };
+        /** @description The checker's decision. APPROVE needs `reviewedTestRun`; REJECT needs `reason`. */
+        AdminPriceBookDecision: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            reviewedTestRun?: components["schemas"]["Fingerprint"];
+            /** @description Why, for the approval request, the status history and the AuditLog. Never personal data. */
+            reason?: string;
+        } & ({
+            /** @constant */
+            decision?: "APPROVE";
+        } | {
+            /** @constant */
+            decision?: "REJECT";
+        });
+        AdminPriceBookDiscard: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, for the status history. Never personal data. */
+            reason?: string;
+        };
         /**
          * @description A short, readable reference, unique in the market (AGENTS.md: reference codes), for example `RQ-4F7K-2M9X` for a request and `OF-8N2P-5T6V` for an offer. Read it out to the customer instead of the ID.
          * @example RQ-4F7K-2M9X
@@ -4087,8 +4856,6 @@ export interface components {
             /** Format: date-time */
             respondedAt?: string;
         };
-        /** @description The record's optimistic-lock version. Send the one you read with a change; a stale one is answered with 409 `concurrent-change` (reload and retry), so two operators never overwrite each other. */
-        LockVersion: number;
         /** @description A customer's submitted service requirements, before an offer (glossary), as the customer sees them. */
         CustomerRequest: {
             /** Format: uuid */
@@ -4118,16 +4885,6 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
             lockVersion: components["schemas"]["LockVersion"];
-        };
-        InputError: {
-            /** @description JSON pointer to the value in the request body, for example `/form/answers/bedrooms`. */
-            pointer: string;
-            /** @description A stable error code for the client's own translated message, for example `required`, `out_of_range`, `outside_coverage` or `provider_not_eligible`; form answers use the codes of `packages/forms`. */
-            code: string;
-        };
-        /** @description RFC 9457 problem details (shared Problem) with the list of what is wrong. */
-        InvalidInputProblem: components["schemas"]["Problem"] & {
-            errors: components["schemas"]["InputError"][];
         };
         /** @description A question's ID in the service's form definition. */
         QuestionId: string;
@@ -4170,57 +4927,6 @@ export interface components {
          * @enum {string}
          */
         AgreementKind: "ONE_TIME_ORDER" | "RECURRING_PLAN" | "PLACEMENT";
-        /**
-         * @description An amount of money. `amount` is a decimal string with exactly the currency's exponent of decimal places (ETB 2, UGX 0), never a JSON number, so clients never parse it into floating point and UGX never shows minor units. Clients display it; they never calculate prices.
-         * @example {
-         *       "amount": "1250.00",
-         *       "currency": "ETB"
-         *     }
-         * @example {
-         *       "amount": "85000",
-         *       "currency": "UGX"
-         *     }
-         */
-        MoneyAmount: {
-            /** @example 1250.00 */
-            amount: string;
-            /**
-             * @description ISO 4217 code.
-             * @example ETB
-             */
-            currency: string;
-        };
-        /**
-         * @description The pricing rule type that made a price line (Design §5.6). Copied from pricing's PriceRuleType.
-         * @enum {string}
-         */
-        PriceRuleType: "BASE" | "PER_UNIT" | "TIERED" | "MINIMUM" | "SURCHARGE" | "DISCOUNT" | "ROUNDING" | "TAX";
-        /** @description One line of the price breakdown. */
-        OfferPriceLine: {
-            /** @description The code of the rule that made the line, unique in its price book. */
-            rule: string;
-            type: components["schemas"]["PriceRuleType"];
-            /** @description The line's text in each language, from the price book (the shape of catalogue names). */
-            labels: components["schemas"]["CatalogueName"][];
-            /** @description The units charged, for a per-unit or tiered line. */
-            quantity?: number;
-            unitAmount?: components["schemas"]["MoneyAmount"];
-            /** @description The percentage applied, for a percentage surcharge, discount or tax, as a decimal string. */
-            percent?: string;
-            amount: components["schemas"]["MoneyAmount"];
-            /** @description A tax already included in the price, shown but not added to the total. */
-            informational: boolean;
-        };
-        PriceBookVersionRef: {
-            /** @description The price book's key, the service code. */
-            key: string;
-            version: number;
-        };
-        /**
-         * @description A fact about when the work happens that a surcharge can depend on (Design §5.2). Copied from pricing's PriceCondition.
-         * @enum {string}
-         */
-        PriceCondition: "URGENT" | "SAME_DAY" | "PUBLIC_HOLIDAY" | "OUT_OF_HOURS";
         /** @description The offer version's price: its stored price snapshot (Design §10.6), which never changes once made. The total is the exact sum of the lines that count towards it. Clients display it and never calculate. OPEN-QUESTION (P1.A0-C, Q9): for a recurring plan, whether the offer's price is per visit, per cycle or for the whole plan, and the cycle length the customer pays in advance for (Design §4, "for example 4 weeks"), are not settled between pricing, scheduling (the agreed price of one occurrence) and billing. Placeholder: the snapshot prices one occurrence; the cycle is billing's (P0.26). */
         OfferPrice: {
             /** Format: uuid */
@@ -5757,11 +6463,6 @@ export interface components {
             aspects?: components["schemas"]["RatingAspectScore"][];
             /** @description Written feedback for home-service (never shown to the provider word for word). Please do not include phone numbers, addresses or other personal details. Never logged. */
             feedback?: string;
-        };
-        /** @description The problem for an Idempotency-Key used with another path or body (shared Problem, no `errors`). */
-        IdempotencyKeyReusedProblem: components["schemas"]["Problem"] & {
-            /** @constant */
-            type: "urn:home-service:problem:idempotency-key-reused";
         };
         /**
          * @description VERIFIED: by the customer's code or QR value, or by operations. PENDING_VERIFICATION: a GPS check-in awaiting operations. REJECTED: operations rejected it.
@@ -7462,6 +8163,46 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 409, with one of four problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the version at the same time; reload and retry. `urn:home-service:problem:config-version-state-conflict`: the version's status does not allow this, for example editing a published version; retrying does not help. `urn:home-service:problem:config-version-conflict`: the form already has an open version. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
+        CatalogueAdminConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): for example a form definition the backend refuses (each problem with its JSON pointer into the definition) or an `effectiveFrom` in the past. Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without `errors`): this Idempotency-Key was used with another path or body. */
+        CatalogueAdminInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 409, with one of five problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the version or decided it at the same time; reload and retry. `urn:home-service:problem:config-version-state-conflict`: the version's status does not allow this, for example editing a version awaiting approval; retrying does not help. `urn:home-service:problem:config-version-conflict`: the price book already has an open version. `urn:home-service:problem:price-test-run-changed`: the test run no longer comes out as the one reviewed; run the test cases again and review them. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
+        PricingConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of three bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): for example price book content the backend refuses (each problem with its JSON pointer into `content`), a variant the service does not have, a dimension the form does not give, an input the version cannot price, or an `effectiveFrom` in the past. Or `urn:home-service:problem:price-test-cases-failed`, with the test run: the version's own test cases do not all pass. Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without `errors`): this Idempotency-Key was used with another path or body. */
+        PricingInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["PriceTestCasesFailedProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
         /** @description Well-formed, but not acceptable: for example answers that fail their form version's validation, an address outside every coverage zone, or a service that is not active. */
         InvalidInput: {
             headers: {
@@ -7790,6 +8531,21 @@ export interface components {
          * @example house-cleaning
          */
         ServiceCode: components["schemas"]["Code"];
+        /**
+         * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+         * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+         */
+        IdempotencyKey: string;
+        /**
+         * @description The ID of one version of the service's form.
+         * @example 01a2a96c-a780-7101-8000-000000000002
+         */
+        FormVersionId: string;
+        /**
+         * @description The ID of one version of the service's price book.
+         * @example 01a2b100-0000-7000-8000-000000000002
+         */
+        PriceBookVersionId: string;
         /** @description The most items to return (default 50). */
         Limit: number;
         /** @description The `nextCursor` of the previous page, to get the next one. */
@@ -7859,11 +8615,6 @@ export interface components {
         LeaveStatusFilter: components["schemas"]["LeaveRequestStatus"][];
         /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
         OccurrenceId: string;
-        /**
-         * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
-         * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
-         */
-        IdempotencyKey: string;
         /**
          * @description The local date, in each occurrence's own time zone (default: today in the market's time zone).
          * @example 2027-01-12
@@ -9162,6 +9913,1936 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminCatalogueServices: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Code of a category.
+                 * @example cleaning
+                 */
+                category?: components["schemas"]["Code"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The market's services. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "code": "house-cleaning",
+                     *           "categoryCode": "cleaning",
+                     *           "riskTier": "standard",
+                     *           "models": [
+                     *             "ONE_TIME_VISIT",
+                     *             "RECURRING_PLAN"
+                     *           ],
+                     *           "illustrative": true,
+                     *           "active": true,
+                     *           "texts": [
+                     *             {
+                     *               "language": "am",
+                     *               "name": "የቤት ጽዳት",
+                     *               "description": "ለማሳያ የቀረበ አገልግሎት፦ የቤት መደበኛ እና ጥልቅ ጽዳት።",
+                     *               "needsReview": true
+                     *             },
+                     *             {
+                     *               "language": "en",
+                     *               "name": "House cleaning",
+                     *               "description": "Illustrative sample service: regular and deep cleaning of a home.",
+                     *               "needsReview": false
+                     *             }
+                     *           ],
+                     *           "formInEffect": {
+                     *             "serviceCode": "house-cleaning",
+                     *             "version": 1,
+                     *             "versionId": "01a2a96c-a780-7101-8000-000000000001"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminCatalogueServiceList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminCatalogueService: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The service. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "house-cleaning",
+                     *       "categoryCode": "cleaning",
+                     *       "riskTier": "standard",
+                     *       "models": [
+                     *         "ONE_TIME_VISIT",
+                     *         "RECURRING_PLAN"
+                     *       ],
+                     *       "illustrative": true,
+                     *       "active": true,
+                     *       "texts": [
+                     *         {
+                     *           "language": "en",
+                     *           "name": "House cleaning",
+                     *           "description": "Illustrative sample service: regular and deep cleaning of a home.",
+                     *           "needsReview": false
+                     *         }
+                     *       ],
+                     *       "variants": [
+                     *         {
+                     *           "code": "regular",
+                     *           "sortOrder": 1,
+                     *           "active": true,
+                     *           "texts": [
+                     *             {
+                     *               "language": "en",
+                     *               "name": "Regular cleaning",
+                     *               "description": "A standard clean of the home.",
+                     *               "needsReview": false
+                     *             }
+                     *           ]
+                     *         },
+                     *         {
+                     *           "code": "deep",
+                     *           "sortOrder": 2,
+                     *           "active": true,
+                     *           "texts": [
+                     *             {
+                     *               "language": "en",
+                     *               "name": "Deep cleaning",
+                     *               "description": "A thorough clean, including inside cupboards and appliances.",
+                     *               "needsReview": false
+                     *             }
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "zoneIds": [
+                     *         "01a2a7ec-220b-7d81-a9ce-c1ff83b759d3"
+                     *       ],
+                     *       "formInEffect": {
+                     *         "serviceCode": "house-cleaning",
+                     *         "version": 1,
+                     *         "versionId": "01a2a96c-a780-7101-8000-000000000001"
+                     *       },
+                     *       "formInPreparation": {
+                     *         "serviceCode": "house-cleaning",
+                     *         "version": 2,
+                     *         "versionId": "01a2a96c-a780-7101-8000-000000000002"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminCatalogueService"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminServiceFormVersions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The form's versions. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "serviceCode": "house-cleaning",
+                     *           "version": 1,
+                     *           "versionId": "01a2a96c-a780-7101-8000-000000000001",
+                     *           "status": "PUBLISHED",
+                     *           "lockVersion": 0,
+                     *           "inEffect": true,
+                     *           "effectiveFrom": "2026-12-24T19:00:00Z",
+                     *           "changeSummary": "Illustrative form",
+                     *           "contentHash": "4f0c1e8e9b1d2a3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbc",
+                     *           "createdAt": "2026-12-24T19:00:00Z",
+                     *           "updatedAt": "2026-12-24T19:00:00Z"
+                     *         },
+                     *         {
+                     *           "serviceCode": "house-cleaning",
+                     *           "version": 2,
+                     *           "versionId": "01a2a96c-a780-7101-8000-000000000002",
+                     *           "status": "DRAFT",
+                     *           "lockVersion": 3,
+                     *           "inEffect": false,
+                     *           "changeSummary": "Adds a question about balconies",
+                     *           "contentHash": "9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9",
+                     *           "createdAt": "2027-01-05T08:00:00Z",
+                     *           "updatedAt": "2027-01-05T09:30:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminServiceFormVersionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminServiceFormDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "changeSummary": "Adds a question about pets",
+                 *       "definition": {
+                 *         "questions": [
+                 *           {
+                 *             "id": "bedrooms",
+                 *             "type": "number",
+                 *             "required": true,
+                 *             "min": 0,
+                 *             "max": 10,
+                 *             "unit": "room",
+                 *             "dimension": "bedrooms"
+                 *           },
+                 *           {
+                 *             "id": "has_pets",
+                 *             "type": "boolean",
+                 *             "required": true,
+                 *             "dimension": "has_pets"
+                 *           }
+                 *         ],
+                 *         "ui": {
+                 *           "sections": [
+                 *             {
+                 *               "id": "home",
+                 *               "title": {
+                 *                 "en": {
+                 *                   "text": "Your home"
+                 *                 },
+                 *                 "am": {
+                 *                   "text": "ቤትዎ",
+                 *                   "needsReview": true
+                 *                 }
+                 *               },
+                 *               "questions": [
+                 *                 "bedrooms",
+                 *                 "has_pets"
+                 *               ]
+                 *             }
+                 *           ],
+                 *           "questions": {
+                 *             "bedrooms": {
+                 *               "label": {
+                 *                 "en": {
+                 *                   "text": "Bedrooms"
+                 *                 }
+                 *               },
+                 *               "widget": "stepper"
+                 *             },
+                 *             "has_pets": {
+                 *               "label": {
+                 *                 "en": {
+                 *                   "text": "Do you have pets?"
+                 *                 }
+                 *               }
+                 *             }
+                 *           }
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminServiceFormDraftInput"];
+            };
+        };
+        responses: {
+            /** @description The new draft. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 2,
+                     *       "versionId": "01a2a96c-a780-7101-8000-000000000002",
+                     *       "status": "DRAFT",
+                     *       "lockVersion": 0,
+                     *       "inEffect": false,
+                     *       "changeSummary": "Adds a question about pets",
+                     *       "contentHash": "9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9",
+                     *       "createdAt": "2027-01-05T08:00:00Z",
+                     *       "updatedAt": "2027-01-05T08:00:00Z",
+                     *       "definition": {
+                     *         "questions": [
+                     *           {
+                     *             "id": "bedrooms",
+                     *             "type": "number",
+                     *             "required": true,
+                     *             "min": 0,
+                     *             "max": 10,
+                     *             "unit": "room",
+                     *             "dimension": "bedrooms"
+                     *           }
+                     *         ],
+                     *         "ui": {
+                     *           "sections": [
+                     *             {
+                     *               "id": "home",
+                     *               "title": {
+                     *                 "en": {
+                     *                   "text": "Your home"
+                     *                 }
+                     *               },
+                     *               "questions": [
+                     *                 "bedrooms"
+                     *               ]
+                     *             }
+                     *           ],
+                     *           "questions": {
+                     *             "bedrooms": {
+                     *               "label": {
+                     *                 "en": {
+                     *                   "text": "Bedrooms"
+                     *                 }
+                     *               },
+                     *               "widget": "stepper"
+                     *             }
+                     *           }
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminServiceFormVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CatalogueAdminConflict"];
+            422: components["responses"]["CatalogueAdminInvalidInput"];
+        };
+    };
+    getAdminServiceFormVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's form.
+                 * @example 01a2a96c-a780-7101-8000-000000000002
+                 */
+                versionId: components["parameters"]["FormVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The form version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 1,
+                     *       "versionId": "01a2a96c-a780-7101-8000-000000000001",
+                     *       "status": "PUBLISHED",
+                     *       "lockVersion": 0,
+                     *       "inEffect": true,
+                     *       "effectiveFrom": "2026-12-24T19:00:00Z",
+                     *       "changeSummary": "Illustrative form",
+                     *       "contentHash": "4f0c1e8e9b1d2a3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbc",
+                     *       "createdAt": "2026-12-24T19:00:00Z",
+                     *       "updatedAt": "2026-12-24T19:00:00Z",
+                     *       "definition": {
+                     *         "questions": [
+                     *           {
+                     *             "id": "bedrooms",
+                     *             "type": "number",
+                     *             "required": true,
+                     *             "min": 0,
+                     *             "max": 10,
+                     *             "unit": "room",
+                     *             "dimension": "bedrooms"
+                     *           }
+                     *         ],
+                     *         "ui": {
+                     *           "sections": [
+                     *             {
+                     *               "id": "home",
+                     *               "title": {
+                     *                 "en": {
+                     *                   "text": "Your home"
+                     *                 }
+                     *               },
+                     *               "questions": [
+                     *                 "bedrooms"
+                     *               ]
+                     *             }
+                     *           ],
+                     *           "questions": {
+                     *             "bedrooms": {
+                     *               "label": {
+                     *                 "en": {
+                     *                   "text": "Bedrooms"
+                     *                 }
+                     *               },
+                     *               "widget": "stepper"
+                     *             }
+                     *           }
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminServiceFormVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAdminServiceFormDraft: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's form.
+                 * @example 01a2a96c-a780-7101-8000-000000000002
+                 */
+                versionId: components["parameters"]["FormVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "changeSummary": "Adds a question about pets",
+                 *       "definition": {
+                 *         "questions": [
+                 *           {
+                 *             "id": "bedrooms",
+                 *             "type": "number",
+                 *             "required": true,
+                 *             "min": 0,
+                 *             "max": 10,
+                 *             "unit": "room",
+                 *             "dimension": "bedrooms"
+                 *           }
+                 *         ],
+                 *         "ui": {
+                 *           "sections": [
+                 *             {
+                 *               "id": "home",
+                 *               "title": {
+                 *                 "en": {
+                 *                   "text": "Your home"
+                 *                 }
+                 *               },
+                 *               "questions": [
+                 *                 "bedrooms"
+                 *               ]
+                 *             }
+                 *           ],
+                 *           "questions": {
+                 *             "bedrooms": {
+                 *               "label": {
+                 *                 "en": {
+                 *                   "text": "Bedrooms"
+                 *                 }
+                 *               },
+                 *               "widget": "stepper"
+                 *             }
+                 *           }
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminServiceFormDraftUpdate"];
+            };
+        };
+        responses: {
+            /** @description The draft, with its new lockVersion. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 2,
+                     *       "versionId": "01a2a96c-a780-7101-8000-000000000002",
+                     *       "status": "DRAFT",
+                     *       "lockVersion": 4,
+                     *       "inEffect": false,
+                     *       "changeSummary": "Adds a question about pets",
+                     *       "contentHash": "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+                     *       "createdAt": "2027-01-05T08:00:00Z",
+                     *       "updatedAt": "2027-01-05T10:00:00Z",
+                     *       "definition": {
+                     *         "questions": [
+                     *           {
+                     *             "id": "bedrooms",
+                     *             "type": "number",
+                     *             "required": true,
+                     *             "min": 0,
+                     *             "max": 10,
+                     *             "unit": "room",
+                     *             "dimension": "bedrooms"
+                     *           }
+                     *         ],
+                     *         "ui": {
+                     *           "sections": [
+                     *             {
+                     *               "id": "home",
+                     *               "title": {
+                     *                 "en": {
+                     *                   "text": "Your home"
+                     *                 }
+                     *               },
+                     *               "questions": [
+                     *                 "bedrooms"
+                     *               ]
+                     *             }
+                     *           ],
+                     *           "questions": {
+                     *             "bedrooms": {
+                     *               "label": {
+                     *                 "en": {
+                     *                   "text": "Bedrooms"
+                     *                 }
+                     *               },
+                     *               "widget": "stepper"
+                     *             }
+                     *           }
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminServiceFormVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CatalogueAdminConflict"];
+            422: components["responses"]["CatalogueAdminInvalidInput"];
+        };
+    };
+    publishAdminServiceFormVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's form.
+                 * @example 01a2a96c-a780-7101-8000-000000000002
+                 */
+                versionId: components["parameters"]["FormVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 4,
+                 *       "effectiveFrom": "2027-01-10T21:00:00Z"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminServiceFormPublication"];
+            };
+        };
+        responses: {
+            /** @description The published version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 2,
+                     *       "versionId": "01a2a96c-a780-7101-8000-000000000002",
+                     *       "status": "PUBLISHED",
+                     *       "lockVersion": 4,
+                     *       "inEffect": false,
+                     *       "effectiveFrom": "2027-01-10T21:00:00Z",
+                     *       "changeSummary": "Adds a question about pets",
+                     *       "contentHash": "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+                     *       "createdAt": "2027-01-05T08:00:00Z",
+                     *       "updatedAt": "2027-01-05T11:00:00Z",
+                     *       "definition": {
+                     *         "questions": [
+                     *           {
+                     *             "id": "bedrooms",
+                     *             "type": "number",
+                     *             "required": true,
+                     *             "min": 0,
+                     *             "max": 10,
+                     *             "unit": "room",
+                     *             "dimension": "bedrooms"
+                     *           }
+                     *         ],
+                     *         "ui": {
+                     *           "sections": [
+                     *             {
+                     *               "id": "home",
+                     *               "title": {
+                     *                 "en": {
+                     *                   "text": "Your home"
+                     *                 }
+                     *               },
+                     *               "questions": [
+                     *                 "bedrooms"
+                     *               ]
+                     *             }
+                     *           ],
+                     *           "questions": {
+                     *             "bedrooms": {
+                     *               "label": {
+                     *                 "en": {
+                     *                   "text": "Bedrooms"
+                     *                 }
+                     *               },
+                     *               "widget": "stepper"
+                     *             }
+                     *           }
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminServiceFormVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CatalogueAdminConflict"];
+            422: components["responses"]["CatalogueAdminInvalidInput"];
+        };
+    };
+    listAdminPriceBookVersions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The price book's versions. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "serviceCode": "house-cleaning",
+                     *           "version": 1,
+                     *           "versionId": "01a2b100-0000-7000-8000-000000000001",
+                     *           "status": "PUBLISHED",
+                     *           "lockVersion": 2,
+                     *           "inEffect": true,
+                     *           "effectiveFrom": "2027-01-04T06:00:00Z",
+                     *           "changeSummary": "First prices (illustrative)",
+                     *           "contentHash": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592",
+                     *           "createdAt": "2027-01-03T08:00:00Z",
+                     *           "updatedAt": "2027-01-04T06:00:00Z"
+                     *         },
+                     *         {
+                     *           "serviceCode": "house-cleaning",
+                     *           "version": 2,
+                     *           "versionId": "01a2b100-0000-7000-8000-000000000002",
+                     *           "status": "PENDING_APPROVAL",
+                     *           "lockVersion": 1,
+                     *           "inEffect": false,
+                     *           "requestedEffectiveFrom": "2027-02-01T21:00:00Z",
+                     *           "changeSummary": "Visit up by ETB 50.00 (illustrative)",
+                     *           "contentHash": "7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5",
+                     *           "createdAt": "2027-01-20T08:00:00Z",
+                     *           "updatedAt": "2027-01-20T09:00:00Z",
+                     *           "approval": {
+                     *             "id": "01a2b100-0000-7000-8000-0000000000a2",
+                     *             "action": "pricing.publish-price-book",
+                     *             "subjectType": "pricing.price-book-version",
+                     *             "subjectId": "01a2b100-0000-7000-8000-000000000002",
+                     *             "summary": "Price book house-cleaning version 2 (illustrative example)",
+                     *             "requiredPermission": "pricing.approve-price-books",
+                     *             "status": "PENDING",
+                     *             "makerId": "01a2b100-0000-7000-8000-00000000ad01",
+                     *             "requestedAt": "2027-01-20T09:00:00Z"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPriceBookVersionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminPriceBookDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
+                 *       "content": {
+                 *         "currency": "ETB",
+                 *         "variants": [
+                 *           "regular",
+                 *           "deep"
+                 *         ],
+                 *         "dimensions": {
+                 *           "bedrooms": "COUNT",
+                 *           "hours": "COUNT"
+                 *         },
+                 *         "rules": [
+                 *           {
+                 *             "type": "BASE",
+                 *             "code": "visit",
+                 *             "labels": {
+                 *               "en": "Visit (illustrative)"
+                 *             },
+                 *             "amount": "350.00"
+                 *           },
+                 *           {
+                 *             "type": "PER_UNIT",
+                 *             "code": "bedrooms",
+                 *             "labels": {
+                 *               "en": "Per bedroom (illustrative)"
+                 *             },
+                 *             "dimension": "bedrooms",
+                 *             "rate": "150.00"
+                 *           },
+                 *           {
+                 *             "type": "ROUNDING",
+                 *             "code": "rounding",
+                 *             "labels": {
+                 *               "en": "Rounding"
+                 *             },
+                 *             "increment": "1",
+                 *             "mode": "HALF_UP",
+                 *             "lineMode": "HALF_UP"
+                 *           }
+                 *         ],
+                 *         "testCases": [
+                 *           {
+                 *             "name": "two-bedrooms",
+                 *             "input": {
+                 *               "variant": "regular",
+                 *               "dimensions": {
+                 *                 "bedrooms": 2
+                 *               }
+                 *             },
+                 *             "expected": {
+                 *               "total": "650.00"
+                 *             }
+                 *           }
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPriceBookDraftInput"];
+            };
+        };
+        responses: {
+            /** @description The new draft. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 2,
+                     *       "versionId": "01a2b100-0000-7000-8000-000000000002",
+                     *       "status": "DRAFT",
+                     *       "lockVersion": 0,
+                     *       "inEffect": false,
+                     *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
+                     *       "contentHash": "7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5",
+                     *       "createdAt": "2027-01-20T08:00:00Z",
+                     *       "updatedAt": "2027-01-20T08:00:00Z",
+                     *       "formVersion": {
+                     *         "serviceCode": "house-cleaning",
+                     *         "version": 1,
+                     *         "versionId": "01a2a96c-a780-7101-8000-000000000001"
+                     *       },
+                     *       "content": {
+                     *         "currency": "ETB",
+                     *         "variants": [
+                     *           "regular",
+                     *           "deep"
+                     *         ],
+                     *         "dimensions": {
+                     *           "bedrooms": "COUNT"
+                     *         },
+                     *         "rules": [
+                     *           {
+                     *             "type": "BASE",
+                     *             "code": "visit",
+                     *             "labels": {
+                     *               "en": "Visit (illustrative)"
+                     *             },
+                     *             "amount": "350.00"
+                     *           },
+                     *           {
+                     *             "type": "PER_UNIT",
+                     *             "code": "bedrooms",
+                     *             "labels": {
+                     *               "en": "Per bedroom (illustrative)"
+                     *             },
+                     *             "dimension": "bedrooms",
+                     *             "rate": "150.00"
+                     *           },
+                     *           {
+                     *             "type": "ROUNDING",
+                     *             "code": "rounding",
+                     *             "labels": {
+                     *               "en": "Rounding"
+                     *             },
+                     *             "increment": "1",
+                     *             "mode": "HALF_UP",
+                     *             "lineMode": "HALF_UP"
+                     *           }
+                     *         ],
+                     *         "testCases": [
+                     *           {
+                     *             "name": "two-bedrooms",
+                     *             "input": {
+                     *               "variant": "regular",
+                     *               "dimensions": {
+                     *                 "bedrooms": 2
+                     *               }
+                     *             },
+                     *             "expected": {
+                     *               "total": "650.00"
+                     *             }
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPriceBookVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PricingConflict"];
+            422: components["responses"]["PricingInvalidInput"];
+        };
+    };
+    getAdminPriceBookVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The price book version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 1,
+                     *       "versionId": "01a2b100-0000-7000-8000-000000000001",
+                     *       "status": "PUBLISHED",
+                     *       "lockVersion": 2,
+                     *       "inEffect": true,
+                     *       "effectiveFrom": "2027-01-04T06:00:00Z",
+                     *       "changeSummary": "First prices (illustrative)",
+                     *       "contentHash": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592",
+                     *       "createdAt": "2027-01-03T08:00:00Z",
+                     *       "updatedAt": "2027-01-04T06:00:00Z",
+                     *       "formVersion": {
+                     *         "serviceCode": "house-cleaning",
+                     *         "version": 1,
+                     *         "versionId": "01a2a96c-a780-7101-8000-000000000001"
+                     *       },
+                     *       "approval": {
+                     *         "id": "01a2b100-0000-7000-8000-0000000000a1",
+                     *         "action": "pricing.publish-price-book",
+                     *         "subjectType": "pricing.price-book-version",
+                     *         "subjectId": "01a2b100-0000-7000-8000-000000000001",
+                     *         "summary": "Price book house-cleaning version 1 (illustrative example)",
+                     *         "requiredPermission": "pricing.approve-price-books",
+                     *         "status": "APPROVED",
+                     *         "makerId": "01a2b100-0000-7000-8000-00000000ad01",
+                     *         "requestedAt": "2027-01-03T09:00:00Z",
+                     *         "checkerId": "01a2b100-0000-7000-8000-00000000ad02",
+                     *         "decidedAt": "2027-01-04T06:00:00Z",
+                     *         "decisionReason": "Test run reviewed."
+                     *       },
+                     *       "content": {
+                     *         "currency": "ETB",
+                     *         "variants": [
+                     *           "regular",
+                     *           "deep"
+                     *         ],
+                     *         "dimensions": {
+                     *           "bedrooms": "COUNT"
+                     *         },
+                     *         "rules": [
+                     *           {
+                     *             "type": "BASE",
+                     *             "code": "visit",
+                     *             "labels": {
+                     *               "en": "Visit (illustrative)"
+                     *             },
+                     *             "amount": "300.00"
+                     *           },
+                     *           {
+                     *             "type": "PER_UNIT",
+                     *             "code": "bedrooms",
+                     *             "labels": {
+                     *               "en": "Per bedroom (illustrative)"
+                     *             },
+                     *             "dimension": "bedrooms",
+                     *             "rate": "150.00"
+                     *           },
+                     *           {
+                     *             "type": "ROUNDING",
+                     *             "code": "rounding",
+                     *             "labels": {
+                     *               "en": "Rounding"
+                     *             },
+                     *             "increment": "1",
+                     *             "mode": "HALF_UP",
+                     *             "lineMode": "HALF_UP"
+                     *           }
+                     *         ],
+                     *         "testCases": [
+                     *           {
+                     *             "name": "two-bedrooms",
+                     *             "input": {
+                     *               "variant": "regular",
+                     *               "dimensions": {
+                     *                 "bedrooms": 2
+                     *               }
+                     *             },
+                     *             "expected": {
+                     *               "total": "600.00"
+                     *             }
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPriceBookVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAdminPriceBookDraft: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
+                 *       "content": {
+                 *         "currency": "ETB",
+                 *         "variants": [
+                 *           "regular",
+                 *           "deep"
+                 *         ],
+                 *         "dimensions": {
+                 *           "bedrooms": "COUNT"
+                 *         },
+                 *         "rules": [
+                 *           {
+                 *             "type": "BASE",
+                 *             "code": "visit",
+                 *             "labels": {
+                 *               "en": "Visit (illustrative)"
+                 *             },
+                 *             "amount": "350.00"
+                 *           },
+                 *           {
+                 *             "type": "ROUNDING",
+                 *             "code": "rounding",
+                 *             "labels": {
+                 *               "en": "Rounding"
+                 *             },
+                 *             "increment": "1",
+                 *             "mode": "HALF_UP",
+                 *             "lineMode": "HALF_UP"
+                 *           }
+                 *         ],
+                 *         "testCases": [
+                 *           {
+                 *             "name": "any-home",
+                 *             "input": {
+                 *               "variant": "regular",
+                 *               "dimensions": {}
+                 *             },
+                 *             "expected": {
+                 *               "total": "350.00"
+                 *             }
+                 *           }
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPriceBookDraftUpdate"];
+            };
+        };
+        responses: {
+            /** @description The draft, with its new lockVersion. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 2,
+                     *       "versionId": "01a2b100-0000-7000-8000-000000000002",
+                     *       "status": "DRAFT",
+                     *       "lockVersion": 1,
+                     *       "inEffect": false,
+                     *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
+                     *       "contentHash": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+                     *       "createdAt": "2027-01-20T08:00:00Z",
+                     *       "updatedAt": "2027-01-20T08:30:00Z",
+                     *       "formVersion": {
+                     *         "serviceCode": "house-cleaning",
+                     *         "version": 1,
+                     *         "versionId": "01a2a96c-a780-7101-8000-000000000001"
+                     *       },
+                     *       "content": {
+                     *         "currency": "ETB",
+                     *         "variants": [
+                     *           "regular",
+                     *           "deep"
+                     *         ],
+                     *         "dimensions": {
+                     *           "bedrooms": "COUNT"
+                     *         },
+                     *         "rules": [
+                     *           {
+                     *             "type": "BASE",
+                     *             "code": "visit",
+                     *             "labels": {
+                     *               "en": "Visit (illustrative)"
+                     *             },
+                     *             "amount": "350.00"
+                     *           },
+                     *           {
+                     *             "type": "ROUNDING",
+                     *             "code": "rounding",
+                     *             "labels": {
+                     *               "en": "Rounding"
+                     *             },
+                     *             "increment": "1",
+                     *             "mode": "HALF_UP",
+                     *             "lineMode": "HALF_UP"
+                     *           }
+                     *         ],
+                     *         "testCases": [
+                     *           {
+                     *             "name": "any-home",
+                     *             "input": {
+                     *               "variant": "regular",
+                     *               "dimensions": {}
+                     *             },
+                     *             "expected": {
+                     *               "total": "350.00"
+                     *             }
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPriceBookVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PricingConflict"];
+            422: components["responses"]["PricingInvalidInput"];
+        };
+    };
+    runAdminPriceTestCases: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test run. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "tested": {
+                     *         "key": "house-cleaning",
+                     *         "version": 2
+                     *       },
+                     *       "contentHash": "7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5",
+                     *       "supersedes": {
+                     *         "key": "house-cleaning",
+                     *         "version": 1
+                     *       },
+                     *       "fingerprint": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+                     *       "passed": false,
+                     *       "ownTestCasesPassed": true,
+                     *       "summary": "Price test run 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae: 1 of 2 passed; not passed: pricing.price-book/house-cleaning/1#two-bedrooms CHANGED",
+                     *       "results": [
+                     *         {
+                     *           "definedIn": {
+                     *             "key": "house-cleaning",
+                     *             "version": 2
+                     *           },
+                     *           "name": "two-bedrooms",
+                     *           "outcome": "PASSED",
+                     *           "expectedTotal": {
+                     *             "amount": "650.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "computed": {
+                     *             "total": {
+                     *               "amount": "650.00",
+                     *               "currency": "ETB"
+                     *             },
+                     *             "lines": [
+                     *               {
+                     *                 "rule": "visit",
+                     *                 "type": "BASE",
+                     *                 "labels": [
+                     *                   {
+                     *                     "language": "en",
+                     *                     "name": "Visit (illustrative)"
+                     *                   }
+                     *                 ],
+                     *                 "amount": {
+                     *                   "amount": "350.00",
+                     *                   "currency": "ETB"
+                     *                 },
+                     *                 "informational": false
+                     *               },
+                     *               {
+                     *                 "rule": "bedrooms",
+                     *                 "type": "PER_UNIT",
+                     *                 "labels": [
+                     *                   {
+                     *                     "language": "en",
+                     *                     "name": "Per bedroom (illustrative)"
+                     *                   }
+                     *                 ],
+                     *                 "quantity": 2,
+                     *                 "unitAmount": {
+                     *                   "amount": "150.00",
+                     *                   "currency": "ETB"
+                     *                 },
+                     *                 "amount": {
+                     *                   "amount": "300.00",
+                     *                   "currency": "ETB"
+                     *                 },
+                     *                 "informational": false
+                     *               }
+                     *             ]
+                     *           }
+                     *         },
+                     *         {
+                     *           "definedIn": {
+                     *             "key": "house-cleaning",
+                     *             "version": 1
+                     *           },
+                     *           "name": "two-bedrooms",
+                     *           "outcome": "CHANGED",
+                     *           "expectedTotal": {
+                     *             "amount": "600.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "computed": {
+                     *             "total": {
+                     *               "amount": "650.00",
+                     *               "currency": "ETB"
+                     *             },
+                     *             "lines": [
+                     *               {
+                     *                 "rule": "visit",
+                     *                 "type": "BASE",
+                     *                 "labels": [
+                     *                   {
+                     *                     "language": "en",
+                     *                     "name": "Visit (illustrative)"
+                     *                   }
+                     *                 ],
+                     *                 "amount": {
+                     *                   "amount": "350.00",
+                     *                   "currency": "ETB"
+                     *                 },
+                     *                 "informational": false
+                     *               },
+                     *               {
+                     *                 "rule": "bedrooms",
+                     *                 "type": "PER_UNIT",
+                     *                 "labels": [
+                     *                   {
+                     *                     "language": "en",
+                     *                     "name": "Per bedroom (illustrative)"
+                     *                   }
+                     *                 ],
+                     *                 "quantity": 2,
+                     *                 "unitAmount": {
+                     *                   "amount": "150.00",
+                     *                   "currency": "ETB"
+                     *                 },
+                     *                 "amount": {
+                     *                   "amount": "300.00",
+                     *                   "currency": "ETB"
+                     *                 },
+                     *                 "informational": false
+                     *               }
+                     *             ]
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPriceTestRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewAdminPrice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "variant": "regular",
+                 *       "dimensions": {
+                 *         "bedrooms": 2
+                 *       },
+                 *       "conditions": [
+                 *         "PUBLIC_HOLIDAY"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPriceInput"];
+            };
+        };
+        responses: {
+            /** @description The price the version gives the input. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "total": {
+                     *         "amount": "650.00",
+                     *         "currency": "ETB"
+                     *       },
+                     *       "lines": [
+                     *         {
+                     *           "rule": "visit",
+                     *           "type": "BASE",
+                     *           "labels": [
+                     *             {
+                     *               "language": "en",
+                     *               "name": "Visit (illustrative)"
+                     *             }
+                     *           ],
+                     *           "amount": {
+                     *             "amount": "350.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "informational": false
+                     *         },
+                     *         {
+                     *           "rule": "bedrooms",
+                     *           "type": "PER_UNIT",
+                     *           "labels": [
+                     *             {
+                     *               "language": "en",
+                     *               "name": "Per bedroom (illustrative)"
+                     *             }
+                     *           ],
+                     *           "quantity": 2,
+                     *           "unitAmount": {
+                     *             "amount": "150.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "amount": {
+                     *             "amount": "300.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "informational": false
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPriceQuote"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["PricingInvalidInput"];
+        };
+    };
+    submitAdminPriceBookVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1,
+                 *       "effectiveFrom": "2027-02-01T21:00:00Z",
+                 *       "note": "The visit goes up from February (illustrative)."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPriceBookSubmission"];
+            };
+        };
+        responses: {
+            /** @description The version, awaiting approval. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 2,
+                     *       "versionId": "01a2b100-0000-7000-8000-000000000002",
+                     *       "status": "PENDING_APPROVAL",
+                     *       "lockVersion": 1,
+                     *       "inEffect": false,
+                     *       "requestedEffectiveFrom": "2027-02-01T21:00:00Z",
+                     *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
+                     *       "contentHash": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+                     *       "createdAt": "2027-01-20T08:00:00Z",
+                     *       "updatedAt": "2027-01-20T09:00:00Z",
+                     *       "formVersion": {
+                     *         "serviceCode": "house-cleaning",
+                     *         "version": 1,
+                     *         "versionId": "01a2a96c-a780-7101-8000-000000000001"
+                     *       },
+                     *       "approval": {
+                     *         "id": "01a2b100-0000-7000-8000-0000000000a2",
+                     *         "action": "pricing.publish-price-book",
+                     *         "subjectType": "pricing.price-book-version",
+                     *         "subjectId": "01a2b100-0000-7000-8000-000000000002",
+                     *         "summary": "Price book house-cleaning version 2 (illustrative example)",
+                     *         "requiredPermission": "pricing.approve-price-books",
+                     *         "status": "PENDING",
+                     *         "makerId": "01a2b100-0000-7000-8000-00000000ad01",
+                     *         "requestedAt": "2027-01-20T09:00:00Z"
+                     *       },
+                     *       "content": {
+                     *         "currency": "ETB",
+                     *         "variants": [
+                     *           "regular",
+                     *           "deep"
+                     *         ],
+                     *         "dimensions": {
+                     *           "bedrooms": "COUNT"
+                     *         },
+                     *         "rules": [
+                     *           {
+                     *             "type": "BASE",
+                     *             "code": "visit",
+                     *             "labels": {
+                     *               "en": "Visit (illustrative)"
+                     *             },
+                     *             "amount": "350.00"
+                     *           },
+                     *           {
+                     *             "type": "ROUNDING",
+                     *             "code": "rounding",
+                     *             "labels": {
+                     *               "en": "Rounding"
+                     *             },
+                     *             "increment": "1",
+                     *             "mode": "HALF_UP",
+                     *             "lineMode": "HALF_UP"
+                     *           }
+                     *         ],
+                     *         "testCases": [
+                     *           {
+                     *             "name": "any-home",
+                     *             "input": {
+                     *               "variant": "regular",
+                     *               "dimensions": {}
+                     *             },
+                     *             "expected": {
+                     *               "total": "350.00"
+                     *             }
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPriceBookVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PricingConflict"];
+            422: components["responses"]["PricingInvalidInput"];
+        };
+    };
+    decideAdminPriceBookVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPriceBookDecision"];
+            };
+        };
+        responses: {
+            /** @description The decided version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 2,
+                     *       "versionId": "01a2b100-0000-7000-8000-000000000002",
+                     *       "status": "PUBLISHED",
+                     *       "lockVersion": 1,
+                     *       "inEffect": false,
+                     *       "effectiveFrom": "2027-02-01T21:00:00Z",
+                     *       "requestedEffectiveFrom": "2027-02-01T21:00:00Z",
+                     *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
+                     *       "contentHash": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+                     *       "createdAt": "2027-01-20T08:00:00Z",
+                     *       "updatedAt": "2027-01-21T07:00:00Z",
+                     *       "formVersion": {
+                     *         "serviceCode": "house-cleaning",
+                     *         "version": 1,
+                     *         "versionId": "01a2a96c-a780-7101-8000-000000000001"
+                     *       },
+                     *       "approval": {
+                     *         "id": "01a2b100-0000-7000-8000-0000000000a2",
+                     *         "action": "pricing.publish-price-book",
+                     *         "subjectType": "pricing.price-book-version",
+                     *         "subjectId": "01a2b100-0000-7000-8000-000000000002",
+                     *         "summary": "Price book house-cleaning version 2 (illustrative example)",
+                     *         "requiredPermission": "pricing.approve-price-books",
+                     *         "status": "APPROVED",
+                     *         "makerId": "01a2b100-0000-7000-8000-00000000ad01",
+                     *         "requestedAt": "2027-01-20T09:00:00Z",
+                     *         "checkerId": "01a2b100-0000-7000-8000-00000000ad02",
+                     *         "decidedAt": "2027-01-21T07:00:00Z",
+                     *         "decisionReason": "The change to two-bedrooms is the intended visit increase."
+                     *       },
+                     *       "content": {
+                     *         "currency": "ETB",
+                     *         "variants": [
+                     *           "regular",
+                     *           "deep"
+                     *         ],
+                     *         "dimensions": {
+                     *           "bedrooms": "COUNT"
+                     *         },
+                     *         "rules": [
+                     *           {
+                     *             "type": "BASE",
+                     *             "code": "visit",
+                     *             "labels": {
+                     *               "en": "Visit (illustrative)"
+                     *             },
+                     *             "amount": "350.00"
+                     *           },
+                     *           {
+                     *             "type": "ROUNDING",
+                     *             "code": "rounding",
+                     *             "labels": {
+                     *               "en": "Rounding"
+                     *             },
+                     *             "increment": "1",
+                     *             "mode": "HALF_UP",
+                     *             "lineMode": "HALF_UP"
+                     *           }
+                     *         ],
+                     *         "testCases": [
+                     *           {
+                     *             "name": "any-home",
+                     *             "input": {
+                     *               "variant": "regular",
+                     *               "dimensions": {}
+                     *             },
+                     *             "expected": {
+                     *               "total": "350.00"
+                     *             }
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPriceBookVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PricingConflict"];
+            422: components["responses"]["PricingInvalidInput"];
+        };
+    };
+    discardAdminPriceBookDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The service's code.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["ServiceCode"];
+                /**
+                 * @description The ID of one version of the service's price book.
+                 * @example 01a2b100-0000-7000-8000-000000000002
+                 */
+                versionId: components["parameters"]["PriceBookVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1,
+                 *       "reason": "Started from the wrong version."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPriceBookDiscard"];
+            };
+        };
+        responses: {
+            /** @description The discarded version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "serviceCode": "house-cleaning",
+                     *       "version": 2,
+                     *       "versionId": "01a2b100-0000-7000-8000-000000000002",
+                     *       "status": "DISCARDED",
+                     *       "lockVersion": 1,
+                     *       "inEffect": false,
+                     *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
+                     *       "contentHash": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+                     *       "createdAt": "2027-01-20T08:00:00Z",
+                     *       "updatedAt": "2027-01-20T10:00:00Z",
+                     *       "content": {
+                     *         "currency": "ETB",
+                     *         "variants": [
+                     *           "regular",
+                     *           "deep"
+                     *         ],
+                     *         "dimensions": {},
+                     *         "rules": [
+                     *           {
+                     *             "type": "BASE",
+                     *             "code": "visit",
+                     *             "labels": {
+                     *               "en": "Visit (illustrative)"
+                     *             },
+                     *             "amount": "350.00"
+                     *           },
+                     *           {
+                     *             "type": "ROUNDING",
+                     *             "code": "rounding",
+                     *             "labels": {
+                     *               "en": "Rounding"
+                     *             },
+                     *             "increment": "1",
+                     *             "mode": "HALF_UP",
+                     *             "lineMode": "HALF_UP"
+                     *           }
+                     *         ],
+                     *         "testCases": [
+                     *           {
+                     *             "name": "any-home",
+                     *             "input": {
+                     *               "variant": "regular",
+                     *               "dimensions": {}
+                     *             },
+                     *             "expected": {
+                     *               "total": "350.00"
+                     *             }
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPriceBookVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PricingConflict"];
+            422: components["responses"]["PricingInvalidInput"];
         };
     };
     listMyRequests: {
