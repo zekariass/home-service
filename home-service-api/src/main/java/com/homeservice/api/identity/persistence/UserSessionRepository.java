@@ -31,7 +31,12 @@ public interface UserSessionRepository extends JpaRepository<UserSessionEntity, 
 	@Query("select s from UserSessionEntity s where s.id = :id")
 	Optional<UserSessionEntity> findWithLockById(UUID id);
 
-	List<UserSessionEntity> findByAccountIdAndDeviceIdAndStatus(UUID accountId, String deviceId,
+	/** The account's sessions on the device in that status, locked (sessions before their tokens). */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("""
+			select s from UserSessionEntity s
+			where s.accountId = :accountId and s.deviceId = :deviceId and s.status = :status""")
+	List<UserSessionEntity> findWithLockByAccountIdAndDeviceIdAndStatus(UUID accountId, String deviceId,
 			UserSessionEntity.Status status);
 
 }

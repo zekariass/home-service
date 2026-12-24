@@ -77,7 +77,7 @@ public class SessionService {
 		MarketScope.require();
 		Instant now = clock.instant();
 		UUID accountId = Objects.requireNonNull(account.getId(), "accountId");
-		sessions.findByAccountIdAndDeviceIdAndStatus(accountId, deviceId, UserSessionEntity.Status.ACTIVE)
+		sessions.findWithLockByAccountIdAndDeviceIdAndStatus(accountId, deviceId, UserSessionEntity.Status.ACTIVE)
 			.forEach(previous -> revoke(previous, RevocationReason.REPLACED, now));
 		UserSessionEntity session = sessions.save(new UserSessionEntity(accountId, deviceId, now,
 				now.plus(settings.sessionLifetime())));

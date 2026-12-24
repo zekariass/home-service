@@ -39,11 +39,6 @@ public class MarketPermissions {
 			.orElse(false);
 	}
 
-	/**
-	 * Requires the permission in the current market.
-	 * @throws AuthenticationRequiredException (401) if no one is signed in
-	 * @throws MarketPermissionDeniedException (403) if the signed-in user does not hold it
-	 */
 	/** Whether the signed-in user is an active staff user holding some role in the current market. */
 	@Transactional(readOnly = true)
 	public boolean holdsAnyRole() {
@@ -54,6 +49,11 @@ public class MarketPermissions {
 			.orElse(false);
 	}
 
+	/**
+	 * Requires the permission in the current market.
+	 * @throws AuthenticationRequiredException (401) if no one is signed in
+	 * @throws MarketPermissionDeniedException (403) if the signed-in user does not hold it
+	 */
 	@Transactional(readOnly = true)
 	public void require(Permission permission) {
 		CurrentUser.require();

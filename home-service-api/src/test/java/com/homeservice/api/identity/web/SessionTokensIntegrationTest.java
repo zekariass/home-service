@@ -38,6 +38,9 @@ class SessionTokensIntegrationTest {
 
 	static final Instant T0 = Instant.parse("2026-12-24T10:00:00Z");
 
+	/** Rounds of each race test, so a lost lock order shows up on every run, not by luck. */
+	static final int ROUNDS = 20;
+
 	@LocalServerPort
 	int port;
 
@@ -204,8 +207,8 @@ class SessionTokensIntegrationTest {
 
 	@Test
 	void twoConcurrentRefreshesWithOneTokenGiveOneSuccessAndRevokeTheSession() throws Exception {
-		for (int round = 0; round < 3; round++) {
-			clock.advance(properties.otp().resendInterval());
+		for (int round = 0; round < ROUNDS; round++) {
+			nextRound();
 			Answer signedIn = signIn(IdentityApi.DEVICE);
 			String refreshToken = signedIn.string("refreshToken");
 
@@ -222,8 +225,8 @@ class SessionTokensIntegrationTest {
 
 	@Test
 	void aRefreshRacingASignOutNeitherDeadlocksNorFails() throws Exception {
-		for (int round = 0; round < 5; round++) {
-			clock.advance(properties.otp().resendInterval());
+		for (int round = 0; round < ROUNDS; round++) {
+			nextRound();
 			Answer signedIn = signIn(IdentityApi.DEVICE);
 
 			List<Answer> answers = concurrently(
@@ -238,6 +241,38 @@ class SessionTokensIntegrationTest {
 					.isEqualTo(401);
 			}
 		}
+	}
+
+	@Test
+	void aSignInOnTheSameDeviceRacingARefreshNeitherDeadlocksNorFails() throws Exception {
+		for (int round = 0; round < ROUNDS; round++) {
+			nextRound();
+			Answer signedIn = signIn(IdentityApi.DEVICE);
+			clock.advance(properties.otp().resendInterval());
+			Answer challenge = api.requestCode(IdentityApi.PHONE, "CUSTOMER");
+			String code = data.sms().codeFor(UUID.fromString(challenge.string("challengeId"))).orElseThrow();
+
+			List<Answer> answers = concurrently(
+					() -> api.refresh(signedIn.string("refreshToken"), IdentityApi.DEVICE),
+					() -> api.verifyCode(challenge.string("challengeId"), code, IdentityApi.DEVICE));
+
+			assertThat(answers.get(0).status()).as("refresh, round %d", round).isIn(200, 401);
+			assertThat(answers.get(1).status()).as("sign-in, round %d", round).isEqualTo(200);
+			assertThat(sessionState(signedIn)).isEqualTo("REVOKED/REPLACED");
+			assertThat(api.me(answers.get(1).string("accessToken")).status()).isEqualTo(200);
+			if (answers.get(0).status() == 200) {
+				assertThat(api.refresh(answers.get(0).string("refreshToken"), IdentityApi.DEVICE).status())
+					.isEqualTo(401);
+			}
+		}
+	}
+
+	/**
+	 * Moves past every per-phone send window, so each round of a race test can request codes. The
+	 * session and refresh-token lifetimes are far longer than all rounds together.
+	 */
+	private void nextRound() {
+		clock.advance(properties.otp().sendWindow());
 	}
 
 	/** Runs both calls at the same moment and returns their answers in order. */
