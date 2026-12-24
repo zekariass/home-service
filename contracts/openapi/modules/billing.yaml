@@ -62,38 +62,57 @@
 # - The link is the website's URL `<website>/pay/<token>`; the website's base URL is per-environment
 #   configuration. The token is opaque to every client (`PaymentLinkToken`). Guidance for P1.D1: at
 #   least 256 random bits from a cryptographically secure source, base64url; stored only as an
-#   HMAC-SHA256 under a server key (a database copy cannot be used as a link), looked up by that
-#   HMAC and compared in constant time. The invoice, the market, the expiry and the revocation are
-#   on the server's link record, so a token cannot be edited to name another invoice, and expiry and
-#   revocation are checked on every request, which a self-contained signed token could not offer
-#   (it could not be revoked). Never logged, never put in an event, an audit detail, a timeline
-#   entry or an error message. The only copy besides the HMAC is the encrypted replay of
-#   `createAdminInvoicePaymentLink`'s answer, kept for `idempotencyKeyRetentionHours`.
+#   HMAC-SHA256 under a server key, with the ID of the key on the record so keys can be rotated (a
+#   database copy cannot be used as a link), looked up by that HMAC and compared in constant time. The
+#   invoice, the market, the expiry and the revocation are on the server's link record, so a token
+#   cannot be edited to name another invoice, and expiry and revocation are checked on every request,
+#   which a self-contained signed token could not offer (it could not be revoked). No reversible copy
+#   of a token is ever stored. Never logged, never put in an event, an audit detail, a timeline entry,
+#   an idempotency record or an error message.
 # - The token is a BEARER SECRET for that one invoice's checkout. It is sent in the REQUEST BODY of a
 #   POST, never in a path or a query string, because paths and queries end up in access logs, proxy
 #   and CDN logs, tracing spans and error reports that the API does not control everywhere, while
 #   bodies do not. The price is that the two link reads (`getPaymentLinkCheckout`,
-#   `getPaymentLinkAttempt`) are POSTs; they change nothing (except asking for a verify call, below)
-#   and are never cached. Every link response carries `Cache-Control: no-store` and
-#   `Referrer-Policy: no-referrer`.
-# - Guidance for P1.D3 (the page that holds the token in its URL): send `Referrer-Policy: no-referrer`
-#   and `Cache-Control: no-store` on every checkout page, load no third-party script, font, image or
-#   analytics on them, keep the token out of the website's own logs, and call the API from the
-#   website's server, not the browser. Once the page has the token it may keep it in an HttpOnly,
-#   Secure, SameSite=Lax cookie scoped to the checkout path, so later pages (the waiting page, the
-#   return page) need no token in their URLs. The gateway's return URL (set by P1.D1 when it starts
-#   an attempt) names the attempt only, never the token, so the gateway never sees it.
+#   `getPaymentLinkAttempt`) are POSTs; they change nothing (except asking for a verify call, below,
+#   and recording `lastOpenedAt`) and are never cached. Every link response, problems included,
+#   carries `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+# - Order of checks on every link operation, each answered before the next: 400 (a malformed body or
+#   token, before any lookup); 429 (rate limits, below); 404 (no link has this token); 410
+#   `payment-link-expired` (expired or revoked, with the exception below); then the operation's own
+#   checks.
+# - Guidance for P1.D3 (the website, which receives the token in its URL): `GET /pay/<token>` only
+#   exchanges the token for an HttpOnly, Secure, SameSite=Lax cookie scoped to the checkout path and
+#   answers 303 to a checkout URL without the token, so the token leaves the address bar, the history
+#   and later Referer headers at once. That GET has no other side effect and calls no API operation
+#   that changes anything, because link-preview bots in SMS, WhatsApp and Telegram fetch it; for the
+#   same reason `lastOpenedAt` is best-effort (a bot that renders the page sets it too). Every checkout
+#   page sends `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, loads no third-party
+#   script, font, image or analytics, keeps the token out of the website's own logs, and calls the API
+#   from the website's server, never the browser. The gateway's return URL (set by P1.D1 when it
+#   starts an attempt) names the attempt only, never the token, so the gateway never sees it.
+# - The website's server calls the link operations for many customers, so the API cannot rate-limit
+#   by the connection's address. P1.D1 and P1.D3 (Follow-ups): the website's server authenticates to
+#   the API with its own service credential and forwards the customer's IP address in one named
+#   header; the API trusts that header only on requests carrying that credential, and never trusts
+#   X-Forwarded-For (or any other forwarded address) from anyone. Limits, each answered 429 with
+#   Retry-After: per client IP (set high: many customers share one address behind carrier-grade NAT,
+#   so it is not the main defence), per link, and one GLOBAL limit on lookups of unknown tokens
+#   (`unknownPaymentLinkLookupsPerMinute`), which caps guessing whatever addresses it comes from. The
+#   token's 256 bits are the real defence; the limits stop noise and cost.
 # - A link pays exactly one invoice: there is no operation that takes a token and another invoice, so
 #   it cannot be used for another invoice (P1.D1's "done when"). It stops working when it expires or
 #   is revoked: every link operation then answers 410 `payment-link-expired` (one problem for both,
-#   so the page says "ask us for a new link"). An unknown token is a 404; a malformed one a 400.
-#   Exception, so a payment that is under way never looks failed (Design §10.5): an attempt started
-#   through the link can still be read (`getPaymentLinkAttempt`, `recordPaymentLinkAttemptReturn`)
-#   for `paymentLinkAttemptReadableHours` after the link EXPIRES, but not after it is revoked.
+#   so the page says "ask us for a new link"). Exception, so a payment that is under way never looks
+#   failed (Design §10.5): an attempt started through the link can still be READ, status only
+#   (`getPaymentLinkAttempt`, without `checkoutUrl` or `phoneNumberMasked`), and its return recorded
+#   (`recordPaymentLinkAttemptReturn`, which only asks for a verify call), for
+#   `paymentLinkAttemptReadableHours` after the link expires OR is revoked. Nothing else works then:
+#   no checkout, no new attempt. This narrows P1.D1's "can't be reused after expiry" to "can't start
+#   or show a payment after expiry", which P1.D1's tests should state.
 # - Holding a link lets someone see the minimal checkout and pay; nothing else. A link checkout shows
-#   no personal data: no payer or recipient name, phone number, address, agreement or customer ID,
-#   and no phone number of an attempt started elsewhere (Design §12.2). The invoice's lines show
-#   their item codes and amounts only.
+#   no personal data: no payer or recipient name, phone number, address, agreement or customer ID, and
+#   neither the masked phone number nor the checkout URL of an attempt started elsewhere (Design
+#   §12.2). The invoice's lines show their item codes and amounts only.
 #   OPEN-QUESTION (P1.D0-C, Q2): who may pay through a link and what it may show are privacy and
 #   payment questions the design leaves open (Design §6.2 says only "a secure checkout on the web,
 #   with no app install needed"). Placeholder: anyone holding the link may pay (a payer abroad may
@@ -102,10 +121,13 @@
 #   an invoice that already exists. Whether a link should ever carry offer acceptance, or ask for an
 #   OTP above some amount, is part of this question.
 # - Links are created by staff (`createAdminInvoicePaymentLink`, origin STAFF) or by the system for
-#   payment reminders (Design §6.3: "a direct link to checkout"; origin PAYMENT_REMINDER, through
-#   billing's Java API, P1.D1, sent by the communications module). The creating staff user sees the
-#   URL once, in that response (no-store); no later response holds it. An invoice may have several
-#   active links; each expires on its own.
+#   payment reminders (Design §6.3: "a direct link to checkout"; origin PAYMENT_REMINDER). A reminder
+#   link is created at send time: the communications module calls billing's Java API (P1.D1) when it
+#   sends the reminder and passes the URL straight to the SMS or WhatsApp provider; its delivery
+#   records keep the message redacted (no token), and no event carries the token or the URL. The
+#   creating staff user sees the URL once, in the first answer (no-store); no later response holds it,
+#   a replay of the creation included. An invoice may have several active links; each expires on its
+#   own.
 #   OPEN-QUESTION (P1.D0-C, Q3): the link lifetime (`paymentLinkLifetimeHours`, illustrative), and
 #   whether a new link for an invoice should revoke the older ones (placeholder: no, so tapping an
 #   earlier reminder still works), whether only the platform may send links so that staff never see
@@ -133,20 +155,34 @@
 #   Not in this contract: indicative foreign-exchange amounts for diaspora payers (Design §6.9, §10.6,
 #   §19 item 5) and receipts (Design §10.5, §19 item 6), which follow once their rules are decided.
 #
+# ONE INVOICE PER CHECKOUT. Main's intents can pay several invoices of one payer
+# (PaymentService.createIntent); a checkout raises and pays SINGLE-INVOICE intents only. An invoice
+# that an open multi-invoice intent holds (raised through billing's Java API, for example for a
+# business account later) shows NOT_PAYABLE `IN_COMBINED_PAYMENT`, and starting an attempt on it is
+# answered with 409 `payment-state-conflict`. Neither says which other invoices that intent pays, and
+# no customer or link response names them.
+#
 # THE PAYMENT STATUS (Design §8.5 "Payment"; §10.5). The design's payment states belong to each
 # ATTEMPT, the one charge a gateway processes; the intent keeps its own small lifecycle. Where the
 # design and main's backend differ, this contract follows the design, and P1.D1 changes the backend
-# (Follow-ups); main's states are given in brackets.
+# (Follow-ups); main's states are given in brackets. SUCCEEDED (main's word) stands for the design's
+# "successful". Each (state, event) pair has at most one row (AGENTS.md, state machines).
 # Attempt (`PaymentStatus`, table `billing.payment-attempt`):
 #   (start) -> CREATED [customer, the link's holder; recorded before the gateway is called] (CREATED)
 #   CREATED -dispatch-> AWAITING_CUSTOMER_ACTION [system: the gateway started it; the customer must
 #     approve the prompt or complete the hosted page] (main: PENDING)
 #   CREATED -refuse-dispatch-> FAILED [system: the gateway refused to start it] (as main)
-#   AWAITING_CUSTOMER_ACTION or PROCESSING -outcome-reported-> VERIFICATION_PENDING [gateway: a
-#     signature-checked webhook; customer: the return from the hosted page] (new): told, not proof;
-#     the server-side verify call decides (Design §10.1 step 5)
-#   VERIFICATION_PENDING -still-pending-> PROCESSING [gateway: the verify call says the gateway is
-#     still working on it] (new)
+#   CREATED, AWAITING_CUSTOMER_ACTION or PROCESSING -outcome-reported-> VERIFICATION_PENDING
+#     [gateway: a signature-checked webhook] (new): told, not proof; the server-side verify call
+#     decides (Design §10.1 step 5). A repeated report while VERIFICATION_PENDING is a no-op handled
+#     before the table (it is not applied), so it adds no history row.
+#   VERIFICATION_PENDING -still-awaiting-customer-> AWAITING_CUSTOMER_ACTION [gateway: the verify
+#     call says the customer has not completed it yet; a REDIRECT attempt's `checkoutUrl` is usable
+#     again] (new)
+#   AWAITING_CUSTOMER_ACTION or VERIFICATION_PENDING -still-processing-> PROCESSING [gateway: the
+#     verify call says the customer acted and the gateway is still working on it] (new)
+#   A verify answer that only repeats the current state (still awaiting while AWAITING_CUSTOMER_ACTION,
+#     still processing while PROCESSING) is a no-op handled before the table.
 #   CREATED, AWAITING_CUSTOMER_ACTION, PROCESSING, VERIFICATION_PENDING, FAILED, EXPIRED or CANCELLED
 #     -confirm-success-> SUCCEEDED [gateway, verify answer; guard: not-settled] (as main, which allows
 #     it from CREATED, PENDING and FAILED): money a gateway collected is never ignored
@@ -156,106 +192,161 @@
 #   the same states -confirm-expiry-> EXPIRED [gateway: the prompt or hosted page expired unpaid]
 #     (new; main records it as FAILED with the gateway's code)
 #   the same states -confirm-cancellation-> CANCELLED [gateway: the customer cancelled on the
-#     gateway's page or prompt; system: its intent was CANCELLED and the gateway confirms it can no
-#     longer be paid] (new)
-#   SUCCEEDED -refund-> PARTIALLY_REFUNDED or REFUNDED, PARTIALLY_REFUNDED -refund-> REFUNDED,
-#     DUPLICATE -refund-> REFUNDED, SUCCEEDED -dispute-> DISPUTED [staff with maker-checker, gateway]:
-#     refunds and disputes are P1.D4's (Design §10.7); no operation here causes them.
+#     gateway's page or prompt, or the gateway confirms it can no longer be paid] (new)
+#   Refunds and disputes, P1.D4's (Design §10.7); no operation here causes them [staff with
+#     maker-checker, gateway]:
+#     SUCCEEDED -refund-partial-> PARTIALLY_REFUNDED; SUCCEEDED -refund-full-> REFUNDED;
+#     PARTIALLY_REFUNDED -refund-partial-> PARTIALLY_REFUNDED; PARTIALLY_REFUNDED -refund-full->
+#     REFUNDED; DUPLICATE -refund-full-> REFUNDED;
+#     SUCCEEDED -dispute-> DISPUTED [gateway: the payer's bank or wallet disputes it];
+#     DISPUTED -dispute-won-> SUCCEEDED; DISPUTED -dispute-lost-> CHARGED_BACK (new state, final:
+#     the money was taken back through the gateway, which is not a refund home-service made).
+#   OPEN-QUESTION (P1.D0-C, Q11): what a lost dispute means for the invoice (does it owe again?), the
+#   agreement and the provider's earning, whether a partially refunded payment can be disputed, and
+#   who is told, are business rules for P1.D4 and the owner. Placeholder: the attempt rows above only.
 #   "A payment pending for minutes must not show as failed until the gateway confirms it" (§10.5):
 #   only a gateway answer moves an attempt to FAILED, EXPIRED or CANCELLED; a timer never does, and
 #   neither does the end of `customerActionExpiresAt` (the client then shows "taking longer than
-#   expected", with retry and switch-method, not "failed").
+#   expected", with switch-method, not "failed"). A customer's return from the hosted page changes no
+#   status at all (Design §8.5: "a status is never inferred from ... a payment redirect"); it only
+#   asks for a verify call.
 #   OPEN-QUESTION (P1.D0-C, Q7): DUPLICATE is main's state for a second confirmed success on a settled
-#   intent (the customer paid twice). Design §8.5 has no such state; it is kept because the money must
-#   go back, and how it goes back (automatic refund, credit, finance review) is P1.D4's refund rule.
+#   intent (the customer paid twice). Design §8.5 has no such state; it is kept because the second
+#   payment must be handled, and how (refund, credit, finance review) is P1.D4's rule with the owner.
+#   Until then clients say only "our team will contact you about the second payment". Part of Q7: a
+#   success for a CANCELLED intent (below).
 # Intent (`AdminPaymentIntentStatus`, table `billing.payment-intent`; customers see `CheckoutStatus`):
 #   main's rows stay: OPEN -expire-> EXPIRED [system]; OPEN or EXPIRED -pay-> PAID [gateway];
 #   PAID -allocate-> ALLOCATED, PAID -refuse-allocation-> ALLOCATION_REFUSED [system]. New, from the
 #   design's "cancelled": OPEN -cancel-> CANCELLED [system: its invoices no longer owe what it pays,
 #   because an invoice was credited, voided or paid another way]; on main such an intent stays OPEN
 #   until it expires and refuses attempts. A cancelled intent frees its invoices, and the next attempt
-#   raises a new intent for what they owe then. A late success for a CANCELLED intent is handled as
-#   main handles one for invoices settled meanwhile (DUPLICATE).
-#   Customers see PAID for PAID, ALLOCATED and ALLOCATION_REFUSED: they paid, and an allocation billing
-#   refused is finance's to resolve (P0.28 open question 7).
+#   raises a new intent for what they owe then. Pending attempts of an EXPIRED or CANCELLED intent can
+#   still succeed at the gateway, so the checkout keeps showing them (CHECKOUT STATE).
+#   CANCELLED -pay-> PAID [gateway] (new), followed by PAID -refuse-allocation-> ALLOCATION_REFUSED:
+#   main's already-settled guard counts an invoice as settled only when it was PAID another way, and a
+#   voided or credited invoice is not settled, so a late success for a cancelled intent SUCCEEDS, pays
+#   the intent, and billing then refuses the allocation, for finance (Q7). When the invoice was paid
+#   another way, the late success is DUPLICATE instead and the intent stays CANCELLED.
 #   OPEN-QUESTION (P1.D0-C, Q8, carrying P0.28's open question 2): the intent lifetime
 #   (`home-service.payments.intent-lifetime`, illustrative) and whether a success after expiry should
 #   be refunded instead (placeholder, as main: it pays the invoice).
 #
 # CHECKOUT STATE. `Checkout.state` is not a status domain but the screen to show, derived on every
-# read, so a server-rendered page needs no logic of its own:
-#   PAID         the invoice's intent is paid (whatever its allocation), or the invoice is PAID
-#   IN_PROGRESS  an attempt of the open intent is CREATED, AWAITING_CUSTOMER_ACTION, PROCESSING or
-#                VERIFICATION_PENDING: show its waiting screen ("check your phone", "payment
-#                processing"); the methods stay listed, to switch method
+# read from the INVOICE'S BALANCE and the attempts that are not final, so a server-rendered page needs
+# no logic of its own. Rules, in this order (the first that applies wins):
+#   PAID         the invoice is PAID, or an intent for it is PAID and its allocation is still being
+#                made (the money is confirmed; the balance follows within moments). Any attempt still
+#                not final is listed, so the client can say "do not approve any other request"
+#   IN_PROGRESS  an attempt on ANY unpaid intent of the invoice (OPEN, EXPIRED or CANCELLED) is
+#                CREATED, AWAITING_CUSTOMER_ACTION, PROCESSING or VERIFICATION_PENDING: such an
+#                attempt can still succeed (EXPIRED -pay-> PAID, CANCELLED -pay-> PAID), so the
+#                customer must not be invited to pay as if nothing were under way. Show the newest
+#                one's waiting screen; the methods stay listed, to switch method (below)
+#   NOT_PAYABLE  nothing can be paid now; `notPayableReason` says why (nothing owed, invoice closed,
+#                attempts exhausted, no method for the amount, `IN_COMBINED_PAYMENT`)
 #   PAYABLE      the invoice owes and nothing is in progress: show the methods (the latest attempt, if
 #                FAILED, EXPIRED or CANCELLED, says why the last try did not work)
-#   NOT_PAYABLE  nothing can be paid now; `notPayableReason` says why
+#   The invoice's balance wins over an intent's status: an intent that is ALLOCATION_REFUSED while the
+#   invoice still owes gives PAYABLE (or IN_PROGRESS) with `earlierPaymentUnderReview: true`, so the
+#   client says "an earlier payment is being reviewed by our team".
+#   OPEN-QUESTION (P1.D0-C, Q12, carrying P0.28's open question 7): whether a customer should be able
+#   to pay again while finance reviews a refused allocation. Placeholder: yes, with that notice; a
+#   second payment then gives finance two payments to reconcile.
 # The customer can leave an IN_PROGRESS checkout and come back to it, from the link, the app or the
-# website: they all reach the invoice's one open intent (main allows one open intent per invoice).
+# website: they all reach the same invoice, its intents and its attempts.
 #
 # RETRY, CHANGE OF METHOD AND NO DUPLICATE CHARGES (Design §10.5; Plan P1.D1).
-# - Every attempt start carries an `Idempotency-Key` header (fulfilment.yaml's convention: the first
-#   final answer is replayed for the same key and body; another body is 422 `idempotency-key-reused`;
-#   a retry while the first is handled is 409 `idempotency-request-in-progress`; a 5xx, a 429 and a
-#   409 `concurrent-change` are not kept). Keys are scoped to the caller: the signed-in customer, or
-#   the payment link. P1.D1 uses the key as main's attempt idempotency key, so a retry after a timeout
-#   or a 503 asks the gateway again with the same gateway idempotency key and never starts a second
-#   charge.
+# - Every attempt start carries an `Idempotency-Key` header (fulfilment.yaml's convention: another body
+#   with the same key is 422 `idempotency-key-reused`; a retry while the first is handled is 409
+#   `idempotency-request-in-progress`; a 5xx, a 429 and a 409 `concurrent-change` are not kept).
+#   SCOPE: the key belongs to the CALLER, the signed-in customer or the payment link, and the
+#   operation, not to an intent. It resolves to the ORIGINAL ATTEMPT whichever intent is current: a
+#   retry with the same key and body answers with that attempt as it is now (its current status),
+#   never a new one, even when its intent has since expired, been cancelled or been replaced. Main
+#   keeps the key unique per intent only (PaymentAttemptRepository.findByIntentIdAndIdempotencyKey),
+#   so a retry after the intent changed would start a second charge on the new intent; P1.D1 keeps
+#   the caller-scoped mapping from key to attempt (Follow-ups). A retry of an attempt the gateway never
+#   acknowledged (CREATED, after a 503) asks the gateway again with the same gateway idempotency key
+#   while its intent can still be paid, and otherwise answers with the attempt as it is.
 # - The body names `expectedAmount`, the `amountToPay` the customer was shown. If what is owed changed
 #   since (a credit note, another payment), the start is refused with 409 `payment-amount-changed`:
 #   reload and show the new amount. This, not a lockVersion, guards an attempt start: the intent's
 #   version changes whenever an earlier attempt changes state, which would refuse good requests.
-# - Retry with the same method, "I didn't get the prompt" (resend), and switching method are all a NEW
-#   attempt (a new Idempotency-Key) on the same open intent. Only one attempt can succeed per intent
-#   (main's guard and partial unique index); a second confirmed success is DUPLICATE, for a refund.
+# - While an attempt of the invoice is PROCESSING or VERIFICATION_PENDING (the customer has acted and
+#   money may be moving), a new attempt is refused with 409 `payment-in-progress`: wait for it.
+# - While attempts of the invoice are only CREATED or AWAITING_CUSTOMER_ACTION, a new attempt (retry,
+#   "I didn't get the prompt", switch method, §10.5) is allowed on the open intent (a new one is raised
+#   if the old one expired or was cancelled), and its answer carries `earlierAttemptAwaitingCustomer:
+#   true`, so the client warns "if you also approve the earlier request, you will pay twice". Only one
+#   attempt can succeed per intent (main's guard and partial unique index); a second confirmed success
+#   is DUPLICATE (Q7).
 #   OPEN-QUESTION (P1.D0-C, Q9, carrying P0.28's open question 3): how many attempts an intent may
 #   have (`home-service.payments.max-attempts-per-intent`, illustrative; then 409
 #   `payment-attempts-exhausted` and NOT_PAYABLE ATTEMPTS_EXHAUSTED), how many prompts one phone
-#   number may receive (`promptsPerPhoneNumberPerHour`, illustrative), and whether a new attempt may
-#   start while another still awaits the customer's approval (the customer could approve both and be
-#   charged twice until the refund) are not decided. Placeholder, as built on main: allowed; the
-#   checkout lists the attempts in progress so the client can warn "if you approve the earlier
-#   request too, the second payment will be refunded". There is no cancel operation: main's gateway
-#   interface cannot cancel a started payment (Follow-ups).
+#   number may receive (`promptsPerPhoneNumberPerHour`), how many attempts one payment link may start
+#   (`attemptsPerPaymentLink`, separate from the intent's budget, so one forwarded link cannot use it
+#   up for the payer's own app), and whether a new attempt may start while another still awaits the
+#   customer's approval are not decided. Placeholder for the last: allowed, with the warning above,
+#   because the design asks for "I didn't get the prompt (resend, or switch method)" (§10.5) and a
+#   prompt that never arrived would otherwise block the customer until the gateway expires it;
+#   attempts already PROCESSING or VERIFICATION_PENDING block a new one, because there the money may
+#   already be moving. There is no cancel operation: main's gateway interface cannot cancel a started
+#   payment (Follow-ups).
 #
 # PHONE NUMBER FOR A PROMPT. An APPROVE_ON_PHONE method with `requiresPhoneNumber` needs the number the
 # gateway prompts (Design §10.1 step 4, §10.5). It is sent in the body (`phoneNumber`, E.164, valid for
 # the market's phone formats, P0.13), passed to the gateway, and never stored in full, logged, or put
 # in an event, an audit detail or an idempotency record; the attempt keeps only `phoneNumberMasked`
-# (the last two digits) for "check the phone ending in 00". Clients may prefill a signed-in
+# (the last two digits) for "check the phone ending in 01". Clients may prefill a signed-in
 # customer's own number (identity's `getMe`), but always send it explicitly; the server never picks a
-# number. A link checkout never shows the masked number of an attempt not started through that link.
+# number. `phoneNumberMasked` and `checkoutUrl` are shown only to the channel that started the
+# attempt (the signed-in payer, or the same link). One payment link may prompt at most
+# `distinctPhoneNumbersPerPaymentLink` different numbers, so a forwarded link cannot be used to send
+# prompts to many phones.
 #   OPEN-QUESTION (P1.D0-C, Q10): whether the payer may have a prompt sent to any number of the market
-#   (a family member's wallet) and whether keeping the masked number is acceptable are privacy
-#   questions. Placeholder: any valid number of the market; only the last two digits are kept.
+#   (a family member's wallet), whether keeping the masked number is acceptable, and the per-link and
+#   per-number limits are privacy and abuse questions. Placeholder: any valid number of the market,
+#   only the last two digits kept, and the illustrative limits in the configuration table.
 #
-# STATUS POLLING (technical design). Clients poll the attempt (`getMyPaymentAttempt`,
-# `getPaymentLinkAttempt`) every `pollAfterSeconds` while it is not final, and stop when it is. Short
-# polling, not long polling or a stream: it works with no JavaScript at all (a server-rendered
-# waiting page with `<meta http-equiv="refresh">`), survives throttled and dropping mobile networks,
-# and holds no server thread or proxy connection open (P1.D3, Design §16). A read of an attempt that
-# is not final, last verified more than `attemptVerifyIntervalSeconds` ago, asks for a server-side
-# verify call after it answers (as a webhook does on main), so a lost webhook never leaves a payment
-# pending; the answer itself never waits for the gateway. `recordMyPaymentAttemptReturn` and
-# `recordPaymentLinkAttemptReturn` are what the return page calls after the gateway's hosted page: the
-# return asks for a verify call at once; it is never proof of payment. When the payment is confirmed
-# the customer is also told by push or SMS (communications module; Design §10.5).
+# STATUS POLLING AND VERIFY CALLS (technical design). Clients poll the ATTEMPT (`getMyPaymentAttempt`,
+# `getPaymentLinkAttempt`), not the checkout, every `pollAfterSeconds` while it is not final, and stop
+# when it is. Short polling, not long polling or a stream: it works with no JavaScript at all (a
+# server-rendered waiting page with `<meta http-equiv="refresh">`), survives throttled and dropping
+# mobile networks, and holds no server thread or proxy connection open (P1.D3, Design §16).
+# Verify calls (the server-side question to the gateway, Design §10.1 step 5) are bounded: whatever
+# asks for one (a webhook, a poll, a return, the timer below), at most one runs per attempt per
+# `attemptVerifyIntervalSeconds`, and requests arriving meanwhile are merged into the next one. A poll
+# of an attempt that is not final asks for one after it answers; the answer itself never waits for the
+# gateway. `recordMyPaymentAttemptReturn` and `recordPaymentLinkAttemptReturn` are what the return page
+# calls after the gateway's hosted page: they ask for a verify call and change no status. P1.D1 also
+# schedules a durable verify timer per attempt, around `customerActionExpiresAt` and then backing off
+# (Follow-ups), so an attempt whose webhook was lost and whose customer stopped polling is still
+# resolved; with that timer, a lost webhook does not leave a payment pending beyond the timer's
+# schedule. When the payment is confirmed the customer is also told by push or SMS (communications
+# module; Design §10.5). The customer operations are rate-limited per customer
+# (`customerCheckoutRequestsPerMinute`, 429 with Retry-After).
 #
 # CONFIGURATION. Every value below is per-market configuration, ILLUSTRATIVE until the owner sets it
-# (AGENTS.md section 5), except the API limits:
+# (AGENTS.md section 5); the ones marked "API limit" are technical values, also illustrative until
+# load-tested:
 #   payment methods (code, group, names, icon, customerAction, requiresPhoneNumber,
 #     customerActionTimeoutSeconds, minimum and maximum amounts, gateway)   per market (Q4)
 #   paymentLinkLifetimeHours              72   (Q3)
 #   intent-lifetime                       24h  (main's home-service.payments.intent-lifetime; Q8)
 #   max-attempts-per-intent               10   (main's home-service.payments.max-attempts-per-intent; Q9)
+#   attemptsPerPaymentLink                5    separate from the intent's budget (Q9)
+#   distinctPhoneNumbersPerPaymentLink    2    (Q9, Q10)
 #   customerActionTimeoutSeconds          180  per APPROVE_ON_PHONE method: the countdown (Q9)
 #   promptsPerPhoneNumberPerHour          5    (Q9, Q10)
-#   paymentLinkAttemptReadableHours       24   after the link expires (API limit)
-#   paymentLinkRequestsPerMinute          30   per client IP and per link, unknown tokens included
+#   paymentLinkAttemptReadableHours       24   ILLUSTRATIVE: status reads after the link expires or is
+#                                              revoked (narrows P1.D1's done-when, above)
+#   paymentLinkRequestsPerMinute          30   per client IP (high, carrier-grade NAT) and per link
 #                                              (API limit; 429 with Retry-After)
+#   unknownPaymentLinkLookupsPerMinute    100  in total, across all clients (API limit; 429)
+#   customerCheckoutRequestsPerMinute     60   per signed-in customer (API limit; 429)
 #   checkoutPollSeconds                   5    (API limit; `pollAfterSeconds`)
-#   attemptVerifyIntervalSeconds          30   (API limit)
+#   attemptVerifyIntervalSeconds          30   per attempt, every cause together (API limit)
 #   idempotencyKeyRetentionHours          24   (API limit; fulfilment.yaml)
 #
 # AUDIT. Creating and revoking a payment link are recorded in the AuditLog (Design §15.5), with the
@@ -264,8 +355,10 @@
 # as its source (Follow-ups: the actor).
 #
 # Problems. 409: `urn:home-service:problem:payment-state-conflict` (the invoice or checkout's state
-# does not allow this: nothing owed, invoice closed, intent not open, a payment being confirmed;
-# retrying does not help), `urn:home-service:problem:payment-amount-changed` (reload),
+# does not allow this: nothing owed, invoice closed, in a combined payment, a payment being confirmed,
+# a link already revoked or expired; retrying does not help),
+# `urn:home-service:problem:payment-in-progress` (an attempt is PROCESSING or VERIFICATION_PENDING;
+# wait for it), `urn:home-service:problem:payment-amount-changed` (reload),
 # `urn:home-service:problem:payment-attempts-exhausted`,
 # `urn:home-service:problem:idempotency-request-in-progress`,
 # `urn:home-service:problem:concurrent-change` (a stale lockVersion). 410:
@@ -278,7 +371,8 @@
 # Reused from other modules rather than redeclared: the IdempotencyKey parameter and
 # IdempotencyKeyReusedProblem from fulfilment, LockVersion and InvalidInputProblem from booking, the
 # NoStore header from provider, CatalogueName from catalogue, MarketCode from markets, PhoneNumber,
-# Unauthorized, Forbidden and TooManyRequests from identity (all to move to shared.yaml, Follow-ups).
+# Unauthorized, Forbidden, TooManyRequests and the RetryAfter header from identity (all to move to
+# shared.yaml, Follow-ups).
 #
 # Every name, phone number, token, URL and ID in the examples is fake, and every amount illustrative.
 openapi: 3.1.1
@@ -595,12 +689,15 @@ paths:
       tags: [billing]
       summary: Read the checkout of one of the signed-in customer's invoices
       description: >-
+
         What the invoice owes, the methods usable for that amount, the invoice's current payment
-        intent and its attempts (newest first), and `state`, the screen to show (file header,
-        "CHECKOUT STATE"). Reading changes nothing: an intent is raised by the first attempt, not by
-        reading. Customers only, for invoices whose payer they are (404 otherwise, and for a DRAFT
-        invoice); staff and provider tokens are answered with 403. Sent with `Cache-Control:
-        no-store`: it can hold a gateway's checkout URL.
+        intent, its attempts and any attempt still not final on an earlier intent (newest first), and
+        `state`, the screen to show (file header, "CHECKOUT STATE": the invoice's balance and the
+        attempts not final decide it). Reading changes nothing: an intent is raised by the first
+        attempt, not by reading. Use it to open the checkout; to follow a payment, poll the attempt
+        (`getMyPaymentAttempt`). Customers only, for invoices whose payer they are (404 otherwise, and
+        for a DRAFT invoice); staff and provider tokens are answered with 403; too many requests are
+        answered with 429. Sent with `Cache-Control: no-store`: it can hold a gateway's checkout URL.
       security:
         - bearerAuth: []
       parameters:
@@ -633,6 +730,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+        '429':
+          $ref: './identity.yaml#/components/responses/TooManyRequests'
   /api/v1/invoices/{invoiceId}/payment-attempts:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
@@ -642,27 +741,34 @@ paths:
       tags: [billing]
       summary: Start paying one of the signed-in customer's invoices with a payment method
       description: >-
+
         Starts a payment attempt with `method` (Design §10.1 steps 2 and 3): on the invoice's open
-        payment intent, or on a new one for what the invoice owes if it has none (an expired or
-        cancelled intent is replaced). The attempt is recorded first and the gateway asked after
-        that, outside the transaction (as main's PaymentService.startAttempt). The answer is the
-        attempt: AWAITING_CUSTOMER_ACTION with `checkoutUrl` (REDIRECT: send the customer there) or
-        with `phoneNumberMasked` and `customerActionExpiresAt` (APPROVE_ON_PHONE: show "check your
+        single-invoice payment intent, or on a new one for what the invoice owes if it has none (an
+        expired or cancelled intent is replaced; its pending attempts stay listed, as they can still
+        succeed). The attempt is recorded first and the gateway asked after that, outside the
+        transaction (as main's PaymentService.startAttempt). The answer is the attempt:
+        AWAITING_CUSTOMER_ACTION with `checkoutUrl` (REDIRECT: send the customer there) or with
+        `phoneNumberMasked` and `customerActionExpiresAt` (APPROVE_ON_PHONE: show "check your
         phone"), or FAILED if the gateway refused to start it. Never SUCCEEDED: only the gateway's
-        server-side confirmation pays (Design §10.1 step 5); poll `getMyPaymentAttempt`.
+        server-side confirmation pays (Design §10.1 step 5); poll `getMyPaymentAttempt`. When another
+        attempt of the invoice is still CREATED or AWAITING_CUSTOMER_ACTION, the answer carries
+        `earlierAttemptAwaitingCustomer: true` (Q9): warn that approving both pays twice.
 
 
-        Retries, change of method and resends: file header, "RETRY, CHANGE OF METHOD AND NO
-        DUPLICATE CHARGES". The same Idempotency-Key and body give the first answer again and never a
-        second charge. `expectedAmount` must equal what the checkout showed as `amountToPay` (409
+        Retries: file header, "RETRY, CHANGE OF METHOD AND NO DUPLICATE CHARGES". The Idempotency-Key
+        belongs to the customer, not to an intent: the same key and body answer with the ORIGINAL
+        attempt as it is now, never a second attempt, even after its intent expired, was cancelled or
+        was replaced. `expectedAmount` must equal what the checkout showed as `amountToPay` (409
         `payment-amount-changed` otherwise). Order of checks, each answered before the next: 401; 403
         (not a customer token, or another market); 404 (not the payer's invoice, or a draft); 400
-        (malformed); 409 `idempotency-request-in-progress`; 422 `idempotency-key-reused`; 409
-        `payment-state-conflict` (nothing owed, invoice closed, a payment being confirmed); 409
-        `payment-amount-changed`; 409 `payment-attempts-exhausted` (Q9); 422 (method not offered for
-        this market or amount, a missing or invalid phone number); 429 (prompts to this phone
-        number, Q9, with Retry-After); 503 `payment-gateway-unavailable` (retry with the same key).
-        Customers only, for invoices whose payer they are.
+        (malformed); 429 (the customer's request limit); 409 `idempotency-request-in-progress`; 422
+        `idempotency-key-reused`; a known key answers with its attempt here; 409
+        `payment-state-conflict` (nothing owed, invoice closed, `IN_COMBINED_PAYMENT`, a payment being
+        confirmed); 409 `payment-in-progress` (an attempt of the invoice is PROCESSING or
+        VERIFICATION_PENDING); 409 `payment-amount-changed`; 409 `payment-attempts-exhausted` (Q9);
+        422 (method not offered for this market or amount, a missing or invalid phone number); 429
+        (prompts to this phone number, Q9, with Retry-After); 503 `payment-gateway-unavailable` (retry
+        with the same key). Customers only, for invoices whose payer they are.
       security:
         - bearerAuth: []
       parameters:
@@ -683,7 +789,7 @@ paths:
                   expectedAmount:
                     amount: '1250.00'
                     currency: ETB
-                  phoneNumber: '+251911000000'
+                  phoneNumber: '+251900000001'
               redirect:
                 summary: A card, on the gateway's hosted page
                 value:
@@ -710,6 +816,8 @@ paths:
                   $ref: '#/components/examples/ProgressAwaitingApproval'
                 redirect:
                   $ref: '#/components/examples/ProgressRedirect'
+                switchedMethod:
+                  $ref: '#/components/examples/ProgressSwitchedMethod'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -735,13 +843,16 @@ paths:
       tags: [billing]
       summary: Read a payment attempt of the signed-in customer, to follow its status
       description: >-
+
         The attempt's status and the checkout's `checkoutState` (an attempt can be FAILED while
         another attempt paid the invoice: show PAID then). Poll it every `pollAfterSeconds` while
         `pollAfterSeconds` is present, which it is while the attempt is not final, and stop when it
-        is absent (file header, "STATUS POLLING"). A read of an attempt that is not final may ask
-        for a server-side verify call; it never waits for the gateway and never takes the client's
-        word for anything. Customers only, for attempts on invoices whose payer they are (404
-        otherwise). Sent with `Cache-Control: no-store`.
+        is absent (file header, "STATUS POLLING AND VERIFY CALLS"). A read of an attempt that is not
+        final may ask for a server-side verify call, at most one per attempt per
+        `attemptVerifyIntervalSeconds` whatever asks; it never waits for the gateway and never takes
+        the client's word for anything. Customers only, for attempts on invoices whose payer they are
+        (404 otherwise); `checkoutUrl` and `phoneNumberMasked` only for attempts the customer started
+        signed in. Too many requests are answered with 429. Sent with `Cache-Control: no-store`.
       security:
         - bearerAuth: []
       parameters:
@@ -776,6 +887,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+        '429':
+          $ref: './identity.yaml#/components/responses/TooManyRequests'
   /api/v1/payment-attempts/{attemptId}/return:
     parameters:
       - $ref: '#/components/parameters/AttemptId'
@@ -785,13 +898,15 @@ paths:
       tags: [billing]
       summary: Record that the customer came back from the gateway's hosted page
       description: >-
+
         Called by the app or website when the customer returns from a REDIRECT attempt's hosted page
-        (main's PaymentService.customerReturned). It is no proof of payment (Design §10.1 step 5): it
-        asks for a server-side verify call at once and moves an AWAITING_CUSTOMER_ACTION or
-        PROCESSING attempt to VERIFICATION_PENDING; nothing the client sends is an argument (no
-        body; the gateway's query parameters on the return URL are ignored). Idempotent: repeating
-        it, or calling it for a final attempt, answers 200 with the attempt as it is. Customers
-        only, for attempts on invoices whose payer they are (404 otherwise). Sent with
+        (main's PaymentService.customerReturned). It is no proof of payment and changes no status
+        (Design §8.5: a status is never inferred from a payment redirect, §10.1 step 5): it only asks
+        for a server-side verify call, subject to `attemptVerifyIntervalSeconds` per attempt and merged
+        with any already requested. Nothing the client sends is an argument (no body; the gateway's
+        query parameters on the return URL are ignored). Idempotent: repeating it, or calling it for a
+        final attempt, answers 200 with the attempt as it is. Customers only, for attempts on invoices
+        whose payer they are (404 otherwise); too many requests are answered with 429. Sent with
         `Cache-Control: no-store`.
       security:
         - bearerAuth: []
@@ -800,7 +915,7 @@ paths:
         - $ref: './shared.yaml#/components/parameters/Market'
       responses:
         '200':
-          description: The attempt, as it is after the return was recorded.
+          description: The attempt, as it is; the verify call runs after this answer.
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
@@ -811,6 +926,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaymentAttemptProgress'
               examples:
+                stillAwaiting:
+                  $ref: '#/components/examples/ProgressRedirect'
                 processing:
                   $ref: '#/components/examples/ProgressVerificationPending'
         '400':
@@ -821,6 +938,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+        '429':
+          $ref: './identity.yaml#/components/responses/TooManyRequests'
   /api/v1/payment-links/checkout:
     post:
       operationId: getPaymentLinkCheckout
@@ -828,14 +947,18 @@ paths:
       tags: [billing]
       summary: Read the checkout a payment link opens
       description: >-
-        The checkout of the link's invoice (as `getMyInvoiceCheckout`, without any personal data) and
+
+        The checkout of the link's invoice (as `getMyInvoiceCheckout`, without any personal data, and
+        with `checkoutUrl` and `phoneNumberMasked` only on attempts started through this link) and
         when the link expires. Public: the token in the body is the credential (file header,
-        "PAYMENT-LINK TOKEN"); it is a POST only so that the token stays out of paths and logs, and
-        it changes nothing. An unknown token is answered with 404, a malformed one with 400, an
-        expired or revoked link with 410 `payment-link-expired`, and too many requests from one
-        client or for one link with 429. A link whose invoice is paid still opens and shows PAID
-        until the link expires. Sent with `Cache-Control: no-store` and `Referrer-Policy:
-        no-referrer`.
+        "PAYMENT-LINK TOKEN"); it is a POST only so that the token stays out of paths and logs. It
+        changes nothing but the link's `lastOpenedAt` (best-effort: link-preview bots may set it). Use
+        it to open the checkout; to follow a payment, poll the attempt (`getPaymentLinkAttempt`).
+        Order of checks: 400 (malformed body or token, before any lookup); 429 (per client IP, per
+        link, and the global limit on unknown tokens); 404 (no link has this token); 410
+        `payment-link-expired` (expired or revoked). A link whose invoice is paid still opens and
+        shows PAID until the link expires. Every answer, problems included, is sent with
+        `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
       security: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
@@ -922,13 +1045,13 @@ paths:
                           customerAction: REDIRECT
                           requiresPhoneNumber: false
         '400':
-          $ref: './shared.yaml#/components/responses/BadRequest'
+          $ref: '#/components/responses/PaymentLinkBadRequest'
         '404':
-          $ref: './shared.yaml#/components/responses/NotFound'
+          $ref: '#/components/responses/PaymentLinkNotFound'
         '410':
           $ref: '#/components/responses/PaymentLinkGone'
         '429':
-          $ref: './identity.yaml#/components/responses/TooManyRequests'
+          $ref: '#/components/responses/PaymentLinkTooManyRequests'
   /api/v1/payment-links/attempts:
     post:
       operationId: startPaymentLinkAttempt
@@ -936,12 +1059,18 @@ paths:
       tags: [billing]
       summary: Start paying a payment link's invoice with a payment method
       description: >-
+
         As `startMyPaymentAttempt`, for the link's invoice, with the token in the body and no access
-        token. Idempotency-Key scope is the link. The order of checks is the same, with 404 (unknown
-        token) and 410 `payment-link-expired` (expired or revoked link) in place of 401, 403 and 404,
-        and with 429 also for too many requests from one client or for one link. The attempt is
-        recorded with the link as its source. Sent with `Cache-Control: no-store` and
-        `Referrer-Policy: no-referrer`.
+        token. The Idempotency-Key belongs to the link: the same key and body answer with the original
+        attempt as it is now, never a second attempt, whichever intent is current. Order of checks:
+        400 (malformed body or token, before any lookup); 429 (per client IP, per link, the global
+        limit on unknown tokens); 404 (no link has this token); 410 `payment-link-expired` (expired or
+        revoked); then as `startMyPaymentAttempt` from `idempotency-request-in-progress` on, with two
+        more limits of the link (Q9, Q10): `attemptsPerPaymentLink` (409
+        `payment-attempts-exhausted`) and `distinctPhoneNumbersPerPaymentLink` (422
+        `phone_number_limit_reached`), both separate from the intent's own budget. The attempt is
+        recorded with the link as its source. Every answer, problems included, is sent with
+        `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
       security: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
@@ -958,7 +1087,7 @@ paths:
               expectedAmount:
                 amount: '1250.00'
                 currency: ETB
-              phoneNumber: '+251911000000'
+              phoneNumber: '+251900000001'
       responses:
         '201':
           description: >-
@@ -979,9 +1108,9 @@ paths:
                 approveOnPhone:
                   $ref: '#/components/examples/ProgressAwaitingApproval'
         '400':
-          $ref: './shared.yaml#/components/responses/BadRequest'
+          $ref: '#/components/responses/PaymentLinkBadRequest'
         '404':
-          $ref: './shared.yaml#/components/responses/NotFound'
+          $ref: '#/components/responses/PaymentLinkNotFound'
         '409':
           $ref: '#/components/responses/PaymentConflict'
         '410':
@@ -989,7 +1118,7 @@ paths:
         '422':
           $ref: '#/components/responses/PaymentInvalidInput'
         '429':
-          $ref: './identity.yaml#/components/responses/TooManyRequests'
+          $ref: '#/components/responses/PaymentLinkTooManyRequests'
         '503':
           $ref: '#/components/responses/PaymentGatewayUnavailable'
   /api/v1/payment-links/attempts/{attemptId}/status:
@@ -1001,13 +1130,16 @@ paths:
       tags: [billing]
       summary: Read a payment attempt of a payment link's invoice, to follow its status
       description: >-
-        As `getMyPaymentAttempt`, for an attempt on the link's invoice, with the token in the body;
-        a POST only to keep the token out of paths and logs. An attempt of another invoice is
-        answered with 404. An attempt started through this link stays readable for
-        `paymentLinkAttemptReadableHours` after the link expires, so a payment under way never shows
-        as expired; after a revocation the link answers 410. `phoneNumberMasked` is shown only for
-        attempts started through this link. Sent with `Cache-Control: no-store` and
-        `Referrer-Policy: no-referrer`.
+
+        As `getMyPaymentAttempt`, for an attempt on the link's invoice, with the token in the body; a
+        POST only to keep the token out of paths and logs. An attempt of another invoice is answered
+        with 404. `checkoutUrl` and `phoneNumberMasked` are shown only for attempts started through
+        this link. An attempt started through this link stays readable, STATUS ONLY (no `checkoutUrl`,
+        no `phoneNumberMasked`), for `paymentLinkAttemptReadableHours` after the link expires or is
+        revoked, so a payment under way never shows as expired; any other attempt then answers 410.
+        Order of checks: 400 (malformed, before any lookup); 429; 404 (no link has this token, or the
+        attempt is not on its invoice); 410. Every answer, problems included, is sent with
+        `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
       security: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
@@ -1043,13 +1175,13 @@ paths:
                 expired:
                   $ref: '#/components/examples/ProgressExpired'
         '400':
-          $ref: './shared.yaml#/components/responses/BadRequest'
+          $ref: '#/components/responses/PaymentLinkBadRequest'
         '404':
-          $ref: './shared.yaml#/components/responses/NotFound'
+          $ref: '#/components/responses/PaymentLinkNotFound'
         '410':
           $ref: '#/components/responses/PaymentLinkGone'
         '429':
-          $ref: './identity.yaml#/components/responses/TooManyRequests'
+          $ref: '#/components/responses/PaymentLinkTooManyRequests'
   /api/v1/payment-links/attempts/{attemptId}/return:
     parameters:
       - $ref: '#/components/parameters/AttemptId'
@@ -1059,11 +1191,14 @@ paths:
       tags: [billing]
       summary: Record that the payer came back from the gateway's hosted page, through a payment link
       description: >-
+
         As `recordMyPaymentAttemptReturn`, for an attempt on the link's invoice, with the token in
         the body (the website's return page reads it from its own cookie, never from the gateway's
-        return URL). No proof of payment; idempotent. Readable after the link expires as
-        `getPaymentLinkAttempt`. Sent with `Cache-Control: no-store` and `Referrer-Policy:
-        no-referrer`.
+        return URL). It only asks for a verify call, changes no status, and is idempotent. Allowed, for
+        attempts started through the link, for `paymentLinkAttemptReadableHours` after the link
+        expires or is revoked, as `getPaymentLinkAttempt`. Order of checks as
+        `getPaymentLinkAttempt`. Every answer, problems included, is sent with `Cache-Control:
+        no-store` and `Referrer-Policy: no-referrer`.
       security: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
@@ -1077,7 +1212,7 @@ paths:
               token: EXAMPLE_fake_payment_link_token_not_real_000000
       responses:
         '200':
-          description: The attempt, as it is after the return was recorded.
+          description: The attempt, as it is; the verify call runs after this answer.
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
@@ -1093,13 +1228,13 @@ paths:
                 processing:
                   $ref: '#/components/examples/ProgressVerificationPending'
         '400':
-          $ref: './shared.yaml#/components/responses/BadRequest'
+          $ref: '#/components/responses/PaymentLinkBadRequest'
         '404':
-          $ref: './shared.yaml#/components/responses/NotFound'
+          $ref: '#/components/responses/PaymentLinkNotFound'
         '410':
           $ref: '#/components/responses/PaymentLinkGone'
         '429':
-          $ref: './identity.yaml#/components/responses/TooManyRequests'
+          $ref: '#/components/responses/PaymentLinkTooManyRequests'
   /api/v1/admin/invoices/{invoiceId}/payment-intents:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
@@ -1168,7 +1303,7 @@ paths:
                           amount: '1250.00'
                           currency: ETB
                         gatewayTransactionId: fake_tx_01941f6e-9000-7a00-8b00-0c0d0e0f9099
-                        phoneNumberMasked: '+**********00'
+                        phoneNumberMasked: '+**********01'
                         createdAt: '2028-09-02T08:00:00Z'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
@@ -1242,19 +1377,21 @@ paths:
       tags: [billing]
       summary: Create a payment link for an invoice
       description: >-
+
         Creates a payment link for the invoice (Design §6.2 assisted journeys), expiring
-        `paymentLinkLifetimeHours` from now (Q3), and returns it with its URL, ONCE: no later
-        response holds the URL or the token, so a lost URL means a new link (sent with
-        `Cache-Control: no-store`). The invoice must be issued and owe something (ISSUED, DUE,
-        OVERDUE or PARTLY_PAID with a positive balance; 409 `payment-state-conflict` otherwise).
-        Older links stay active (Q3). Staff send the URL to the payer themselves in Phase 1a;
-        sending it by SMS or WhatsApp from the platform is the communications module's (Follow-ups).
-        There is no body: the lifetime is configuration, never chosen per link. The same
-        Idempotency-Key gives the first answer again, with the same URL, within
-        `idempotencyKeyRetentionHours` (the token is kept for that replay only in encrypted form,
-        P1.D1). Recorded in the AuditLog (link and invoice IDs, never the URL). Staff only, with
-        `billing.manage-payment-links` and `billing.view-payment-links` in the market (403
-        otherwise); 404 for an ID of no invoice in the market, or a DRAFT.
+        `paymentLinkLifetimeHours` from now (Q3), and returns it with its URL, ONCE, in the first
+        answer only (sent with `Cache-Control: no-store`). The same Idempotency-Key within
+        `idempotencyKeyRetentionHours` answers with the same link as it is now, WITHOUT `url`: no
+        reversible copy of a token is ever kept, so a lost answer means revoking that link and creating
+        a new one. The invoice must be issued, owe something (ISSUED, DUE, OVERDUE or PARTLY_PAID with a
+        positive balance) and not be held by a combined payment (409 `payment-state-conflict`
+        otherwise). Older links stay active (Q3). Staff send the URL to the payer themselves in Phase
+        1a; reminders are sent by the communications module, which creates their links through
+        billing's Java API at send time (file header). There is no body: the lifetime is configuration,
+        never chosen per link. Recorded in the AuditLog (link and invoice IDs, never the URL). Staff
+        only, with `billing.manage-payment-links` and `billing.view-payment-links` in the market (403
+        otherwise); 404 for an ID of no invoice in the market, or a DRAFT; 422 only for an
+        Idempotency-Key used with another invoice.
       security:
         - bearerAuth: []
       parameters:
@@ -1263,7 +1400,9 @@ paths:
         - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
       responses:
         '201':
-          description: The new link, with its URL, shown this once.
+          description: >-
+            The new link, with its URL, shown in this first answer only; a replay of the same
+            Idempotency-Key gives the link as it is now, without `url`.
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
@@ -1295,7 +1434,7 @@ paths:
         '409':
           $ref: '#/components/responses/PaymentConflict'
         '422':
-          $ref: '#/components/responses/PaymentInvalidInput'
+          $ref: '#/components/responses/PaymentIdempotencyKeyReused'
   /api/v1/admin/payment-links/{linkId}/revocation:
     parameters:
       - $ref: '#/components/parameters/PaymentLinkId'
@@ -1306,8 +1445,9 @@ paths:
       summary: Revoke a payment link
       description: >-
         ACTIVE to REVOKED, with a reason code (for example a link sent to the wrong number): from
-        then on every link operation answers 410, and an attempt already started through it is
-        unaffected at the gateway (it can still succeed and pay the invoice; main's gateway
+        then on every link operation answers 410, except status reads of attempts started
+        through it (for `paymentLinkAttemptReadableHours`), and an attempt already started through it
+        is unaffected at the gateway (it can still succeed and pay the invoice; main's gateway
         interface cannot cancel it). `lockVersion` must be the link's current one (409
         `concurrent-change` otherwise). An EXPIRED or already REVOKED link is answered with 409
         `payment-state-conflict`. Recorded in the AuditLog. Staff only, with
@@ -1401,19 +1541,26 @@ components:
   responses:
     PaymentConflict:
       description: >-
-        409, with one of five problem types. `urn:home-service:problem:payment-state-conflict`: the
-        invoice's or checkout's state does not allow this (nothing owed, invoice closed, a payment
-        being confirmed, a link already revoked or expired); retrying does not help.
+        409, with one of six problem types. `urn:home-service:problem:payment-state-conflict`: the
+        invoice's or checkout's state does not allow this (nothing owed, invoice closed, in a combined
+        payment, a payment being confirmed, a link already revoked or expired); retrying does not help.
+        `urn:home-service:problem:payment-in-progress`: an attempt of the invoice is PROCESSING or
+        VERIFICATION_PENDING, so money may be moving; wait for it (poll the attempt).
         `urn:home-service:problem:payment-amount-changed`: what is owed is no longer `expectedAmount`;
         reload the checkout and show the new amount. `urn:home-service:problem:payment-attempts-exhausted`:
         the intent has had all its attempts (Q9); the customer contacts support.
         `urn:home-service:problem:idempotency-request-in-progress`: a request with the same
         Idempotency-Key is still being handled; retry shortly. `urn:home-service:problem:concurrent-change`
         (the shared ConcurrentChange response): a stale `lockVersion`, or a concurrent change; reload
-        and retry.
+        and retry. Sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`, as it also
+        answers link operations.
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+        Referrer-Policy:
+          $ref: '#/components/headers/ReferrerPolicyNoReferrer'
       content:
         application/problem+json:
           schema:
@@ -1426,6 +1573,14 @@ components:
                 title: Not allowed in the current state
                 status: 409
                 detail: This invoice has nothing to pay.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            paymentInProgress:
+              summary: An attempt is being processed; wait for it
+              value:
+                type: urn:home-service:problem:payment-in-progress
+                title: Payment in progress
+                status: 409
+                detail: A payment for this invoice is being processed. Wait for its result.
                 correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
             amountChanged:
               summary: What is owed changed; reload the checkout
@@ -1452,11 +1607,19 @@ components:
         422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
         (booking's InvalidInputProblem, with `errors`): `method_not_available` (the market offers no
         such method, or not for this amount), `phone_number_required` or `phone_number_invalid` (not
-        a number of the market's formats). Or `urn:home-service:problem:idempotency-key-reused` (a
-        plain Problem, without `errors`): this Idempotency-Key was used with another path or body.
+        a number of the market's formats, or a number for a method that takes none), and for a payment
+        link `phone_number_limit_reached` (the link has prompted its
+        `distinctPhoneNumbersPerPaymentLink` numbers). Or
+        `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without `errors`): this
+        Idempotency-Key was used with another path or body. Sent with `Cache-Control: no-store` and
+        `Referrer-Policy: no-referrer`.
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+        Referrer-Policy:
+          $ref: '#/components/headers/ReferrerPolicyNoReferrer'
       content:
         application/problem+json:
           schema:
@@ -1480,10 +1643,15 @@ components:
       description: >-
         410 `urn:home-service:problem:payment-link-expired`: the link expired or was revoked (one
         problem for both). The page asks the customer for a new link; nothing about the invoice is
-        shown.
+        shown. Status reads of attempts started through the link still answer for
+        `paymentLinkAttemptReadableHours` (file header).
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+        Referrer-Policy:
+          $ref: '#/components/headers/ReferrerPolicyNoReferrer'
       content:
         application/problem+json:
           schema:
@@ -1494,15 +1662,101 @@ components:
             status: 410
             detail: This payment link can no longer be used. Ask for a new one.
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    PaymentLinkBadRequest:
+      description: >-
+        400 on a link operation: the body or the token is malformed. Checked before any lookup, so a
+        malformed token is never looked up and never counts as an unknown one.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+        Referrer-Policy:
+          $ref: '#/components/headers/ReferrerPolicyNoReferrer'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Bad Request
+            status: 400
+            detail: The request body is not valid.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    PaymentLinkNotFound:
+      description: >-
+        404 on a link operation: no payment link has this token, or the attempt is not on the link's
+        invoice. The same body whatever the reason; it never says whether a similar token exists.
+        Unknown tokens count against the global limit on unknown lookups.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+        Referrer-Policy:
+          $ref: '#/components/headers/ReferrerPolicyNoReferrer'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Not Found
+            status: 404
+            detail: This payment link is not valid. Check the link you received or ask for a new one.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    PaymentLinkTooManyRequests:
+      description: >-
+        429 on a link operation: too many requests from one client IP (forwarded by the website's
+        server, file header), for one link, or across all clients for unknown tokens. Try again after
+        `Retry-After` seconds.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+        Referrer-Policy:
+          $ref: '#/components/headers/ReferrerPolicyNoReferrer'
+        Retry-After:
+          $ref: './identity.yaml#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Too Many Requests
+            status: 429
+            detail: Too many requests. Try again later.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    PaymentIdempotencyKeyReused:
+      description: >-
+        422 `urn:home-service:problem:idempotency-key-reused`: this Idempotency-Key was used with
+        another path or body.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          example:
+            type: urn:home-service:problem:idempotency-key-reused
+            title: Idempotency key reused
+            status: 422
+            detail: This Idempotency-Key was used for a different request.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     PaymentGatewayUnavailable:
       description: >-
         503 `urn:home-service:problem:payment-gateway-unavailable`: the attempt was recorded, but the
         gateway's answer is unknown (a timeout or an error). Retry after `Retry-After` seconds with
         the SAME Idempotency-Key and body: the gateway is asked again with the same gateway
-        idempotency key, and never charges twice. A new key would start another attempt.
+        idempotency key, and never charges twice. A new key would start another attempt. Sent with
+        `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+        Referrer-Policy:
+          $ref: '#/components/headers/ReferrerPolicyNoReferrer'
         Retry-After:
           $ref: './identity.yaml#/components/headers/RetryAfter'
       content:
@@ -1857,19 +2111,23 @@ components:
     CheckoutState:
       type: string
       description: >-
-        The screen to show, derived on every read; not a status domain (file header, "CHECKOUT
-        STATE"). `PAYABLE`: show the methods. `IN_PROGRESS`: an attempt of the open intent is not
-        final; show its waiting screen. `PAID`: the invoice's payment is confirmed. `NOT_PAYABLE`:
-        `notPayableReason` says why.
+        The screen to show, derived on every read from the invoice's balance and the attempts not
+        final; not a status domain (file header, "CHECKOUT STATE", which gives the order of the
+        rules). `PAID`: the invoice is paid, or a confirmed payment is being allocated to it.
+        `IN_PROGRESS`: an attempt on any unpaid intent of the invoice (open, expired or cancelled) is
+        not final; show its waiting screen. `NOT_PAYABLE`: `notPayableReason` says why. `PAYABLE`:
+        show the methods.
       enum: [PAYABLE, IN_PROGRESS, PAID, NOT_PAYABLE]
     NotPayableReason:
       type: string
       description: >-
         `NOTHING_OWED`: the balance is zero without a payment here (for example credited in full).
         `INVOICE_CLOSED`: the invoice is VOID or WRITTEN_OFF. `ATTEMPTS_EXHAUSTED`: the open intent
-        has had all its attempts (Q9). `NO_METHOD_AVAILABLE`: the market offers no method for this
-        amount (Q4).
-      enum: [NOTHING_OWED, INVOICE_CLOSED, ATTEMPTS_EXHAUSTED, NO_METHOD_AVAILABLE]
+        has had all its attempts (Q9), or the payment link its own. `NO_METHOD_AVAILABLE`: the market
+        offers no method for this amount (Q4). `IN_COMBINED_PAYMENT`: an open payment that covers more
+        than this invoice holds it (file header, "ONE INVOICE PER CHECKOUT"); which other invoices is
+        never shown.
+      enum: [NOTHING_OWED, INVOICE_CLOSED, ATTEMPTS_EXHAUSTED, NO_METHOD_AVAILABLE, IN_COMBINED_PAYMENT]
     CheckoutStatus:
       type: string
       description: >-
@@ -1885,14 +2143,15 @@ components:
         approve the prompt or complete the hosted page (main: PENDING). `PROCESSING`: the customer
         acted and the gateway is still working on it. `VERIFICATION_PENDING`: the gateway or the
         customer reported an outcome and the server-side verify call has not confirmed it yet.
-        `SUCCEEDED`: confirmed by the gateway, the intent's one success. `FAILED`, `EXPIRED`,
-        `CANCELLED`: confirmed by the gateway as not paid; a later confirmed success still counts.
-        `DUPLICATE`: confirmed, but the invoice was already paid; the money goes back (Q7).
-        `PARTIALLY_REFUNDED`, `REFUNDED`, `DISPUTED`: after a success (P1.D4). Final for the
-        customer's waiting screen: every status but CREATED, AWAITING_CUSTOMER_ACTION, PROCESSING and
-        VERIFICATION_PENDING.
+        `SUCCEEDED` (the design's "successful"): confirmed by the gateway, the intent's one success.
+        `FAILED`, `EXPIRED`, `CANCELLED`: confirmed by the gateway as not paid; a later confirmed
+        success still counts. `DUPLICATE`: confirmed, but the invoice was already paid; clients say
+        only "our team will contact you about the second payment" (Q7). `PARTIALLY_REFUNDED`,
+        `REFUNDED`, `DISPUTED`, `CHARGED_BACK` (a dispute lost: the money was taken back through the
+        gateway, Q11): after a success (P1.D4). Final for the customer's waiting screen: every status
+        but CREATED, AWAITING_CUSTOMER_ACTION, PROCESSING and VERIFICATION_PENDING.
       enum: [CREATED, AWAITING_CUSTOMER_ACTION, PROCESSING, VERIFICATION_PENDING, SUCCEEDED, FAILED, EXPIRED,
-             CANCELLED, DUPLICATE, PARTIALLY_REFUNDED, REFUNDED, DISPUTED]
+             CANCELLED, DUPLICATE, PARTIALLY_REFUNDED, REFUNDED, DISPUTED, CHARGED_BACK]
     PaymentFailureReason:
       type: string
       description: >-
@@ -1975,9 +2234,11 @@ components:
       description: >-
         One payment attempt as the customer sees it. `checkoutUrl` is present while a REDIRECT
         attempt is AWAITING_CUSTOMER_ACTION (send the customer there, or back there).
-        `phoneNumberMasked` and `customerActionExpiresAt` are present for APPROVE_ON_PHONE attempts
-        (the masked number only for the channel that started it). `failureReason` is present when
-        FAILED. `confirmedAt` is when the gateway's confirmation was recorded.
+        `phoneNumberMasked` and `customerActionExpiresAt` are present for APPROVE_ON_PHONE attempts.
+        `checkoutUrl` and `phoneNumberMasked` are shown only to the channel that started the attempt
+        (the signed-in payer, or the same payment link), and never in a status-only read after a link
+        expired or was revoked. `failureReason` is present when FAILED. `confirmedAt` is when the
+        gateway's confirmation was recorded.
       required: [id, status, method, customerAction, amount, createdAt]
       additionalProperties: false
       properties:
@@ -2022,9 +2283,12 @@ components:
         intent's fixed amount, or what the invoice owes when it has none; the customer sends it back
         as `expectedAmount` (Q5: no surcharge). `methods` are the market's methods usable for that
         amount, in display order (empty when PAID or NOT_PAYABLE). `intent` is absent before the
-        first attempt. `attempts` are the current intent's attempts, newest first.
-        `pollAfterSeconds` is present while IN_PROGRESS: read the checkout or the attempt again
-        after that many seconds.
+        first attempt. `attempts` are the current intent's attempts and every attempt still not final
+        on an earlier intent of the invoice (expired or cancelled; it can still succeed), newest
+        first. `earlierPaymentUnderReview` is true when an earlier payment's allocation was refused
+        and the invoice still owes (Q12): say "an earlier payment is being reviewed by our team".
+        `pollAfterSeconds` is present while IN_PROGRESS: poll the newest attempt not final
+        (`getMyPaymentAttempt`, `getPaymentLinkAttempt`) after that many seconds, not the checkout.
       required: [marketCode, invoice, state, methods, attempts]
       additionalProperties: false
       properties:
@@ -2050,6 +2314,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PaymentMethod'
+        earlierPaymentUnderReview:
+          type: boolean
         pollAfterSeconds:
           type: integer
           minimum: 1
@@ -2076,6 +2342,9 @@ components:
         An attempt and the state of its checkout. `checkoutState` can be PAID while this attempt is
         FAILED (another attempt paid). `pollAfterSeconds` is present while the attempt is not final:
         poll again after that many seconds; when it is absent, stop polling.
+        `earlierAttemptAwaitingCustomer` is true, on the answer to an attempt start, when another
+        attempt of the invoice is still CREATED or AWAITING_CUSTOMER_ACTION (Q9): warn "if you also
+        approve the earlier request, you will pay twice".
       required: [attempt, checkoutState]
       additionalProperties: false
       properties:
@@ -2083,6 +2352,8 @@ components:
           $ref: '#/components/schemas/CustomerPaymentAttempt'
         checkoutState:
           $ref: '#/components/schemas/CheckoutState'
+        earlierAttemptAwaitingCustomer:
+          type: boolean
         pollAfterSeconds:
           type: integer
           minimum: 1
@@ -2313,8 +2584,10 @@ components:
             $ref: '#/components/schemas/AdminPaymentLink'
     AdminCreatedPaymentLink:
       type: object
-      description: A new payment link and its URL, which no later response holds.
-      required: [link, url]
+      description: >-
+        A new payment link. `url` is present in the first answer only; a replay of the same
+        Idempotency-Key gives the link as it is now without it, and no later response holds it.
+      required: [link]
       additionalProperties: false
       properties:
         link:
@@ -2434,7 +2707,7 @@ components:
             amount:
               amount: '1250.00'
               currency: ETB
-            phoneNumberMasked: '+**********00'
+            phoneNumberMasked: '+**********01'
             customerActionExpiresAt: '2028-09-02T08:03:00Z'
             createdAt: '2028-09-02T08:00:00Z'
           - id: 01941f6e-c000-7a00-8b00-0c0d0e0fc0cc
@@ -2510,7 +2783,7 @@ components:
             amount:
               amount: '1250.00'
               currency: ETB
-            phoneNumberMasked: '+**********00'
+            phoneNumberMasked: '+**********01'
             customerActionExpiresAt: '2028-09-02T08:03:00Z'
             createdAt: '2028-09-02T08:00:00Z'
             confirmedAt: '2028-09-02T08:01:30Z'
@@ -2535,7 +2808,7 @@ components:
           amount:
             amount: '1250.00'
             currency: ETB
-          phoneNumberMasked: '+**********00'
+          phoneNumberMasked: '+**********01'
           customerActionExpiresAt: '2028-09-02T08:03:00Z'
           createdAt: '2028-09-02T08:00:00Z'
         checkoutState: IN_PROGRESS
@@ -2554,6 +2827,22 @@ components:
           checkoutUrl: https://checkout.fake-gateway.example.test/session/fake_tx_01941f6e-f100-7a00-8b00-0c0d0e0ff1f1
           createdAt: '2028-09-02T08:00:00Z'
         checkoutState: IN_PROGRESS
+        pollAfterSeconds: 5
+    ProgressSwitchedMethod:
+      summary: A card attempt started while a wallet prompt still awaits approval
+      value:
+        attempt:
+          id: 01941f6e-f000-7a00-8b00-0c0d0e0ff0ff
+          status: AWAITING_CUSTOMER_ACTION
+          method: fake-card
+          customerAction: REDIRECT
+          amount:
+            amount: '1250.00'
+            currency: ETB
+          checkoutUrl: https://checkout.fake-gateway.example.test/session/fake_tx_01941f6e-f100-7a00-8b00-0c0d0e0ff1f1
+          createdAt: '2028-09-02T08:04:00Z'
+        checkoutState: IN_PROGRESS
+        earlierAttemptAwaitingCustomer: true
         pollAfterSeconds: 5
     ProgressVerificationPending:
       summary: Payment processing; the gateway's confirmation is being checked
@@ -2580,7 +2869,7 @@ components:
           amount:
             amount: '1250.00'
             currency: ETB
-          phoneNumberMasked: '+**********00'
+          phoneNumberMasked: '+**********01'
           customerActionExpiresAt: '2028-09-02T08:03:00Z'
           createdAt: '2028-09-02T08:00:00Z'
           confirmedAt: '2028-09-02T08:01:30Z'
@@ -2610,7 +2899,7 @@ components:
           amount:
             amount: '1250.00'
             currency: ETB
-          phoneNumberMasked: '+**********00'
+          phoneNumberMasked: '+**********01'
           customerActionExpiresAt: '2028-09-02T08:03:00Z'
           createdAt: '2028-09-02T08:00:00Z'
         checkoutState: PAYABLE
