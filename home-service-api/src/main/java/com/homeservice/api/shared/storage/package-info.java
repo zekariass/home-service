@@ -1,0 +1,33 @@
+/**
+ * <b>Private file storage</b>: personal documents (identity documents, police clearances, health
+ * certificates) and evidence such as completion photos, kept in a private S3-compatible bucket
+ * (Design §7.2, §7.3, §12.2, §15.5, §16).
+ * <p>
+ * <b>Published API</b> ({@code @NamedInterface("storage")}): {@link FileStorageService} and the
+ * types it takes and returns, plus two extension points that later tasks plug into:
+ * <ul>
+ * <li>{@link FileAccessPolicy}: decides whether a download URL may be issued. The default denies
+ * every sensitive and child-or-elderly file and allows a normal file only to its owner. P0.12
+ * (identity and access) replaces it by defining its own bean.</li>
+ * <li>{@link FileAccessRecorder}: receives an event for every download-URL request for a
+ * sensitive or child-or-elderly file, granted or denied. The default writes a log line; P0.11's
+ * audit log replaces it by defining its own bean.</li>
+ * </ul>
+ * <b>Guarantees.</b>
+ * <ul>
+ * <li>Buckets are private. Objects are reachable only through short-lived presigned URLs, which
+ * are issued only by {@link FileStorageService} after the access policy allows it. The object
+ * store port itself is internal, so no other module can presign a URL around the policy.</li>
+ * <li>Content types are detected from the bytes, never taken from the client. Executables,
+ * markup and files carrying a second format (polyglots) are rejected.</li>
+ * <li>Storage keys are random. They never contain a file name, user input or personal data.</li>
+ * <li>Every file has a classification (Design §15.5) and a retention date computed from it;
+ * {@link FileStorageService#purgeExpired(int)} deletes files past it.</li>
+ * </ul>
+ */
+@NamedInterface("storage")
+@NullMarked
+package com.homeservice.api.shared.storage;
+
+import org.jspecify.annotations.NullMarked;
+import org.springframework.modulith.NamedInterface;

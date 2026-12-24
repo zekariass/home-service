@@ -32,6 +32,9 @@
 		<spring-modulith.version>2.2.0</spring-modulith.version>
 		<!-- Test oracle for the Ethiopian calendar (shared.calendar); not managed by Spring Boot. -->
 		<threeten-extra.version>1.11.0</threeten-extra.version>
+		<!-- AWS SDK for Java v2, for S3-compatible private object storage (shared.storage). Needs
+		     Java 8 or later and has no Spring dependency, so it is independent of the Boot version. -->
+		<aws-sdk.version>2.61.7</aws-sdk.version>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -39,6 +42,13 @@
 				<groupId>org.springframework.modulith</groupId>
 				<artifactId>spring-modulith-bom</artifactId>
 				<version>${spring-modulith.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>software.amazon.awssdk</groupId>
+				<artifactId>bom</artifactId>
+				<version>${aws-sdk.version}</version>
 				<type>pom</type>
 				<scope>import</scope>
 			</dependency>
@@ -94,6 +104,19 @@
 		<dependency>
 			<groupId>org.springframework.modulith</groupId>
 			<artifactId>spring-modulith-api</artifactId>
+		</dependency>
+
+		<!-- S3 client and presigner for file storage. The synchronous Apache 5 HTTP client is the
+		     SDK default; the async Netty client is not used, so it is excluded. -->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+			</exclusions>
 		</dependency>
 
 		<dependency>

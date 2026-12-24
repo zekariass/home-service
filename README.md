@@ -13,7 +13,7 @@ Managed home-services platform, kept in a single repository.
 
 - Node.js 22 and npm
 - JDK 25, with `JAVA_HOME` pointing at it. The Maven wrapper uses `JAVA_HOME`, not the `java` on your PATH, and the build stops with a clear message on an older JDK.
-- Docker with Docker Compose, for PostgreSQL with PostGIS, Redis and the mail catcher, and for the API's integration tests (Testcontainers).
+- Docker with Docker Compose, for PostgreSQL with PostGIS, Redis, the mail catcher and the object store, and for the API's integration tests (Testcontainers).
 
 ## Getting started
 
@@ -30,6 +30,7 @@ The local services use non-standard host ports, so they don't collide with other
 | PostgreSQL with PostGIS | 55432 | `POSTGRES_PORT` |
 | Redis | 56379 | `REDIS_PORT` |
 | Mailpit (SMTP / web UI) | 51025 / 58025 | `MAILPIT_SMTP_PORT` / `MAILPIT_UI_PORT` |
+| RustFS object storage, S3 API / console (bucket `home-service-files`, created by `object-storage-init`) | 59000 / 59001 | `OBJECT_STORAGE_PORT` / `OBJECT_STORAGE_CONSOLE_PORT` |
 
 If you change a port, change the matching value in `home-service-api/.env` too.
 

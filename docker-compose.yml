@@ -1,7 +1,7 @@
 # Local development services for home-service.
 # Start: npm run infra:up    Stop: npm run infra:down    Reset data: npm run infra:reset
 # Values come from .env at the repository root if present (see .env.example).
-# This stack is shared by every worktree on the machine: one database, one Redis.
+# This stack is shared by every worktree on the machine: one database, one Redis, one object store.
 # Agents verify their work with Testcontainers (npm run api:test), not with this stack,
 # and never run infra:reset. To run an isolated copy, set COMPOSE_PROJECT_NAME and the ports.
 
@@ -44,5 +44,50 @@ services:
       - "${MAILPIT_SMTP_PORT:-51025}:1025"
       - "${MAILPIT_UI_PORT:-58025}:8025"
 
+  # S3-compatible private object storage for files (shared.storage). MinIO no longer publishes
+  # images, so this is RustFS (Apache-2.0), which speaks the same S3 API. Console: http://localhost:59001
+  # The SSE-S3 master key below is a local-only placeholder: the API asks for server-side
+  # encryption on every upload, as in production.
+  object-storage:
+    image: rustfs/rustfs:1.1.0
+    environment:
+      RUSTFS_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-homeservice}
+      RUSTFS_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-homeservice-local-secret}
+      RUSTFS_SSE_S3_MASTER_KEY: ${OBJECT_STORAGE_SSE_MASTER_KEY:-bG9jYWwtZGV2LW9ubHktbm90LWEtc2VjcmV0LWtleSE=}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "${OBJECT_STORAGE_PORT:-59000}:9000"
+      - "${OBJECT_STORAGE_CONSOLE_PORT:-59001}:9001"
+    volumes:
+      - object-storage-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: creates the private bucket with default encryption, then exits. Safe to re-run.
+  object-storage-init:
+    image: amazon/aws-cli:2.44.8
+    depends_on:
+      object-storage:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:-homeservice}
+      AWS_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:-homeservice-local-secret}
+      AWS_DEFAULT_REGION: us-east-1
+      BUCKET: ${OBJECT_STORAGE_BUCKET:-home-service-files}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        aws() { command aws --endpoint-url http://object-storage:9000 "$$@"; }
+        aws s3api head-bucket --bucket "$$BUCKET" 2>/dev/null || aws s3api create-bucket --bucket "$$BUCKET"
+        aws s3api put-bucket-encryption --bucket "$$BUCKET" \
+          --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+        echo "Bucket $$BUCKET is ready"
+    restart: "no"
+
 volumes:
   postgres-data:
+  object-storage-data:
