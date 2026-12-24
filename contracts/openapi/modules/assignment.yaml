@@ -19,7 +19,14 @@
 # - The STAFFING RECORD of an occurrence, identified by the occurrence's ID (hence
 #   `/admin/occurrence-staffing/{occurrenceId}`), holds the team slots, the escalation timer and a
 #   `lockVersion` that changes with every change of its slots or of any of its assignments.
-#   Assignment creates it, with one LEAD slot, when scheduling publishes `OccurrencesGenerated`.
+#   Assignment creates it, idempotently and with one LEAD slot, for every occurrence scheduling
+#   creates: those in `OccurrencesGenerated.created`, and the replacement of a rescheduled
+#   occurrence, which scheduling creates without that event (`ChangeRequestService.applyReschedule`
+#   on main): on `OccurrenceStatusChanged` to RESCHEDULED, assignment reads the change request
+#   named by its `changeRequestId` (`ChangeRequestService.get`) and creates the record of its
+#   `replacementOccurrenceId` (Follow-ups: scheduling publishes an occurrence-created event for it).
+#   As a safety net, a staff read of an open occurrence without a record answers the default record
+#   (one OPEN LEAD slot, `lockVersion` 0) without storing it, and the first staff write stores it.
 # - HOLDS and COMMITMENTS are reserved provider time (Design §8.6): rows of one table of provider
 #   time blocks, guarded by one database exclusion constraint (CONCURRENCY below).
 # - The OCCURRENCE STATUS is scheduling's, in its one table `scheduling.occurrence`
@@ -29,16 +36,50 @@
 #   tables. It locks an occurrence against plan regeneration with
 #   `AgreementService.lock(occurrenceId, ASSIGNED)` when it gets its first ACCEPTED assignment and
 #   unlocks it when none is left (Design §15.7, scheduling's LockReason.ASSIGNED).
-# - Facts are read through other modules' published services, never their tables: eligibility,
-#   skills, certification levels, coverage zones, languages, the availability calendar and the home
-#   location (provider, P1.B1; distance is computed in the backend with PostGIS, in metres on WGS
-#   84, Design §15.4); the occurrence and its agreement (scheduling); the service, variant, risk
-#   tier, service address, map pin and customer notes (booking's request behind the agreement's
-#   accepted offer, P1.A1, as fulfilment does: the agreement keeps none of them today, Follow-ups);
-#   rating aggregates for ranking (fulfilment, P1.E1); pay (the pay book, ledger's `payrules`,
-#   P0.24); preferred and blocked providers (customer module, P1.R1) and unsafe-household flags
-#   (support, P1.G3), neither of which exists yet (Q16). The backend makes every eligibility and
-#   assignability decision, never Admin (Design §8.1).
+# - Facts are read through other modules' published services, never their tables (MODULE
+#   DEPENDENCIES). The backend makes every eligibility and assignability decision, never Admin
+#   (Design §8.1).
+#
+# MODULE DEPENDENCIES (decided for P1.C1; Spring Modulith's `ModularityTests` rejects any cycle).
+# - Assignment calls, through their published APIs only: scheduling (agreements and their status,
+#   occurrences, change requests, `lock`/`unlock`, and the occurrence rows below through an entry
+#   point scheduling publishes, Follow-ups); provider (eligibility, skills, certification levels,
+#   coverage zones, languages, the availability calendar, and the home location, used only inside
+#   the backend to compute distances with PostGIS, in metres on WGS 84, Design §15.4); catalogue
+#   (services, variants, risk tiers, skills); ledger `payrules` (pay, P0.24); identity
+#   (`ApprovalService`, maker-checker); markets (zones, cities, configuration); administration
+#   (StatusHistory, AuditLog); and, once they exist, customer (P1.R1: preferred and blocked
+#   providers) and support (P1.G3: upheld unsafe-household flags), Q16. Assignment listens only to
+#   scheduling's and the provider module's events.
+# - Booking and fulfilment call assignment, never the other way round: booking places and releases
+#   holds (`ProviderHolds`), asks for eligibility (booking Q17) and records request targets
+#   (`CandidateTargets`, below); fulfilment reads assignments for visit access and check-in
+#   through assignment's published read service and listens to its events. Communications listens
+#   to its events. None of them is called by assignment.
+# - So assignment NEVER calls booking or fulfilment:
+#   - The service, variant, risk tier, service address, map pin, coverage zone, the recipient's
+#     first name and the customer's notes of an occurrence come from scheduling's snapshot of
+#     them on the agreement, taken from the accepted offer when booking creates the agreement
+#     (Follow-ups: scheduling stores the snapshot; the agreement keeps none of them today). Until it
+#     exists, P1.C1 shows no job details (MyJob without `details`) and answers a candidate search
+#     for an OCCURRENCE target with 422 `service_location_unknown`, and never fetches them from
+#     booking; the snapshot is a prerequisite of P1.C1's occurrence search.
+#   - A REQUEST target of the candidate search: booking records what the search needs, when staff
+#     review or change a request, by calling assignment's published `CandidateTargets.record`
+#     (the opaque request ID, service, variant and risk tier codes, the map pin and its coverage
+#     zone, the requested languages and the customer ID for continuity), and
+#     `CandidateTargets.forget` when the request is closed or its offer accepted; assignment
+#     deletes a target it was not told to forget after `requestTargetRetentionDays`. A request
+#     without a recorded target is answered with 422 `request_target_unknown`.
+#   - Booking holds: booking passes the opaque offer ID and version to `ProviderHolds`; assignment
+#     stores them and finds the hold of an agreement by the agreement's `offerId` (scheduling's
+#     AgreementView), never by asking booking (HOLDS).
+#   - Ratings: assignment publishes an SPI, `ProviderRatingSource` (an interface in its base
+#     package), which fulfilment implements with its published, batched provider summaries (the
+#     rounded average and count band, never a single rating, fulfilment Q12). Without an
+#     implementation, RATING is neutral for everyone.
+#   - Continuity (visits with this customer): from assignment's own ACCEPTED assignments whose
+#     occurrence scheduling reports COMPLETED.
 #
 # Two audiences, separated by path and by schema:
 # - /api/v1/provider/...: the signed-in PROVIDER (provider app), with the My* schemas, as
@@ -68,13 +109,20 @@
 #                                              (with view-assignments and search-candidates)
 #     assignment.override-recommendations      assign with an override (below), with the three above
 #     assignment.approve-enhanced-overrides    decide an enhanced-tier override as the checker
-#                                              (identity's approvals; never the maker)
+#                                              (identity's approvals; never the maker); the
+#                                              checker's role also needs view-assignments to read
+#                                              what they approve (`getAdminAssignment`)
+#     assignment.view-provider-pay             the pay shown to providers, in staff responses
+#                                              (withheld as PAY without it; Q19)
+#   A candidate search for a REQUEST target also needs `booking.view-requests` (403 without it),
+#   since it measures distances from the request's map pin.
 #   Withheld sections, as provider.yaml: VETTING_DETAILS without `provider.view-vetting-details`
 #   (provider Q25: the stage of a CHECK_NOT_SATISFIED blocker and an `eligibleUntil` that rests on
 #   a vetting check), SERVICE_LOCATION without `booking.view-requests` (the map pin of the service
-#   address, which booking already shows to that permission). A response that leaves something out
-#   lists it in `withheld`, whatever the record holds, so it never tells whether there is anything
-#   behind it.
+#   address, which booking already shows to that permission), PAY without
+#   `assignment.view-provider-pay` (providers' pay is personal financial data; the ledger keeps
+#   amounts out of logs). A response that leaves something out lists it in `withheld`, whatever the
+#   record holds, so it never tells whether there is anything behind it.
 #
 # STATUS DOMAINS. Proposed transitions, the input to P1.C1's transition tables (event and actor in
 # brackets; "system" is the assignment module reacting to a timer or another module's event). Each
@@ -87,31 +135,38 @@
 #       to the provider];
 #     (create) -> AWAITING_RESPONSE [staff, mode OFFER, outside the market's offer quiet hours;
 #       system, converting a booking hold (HOLDS)]: the offer is sent and the response window runs;
-#     (create) -> OFFERED [staff, mode OFFER, inside the quiet hours]: the offer is visible in the
-#       app and can be answered, but no push or SMS is sent and the window opens when the quiet
-#       hours end;
+#     (create) -> OFFERED [staff, mode OFFER, inside the quiet hours; system, converting a booking
+#       hold inside the quiet hours]: the offer is visible in the app and can be answered, but no
+#       push or SMS is sent and the window opens when the quiet hours end;
 #     (create) -> ACCEPTED [staff, mode RECORD_ACCEPTANCE: the provider agreed by phone, SMS or in
 #       person, recorded with the channel, who recorded it and when, Design §8.1];
 #     CANDIDATE_IDENTIFIED -offer-> AWAITING_RESPONSE, -offer-deferred-> OFFERED [staff; the same
-#       quiet-hours guards; guard: no override approval PENDING or REJECTED];
-#     CANDIDATE_IDENTIFIED -record-acceptance-> ACCEPTED, -record-decline-> DECLINED [staff];
-#     CANDIDATE_IDENTIFIED -lapse-> EXPIRED [system, candidate hold timer];
+#       quiet-hours guards; guards: no override approval PENDING or REJECTED, and the candidate
+#       hold still ACTIVE and before its `expiresAt` (otherwise 409 `assignment-state-conflict` and
+#       the assignment lapses in the same transaction)];
+#     CANDIDATE_IDENTIFIED -record-acceptance-> ACCEPTED, -record-decline-> DECLINED [staff; the
+#       same hold guard for record-acceptance];
+#     CANDIDATE_IDENTIFIED -lapse-> EXPIRED [system: the candidate hold timer, or the lazy expiry
+#       of its hold (HOLDS), in the transaction that expires the hold];
 #     OFFERED -open-window-> AWAITING_RESPONSE [system, window timer at the end of the quiet hours];
 #     OFFERED or AWAITING_RESPONSE -accept-> ACCEPTED [provider in the app; staff recording an
 #       answer given outside it]; guards below;
 #     OFFERED or AWAITING_RESPONSE -decline-> DECLINED [provider; staff recording];
-#     OFFERED or AWAITING_RESPONSE -expire-> EXPIRED [system, response timer at `respondBy`; staff
-#       recording NO_RESPONSE]; the OFFERED row only serves a window timer that ran late;
+#     OFFERED or AWAITING_RESPONSE -expire-> EXPIRED [system, response timer at `respondBy`, or the
+#       lazy expiry of its hold; staff recording NO_RESPONSE]; the OFFERED row only serves a window
+#       timer that ran late;
 #     CANDIDATE_IDENTIFIED, OFFERED or AWAITING_RESPONSE -cancel-> CANCELLED [staff withdrawing it;
-#       system: the provider became ineligible, was suspended or offboarded (Q7), or its slot was
-#       removed];
-#     CANDIDATE_IDENTIFIED, OFFERED or AWAITING_RESPONSE -occurrence-ended-> CANCELLED [system,
-#       the occurrence was SKIPPED, RESCHEDULED or CANCELLED];
+#       system: the provider became ineligible, was suspended or offboarded (Q7), its slot was
+#       removed, or the agreement ended (AGREEMENT_ENDED, Q18)];
+#     CANDIDATE_IDENTIFIED, OFFERED or AWAITING_RESPONSE -occurrence-changed-> CANCELLED [system:
+#       the occurrence was SKIPPED, RESCHEDULED or CANCELLED (OCCURRENCE_ENDED), or retimed by a
+#       plan change (OCCURRENCE_RETIMED), OCCURRENCE CHANGES];
 #     ACCEPTED -release-> RELEASED [staff; provider withdrawing (`withdrawFromMyJob`); system on
-#       offboarding (Q7)]; guard: the occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (a
-#       provider may withdraw only before EN_ROUTE and before `startsAt`);
+#       offboarding (Q7)]; guard: the occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE, and
+#       for a HELPER also ARRIVED or IN_PROGRESS (staff only; TEAM SLOTS); a provider may withdraw
+#       only before EN_ROUTE and before `startsAt`;
 #     ACCEPTED -replaced-> RELEASED [system, when its replacement is accepted, same transaction];
-#     ACCEPTED -occurrence-ended-> RELEASED [system, the occurrence was SKIPPED, RESCHEDULED or
+#     ACCEPTED -occurrence-changed-> RELEASED [system, the occurrence was SKIPPED, RESCHEDULED or
 #       CANCELLED].
 #     DECLINED, EXPIRED, CANCELLED and RELEASED are final. ACCEPTED stays ACCEPTED once the visit
 #     has begun (ARRIVED or later): what happened at the visit, including a no-show (MISSED), is
@@ -119,26 +174,34 @@
 #     non-final state has a way out: a timer (CANDIDATE_IDENTIFIED, OFFERED, AWAITING_RESPONSE),
 #     a staff or provider action, or another module's event, and ACCEPTED ends with the visit.
 #     Guards of every row that reaches ACCEPTED (provider or staff): the occurrence is SCHEDULED,
-#     PROVIDER_CONFIRMED or EN_ROUTE and `endsAt` has not passed; for the provider, `respondBy`
-#     has not passed (the server's clock); the provider has no BLOCKER now (CANDIDATE SEARCH),
-#     re-checked through the published services, never taken from the UI; the slot has no other
-#     ACCEPTED assignment, except the one this replaces, which is RELEASED first in the same
-#     transaction; an override needing approval is APPROVED.
+#     PROVIDER_CONFIRMED or EN_ROUTE (for a HELPER also ARRIVED or IN_PROGRESS) and `endsAt` has
+#     not passed; the agreement is ACTIVE, TRIAL or NOTICE_PERIOD (Q18); for the provider,
+#     `respondBy` has not passed (the server's clock); the assignment's hold is still ACTIVE and
+#     before its `expiresAt`; the provider has no BLOCKER now (CANDIDATE SEARCH), re-checked
+#     through the published services, never taken from the UI, under the provider lock
+#     (CONCURRENCY); the slot has no other ACCEPTED assignment, except the one this replaces,
+#     which is RELEASED first in the same transaction (if it is still ACCEPTED; if it was released
+#     or withdrew meanwhile, the replacement is accepted as a plain acceptance, below); an
+#     override needing approval is APPROVED.
 #     OPEN-QUESTION (P1.C0-C, Q2): Design §8.5 lists the eight states but not their transitions.
 #     In particular: that OFFERED means "sent, response window not yet running" (quiet hours, Q6)
 #     and AWAITING_RESPONSE "window running"; that EXPIRED also covers a lapsed candidate hold and
 #     a NO_RESPONSE recorded by staff; that CANCELLED ends work that was never accepted and
 #     RELEASED work that was; that staff may record an acceptance given by phone without an app
-#     offer; that a provider may withdraw from an accepted job before EN_ROUTE (Q13); and that
-#     ACCEPTED is the end state of work that took place, are proposals for the owner to confirm.
+#     offer (the provider then never saw the pay in the app: staff read out the pay shown on the
+#     staffing record, which the recorded acceptance confirms, Design §7.5); that a provider may
+#     withdraw from an accepted job before EN_ROUTE (Q13); and that ACCEPTED is the end state of
+#     work that took place, are proposals for the owner to confirm.
 #   Hold (`assignment.hold`, Design §8.6):
 #     (place) -> ACTIVE [system, for a booking offer version (`sendOffer`) or a pending
 #       assignment];
 #     ACTIVE -release-> RELEASED [system: the offer version was superseded, withdrawn or rejected,
-#       or the assignment declined, was cancelled or expired];
+#       or the assignment declined, was cancelled or expired, or a booking hold could not be
+#       converted (HOLDS)];
 #     ACTIVE -expire-> EXPIRED [system, at `expiresAt`, by its timer; and, before a block of the
-#       same provider is inserted, in that transaction, for every one of their holds whose
-#       `expiresAt` has passed, so a late timer never blocks anyone];
+#       same provider is inserted, in that transaction and under the provider lock, for every one
+#       of their holds whose `expiresAt` has passed, so a late timer never blocks anyone; an
+#       ASSIGNMENT hold expired this way lapses or expires its assignment in the same transaction];
 #     ACTIVE -convert-> CONVERTED [system: its assignment was accepted (the hold becomes a
 #       commitment, ended first and the commitment inserted after it, in the same transaction), or
 #       a booking hold became an assignment offer (HOLDS)].
@@ -153,25 +216,31 @@
 #     CANCELLED). Its changes are its assignments' transitions: OPEN -> PENDING (created pending),
 #     PENDING -> OPEN (declined, expired, cancelled), PENDING or OPEN -> FILLED (accepted, or an
 #     acceptance recorded), FILLED -> OPEN (released without a replacement), FILLED -> FILLED
-#     (replaced), any -> ENDED. Adding, removing and changing slots is recorded in the AuditLog.
+#     (replaced), FILLED -> PENDING (released while a replacement is pending), any -> ENDED.
+#     Adding, removing and changing slots is recorded in the AuditLog.
 #   Rows this module drives in `scheduling.occurrence` (Follow-ups: scheduling adds them to its
 #   table; fulfilment.yaml proposed the EN_ROUTE ones):
-#     SCHEDULED -confirm-provider-> PROVIDER_CONFIRMED [provider, staff: the LEAD assignment
-#       becomes ACCEPTED];
+#     SCHEDULED -confirm-provider-> PROVIDER_CONFIRMED [provider, staff, system: a LEAD assignment
+#       becomes ACCEPTED while no LEAD is ACCEPTED, including a replacement whose replaced lead was
+#       released or withdrew before it was accepted];
 #     PROVIDER_CONFIRMED or EN_ROUTE -release-lead-> SCHEDULED [staff, provider withdrawing,
 #       system: the LEAD assignment is RELEASED without a replacement];
 #     PROVIDER_CONFIRMED or EN_ROUTE -replace-lead-> PROVIDER_CONFIRMED [provider accepting a
-#       replacement offer, staff recording it, system]: the lead's replacement is ACCEPTED, so the
-#       history and fulfilment's visit lockVersion record the change.
-#   Helper changes change no occurrence status; they publish `OccurrenceTeamChanged` (EVENTS), as
-#   lead changes do.
+#       replacement offer, staff recording it, system]: the lead's replacement is ACCEPTED while the
+#       lead it replaces is still ACCEPTED, so the history and fulfilment's visit lockVersion record
+#       the change.
+#   Helper changes change no occurrence status, at any status from SCHEDULED to IN_PROGRESS; they
+#   publish `OccurrenceTeamChanged` (EVENTS), as lead changes do.
 #
 # TEAM SLOTS (Design §4.3, §8.1: "staff a team job with several providers, each with a role (lead
 # or helper) and their own pay line"). A staffing record has one LEAD slot and up to
 # `maxTeamSize` - 1 HELPER slots, each with an optional `skillCode` (the skill the work is paid
 # for). Staff change the slots with `replaceAdminStaffingSlots` while the occurrence is SCHEDULED,
-# PROVIDER_CONFIRMED or EN_ROUTE; a slot that has a pending or ACCEPTED assignment cannot be
-# removed or have its role or skill changed (409: cancel or release it first). A slot has at most
+# PROVIDER_CONFIRMED or EN_ROUTE, and add, staff, release or replace HELPER slots also while it is
+# ARRIVED or IN_PROGRESS (a helper who does not come to a team job that has begun can be replaced,
+# Design §6.5, §8.1; the LEAD slot is fixed once the lead has checked in); a slot that has a
+# pending or ACCEPTED assignment cannot be removed or have its role or skill changed (409: cancel
+# or release it first). A slot has at most
 # one pending assignment and at most one ACCEPTED assignment at a time (partial unique indexes,
 # CONCURRENCY): offers for one slot go to one provider at a time, so two providers can never both
 # accept one slot, and a provider never has their time held for a slot someone else is offered.
@@ -189,7 +258,8 @@
 #
 # CANDIDATE SEARCH (Design §8.1; Plan P1.C1). `searchAdminCandidates` takes a target, either a
 # staffing slot of an occurrence or a booking request with the time staff are building an offer
-# for (a provisional allocation, booking's ProviderArrangementInput), and returns the market's
+# for (a provisional allocation, booking's ProviderArrangementInput; its facts are the ones
+# booking recorded with `CandidateTargets`, MODULE DEPENDENCIES), and returns the market's
 # providers within the radius of the service address's map pin, in two lists:
 # - `candidates`: assignable providers, ranked, each with its approximate distance, coverage,
 #   availability for the occurrence's time, skills and certification level, languages, workload,
@@ -197,7 +267,19 @@
 #   make choosing it an override.
 # - `notAssignable`: providers of the service's category within the radius who fail a mandatory
 #   requirement, each with its BLOCKERS, so "the reason is given" (§8.1). No score, workload or
-#   rating for them.
+#   rating for them, and never providers whose record is OFFBOARDED or closed (data minimisation).
+# DISTANCES NEVER LEAK THE HOME LOCATION (Q12). The search works on the ROUNDED distance only: the
+# backend computes each provider's distance to the pin, rounds it UP to a multiple of
+# `candidateDistanceRoundingMeters`, and then discards the exact value. `radiusMeters` is rounded
+# up to a multiple of the same step before use, and a provider is within the radius when their
+# rounded distance is at most the rounded radius; BEYOND_RADIUS, the DISTANCE component, `sort:
+# DISTANCE` and every tie-break use the rounded distance (ties inside one step are broken by
+# WORKLOAD, then by provider ID, never by the exact distance); component values and `score` are
+# rounded to two decimal places. So neither the radius, nor the score, nor the order tells more
+# than the rounded distance. Each search is rate-limited per staff user
+# (`candidateSearchesPerStaffPerHour`, 429 above it) and recorded in the AuditLog with the target,
+# the radius and the provider IDs of both lists, so a series of searches aimed at one provider can
+# be found. The exact home location stays behind provider.yaml's audited `getProviderHomeLocation`.
 # BLOCKERS (never overridable, Design §8.1: "an override can never bypass safety, qualification or
 # legal requirements"):
 #   PROVIDER_NOT_ELIGIBLE: the provider module's eligibility for the service (status, category,
@@ -208,10 +290,14 @@
 #   ON_LEAVE: approved leave covers the day;
 #   WORK_LIMIT: the assignment would exceed the market's `maxAssignedMinutesPerDay` or
 #     `maxAssignedMinutesPerWeek`, counting holds and commitments (Design §12.3: "enforce maximum
-#     shift lengths and rest rules"; provider Q14: "shift limits are checked by assignment");
-#   CUSTOMER_BLOCKED: the customer asked not to be sent this provider again (Design §6.4; Q16);
-#   SAFETY_BLOCK: an unsafe-household flag the safeguarding officer upheld blocks this provider
-#     here (Design §12.3; Q16); no detail is shown;
+#     shift lengths and rest rules"; provider Q14: "shift limits are checked by assignment"); the
+#     day is the local day and the week the ISO week (Monday to Sunday), both in the market's time
+#     zone (Q5); checked and the block inserted under the provider lock (CONCURRENCY);
+#   HOUSEHOLD_BLOCK: this provider may not be sent to this household: the customer asked not to be
+#     sent them again (Design §6.4), or the safeguarding officer upheld an unsafe-household flag
+#     (§12.3), Q16. One code for both, to every searcher and in every 422, so the search never
+#     reveals a protected safeguarding fact; the details are the support module's protected
+#     process;
 #   MEET_AND_GREET_NOT_RECORDED: an enhanced-safeguarding service, and no meet-and-greet of this
 #     provider with this household is recorded (Design §3.2, §12.4; Q5);
 #   ALREADY_ON_OCCURRENCE: the provider already has a pending or ACCEPTED assignment on this
@@ -223,38 +309,43 @@
 #     (weekly pattern, changed hours or a day off; provider.yaml AvailabilityCalendar);
 #   LANGUAGE_MISMATCH: languages were requested and the provider speaks none of them;
 #   RESPONDED_BEFORE: the provider declined, let expire, or was released from this occurrence
-#     before.
+#     before (so re-offering it to them is an override; Q4).
 # Distance, availability and the calendar: the calendar is the provider module's ("one
 # availability source", Design §8.6); assignment subtracts its holds and commitments with their
 # travel buffers, and never keeps a copy of the calendar.
 # RANKING (Design §8.2: "a configurable weighted score: distance, continuity or preferred status,
 # rating, workload balance and certification level"). Each assignable candidate gets a score from
-# 0 to 1: the weighted sum of six components, each from 0 to 1: DISTANCE (nearer is higher, 0 at
-# the radius), CONTINUITY (has served this customer before; the customer's preferred provider,
-# Q16), RATING (the fulfilment module's ranking average; neutral below its minimum count),
-# WORKLOAD (fewer assigned minutes in the week is higher, so work is balanced), CERTIFICATION (the
-# level for the slot's skill, among the skill's levels) and LANGUAGE (speaks a requested
-# language; neutral when none is requested). The weights are the market's ranking configuration
-# version, named in the result. Candidates are ordered by score, ties by distance; `sort:
-# DISTANCE` orders them nearest first. The `recommendedCandidateCount` best-scored candidates
-# without flags are RECOMMENDED; assigning any other candidate is an override. Rules only, no
-# machine learning (§8.2). Automatic assignment (offering to the top candidate, then the next) is
-# Phase 2 (Design §17) and not in this contract.
+# 0 to 1: the weighted sum of six components, each from 0 to 1: DISTANCE (1 - rounded distance /
+# rounded radius, so 0 at the radius), CONTINUITY (has served this customer before; the
+# customer's preferred provider, Q16), RATING (from the average fulfilment publishes through
+# `ProviderRatingSource`, already rounded to one decimal place like its `average`, so differencing
+# scores between searches cannot reveal a single rating; neutral below its minimum count or
+# without the SPI), WORKLOAD (fewer assigned minutes in the week is higher, so work is balanced),
+# CERTIFICATION (the level for the slot's skill, among the skill's levels) and LANGUAGE (speaks a
+# requested language; neutral when none is requested). The weights are the market's ranking
+# configuration version, named in the result. Candidates are ordered by score, then by rounded
+# distance, then as above; `sort: DISTANCE` orders them by rounded distance, then by score. The
+# `recommendedCandidateCount` best-scored candidates without flags are RECOMMENDED; assigning any
+# other candidate is an override. Rules only, no machine learning (§8.2). Automatic assignment
+# (offering to the top candidate, then the next) is Phase 2 (Design §17) and not in this contract.
 #   OPEN-QUESTION (P1.C0-C, Q4): the weights, the component formulas, the recommended count, and
 #   whether declines, expiries or withdrawals lower a provider's rank (placeholder: they do not,
-#   Design §7.5 fair work), are business rules the design leaves to configuration ("Admin can tune
-#   the weights per market"). Placeholder: the ILLUSTRATIVE values under CONFIGURATION, seeded per
-#   market as P0.20 configuration (`assignment.ranking`), versioned, changed through the
-#   configuration admin (Follow-ups), never in code.
+#   Design §7.5 fair work; the one consequence is RESPONDED_BEFORE, which makes offering the same
+#   occurrence to them again an override), are business rules the design leaves to configuration
+#   ("Admin can tune the weights per market"). Placeholder: the ILLUSTRATIVE values under
+#   CONFIGURATION, seeded per market as P0.20 configuration (`assignment.ranking`), versioned,
+#   changed through the configuration admin (Follow-ups), never in code.
 #   OPEN-QUESTION (P1.C0-C, Q5): which requirements are blockers and which are flags is a safety
 #   and fair-work question the design settles only in part. Placeholders: as listed above, so
-#   leave, work limits, customer blocks, safety blocks and eligibility are never overridden, while
-#   coverage, radius, the provider's own pattern and day off, language and earlier responses are
-#   (the provider must still accept); the work limits are ILLUSTRATIVE values (CONFIGURATION), and
-#   rest between days is not modelled yet; and an enhanced-tier visit needs a recorded
-#   meet-and-greet, for which no record exists yet, so no provider can be assigned to an
-#   enhanced-tier visit for a household they have not served (enhanced-safeguarding services are
-#   Phase 2, Design §17; the meet-and-greet record is a follow-up).
+#   leave, work limits, household blocks and eligibility are never overridden, while coverage,
+#   radius, the provider's own pattern and day off, language and earlier responses are (the
+#   provider must still accept); the work limits are ILLUSTRATIVE values (CONFIGURATION), per
+#   market although Design §12.3 says "by market and service" (per-service limits are open), with
+#   the local day and the ISO week in the market's time zone as their periods, and rest between
+#   days is not modelled yet; and an enhanced-tier visit needs a recorded meet-and-greet, for which
+#   no record exists yet, so no provider can be assigned to an enhanced-tier visit for a household
+#   they have not served (enhanced-safeguarding services are Phase 2, Design §17; the
+#   meet-and-greet record is a follow-up).
 #
 # OVERRIDES AND MAKER-CHECKER (Design §8.1: "override a recommendation with a recorded reason";
 # §9.2: "overrides on enhanced-tier assignments" are maker-checker; §15.5: "manual assignment is
@@ -263,21 +354,35 @@
 # for the slot at that moment, whatever the UI showed. Any blocker: 422, with one error per
 # blocker. A flag, or a provider who is not RECOMMENDED: an override, which needs an `override`
 # with a reason code (422 `override_reason_required` without it, whoever asks), and sending one
-# needs `assignment.override-recommendations` (403 without it); the flags covered and the reason are stored with the
-# assignment and recorded in the AuditLog. Each later step (offer, recorded acceptance, the
-# provider's acceptance) re-checks the blockers and accepts only flags the override covers (422
-# `override_not_covering` for a staff step with a new flag; a provider's acceptance is refused with
-# 409 `job-offer-unavailable`).
+# needs `assignment.override-recommendations` (403 without it); the flags covered and the reason
+# are stored with the assignment and recorded in the AuditLog. Each later step (offer, recorded
+# acceptance, the provider's acceptance) re-checks the blockers and accepts only flags the
+# override covers (422 `override_not_covering` for a staff step with a new flag; a provider's
+# acceptance is refused with 409 `job-offer-unavailable`).
 # For a service whose risk tier is the enhanced-safeguarding tier, an override is a maker-checker
 # action: the assignment is created CANDIDATE_IDENTIFIED whatever mode was asked, with its time
 # held for `overrideApprovalHoldMinutes`, and an approval request is recorded with identity's
 # ApprovalService (action `assignment.enhanced-tier-override`, subject type `assignment`, the
 # assignment's ID, a summary with codes only, required permission
 # `assignment.approve-enhanced-overrides`). A checker holding that permission in the market, never
-# the maker (identity enforces it), decides it with `decideApproval`. Until it is APPROVED, staff
-# cannot offer or record an acceptance (409 `override-approval-pending`); once REJECTED, never
-# (409 `override-approval-rejected`), and the assignment is cancelled by staff or lapses with its
-# hold. Approval never lifts a blocker: they are re-checked at every step.
+# the maker (identity enforces it), decides it with `decideApproval`; to read what they approve,
+# their role also holds `assignment.view-assignments`. Assignment reads the decision with
+# `ApprovalService.get` at every later step (identity publishes no decision event). Until it is
+# APPROVED, staff cannot offer or record an acceptance (409 `override-approval-pending`); once
+# REJECTED, never (409 `override-approval-rejected`), and the assignment is cancelled by staff or
+# lapses with its hold. Approval never lifts a blocker: they are re-checked at every step.
+# A decision on an assignment that is no longer CANDIDATE_IDENTIFIED (it lapsed, was cancelled or
+# its occurrence changed) has no effect: the assignment is final, and an approval is never carried
+# to another assignment. Staff who try again create a new assignment, whose override needs a new
+# approval request (the subject is the assignment's ID). identity's ApprovalStatus is only
+# PENDING, APPROVED or REJECTED and cannot be withdrawn or expire, so the old request stays
+# PENDING in `listPendingApprovals`; its summary names the assignment, whose status the checker
+# sees (Follow-ups: identity withdraws or expires a request when its subject ends).
+#   OPEN-QUESTION (P1.C0-C, Q17): whether an approval request should be withdrawn when its
+#   assignment ends, or expire with its hold, and whether an approval may carry over to a new
+#   assignment of the same provider to the same slot, are not settled. Placeholder: decisions on
+#   ended assignments are ignored, nothing carries over, and the stale request stays PENDING until
+#   identity can withdraw it.
 #
 # HOLDS (Design §8.6: "when an offer names a provider ... the backend places a time-limited hold
 # on that provider's time. The hold expires with the offer or checkout, and it becomes an
@@ -287,30 +392,56 @@
 #   in booking's transaction (booking ProviderArrangementInput), after releasing the superseded
 #   version's hold; a conflict is booking's 409 `provider-hold-conflict`. Booking releases the
 #   hold when the version is superseded, withdrawn or rejected; the hold's own timer
-#   (`assignment.hold-expiry:<holdId>`) ends it at the version's `expiresAt`.
+#   (`assignment.hold-expiry:<holdId>`) ends it at the version's `expiresAt`. Assignment stores
+#   the offer ID and version as opaque IDs and never calls booking.
 # - Conversion. When the agreement created from that version becomes ACTIVE (payment verified;
-#   scheduling's `AgreementStatusChanged`), assignment converts the hold, if still ACTIVE, into a
-#   LEAD offer (AWAITING_RESPONSE) to the same provider on the agreement's first occurrence, with
-#   its own hold until `respondBy`, in one transaction: the booking hold CONVERTED first, the
-#   offer's hold inserted after it. If the provider has a blocker by then, no offer is made, the
-#   hold is RELEASED, and the slot shows HOLD_CONVERSION_FAILED for staff.
+#   scheduling's `AgreementStatusChanged`; the hold is the one whose offer ID is the agreement's
+#   `offerId`), assignment decides, in one transaction under the provider lock (CONCURRENCY),
+#   whether the hold becomes a LEAD offer on the agreement's first occurrence. It applies the rules
+#   of a staff assignment, recomputed then: the provider's blockers, flags and rank for that slot,
+#   the agreement gate (Q18), pay, the offer cut-off and the quiet hours. A provisional
+#   allocation carries no override, so only a provider with no blocker and no flag who is
+#   RECOMMENDED is converted; anyone else would need an override, and on the enhanced tier its
+#   approval, which only staff can give.
+#   - Converted: the hold is still ACTIVE, its period still matches the occurrence's `startsAt`
+#     and `endsAt`, the LEAD slot is OPEN, the provider is assignable without an override, pay is
+#     available and the offer is not too late. The booking hold is CONVERTED first, then a LEAD
+#     assignment is created [system] in AWAITING_RESPONSE, or OFFERED inside the quiet hours, with
+#     its own hold until `respondBy`.
+#   - Not converted, in every other case, each with its reason: HOLD_NOT_ACTIVE (released or
+#     expired meanwhile), TIME_CHANGED, SLOT_NOT_OPEN (staff staffed it during the payment window),
+#     PROVIDER_NOT_ASSIGNABLE (a blocker), OVERRIDE_REQUIRED (a flag, or not recommended),
+#     PAY_NOT_AVAILABLE, TOO_LATE_TO_OFFER. The hold is RELEASED (if still ACTIVE), no offer is
+#     made, the staffing record keeps the outcome (`holdConversion`), the LEAD slot shows
+#     HOLD_CONVERSION_FAILED, and the occurrence is escalated at once when it starts within
+#     `unstaffedEscalationHoursBefore`. Staff then assign as usual, with an override and its
+#     approval where needed.
+#   Every outcome is recorded data, never an exception: the listener throws only for an
+#   infrastructure failure, which is retried, so a business outcome is never redelivered for ever.
+#   Its work is recorded with ProcessedEvents, keyed by the agreement.
 #   OPEN-QUESTION (P1.C0-C, Q10): booking's Q17 leaves open what a provisional allocation checks.
 #   Not settled either: whether the provider is asked when the hold is placed (placeholder: no; they
-#   are offered the work after payment and may decline, and staff reassign), which time a hold of a
-#   recurring plan covers (placeholder: the time booking passes, the first visit's; the plan's
-#   later visits are assigned like any other), and what an expired hold of an accepted but unpaid
-#   offer means for the agreement (booking's Q11).
+#   are offered the work after payment and may decline, and staff reassign), whether booking should
+#   pass an override (and its approval) at `sendOffer` so that a flagged provisional allocation
+#   can be converted (placeholder: no, Follow-ups), which time a hold of a recurring plan covers
+#   (placeholder: the time booking passes, the first visit's; the plan's later visits are assigned
+#   like any other), and what an expired hold of an accepted but unpaid offer means for the
+#   agreement (booking's Q11).
 # - Assignment holds. Every CANDIDATE_IDENTIFIED, OFFERED and AWAITING_RESPONSE assignment holds
 #   its provider's time until its candidate hold or `respondBy` ends. Accepting it converts the
-#   hold into the commitment; declining, cancelling or expiring releases it.
+#   hold into the commitment; declining, cancelling or expiring releases it. An assignment whose
+#   hold ended (by its timer, or by the lazy expiry under STATUS DOMAINS) is never offered or
+#   accepted: the step is refused and the assignment lapses or expires in the same transaction.
 # - Every block covers [startsAt, endsAt + travelBufferMinutes) of the occurrence (or of the time a
 #   booking offer names), so two blocks of one provider are at least the buffer apart (Design
-#   §7.5: "keeps travel buffers between jobs").
+#   §7.5: "keeps travel buffers between jobs"). A block keeps the buffer it was inserted with when
+#   `travelBufferMinutes` changes later.
 #   OPEN-QUESTION (P1.C0-C, Q11): the travel buffer is a fair-work rule the design does not size.
 #   Placeholder: one ILLUSTRATIVE per-market value, the same for every pair of jobs, after each
-#   job; a buffer from the travel distance between the two jobs is future work. Whether an
-#   approved overtime extension (Phase 2, scheduling) that would overlap the next block is refused
-#   or flagged is open too (placeholder: flagged to staff; Follow-ups).
+#   job, stored on each block; a buffer from the travel distance between the two jobs is future
+#   work. Whether an approved overtime extension (scheduling's EXTENSION change request) that
+#   would overlap the next block is refused or flagged is open too (placeholder: the commitment is
+#   lengthened if it fits, otherwise flagged to staff; Follow-ups).
 #
 # CONCURRENCY (Plan P1.C1: "two concurrent assignments of one provider to overlapping times: one
 # fails, proven by a test against PostgreSQL"). Guidance for P1.C1:
@@ -323,6 +454,22 @@
 #   fails with the exclusion violation (SQLSTATE 23P01) and its transaction rolls back; it is
 #   answered with 409 `provider-hold-conflict` (booking's problem type, reused). Ending a block
 #   sets `active` false before any block that replaces it is inserted, in the same transaction.
+# - Provider lock. The constraint stops overlaps only, not two non-overlapping jobs that together
+#   exceed WORK_LIMIT (write skew). So every transaction that inserts or lengthens a block, or
+#   lazily expires one, first takes a per-provider lock: `SELECT ... FOR UPDATE` on the provider's
+#   row in assignment's own `provider_work_locks` table (market_id, provider_id; inserted with
+#   `ON CONFLICT DO NOTHING` the first time), and only then counts the provider's blocks for the
+#   day and week, checks every blocker, expires stale holds and inserts. Two concurrent
+#   assignments of one provider are thus serialised; the second sees the first's block and is
+#   refused with 422 `provider_not_assignable` (`work_limit`) or 409 `provider-hold-conflict`.
+#   P1.C1's race tests cover overlapping and non-overlapping pairs.
+# - Lock order, the same on every path, so two transactions cannot deadlock: (1) the staffing
+#   record (its optimistic `lockVersion`, then the row), (2) the assignments it changes, in
+#   ascending ID order, (3) the provider locks, in ascending provider ID order (a replacement
+#   touches two providers), (4) the provider's time blocks, in ascending ID order (lazy expiry
+#   included), (5) StatusHistory and the AuditLog last (the market chain). Booking's `sendOffer`
+#   takes its own offer row first and then enters at (3). A deadlock (40P01) or serialisation
+#   failure (40001) that still happens rolls back and is answered with 409 `concurrent-change`.
 # - One slot. Partial unique indexes allow one pending assignment per slot and one ACCEPTED
 #   assignment per slot, and one pending or ACCEPTED assignment per (occurrence, provider). Staff
 #   creating an assignment send the staffing record's `lockVersion`, so two operators filling one
@@ -340,12 +487,22 @@
 # - An offer (mode OFFER, or `offerAdminAssignment`) is shown in the app (`listMyJobOffers`) and
 #   announced by push, and by SMS when staff ask for it (communications module, P0.14; the
 #   message only says that there is a new job offer and never holds customer data, the address or
-#   the pay).
+#   the pay). The offer's approximate distance from the provider's home is computed once, when the
+#   assignment is created, stored with it and never recomputed, so a provider who moves their own
+#   home pin cannot re-read it to locate the customer (Design §7.2: "the exact address appears
+#   only after acceptance").
+# - Agreement gate. An assignment can be created, offered or accepted only while its agreement is
+#   ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active` for staff; 409
+#   `job-offer-unavailable` for a provider), so nobody is sent to a visit that is not paid for or
+#   is paused (Q18).
 # - `respondBy` = the earlier of (window opening + `offerResponseWindowMinutes`) and (`startsAt` -
 #   `offerResponseCutoffMinutesBeforeStart`). The window opens at once outside the market's quiet
 #   hours (AWAITING_RESPONSE), or when they end (OFFERED; push sent then; the provider may
 #   answer before). An offer whose `respondBy` would not be after the window opening is refused
 #   with 422 `too_late_to_offer`: staff call the provider and record the answer instead.
+# - Staff may record an acceptance given by phone after `respondBy` while the offer is still
+#   AWAITING_RESPONSE (the expiry timer has not run); once it is EXPIRED, they create a new
+#   assignment with RECORD_ACCEPTANCE.
 # - Timers (Timers.schedule in the same transaction, never `@Scheduled`; due times from stored
 #   data): `assignment.offer-window-open:<assignmentId>` at the window opening (OFFERED only);
 #   `assignment.offer-response:<assignmentId>` at `respondBy`, which expires the offer, releases
@@ -367,11 +524,12 @@
 # §10.8). When an assignment is created, assignment evaluates its pay with the pay book's
 # published PayRuleService (ledger `payrules`, P0.24): `activeAt(payBookKey, startsAt)` gives the
 # version, and `evaluate(version, PayFacts)` the lines and total, with the facts of the work only:
-# the assignment and occurrence IDs, the variant code as the job type, the slot's skill, the
-# provider's certification level for it, the occurrence's scheduled `startsAt` to `endsAt` in the
-# service location's time zone, and outcome COMPLETED. No commissionable amount is passed. The
-# result (lines, total, holiday answer) and the version (ref and content hash) are stored with
-# the assignment, shown to the provider as `pay` and to staff with the version, and never
+# the assignment and occurrence IDs, `<serviceCode>.<variantCode>` as the job type (variant codes
+# are unique only within a service, so the variant code alone would match every service's
+# `standard`), the slot's skill, the provider's certification level for it, the occurrence's
+# scheduled `startsAt` to `endsAt` in the service location's time zone, and outcome COMPLETED.
+# No commissionable amount is passed. The result (lines, total, holiday answer) and the version
+# (ref and content hash) are stored with the assignment, shown to the provider as `pay` and to staff with the version, and never
 # re-evaluated for display; what is finally paid is P1.F1's, from the stored version. Clients never
 # send or compute pay. The skill: the slot's `skillCode`; without one, the provider's only skill
 # of the service's category; a provider with several and a slot with none is answered with 422
@@ -384,23 +542,40 @@
 #   zero total is undecided (PR #28 open question 14). Placeholder: no assignment is created
 #   without pay to show: no published version, no matching rule, a commission base rule or a zero
 #   total are answered with 422 `pay_not_available`, for every mode, so nobody is sent to work
-#   with unknown pay.
+#   with unknown pay. A known risk of the placeholder: `activeAt(payBookKey, startsAt)` for a
+#   future visit can return a version scheduled to take effect later; if that schedule is cancelled
+#   before it takes effect, `PayRuleService.evaluate` refuses the stored version
+#   (`PayBookVersionNotUsableException`), so P1.F1 cannot pay from it and the provider was shown
+#   rules that never applied. Options for the owner: take the version active when the offer is
+#   made, or have the ledger honour a cancelled scheduled version it has shown (PR #28). Until
+#   decided, P1.C1 re-evaluates such an assignment with the version active at `startsAt` and flags
+#   the pay change to staff.
 #
 # CUSTOMER DATA IN OFFERS AND JOBS (Design §7.2: "approximate area (the exact address appears only
 # after acceptance)"; §12.2: "the full address and the customer's phone number are shown to a
 # provider only once assigned. Access ends after the visit"; §3.2, §12.4).
 # - An offer (MyJobOffer) has the service and variant, the date, time and duration, the role and
 #   team size, the coverage zone the address falls in, an approximate distance from the provider's
-#   home rounded up to whole kilometres, and the pay. Never the address, the map pin, the customer's
-#   name, notes or form answers, anything about other providers, or the price.
+#   home rounded up to whole kilometres (computed once when the assignment is created and stored,
+#   JOB OFFERS), and the pay. Never the address, the map pin, the customer's name, notes or form
+#   answers, anything about other providers, or the price.
 # - A job (MyJob, an ACCEPTED assignment) adds, from `detailsAvailableFrom` (`startsAt` -
 #   `jobDetailsReleaseHoursBefore`) until the occurrence is COMPLETED, MISSED, NO_ACCESS, SKIPPED,
 #   RESCHEDULED or CANCELLED or `offlineRetainUntil` (`endsAt` + `jobDetailsRetainAfterVisitHours`)
 #   passes, whichever is first: the service address, its map pin, the customer's first name and
 #   the customer's notes for the visit, and the other ACCEPTED members of the team (first name and
-#   role; for the lead, their assignment IDs for fulfilment's check-in). Never the customer's phone
+#   role; for the lead, their assignment IDs for fulfilment's check-in), all inside `details`, so
+#   nothing about the household or the team is shown before the window. These come from
+#   scheduling's snapshot on the agreement (MODULE DEPENDENCIES); until it exists, no job has
+#   `details`. A provider who is SUSPENDED or no longer eligible for the service gets no `details`
+#   for any job of any risk tier (`detailsStatus` WITHHELD) until staff release them or the
+#   condition ends (Q7). The customer's notes are free text the customer wrote: booking's input
+#   warns customers not to put phone numbers or other contact details in them, and P1.C1 masks
+#   anything that looks like a phone number before showing them to a provider (Follow-ups). Never
+#   the customer's phone
 #   number: the provider reaches the customer through operations (masked calls and in-app chat are
-#   the communications module's, Design §8.4). A released or cancelled provider gets 404 at once.
+#   the communications module's, Design §8.4). A released or cancelled provider gets 404 at once,
+#   also on an idempotent replay (OFFLINE AND RETRIES).
 # - Responses with job details are sent with `Cache-Control: no-store`. P1.K1 keeps them for
 #   offline use only in the app's encrypted storage, deletes them at `offlineRetainUntil`, and
 #   deletes a job the server answers with 404 at the next sync.
@@ -428,6 +603,14 @@
 # `idempotency-key-reused`; a 5xx, a 429 and a 409 `concurrent-change` are never kept. A provider
 # action may carry `recordedAt`, the device's time, stored as a claim and shown to staff; every
 # window uses the server's clock.
+# Provider actions keep less than fulfilment's rule: only the outcome (the status code, the
+# assignment ID and, for a refusal, the problem type), never a response body, so no customer data
+# is stored with the key. A replay re-renders the current state with the current release rules:
+# the current MyJob (with `details` only if they are released to this provider now), 404 once the
+# provider was released, or the stored refusal. Not kept, so a retry is decided afresh: 409
+# `provider-hold-conflict`, `concurrent-change`, a deadlock or serialisation failure, and a 409
+# `job-offer-unavailable` caused by a lock clash on another record (for example the assignment
+# being replaced); a 409 caused by this offer's own state is kept.
 #
 # COMMITTED WORK WHEN THE PROVIDER OR THEIR TIME CHANGES (provider.yaml Q13, Q14, Q20, Q26). Assignment
 # listens to the provider module's `ProviderEligibilityChanged`, `ProviderStatusChanged` and
@@ -443,9 +626,10 @@
 #   off, changed hours or a pattern change that no longer covers the time) until staff release or
 #   replace the provider or the condition ends; an affected occurrence starting within
 #   `unstaffedEscalationHoursBefore` is escalated at once, and its slot counts as unstaffed for
-#   the escalation. For an enhanced-safeguarding service, a provider who is no longer eligible
-#   also stops receiving its job details at once (MyJob without `details`), so household details
-#   are never shown to an ineligible provider.
+#   the escalation. A provider who is SUSPENDED or no longer eligible for the service also stops
+#   receiving the job details of every such job at once, whatever its risk tier (MyJob without
+#   `details`, `detailsStatus` WITHHELD), so household details are never shown to a suspended or
+#   ineligible provider; they come back if the condition ends while the job is still theirs.
 # - OFFBOARDED (final): ACCEPTED assignments of occurrences that have not begun are RELEASED
 #   [system, reason PROVIDER_OFFBOARDED], the lead rows of the occurrence applied, and each slot
 #   shows PROVIDER_WITHDREW for staff, escalated if it starts within the escalation window.
@@ -456,16 +640,37 @@
 #   day off is added (provider Q14); it is a safety and fair-work question the design does not settle.
 #   Placeholder, the conservative one: pending work is cancelled; accepted work is flagged and
 #   escalated, never silently unassigned, except on offboarding, which releases it with an alert;
-#   an ineligible provider loses the job details of enhanced-tier visits at once. Whether a
+#   a suspended or ineligible provider loses the job details of all their jobs at once. Whether a
 #   suspended or ineligible provider should be released automatically after some time, and
 #   whether fulfilment should refuse a check-in by a provider who is no longer eligible
 #   (Follow-ups), are open.
 #
-# OCCURRENCE CHANGES. On scheduling's `OccurrenceStatusChanged` to SKIPPED, RESCHEDULED or
-# CANCELLED, assignment ends the occurrence's pending assignments (CANCELLED) and ACCEPTED ones
-# (RELEASED), with reason OCCURRENCE_ENDED, releases their holds and cancels its timers; it applies
-# no occurrence row (the occurrence has already moved). A rescheduled occurrence's replacement is a
-# new occurrence with its own staffing record and no assignment.
+# OCCURRENCE CHANGES (listeners on scheduling's events, each in its own transaction, recorded with
+# ProcessedEvents).
+# - `OccurrenceStatusChanged` to SKIPPED, RESCHEDULED or CANCELLED: assignment ends the
+#   occurrence's pending assignments (CANCELLED) and ACCEPTED ones (RELEASED), with reason
+#   OCCURRENCE_ENDED, releases their holds and cancels its timers; it applies no occurrence row
+#   (the occurrence has already moved). For RESCHEDULED it then creates the staffing record of the
+#   replacement occurrence (RECORDS), with no assignment and its own escalation timer.
+# - `OccurrencesGenerated.retimed` (an unlocked SCHEDULED occurrence whose times a plan change
+#   moved; an occurrence with an ACCEPTED assignment is locked, so it is never retimed): its
+#   pending assignments are CANCELLED with reason OCCURRENCE_RETIMED and their holds RELEASED,
+#   because their holds, pay and response windows were for the old times; the slots show
+#   OCCURRENCE_RETIMED for staff; the escalation timer is cancelled and a new one scheduled for the
+#   new `startsAt` (the timer's idempotency key names the start, ESCALATION).
+#   `created` gets staffing records; `cancelled` is handled as CANCELLED above; `keptLocked`
+#   occurrences keep their assignments, and their slots show AGREEMENT_NOT_ACTIVE while the
+#   agreement is PAUSED (below).
+# - `AgreementStatusChanged` (Q18): to ACTIVE, TRIAL or NOTICE_PERIOD, it converts a booking hold
+#   (HOLDS) and escalates at once every occurrence of the agreement that starts within
+#   `unstaffedEscalationHoursBefore` and is not staffed; to PAUSED, the slots of occurrences kept
+#   during the pause show AGREEMENT_NOT_ACTIVE; to CANCELLED or COMPLETED, pending assignments are
+#   CANCELLED (AGREEMENT_ENDED) and ACCEPTED ones of occurrences scheduling kept open (locked)
+#   stay, with their slots showing AGREEMENT_ENDED and escalated, until scheduling ends the
+#   occurrence or staff release the provider; never released silently.
+# - An approved extension (scheduling's EXTENSION) lengthens the commitments of the occurrence's
+#   ACCEPTED assignments under the provider lock if the longer block still fits, and otherwise
+#   flags the slot (Q11).
 #   OPEN-QUESTION (P1.C0-C, Q14): whether the provider of a rescheduled visit is offered the new
 #   time first is not settled. Placeholder: no carry-over; the earlier provider ranks higher by
 #   continuity, and staff decide.
@@ -476,13 +681,19 @@
 #
 # ESCALATION AND THE QUEUE (Design §8.3: "Visits today without a confirmed provider: escalate 12
 # hours before the visit"; Plan P1.C2). When a staffing record is created, assignment schedules
-# `assignment.unstaffed-escalation:<occurrenceId>`, due `unstaffedEscalationHoursBefore` before
-# `startsAt` (at once if that has passed). Its handler re-checks: if a slot is not FILLED, or is
+# `assignment.unstaffed-escalation:<occurrenceId>:<startsAt>` (the start in the key, so a
+# retimed occurrence gets a new timer and the old one is cancelled), due
+# `unstaffedEscalationHoursBefore` before
+# `startsAt` (at once if that has passed). Its handler re-checks: if the agreement is not ACTIVE,
+# TRIAL or NOTICE_PERIOD it does nothing (an unpaid or paused visit is not escalated; payment
+# escalates at once, above); if a slot is not FILLED, or is
 # FILLED by a provider whose slot shows an attention code, the staffing record is ESCALATED
 # (`escalatedAt`), which puts it first in the queue, and `OccurrenceStaffingEscalated` is
 # published for the operations notification (communications). Attention codes are derived from
 # the current records (the slot's last assignment, the provider's current state), never stored as
-# a status, and clear themselves when the condition ends or the slot is staffed again. The queue
+# a status, and clear themselves when the condition ends or the slot is staffed again. `escalated`
+# clears when every slot is FILLED without an attention code (and is set again if that changes
+# before the visit); `escalatedAt` keeps the first time it fired. The queue
 # (`listAdminAssignmentQueue`) lists the market's open occurrences that need staffing or attention,
 # escalated first, then by `startsAt`; it is where fulfilment's live board links occurrences
 # without a visit record (fulfilment.yaml, THE LIVE BOARD).
@@ -496,15 +707,23 @@
 #   provider.yaml's audited `getProviderHomeLocation`.
 # - Candidate results show what the assignment decision needs (Design §8.1), no more: no phone
 #   number, no documents, no vetting outcome (provider Q25), no individual rating or feedback
-#   (fulfilment Q12: the ranking average and a count band only, absent below the minimum), and no
+#   (fulfilment Q12: the published rounded average and a count band only, absent below the
+#   minimum), and no
 #   details of a time conflict beyond its kind and times. Every search is recorded in the AuditLog
-#   (who, when, the target, how many results; never the providers' data). Photos are short-lived
-#   signed URLs, sent with `Cache-Control: no-store`.
+#   (who, when, the target, the rounded radius and the provider IDs of both lists; never the
+#   providers' other data) and rate-limited per staff user (CANDIDATE SEARCH). Photos are
+#   short-lived signed URLs, sent with `Cache-Control: no-store`. Staff distances are rounded UP
+#   to a multiple of `candidateDistanceRoundingMeters`, as the provider app's are to whole
+#   kilometres.
 #   OPEN-QUESTION (P1.C0-C, Q12): the distance rounding (`candidateDistanceRoundingMeters`, 500,
-#   ILLUSTRATIVE; whole kilometres for providers), zone-level map positions, whether workload and
-#   rating are shown to every holder of `assignment.search-candidates` (placeholder: yes, they are
-#   what ranks the list), and what the audit entry of a search keeps (placeholder: codes and counts
-#   only) are privacy choices for the owner.
+#   ILLUSTRATIVE; whole kilometres for providers), zone-level map positions, the search rate limit
+#   (`candidateSearchesPerStaffPerHour`, ILLUSTRATIVE), whether workload and rating are shown to
+#   every holder of `assignment.search-candidates` (placeholder: yes, they are what ranks the
+#   list), and what the audit entry of a search keeps (placeholder: the target, the radius and the
+#   result provider IDs) are privacy choices for the owner. A residual risk to weigh: rounded
+#   distances from many known pins (rings one step wide) still narrow a home location down over
+#   many searches; the rate limit and the audit entries make that slow and visible, not
+#   impossible.
 #
 # PROVIDER WITHDRAWAL (Design §6.5: "if the provider can't attend, the customer is told at once
 # and shown the replacement"). `withdrawFromMyJob` releases an ACCEPTED assignment while the
@@ -521,11 +740,31 @@
 # Q16 (customer preferences and safety flags). OPEN-QUESTION (P1.C0-C, Q16): Design §6.4 says a
 # customer's request not to send a provider again "is recorded and respected in assignment", and
 # §12.3 that upheld unsafe-household flags "can block future assignments there", but neither the
-# customer module (P1.R1) nor the support module (P1.G3) exists yet. Placeholder: CUSTOMER_BLOCKED
-# and SAFETY_BLOCK are blockers from their modules' published services once they exist, and until
-# then no provider has them; the preferred status (CONTINUITY) is false until P1.R1. When P1.R1 or
-# P1.G3 adds a block, ACCEPTED assignments it affects are flagged like an ineligible provider's
-# (Q7).
+# customer module (P1.R1) nor the support module (P1.G3) exists yet. Placeholder: HOUSEHOLD_BLOCK
+# is a blocker from their modules' published services once they exist, and until then no provider
+# has it; the preferred status (CONTINUITY) is false until P1.R1. Both causes share the one code,
+# so neither searchers nor a 422 tell a customer's request from an upheld safeguarding flag
+# (Design §12.3 "a protected process"); whether a safeguarding role should see which it is is
+# open (placeholder: nobody sees it here; the support module shows it to its own permission).
+# When P1.R1 or P1.G3 adds a block, ACCEPTED assignments it affects are flagged like an
+# ineligible provider's (Q7).
+#
+# Q18 (unpaid, paused and ended agreements). OPEN-QUESTION (P1.C0-C, Q18): scheduling generates
+# occurrences when the agreement is created, AWAITING_PAYMENT, and keeps locked occurrences of a
+# paused or cancelled agreement. Whether staff may line up providers for an unpaid visit, and what
+# happens to committed work when an agreement pauses or ends, is not settled. Placeholder: staffing
+# records exist for every occurrence and show `agreementStatus`, but assignments are created,
+# offered and accepted only while the agreement is ACTIVE, TRIAL or NOTICE_PERIOD (422
+# `agreement_not_active`); unpaid and paused visits are neither escalated nor in the queue's
+# default view; on payment, visits inside the escalation window are escalated at once; on
+# cancellation, pending work is cancelled and accepted work of kept occurrences is flagged
+# AGREEMENT_ENDED and escalated (OCCURRENCE CHANGES).
+#
+# Q19 (who sees providers' pay). OPEN-QUESTION (P1.C0-C, Q19): the pay shown to a provider is
+# their personal financial data. Placeholder: staff see it only with
+# `assignment.view-provider-pay` (withheld as PAY otherwise), responses with pay are sent with
+# `Cache-Control: no-store`, and pay is never in events, logs or the AuditLog. Which roles hold the
+# permission, and whether the ledger's own permission should be used instead, is for the owner.
 #
 # EVENTS (published after commit, MarketEvent: an event ID, the market ID and other IDs and codes
 # only; no names, addresses, coordinates, pay or free text):
@@ -533,14 +772,16 @@
 #     every transition (communications sends offer and job notices from it);
 #   `OccurrenceTeamChanged` (occurrenceId, leadAssignmentId or none), when the set of ACCEPTED
 #     assignments of an occurrence changes, or a slot is added, removed or changed: fulfilment
-#     changes its visit lockVersion from it (fulfilment.yaml S7), and communications tells the
+#     changes its visit lockVersion from it (fulfilment.yaml MODULE OWNERSHIP, `lockVersion`), and
+#     communications tells the
 #     customer about a replacement;
 #   `OccurrenceStaffingEscalated` (occurrenceId), when the escalation fires;
 #   `ProviderHoldEnded` (holdId, ownerType, ownerId, status), when a hold is RELEASED, EXPIRED or
 #     CONVERTED, so booking can show it.
 # Assignment's listeners (ProcessedEvents.processOnce, in the event's market): scheduling's
-# `OccurrencesGenerated`, `OccurrenceStatusChanged` and `AgreementStatusChanged`; the provider
-# module's events above.
+# `OccurrencesGenerated`, `OccurrenceStatusChanged` and `AgreementStatusChanged`, and the provider
+# module's events above. Never booking's or fulfilment's (MODULE DEPENDENCIES): those modules
+# listen to assignment's events instead.
 #
 # CONFIGURATION. Every value below is a per-market configuration value, ILLUSTRATIVE until the
 # owner sets it (AGENTS.md section 5), except the API limits:
@@ -555,6 +796,8 @@
 #   candidateSearchDefaultRadiusMeters      10000 (Q4)
 #   candidateSearchMaxRadiusMeters          30000 (Q4)
 #   candidateDistanceRoundingMeters         500  (Q12)
+#   candidateSearchesPerStaffPerHour        60   (Q12)
+#   requestTargetRetentionDays              30   (Q12)
 #   recommendedCandidateCount               3    (Q4)
 #   rankingWeights                          DISTANCE 0.35, CONTINUITY 0.25, RATING 0.15,
 #                                           WORKLOAD 0.15, CERTIFICATION 0.05, LANGUAGE 0.05 (Q4)
@@ -567,7 +810,8 @@
 #   candidateSearchMaxResults               50   per list (API limit)
 #   idempotencyKeyRetentionHours            24   (API limit, fulfilment's)
 #
-# AUDIT AND NOTES (AuditLog, Design §15.5). Recorded: every candidate search (codes and counts),
+# AUDIT AND NOTES (AuditLog, Design §15.5). Recorded: every candidate search (the target, the
+# rounded radius and the result provider IDs),
 # every staff creation, offer, recorded response, cancellation, release and replacement, every
 # override with its reason code and the flags it covers, every override approval request, every
 # slot change, and every system release on offboarding. The AuditLog and StatusHistory never hold
@@ -584,19 +828,25 @@
 # `urn:home-service:problem:override-approval-rejected`: an enhanced-tier override's approval.
 # `urn:home-service:problem:job-offer-unavailable` (providers only): the offer is no longer open,
 # whatever the reason. `urn:home-service:problem:idempotency-request-in-progress` (fulfilment's).
-# 422 lists what is wrong in `errors` (booking's InvalidInputProblem); its codes include
+# A deadlock or serialisation failure is answered as `concurrent-change`.
+# 400 for a body that breaks a rule of its own fields (for example a note missing with reason
+# OTHER, or a field the mode does not allow), checked by the schema. 422 lists what is wrong
+# against the records in `errors` (booking's InvalidInputProblem); its codes include
 # `provider_not_assignable` (with one more error per blocker, code = the blocker in lower case, for
-# example `time_conflict`), `override_reason_required`, `override_not_covering`,
-# `pay_not_available`, `slot_skill_required`, `too_late_to_offer` and `unknown_slot`.
+# example `time_conflict` or `household_block`), `override_reason_required`,
+# `override_not_covering`, `pay_not_available`, `slot_skill_required`, `too_late_to_offer`,
+# `agreement_not_active`, `request_target_unknown`, `service_location_unknown` and
+# `unknown_slot`. 429: too many candidate searches by this staff user (`Retry-After`).
 #
 # Reused from other modules rather than redeclared: LockVersion, InputError, InvalidInputProblem,
-# Reference, AgreementKind, the Limit and Cursor parameters and the ConcurrentChangeProblem and
-# ProviderHoldConflictProblem examples from booking; ProviderEligibilityReason, ProviderPhoto,
+# Reference, AgreementKind, AgreementStatus, the Limit and Cursor parameters and the
+# ConcurrentChangeProblem and ProviderHoldConflictProblem examples from booking; ProviderEligibilityReason, ProviderPhoto,
 # FirstName, LanguageCode, CertificationLevelCode, GeoPoint, the ProviderId parameter and the
 # NoStore header from provider; OccurrenceStatus, AssignmentRole, RatingCountBand, RecordedAt, the
 # IdempotencyKey parameter, IdempotencyKeyReusedProblem and its examples from fulfilment (which
 # copied AssignmentRole for this module: Follow-ups, move it here); CoverageZone from markets; Code
-# from catalogue; ApprovalStatus, Unauthorized and Forbidden from identity; ServiceAddress from
+# from catalogue; ApprovalStatus, Unauthorized, Forbidden and the RetryAfter header from identity;
+# ServiceAddress from
 # booking. JobPayLineType is copied from the ledger's PayRuleType (no contract yet).
 #
 # Every name, coordinate, reference, ID and amount in the examples is fake; amounts are
@@ -619,7 +869,8 @@ paths:
         front). Each shows the area (coverage zone and an approximate distance), never the
         address, the customer or the price (file header, CUSTOMER DATA IN OFFERS AND JOBS, Q8).
         An offer still OFFERED (inside the quiet hours) can be answered already; its window opens
-        at `responseWindowOpensAt`. Providers only (403 for customer and staff tokens).
+        at `responseWindowOpensAt`. Sent with `Cache-Control: no-store` (pay and distance from
+        home). Providers only (403 for customer and staff tokens).
       security:
         - bearerAuth: []
       parameters:
@@ -631,6 +882,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -656,9 +909,12 @@ paths:
         One offer made to the signed-in provider, in any state since it was made, so an app that
         was offline learns what became of it: OPEN while it can be answered, then ACCEPTED,
         DECLINED, EXPIRED or NO_LONGER_AVAILABLE (staff withdrew it, the visit changed, or the
-        job was later released; the provider is never told why). An assignment the provider never
-        saw (CANDIDATE_IDENTIFIED, staff-only) or that is not theirs is answered with 404. The
-        accepted work itself is `getMyJob`. Providers only (403 for customer and staff tokens).
+        job was later released; the provider is never told why). An assignment that was never
+        offered to the provider is answered with 404 in every status, so the app never learns that
+        staff considered them: one still CANDIDATE_IDENTIFIED, one that lapsed, was cancelled or
+        was recorded as DECLINED by staff without an app offer, and one that is not theirs. The
+        accepted work itself is `getMyJob`. Sent with `Cache-Control: no-store`. Providers only
+        (403 for customer and staff tokens).
       security:
         - bearerAuth: []
       parameters:
@@ -670,6 +926,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -699,18 +957,23 @@ paths:
       summary: Accept a job offer (provider)
       description: >-
         OFFERED or AWAITING_RESPONSE to ACCEPTED (Design §7.2). The hold on the provider's time
-        becomes a commitment in the same transaction; for the LEAD slot the occurrence becomes
-        PROVIDER_CONFIRMED (or, for a replacement lead, stays PROVIDER_CONFIRMED through
-        `replace-lead`), and a replaced provider is RELEASED first. The answer is the job
-        (MyJob), with its details once they are released (Q8). Order of checks, each answered
-        before the next is looked at: 401; 403 (not a provider token, or another market); 404 (not
-        the provider's offer, or CANDIDATE_IDENTIFIED); 400 or 422 (malformed body, idempotency
-        key reused); a replay of the same Idempotency-Key returns the first answer; 409
+        becomes a commitment in the same transaction, under the provider lock (CONCURRENCY); for
+        the LEAD slot the occurrence becomes PROVIDER_CONFIRMED. A replacement: if the provider
+        it replaces is still ACCEPTED, they are RELEASED first and, for the LEAD, the occurrence
+        stays PROVIDER_CONFIRMED through `replace-lead`; if they were released or withdrew
+        meanwhile, this is a plain acceptance (`confirm-provider` from SCHEDULED for the LEAD).
+        The answer is the job (MyJob), with its details once they are released (Q8). Order of
+        checks, each answered before the next is looked at: 401; 403 (not a provider token, or
+        another market); 404 (not an offer made to this provider); 400 or 422 (malformed body,
+        idempotency key reused); a replay of the same Idempotency-Key returns the outcome of the
+        first answer, rendered from the current state (OFFLINE AND RETRIES: the current job, or
+        404 once the provider was released), never a stored body; 409
         `job-offer-unavailable` when the offer is no longer OFFERED or AWAITING_RESPONSE,
         `respondBy` has passed (server clock, even if the expiry timer has not run yet, also for
-        an answer made offline in time, Q6), the occurrence is no longer SCHEDULED,
-        PROVIDER_CONFIRMED or EN_ROUTE, or a guard of the file header's STATUS DOMAINS fails (a
-        blocker, an uncovered flag, an approval not APPROVED); the answer never says which, and
+        an answer made offline in time, Q6), the occurrence is no longer in a status that allows
+        it, the agreement is not ACTIVE, TRIAL or NOTICE_PERIOD (Q18), or a guard of the file
+        header's STATUS DOMAINS fails (a blocker, an uncovered flag, an approval not APPROVED,
+        the hold ended); the answer never says which, and
         nothing changes. Of an acceptance racing the expiry timer, a staff withdrawal or another
         change, one commits and the other is refused (CONCURRENCY). Providers only (403 for
         customer and staff tokens).
@@ -743,8 +1006,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/MyJob'
               examples:
-                acceptedEarly:
-                  $ref: '#/components/examples/MyJobBeforeDetails'
+                acceptedInsideReleaseWindow:
+                  $ref: '#/components/examples/MyJobWithDetails'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -768,10 +1031,11 @@ paths:
       description: >-
         OFFERED or AWAITING_RESPONSE to DECLINED, with an optional reason code and no free text.
         The hold is released and the slot goes back to the queue for staff (LAST_OFFER_DECLINED).
-        Declining has no consequence for the provider's ranking or pay (Q4). The same order of
-        checks as `acceptMyJobOffer`; an offer that is no longer open, including one past
-        `respondBy`, is answered with 409 `job-offer-unavailable`. Providers only (403 for customer
-        and staff tokens).
+        Declining has no consequence for the provider's ranking or pay; the one consequence is that
+        offering this occurrence to them again is an override (RESPONDED_BEFORE, Q4). The same
+        order of checks as `acceptMyJobOffer`; an offer that is no longer open, including one past
+        `respondBy`, is answered with 409 `job-offer-unavailable`. Sent with `Cache-Control:
+        no-store` (pay). Providers only (403 for customer and staff tokens).
       security:
         - bearerAuth: []
       parameters:
@@ -792,6 +1056,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -863,11 +1129,12 @@ paths:
       tags: [assignment]
       summary: "Get one of the signed-in provider's jobs, with its details"
       description: >-
-        One ACCEPTED assignment of the signed-in provider: the service, time, area, role, team and
-        pay, and from `detailsAvailableFrom` until the visit ends or `offlineRetainUntil` the job
-        details (service address, map pin, customer's first name and notes; Q8). Never the
-        customer's phone number. A job of an enhanced-safeguarding service whose provider is no
-        longer eligible has no details (Q7). Any other assignment ID, including one the provider
+        One ACCEPTED assignment of the signed-in provider: the service, time, area, role and pay,
+        and from `detailsAvailableFrom` until the visit ends or `offlineRetainUntil` the job
+        details (service address, map pin, customer's first name and notes, and the rest of the
+        team; Q8). Never the customer's phone number. A provider who is suspended or no longer
+        eligible for the service gets no details for any job, whatever its risk tier
+        (`detailsStatus` WITHHELD, Q7). Any other assignment ID, including one the provider
         was released from or whose offer they never accepted, is answered with 404, and the app
         then deletes what it kept. Sent with `Cache-Control: no-store`. Providers only (403 for
         customer and staff tokens).
@@ -916,8 +1183,10 @@ paths:
         before `startsAt`; after that the provider calls operations (409
         `assignment-state-conflict`). The commitment ends; for the LEAD the occurrence goes back
         to SCHEDULED (`release-lead`). The slot opens for staff with PROVIDER_WITHDREW, escalated
-        at once within `lateWithdrawalHoursBefore` of the start (Q13). No consequence for the
-        provider beyond the history (Q13). The app deletes the job's details. The same order of
+        at once within `lateWithdrawalHoursBefore` of the start (Q13). A pending replacement of
+        this assignment stays as the slot's pending offer and, if accepted, is a plain acceptance.
+        No consequence for the provider beyond the history (Q13). The app deletes the job's
+        details. The same order of
         checks as `acceptMyJobOffer`, with 404 for an assignment that is not the provider's
         ACCEPTED one. Providers only (403 for customer and staff tokens).
       security:
@@ -960,10 +1229,13 @@ paths:
       summary: List occurrences that need staffing or attention (staff)
       description: >-
         The assignment queue (Design §8.1, §8.3, §9.1; Plan P1.C2): the market's occurrences that
-        are SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE and start between `from` and `to` (local
-        dates in each occurrence's time zone; default today to today plus 7 days, at most 31
-        days), whose staffing matches `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION).
-        ESCALATED ones first, then by `startsAt`. Each item shows its slots, the earliest
+        are SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (and ARRIVED or IN_PROGRESS with an open or
+        flagged HELPER slot) and start between `from` and `to` (local dates in each occurrence's
+        time zone; default today to today plus 7 days, at most 31 days), whose staffing matches
+        `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION). Occurrences of agreements
+        that are not ACTIVE, TRIAL or NOTICE_PERIOD are listed only when they have a pending or
+        ACCEPTED assignment, with AGREEMENT_NOT_ACTIVE or AGREEMENT_ENDED (Q18). ESCALATED ones
+        first, then by `startsAt`. Each item shows its agreement's status, its slots, the earliest
         `respondBy` and its attention codes, but no customer name, address or contact. Filters are
         codes and IDs only. Staff: `assignment.view-assignments` in the market named by `X-Market`
         (400 without the header).
@@ -1012,8 +1284,10 @@ paths:
         `booking.view-requests`), the team slots with their derived status, current and pending
         assignment, past assignments and attention codes, the escalation, and the `lockVersion`
         to send when creating an assignment or changing slots. The request's requirements and
-        instructions are booking's (`getAdminRequest`). An occurrence of another market, or one
-        with no staffing record yet, is answered with 404. Sent with `Cache-Control: no-store`
+        instructions are booking's (`getAdminRequest`). An open occurrence without a stored record
+        yet answers its default record (one OPEN LEAD slot, `lockVersion` 0; RECORDS); an
+        occurrence of another market, or one that never had a record and is no longer open, is
+        answered with 404. Sent with `Cache-Control: no-store`
         (the map pin). Staff: `assignment.view-assignments` in the market named by `X-Market` (400
         without the header).
       security:
@@ -1058,7 +1332,8 @@ paths:
         its ID when it is sent with it; a slot sent without an ID is new; a slot left out is
         removed. A slot with a pending or ACCEPTED assignment cannot be removed or have its role or
         skill changed (409 `assignment-state-conflict`: cancel or release it first). Only while the
-        occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (409 otherwise). An unknown slot ID
+        occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE, or, for adding and changing
+        HELPER slots only, ARRIVED or IN_PROGRESS (409 otherwise). An unknown slot ID
         is answered with 422 `unknown_slot`. Changes no price (Q3). Publishes
         `OccurrenceTeamChanged` and is recorded in the AuditLog. Staff:
         `assignment.manage-assignments` and `assignment.view-assignments` in the market named by
@@ -1116,8 +1391,9 @@ paths:
         them), OFFER (AWAITING_RESPONSE, or OFFERED inside the quiet hours: the offer is sent with
         its response window, Q6) or RECORD_ACCEPTANCE (ACCEPTED: the provider already agreed by
         phone, SMS or in person; `response` says how and when). Every mode holds or commits the
-        provider's time (409 `provider-hold-conflict` if it overlaps another hold or commitment,
-        CONCURRENCY), evaluates and stores the pay shown (422 `pay_not_available`, Q9), and
+        provider's time under the provider lock (409 `provider-hold-conflict` if it overlaps
+        another hold or commitment, CONCURRENCY), evaluates and stores the pay shown (422
+        `pay_not_available`, Q9), and
         re-computes the provider's blockers, flags and rank for the slot on the server: any
         blocker is a 422 `provider_not_assignable` with one error per blocker; a flag, or a
         provider who is not RECOMMENDED, needs `override` (422 `override_reason_required` without
@@ -1128,9 +1404,14 @@ paths:
         `offerAdminAssignment` or `recordAdminAssignmentResponse` once it is APPROVED. The slot
         must be OPEN (409 `assignment-state-conflict` when it is PENDING or FILLED: replace the
         provider with `replaceAdminAssignment`), and the occurrence SCHEDULED, PROVIDER_CONFIRMED
-        or EN_ROUTE, not ended. RECORD_ACCEPTANCE of the LEAD makes the occurrence
-        PROVIDER_CONFIRMED. `lockVersion` is the staffing record's. Recorded in the AuditLog, with
-        the override. Staff: `assignment.manage-assignments`, `assignment.view-assignments` and
+        or EN_ROUTE (for a HELPER slot also ARRIVED or IN_PROGRESS), not ended; the agreement must
+        be ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active`, Q18). RECORD_ACCEPTANCE of
+        the LEAD makes the occurrence PROVIDER_CONFIRMED. The body's fields depend on `mode`
+        (`alsoSms` only with OFFER, `response` only and always with RECORD_ACCEPTANCE; 400
+        otherwise). `lockVersion` is the staffing record's. Recorded in the AuditLog, with the
+        override. The pay in the answer is withheld as PAY without
+        `assignment.view-provider-pay` (Q19); sent with `Cache-Control: no-store`. Staff:
+        `assignment.manage-assignments`, `assignment.view-assignments` and
         `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -1155,6 +1436,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1189,14 +1472,21 @@ paths:
         (assignable, ranked, with flags) and `notAssignable` (with their blockers), as the file
         header's CANDIDATE SEARCH says, within `radiusMeters` of the service address (default and
         maximum per market). It changes nothing and holds no time: the server re-checks
-        everything when staff assign. Never exact home coordinates: distance rounded to
-        `candidateDistanceRoundingMeters` and the home zone only (Q12). Vetting checks follow
+        everything when staff assign. Never exact home coordinates or exact distances: every
+        distance, the radius filter, the DISTANCE component, the order and every tie-break use the
+        distance rounded up to `candidateDistanceRoundingMeters`, the radius is rounded up to the
+        same step, and scores are rounded to two decimal places (Q12). Vetting checks follow
         provider Q25 (withheld as VETTING_DETAILS). A body in POST, so nothing reaches access logs;
         the server never logs it. Every search is recorded in the AuditLog (who, when, the target,
-        the counts). An occurrence or request of another market, or a slot that is not the
-        occurrence's, is answered with 404; an occurrence that is not open, or a request without a
-        map pin, with 422. Sent with `Cache-Control: no-store` (photo URLs). Staff:
-        `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
+        the rounded radius and the provider IDs of both lists) and rate-limited per staff user
+        (429 with `Retry-After` above `candidateSearchesPerStaffPerHour`). An occurrence or request
+        of another market, or a slot that is not the occurrence's, is answered with 404; an
+        occurrence that is not open or whose service location is not known yet (422
+        `service_location_unknown`, MODULE DEPENDENCIES), a request booking has not recorded as a
+        target (422 `request_target_unknown`), or one without a map pin, with 422. Sent with `Cache-Control:
+        no-store` (photo URLs). Staff: `assignment.search-candidates` in the market named by
+        `X-Market` (400 without the header), and for a REQUEST target also `booking.view-requests`
+        (403 without it).
       security:
         - bearerAuth: []
       parameters:
@@ -1238,6 +1528,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '422':
           $ref: './booking.yaml#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/CandidateSearchRateLimited'
   /api/v1/admin/assignments/{assignmentId}:
     parameters:
       - $ref: '#/components/parameters/AssignmentId'
@@ -1250,8 +1542,10 @@ paths:
         One assignment: provider, slot and role, status, hold, response window, the response (how,
         when and who recorded it, Design §8.1), the pay shown with its pay-book version, the
         override and its approval, the replacement links, the staff note and the status history.
-        An assignment of another market is answered with 404. Staff: `assignment.view-assignments`
-        in the market named by `X-Market` (400 without the header).
+        The pay is withheld as PAY without `assignment.view-provider-pay` (Q19). A checker of an
+        enhanced-tier override reads it here before deciding. An assignment of another market is
+        answered with 404. Sent with `Cache-Control: no-store` (pay). Staff:
+        `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1263,6 +1557,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1290,12 +1586,15 @@ paths:
       summary: Send the offer of a candidate assignment (staff)
       description: >-
         CANDIDATE_IDENTIFIED to AWAITING_RESPONSE, or to OFFERED inside the quiet hours (Q6): the
-        offer is sent to the provider with its response window, and the candidate hold is
-        extended to `respondBy`. 409 `override-approval-pending` or `override-approval-rejected`
+        offer is sent to the provider with its response window, and the candidate hold, which must
+        still be ACTIVE and before its `expiresAt`, is extended to `respondBy` (a hold that ended,
+        including by lazy expiry, is a 409 `assignment-state-conflict` and the assignment lapses
+        in the same transaction). 409 `override-approval-pending` or `override-approval-rejected`
         for an enhanced-tier override not APPROVED; 422 `too_late_to_offer` when the window would
-        end at or before it opens (record the provider's answer instead); the blockers and flags
-        are re-checked (422 `provider_not_assignable`, `override_not_covering`). Any other state
-        is a 409 `assignment-state-conflict`. Recorded in the AuditLog. Staff:
+        end at or before it opens (record the provider's answer instead), `agreement_not_active`
+        (Q18); the blockers and flags are re-checked (422 `provider_not_assignable`,
+        `override_not_covering`). Any other state is a 409 `assignment-state-conflict`. Recorded
+        in the AuditLog. Pay withheld as PAY without `assignment.view-provider-pay`. Staff:
         `assignment.manage-assignments` and `assignment.view-assignments` in the market named by
         `X-Market` (400 without the header).
       security:
@@ -1318,6 +1617,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1350,10 +1651,15 @@ paths:
         override, and the occurrence rows for the LEAD), DECLINED (to DECLINED), or NO_RESPONSE
         (OFFERED or AWAITING_RESPONSE to EXPIRED, before `respondBy` too). `respondedAt` is when
         the provider answered, not after now (422). A recorded acceptance is not refused for
-        `respondBy` having passed, since staff confirmed it with the provider; the other guards
-        apply (422 `provider_not_assignable`, `override_not_covering`; 409
-        `override-approval-pending`, `override-approval-rejected`, `provider-hold-conflict` when
-        the hold lapsed and the time was taken). Any other state is a 409
+        `respondBy` having passed while the assignment is still AWAITING_RESPONSE, since staff
+        confirmed it with the provider; once the expiry timer has made it EXPIRED, record the
+        acceptance with a new assignment (`createAdminAssignment`, RECORD_ACCEPTANCE). The other
+        guards apply: the assignment's hold still ACTIVE (409 `assignment-state-conflict`
+        otherwise, and the assignment lapses), 422 `provider_not_assignable`,
+        `override_not_covering`, `agreement_not_active`; 409 `override-approval-pending`,
+        `override-approval-rejected`. A pending replacement whose replaced provider is no longer
+        ACCEPTED is accepted as a plain acceptance (STATUS DOMAINS). Staff read out the pay shown
+        when they take an acceptance by phone (Q2). Any other state is a 409
         `assignment-state-conflict`. Recorded in the AuditLog, with the staff member. Staff:
         `assignment.manage-assignments` and `assignment.view-assignments` in the market named by
         `X-Market` (400 without the header).
@@ -1377,6 +1683,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1409,7 +1717,9 @@ paths:
         optional note: the hold is released and the slot opens. The provider's open offer becomes
         NO_LONGER_AVAILABLE in the app, without the reason. An ACCEPTED assignment is released
         with `releaseAdminAssignment` instead; any other state is a 409
-        `assignment-state-conflict`. Recorded in the AuditLog. Staff:
+        `assignment-state-conflict`. A `note` is required with reason OTHER (400). An
+        enhanced-tier override's approval request stays in identity's list; a decision on it has
+        no effect (Q17). Recorded in the AuditLog. Staff:
         `assignment.manage-assignments` and `assignment.view-assignments` in the market named by
         `X-Market` (400 without the header).
       security:
@@ -1432,6 +1742,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1458,9 +1770,12 @@ paths:
         ACCEPTED to RELEASED, with a reason code and an optional note (Design §8.1: "reassign if
         the provider ... becomes unavailable"): the commitment ends and the slot opens. For the
         LEAD the occurrence goes back to SCHEDULED (`release-lead`, also from EN_ROUTE). A pending
-        replacement of this assignment, if any, stays and becomes the slot's pending offer. Only
-        while the occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE: once the provider has
-        checked in, work in progress is not released (409 `assignment-state-conflict`). To swap
+        replacement of this assignment, if any, stays and becomes the slot's pending offer; if it
+        is accepted later, that is a plain acceptance (`confirm-provider` for the LEAD, STATUS
+        DOMAINS). Only while the occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE, and for
+        a HELPER also ARRIVED or IN_PROGRESS (a helper who did not come to a job that has begun):
+        once the lead has checked in, the lead is not released (409 `assignment-state-conflict`).
+        A `note` is required with reason OTHER (400). To swap
         providers without leaving the slot empty, use `replaceAdminAssignment`. The provider's job
         disappears from the app (404), without the reason. Recorded in the AuditLog. Staff:
         `assignment.manage-assignments` and `assignment.view-assignments` in the market named by
@@ -1486,6 +1801,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1516,11 +1833,16 @@ paths:
         replacement is accepted (by the provider, or at once with RECORD_ACCEPTANCE), this
         assignment becomes RELEASED (reason REPLACED) first and the replacement ACCEPTED, in one
         transaction, and for the LEAD the occurrence stays PROVIDER_CONFIRMED (`replace-lead`, also
-        from EN_ROUTE). If the replacement is declined, expires or is cancelled, nothing changes
-        for this one. Only for an ACCEPTED assignment of an occurrence that is SCHEDULED,
-        PROVIDER_CONFIRMED or EN_ROUTE, and a slot without another pending assignment (409
+        from EN_ROUTE). If this assignment was released or withdrew before the replacement is
+        accepted, the replacement's acceptance is a plain one (`confirm-provider` for the LEAD).
+        If the replacement is declined, expires or is cancelled, nothing changes for this one.
+        Only for an ACCEPTED assignment of an occurrence that is SCHEDULED, PROVIDER_CONFIRMED or
+        EN_ROUTE (for a HELPER also ARRIVED or IN_PROGRESS), and a slot without another pending
+        assignment (409
         `assignment-state-conflict`); the same provider is 422 `provider_not_assignable`
-        (ALREADY_ON_OCCURRENCE). `lockVersion` is this assignment's. Recorded in the AuditLog.
+        (ALREADY_ON_OCCURRENCE). The body's fields depend on `mode`, as for
+        `createAdminAssignment` (400 otherwise). `lockVersion` is this assignment's. Recorded in
+        the AuditLog. Pay withheld as PAY without `assignment.view-provider-pay`.
         Staff: `assignment.manage-assignments`, `assignment.view-assignments` and
         `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
       security:
@@ -1544,6 +1866,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1572,12 +1896,14 @@ paths:
         The provider's reserved time between `from` and `to` (local dates in the provider's time
         zone; default today to today plus 7 days, at most 31 days): every ACTIVE hold (with what
         holds it: a booking offer version or an assignment, and `expiresAt`) and every commitment
-        (an ACCEPTED assignment), each with its travel buffer, plus the assigned minutes per day
-        against `maxAssignedMinutesPerDay`. With provider.yaml's availability calendar this is the
+        (an ACCEPTED assignment), each with the travel buffer it was inserted with, plus the
+        assigned minutes per local day against `maxAssignedMinutesPerDay` (weeks are ISO weeks in
+        the market's time zone, Q5). With provider.yaml's availability calendar this is the
         provider's whole picture (Design §8.6, "one availability source"). Holds and commitments
         name occurrences, offers and services by ID and code only, never their customers. A
-        provider of another market is answered with 404. Staff: `assignment.view-assignments` in
-        the market named by `X-Market` (400 without the header).
+        provider of another market is answered with 404. Sent with `Cache-Control: no-store`.
+        Staff: `assignment.view-assignments` in the market named by `X-Market` (400 without the
+        header).
       security:
         - bearerAuth: []
       parameters:
@@ -1591,6 +1917,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -1690,10 +2018,11 @@ components:
       description: >-
         Why an assignment reached a final status. DECLINED: PROVIDER_DECLINED. EXPIRED:
         RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED:
-        WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED,
-        PROVIDER_OFFBOARDED, SLOT_REMOVED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW,
-        REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED.
-      enum: [PROVIDER_DECLINED, RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED, WITHDRAWN_BY_STAFF, RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED]
+        WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit),
+        AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED,
+        SLOT_REMOVED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED,
+        PROVIDER_OFFBOARDED.
+      enum: [PROVIDER_DECLINED, RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED, WITHDRAWN_BY_STAFF, RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED]
     StaffEndReasonCode:
       type: string
       description: >-
@@ -1745,8 +2074,9 @@ components:
       type: string
       description: >-
         A mandatory requirement the provider fails: never overridable (file header, CANDIDATE
-        SEARCH; Q5, Q16).
-      enum: [PROVIDER_NOT_ELIGIBLE, TIME_CONFLICT, ON_LEAVE, WORK_LIMIT, CUSTOMER_BLOCKED, SAFETY_BLOCK, MEET_AND_GREET_NOT_RECORDED, ALREADY_ON_OCCURRENCE]
+        SEARCH; Q5, Q16). HOUSEHOLD_BLOCK covers both a customer's "do not send again" and an
+        upheld unsafe-household flag, and never says which.
+      enum: [PROVIDER_NOT_ELIGIBLE, TIME_CONFLICT, ON_LEAVE, WORK_LIMIT, HOUSEHOLD_BLOCK, MEET_AND_GREET_NOT_RECORDED, ALREADY_ON_OCCURRENCE]
     CandidateFlagCode:
       type: string
       description: >-
@@ -1790,8 +2120,48 @@ components:
         situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an
         offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier
         override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current
-        provider stays.
-      enum: [LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE, HOLD_CONVERSION_FAILED, OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED, REPLACEMENT_DECLINED]
+        provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers
+        were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be
+        made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a
+        provider is still committed to a kept occurrence (Q18).
+      enum: [LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE, HOLD_CONVERSION_FAILED, OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED, REPLACEMENT_DECLINED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE, AGREEMENT_ENDED]
+    HoldConversionFailureReason:
+      type: string
+      description: >-
+        Why a booking hold did not become an offer when the agreement became ACTIVE (file header,
+        HOLDS). HOLD_NOT_ACTIVE: released or expired meanwhile. TIME_CHANGED: the occurrence's
+        times no longer match the hold. SLOT_NOT_OPEN: staff staffed the LEAD slot meanwhile.
+        PROVIDER_NOT_ASSIGNABLE: the provider has a blocker now. OVERRIDE_REQUIRED: the provider
+        has a flag or is not recommended, so staff must assign them with an override.
+        PAY_NOT_AVAILABLE, TOO_LATE_TO_OFFER: as the 422 codes of the same names.
+      enum: [HOLD_NOT_ACTIVE, TIME_CHANGED, SLOT_NOT_OPEN, PROVIDER_NOT_ASSIGNABLE, OVERRIDE_REQUIRED, PAY_NOT_AVAILABLE, TOO_LATE_TO_OFFER]
+    AdminHoldConversion:
+      type: object
+      description: >-
+        What became of the booking hold of the agreement's offer, on its first occurrence's
+        staffing record. CONVERTED with the assignment it became; FAILED with its reason (the LEAD
+        slot then shows HOLD_CONVERSION_FAILED).
+      required: [holdId, providerId, outcome, at]
+      additionalProperties: false
+      properties:
+        holdId:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum: [CONVERTED, FAILED]
+        failureReason:
+          $ref: '#/components/schemas/HoldConversionFailureReason'
+        assignmentId:
+          type: string
+          format: uuid
+          description: The LEAD assignment created, for CONVERTED.
+        at:
+          type: string
+          format: date-time
     AssignmentQueueNeed:
       type: string
       description: >-
@@ -1935,8 +2305,9 @@ components:
           type: integer
           minimum: 1
           description: >-
-            From the provider's home location, rounded up to whole kilometres (Q12). Absent when the
-            provider has no home location recorded.
+            From the provider's home location, rounded up to whole kilometres (Q12), computed once
+            when the assignment was created and stored: never recomputed, so moving the home pin
+            does not change it. Absent when the provider had no home location recorded then.
         pay:
           $ref: '#/components/schemas/JobPay'
         offeredAt:
@@ -1973,8 +2344,8 @@ components:
       type: object
       description: >-
         Another provider with an ACCEPTED assignment on the same occurrence: first name and role
-        only. The lead uses `assignmentId` to list helpers present at check-in (fulfilment
-        `presentHelperAssignmentIds`).
+        only, inside the released details. The lead uses `assignmentId` to list helpers present at
+        check-in (fulfilment `presentHelperAssignmentIds`).
       required: [assignmentId, role, firstName]
       additionalProperties: false
       properties:
@@ -2005,11 +2376,12 @@ components:
       type: object
       description: >-
         What the provider needs to get to and do the job, released only from
-        `detailsAvailableFrom` until the visit ends (Design §7.2, §12.2; Q8). Personal data of the
-        customer: the app keeps it only in its encrypted storage and deletes it at
+        `detailsAvailableFrom` until the visit ends (Design §7.2, §12.2; Q8), and never to a
+        provider who is suspended or no longer eligible (Q7). Personal data of the customer and of
+        the other team members: the app keeps it only in its encrypted storage and deletes it at
         `offlineRetainUntil`, never logs it, and never shows it outside the job screens. No phone
         number: the provider reaches the customer through operations.
-      required: [serviceAddress, location, customerFirstName]
+      required: [serviceAddress, location, customerFirstName, team]
       additionalProperties: false
       properties:
         serviceAddress:
@@ -2023,13 +2395,31 @@ components:
         customerNotes:
           type: string
           maxLength: 1000
-          description: The customer's notes for the visit (booking's `customerNotes`), as written.
+          description: >-
+            The customer's notes for the visit (from the agreement's snapshot of booking's
+            `customerNotes`), with anything that looks like a phone number masked, since the
+            provider never gets the customer's contact details.
+        team:
+          type: array
+          description: >-
+            The other providers ACCEPTED on this occurrence, released with the other details.
+            Empty for a job alone.
+          items:
+            $ref: '#/components/schemas/MyJobTeamMember'
+    MyJobDetailsStatus:
+      type: string
+      description: >-
+        Whether the job details are shown now (file header, CUSTOMER DATA IN OFFERS AND JOBS).
+        NOT_YET_RELEASED: before `detailsAvailableFrom`. RELEASED: `details` are present. ENDED:
+        the visit ended or `offlineRetainUntil` passed; the app deletes what it kept. WITHHELD: the
+        provider cannot receive them now (for example while suspended); call operations.
+      enum: [NOT_YET_RELEASED, RELEASED, ENDED, WITHHELD]
     MyJob:
       type: object
       description: >-
         An ACCEPTED job of the signed-in provider (P1.K1 "upcoming jobs", "offline-cached job
         details"). Visit-day progress and actions are fulfilment's (`getMyProviderVisit`).
-      required: [assignmentId, occurrenceId, role, occurrenceStatus, serviceCode, variantCode, startsAt, endsAt, timeZone, area, pay, team, detailsAvailableFrom, offlineRetainUntil, allowedActions]
+      required: [assignmentId, occurrenceId, role, occurrenceStatus, serviceCode, variantCode, startsAt, endsAt, timeZone, area, pay, detailsStatus, detailsAvailableFrom, offlineRetainUntil, allowedActions]
       additionalProperties: false
       properties:
         assignmentId:
@@ -2061,11 +2451,8 @@ components:
           $ref: './markets.yaml#/components/schemas/CoverageZone'
         pay:
           $ref: '#/components/schemas/JobPay'
-        team:
-          type: array
-          description: The other providers ACCEPTED on this occurrence. Empty for a job alone.
-          items:
-            $ref: '#/components/schemas/MyJobTeamMember'
+        detailsStatus:
+          $ref: '#/components/schemas/MyJobDetailsStatus'
         detailsAvailableFrom:
           type: string
           format: date-time
@@ -2076,6 +2463,7 @@ components:
           description: When the app must delete what it kept of this job (`endsAt` plus `jobDetailsRetainAfterVisitHours`, Q8).
         details:
           $ref: '#/components/schemas/MyJobDetails'
+          description: Present only while `detailsStatus` is RELEASED.
         allowedActions:
           type: array
           uniqueItems: true
@@ -2128,8 +2516,9 @@ components:
         A section left out because the caller lacks its permission. VETTING_DETAILS
         (`provider.view-vetting-details`): the `stage` of an eligibility reason that is a vetting
         check, and an `eligibleUntil` that rests on one (provider Q25). SERVICE_LOCATION
-        (`booking.view-requests`): the map pin of the service address.
-      enum: [VETTING_DETAILS, SERVICE_LOCATION]
+        (`booking.view-requests`): the map pin of the service address. PAY
+        (`assignment.view-provider-pay`): the pay shown to the provider (Q19).
+      enum: [VETTING_DETAILS, SERVICE_LOCATION, PAY]
     AssignmentWithheld:
       type: array
       description: >-
@@ -2154,7 +2543,7 @@ components:
     AdminAssignmentQueueItem:
       type: object
       description: An occurrence in the queue. No customer name, address or contact.
-      required: [occurrenceId, agreementId, agreementReference, agreementKind, serviceCode, riskTierCode, occurrenceStatus, startsAt, endsAt, timeZone, slots, attention, escalated]
+      required: [occurrenceId, agreementId, agreementReference, agreementKind, agreementStatus, serviceCode, riskTierCode, occurrenceStatus, startsAt, endsAt, timeZone, slots, attention, escalated]
       additionalProperties: false
       properties:
         occurrenceId:
@@ -2167,6 +2556,9 @@ components:
           $ref: './booking.yaml#/components/schemas/Reference'
         agreementKind:
           $ref: './booking.yaml#/components/schemas/AgreementKind'
+        agreementStatus:
+          $ref: './booking.yaml#/components/schemas/AgreementStatus'
+          description: Assignments can be made only while it is ACTIVE, TRIAL or NOTICE_PERIOD (Q18).
         serviceCode:
           $ref: './catalogue.yaml#/components/schemas/Code'
         riskTierCode:
@@ -2298,7 +2690,7 @@ components:
       description: >-
         An occurrence's staffing record (file header, RECORDS). `lockVersion` changes with every
         change of its slots or any of its assignments.
-      required: [occurrenceId, agreementId, agreementReference, agreementKind, serviceCode, variantCode, riskTierCode, occurrenceStatus, startsAt, endsAt, timeZone, slots, escalated, lockVersion]
+      required: [occurrenceId, agreementId, agreementReference, agreementKind, agreementStatus, serviceCode, variantCode, riskTierCode, occurrenceStatus, startsAt, endsAt, timeZone, slots, escalated, lockVersion]
       additionalProperties: false
       properties:
         occurrenceId:
@@ -2311,6 +2703,9 @@ components:
           $ref: './booking.yaml#/components/schemas/Reference'
         agreementKind:
           $ref: './booking.yaml#/components/schemas/AgreementKind'
+        agreementStatus:
+          $ref: './booking.yaml#/components/schemas/AgreementStatus'
+          description: Assignments can be made only while it is ACTIVE, TRIAL or NOTICE_PERIOD (Q18).
         requestId:
           type: string
           format: uuid
@@ -2351,6 +2746,10 @@ components:
         escalatedAt:
           type: string
           format: date-time
+          description: When the escalation first fired; `escalated` clears when every slot is FILLED without attention.
+        holdConversion:
+          $ref: '#/components/schemas/AdminHoldConversion'
+          description: On the agreement's first occurrence, what became of the booking hold (HOLDS).
         withheld:
           $ref: '#/components/schemas/AssignmentWithheld'
         lockVersion:
@@ -2434,7 +2833,8 @@ components:
     CandidateSort:
       type: string
       description: >-
-        SCORE (default): by score, ties nearest first. DISTANCE: nearest first.
+        SCORE (default): by score, then by rounded distance, then by workload and provider ID.
+        DISTANCE: by rounded distance, then by score. Never by the exact distance (Q12).
       enum: [SCORE, DISTANCE]
     AdminCandidateSearch:
       type: object
@@ -2451,7 +2851,10 @@ components:
           minimum: 500
           description: >-
             Default `candidateSearchDefaultRadiusMeters`; above `candidateSearchMaxRadiusMeters` is
-            answered with 422. Candidates beyond the default radius carry BEYOND_RADIUS.
+            answered with 422. Rounded up to a multiple of `candidateDistanceRoundingMeters` before
+            use (the result names the radius used), and compared with each provider's rounded
+            distance, never the exact one (Q12). Candidates beyond the default radius carry
+            BEYOND_RADIUS.
         languageCodes:
           type: array
           maxItems: 5
@@ -2558,7 +2961,10 @@ components:
             $ref: '#/components/schemas/AdminTimeBlockSpan'
     CandidateWorkload:
       type: object
-      description: Assigned time from holds and commitments, with the limits that make WORK_LIMIT a blocker (Q5).
+      description: >-
+        Assigned time from holds and commitments, with the limits that make WORK_LIMIT a blocker
+        (Q5): the local day of the occurrence and its ISO week (Monday to Sunday), in the market's
+        time zone.
       required: [assignedMinutesOnDay, jobsOnDay, assignedMinutesInWeek, maxAssignedMinutesPerDay, maxAssignedMinutesPerWeek]
       additionalProperties: false
       properties:
@@ -2595,8 +3001,9 @@ components:
     CandidateRating:
       type: object
       description: >-
-        The fulfilment module's ranking average (hidden ratings excluded) and a count band, never a
-        single rating (fulfilment Q12). Absent below its minimum count.
+        The average and count band fulfilment publishes through assignment's `ProviderRatingSource`
+        SPI (its batched provider summary, hidden ratings excluded), never a single rating
+        (fulfilment Q12). Absent below its minimum count, or without the SPI.
       required: [average, countBand]
       additionalProperties: false
       properties:
@@ -2618,6 +3025,9 @@ components:
           type: number
           minimum: 0
           maximum: 1
+          description: >-
+            Rounded to two decimal places. DISTANCE is 1 - rounded distance / rounded radius, from
+            the rounded distance only (Q12).
         weight:
           type: number
           minimum: 0
@@ -2651,7 +3061,10 @@ components:
         approximateDistanceMeters:
           type: integer
           minimum: 0
-          description: From the home location to the service address's map pin, rounded to `candidateDistanceRoundingMeters` (Q12).
+          description: >-
+            From the home location to the service address's map pin, rounded UP to a multiple of
+            `candidateDistanceRoundingMeters`; the exact distance is never returned or used to order
+            or filter (Q12).
         inCoverage:
           type: boolean
         availability:
@@ -2692,6 +3105,7 @@ components:
           type: number
           minimum: 0
           maximum: 1
+          description: The weighted sum of the components, rounded to two decimal places.
         scoreComponents:
           type: array
           items:
@@ -2713,7 +3127,9 @@ components:
           description: For TIME_CONFLICT, the block in the way.
     AdminNotAssignableCandidate:
       type: object
-      description: A provider of the service's category within the radius who fails a mandatory requirement, with every reason.
+      description: >-
+        A provider of the service's category within the radius who fails a mandatory requirement,
+        with every reason. Never an OFFBOARDED provider or a closed record.
       required: [providerId, providerReference, displayName, approximateDistanceMeters, blockers]
       additionalProperties: false
       properties:
@@ -2727,6 +3143,7 @@ components:
         approximateDistanceMeters:
           type: integer
           minimum: 0
+          description: Rounded up to a multiple of `candidateDistanceRoundingMeters` (Q12).
         blockers:
           type: array
           minItems: 1
@@ -2742,6 +3159,7 @@ components:
         radiusMeters:
           type: integer
           minimum: 500
+          description: The radius used, rounded up to a multiple of `candidateDistanceRoundingMeters`.
         rankingConfigVersion:
           type: string
           description: The ranking configuration version used (P0.20), for example `assignment.ranking/default/1`.
@@ -2762,9 +3180,19 @@ components:
       type: object
       description: >-
         The reason for choosing a provider who is not recommended or has flags. Needs
-        `assignment.override-recommendations`. `note` is required with OTHER (422).
+        `assignment.override-recommendations`. `note` is required with OTHER (400).
       required: [reasonCode]
       additionalProperties: false
+      if:
+        required: [reasonCode]
+        properties:
+          reasonCode:
+            const: OTHER
+      then:
+        required: [note]
+        properties:
+          note:
+            minLength: 1
       properties:
         reasonCode:
           $ref: '#/components/schemas/OverrideReasonCode'
@@ -2783,13 +3211,25 @@ components:
           format: date-time
           description: When the provider agreed; not in the future (422).
     AdminAssignmentInput:
-      type: object
       description: >-
-        `lockVersion` is the staffing record's. `response` is required with RECORD_ACCEPTANCE and
-        not allowed otherwise, and `alsoSms` is allowed only with OFFER; the server checks both
-        (400 otherwise).
+        What `createAdminAssignment` takes, by `mode` (AssignmentMode): IDENTIFY_CANDIDATE and
+        OFFER without `response`, OFFER alone with `alsoSms`, RECORD_ACCEPTANCE always with
+        `response`. A body with a field its mode does not allow, or without one it needs, is a 400.
+        `lockVersion` is the staffing record's.
+      oneOf:
+        - $ref: '#/components/schemas/AdminAssignmentIdentifyMode'
+        - $ref: '#/components/schemas/AdminAssignmentOfferMode'
+        - $ref: '#/components/schemas/AdminAssignmentRecordMode'
+      discriminator:
+        propertyName: mode
+        mapping:
+          IDENTIFY_CANDIDATE: '#/components/schemas/AdminAssignmentIdentifyMode'
+          OFFER: '#/components/schemas/AdminAssignmentOfferMode'
+          RECORD_ACCEPTANCE: '#/components/schemas/AdminAssignmentRecordMode'
+    AdminAssignmentFields:
+      type: object
+      description: The fields every mode of `createAdminAssignment` shares.
       required: [lockVersion, slotId, providerId, mode]
-      additionalProperties: false
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
@@ -2801,23 +3241,65 @@ components:
           format: uuid
         mode:
           $ref: '#/components/schemas/AssignmentMode'
-        alsoSms:
-          type: boolean
-          default: false
-          description: Also announce the offer by SMS (no customer data in it; communications module).
-        response:
-          $ref: '#/components/schemas/AdminRecordedAcceptance'
         override:
           $ref: '#/components/schemas/AdminOverrideInput'
         note:
           $ref: '#/components/schemas/AssignmentStaffNote'
+    AdminAssignmentIdentifyMode:
+      description: Hold the provider's time while staff contact them.
+      allOf:
+        - $ref: '#/components/schemas/AdminAssignmentFields'
+        - type: object
+          properties:
+            mode:
+              type: string
+              enum: [IDENTIFY_CANDIDATE]
+      unevaluatedProperties: false
+    AdminAssignmentOfferMode:
+      description: Send the offer.
+      allOf:
+        - $ref: '#/components/schemas/AdminAssignmentFields'
+        - type: object
+          properties:
+            mode:
+              type: string
+              enum: [OFFER]
+            alsoSms:
+              type: boolean
+              default: false
+              description: Also announce the offer by SMS (no customer data in it; communications module).
+      unevaluatedProperties: false
+    AdminAssignmentRecordMode:
+      description: The provider already agreed outside the app; `response` says how and when.
+      allOf:
+        - $ref: '#/components/schemas/AdminAssignmentFields'
+        - type: object
+          required: [response]
+          properties:
+            mode:
+              type: string
+              enum: [RECORD_ACCEPTANCE]
+            response:
+              $ref: '#/components/schemas/AdminRecordedAcceptance'
+      unevaluatedProperties: false
     AdminReplacementInput:
-      type: object
       description: >-
-        As AdminAssignmentInput, for the same slot. `lockVersion` is the ACCEPTED assignment's
-        being replaced.
+        What `replaceAdminAssignment` takes: as AdminAssignmentInput, for the same slot (so no
+        `slotId`). `lockVersion` is the ACCEPTED assignment's being replaced.
+      oneOf:
+        - $ref: '#/components/schemas/AdminReplacementIdentifyMode'
+        - $ref: '#/components/schemas/AdminReplacementOfferMode'
+        - $ref: '#/components/schemas/AdminReplacementRecordMode'
+      discriminator:
+        propertyName: mode
+        mapping:
+          IDENTIFY_CANDIDATE: '#/components/schemas/AdminReplacementIdentifyMode'
+          OFFER: '#/components/schemas/AdminReplacementOfferMode'
+          RECORD_ACCEPTANCE: '#/components/schemas/AdminReplacementRecordMode'
+    AdminReplacementFields:
+      type: object
+      description: The fields every mode of `replaceAdminAssignment` shares.
       required: [lockVersion, providerId, mode]
-      additionalProperties: false
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
@@ -2826,15 +3308,43 @@ components:
           format: uuid
         mode:
           $ref: '#/components/schemas/AssignmentMode'
-        alsoSms:
-          type: boolean
-          default: false
-        response:
-          $ref: '#/components/schemas/AdminRecordedAcceptance'
         override:
           $ref: '#/components/schemas/AdminOverrideInput'
         note:
           $ref: '#/components/schemas/AssignmentStaffNote'
+    AdminReplacementIdentifyMode:
+      allOf:
+        - $ref: '#/components/schemas/AdminReplacementFields'
+        - type: object
+          properties:
+            mode:
+              type: string
+              enum: [IDENTIFY_CANDIDATE]
+      unevaluatedProperties: false
+    AdminReplacementOfferMode:
+      allOf:
+        - $ref: '#/components/schemas/AdminReplacementFields'
+        - type: object
+          properties:
+            mode:
+              type: string
+              enum: [OFFER]
+            alsoSms:
+              type: boolean
+              default: false
+      unevaluatedProperties: false
+    AdminReplacementRecordMode:
+      allOf:
+        - $ref: '#/components/schemas/AdminReplacementFields'
+        - type: object
+          required: [response]
+          properties:
+            mode:
+              type: string
+              enum: [RECORD_ACCEPTANCE]
+            response:
+              $ref: '#/components/schemas/AdminRecordedAcceptance'
+      unevaluatedProperties: false
     AdminAssignmentOfferInput:
       type: object
       required: [lockVersion]
@@ -2850,6 +3360,17 @@ components:
       description: '`declineReasonCode` only with DECLINED (400 otherwise).'
       required: [lockVersion, response, channel, respondedAt]
       additionalProperties: false
+      if:
+        required: [response]
+        properties:
+          response:
+            const: DECLINED
+      then: {}
+      else:
+        not:
+          required: [declineReasonCode]
+          properties:
+            declineReasonCode: {}
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
@@ -2867,9 +3388,19 @@ components:
           $ref: '#/components/schemas/AssignmentStaffNote'
     AdminAssignmentEndInput:
       type: object
-      description: '`note` is required with OTHER (422).'
+      description: '`note` is required with OTHER (400).'
       required: [lockVersion, reasonCode]
       additionalProperties: false
+      if:
+        required: [reasonCode]
+        properties:
+          reasonCode:
+            const: OTHER
+      then:
+        required: [note]
+        properties:
+          note:
+            minLength: 1
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
@@ -3033,8 +3564,10 @@ components:
           type: string
     AdminAssignment:
       type: object
-      description: An assignment as staff see it.
-      required: [id, occurrenceId, slotId, role, providerId, providerReference, displayName, status, mode, createdAt, pay, history, lockVersion]
+      description: >-
+        An assignment as staff see it. `pay` is withheld (listed in `withheld` as PAY) without
+        `assignment.view-provider-pay` (Q19).
+      required: [id, occurrenceId, slotId, role, providerId, providerReference, displayName, status, mode, createdAt, history, lockVersion]
       additionalProperties: false
       properties:
         id:
@@ -3102,6 +3635,8 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/AdminAssignmentHistoryEntry'
+        withheld:
+          $ref: '#/components/schemas/AssignmentWithheld'
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
     AdminWorkBlock:
@@ -3240,7 +3775,8 @@ components:
         422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
         (booking's InvalidInputProblem, with `errors`): for example `provider_not_assignable` and
         one error per blocker, `override_reason_required`, `override_not_covering`,
-        `pay_not_available`, `slot_skill_required`, `too_late_to_offer` or a time in the future.
+        `pay_not_available`, `slot_skill_required`, `too_late_to_offer`, `agreement_not_active`
+        or a time in the future.
         Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without
         `errors`).
       headers:
@@ -3266,7 +3802,7 @@ components:
                   - pointer: /providerId
                     code: time_conflict
                   - pointer: /providerId
-                    code: work_limit
+                    code: household_block
             overrideReasonRequired:
               summary: The provider is not recommended, and no override reason was given
               value:
@@ -3306,6 +3842,24 @@ components:
                     code: in_future
             idempotencyKeyReused:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+    CandidateSearchRateLimited:
+      description: >-
+        429: this staff user ran more than `candidateSearchesPerStaffPerHour` candidate searches
+        (Q12). Try again after `Retry-After` seconds.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Retry-After:
+          $ref: './identity.yaml#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Too Many Requests
+            status: 429
+            detail: Too many candidate searches. Try again later.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     ProviderJobConflict:
       description: >-
         409 for the provider. `urn:home-service:problem:assignment-state-conflict`: the job can no
@@ -3602,7 +4156,7 @@ components:
                 currency: ETB
           basis: SCHEDULED_TIME
           publicHoliday: false
-        team: []
+        detailsStatus: NOT_YET_RELEASED
         detailsAvailableFrom: '2027-01-11T06:00:00Z'
         offlineRetainUntil: '2027-01-12T12:00:00Z'
         allowedActions: [WITHDRAW]
@@ -3642,10 +4196,7 @@ components:
                 currency: ETB
           basis: SCHEDULED_TIME
           publicHoliday: false
-        team:
-          - assignmentId: 0194a1b2-3c00-7d00-8e00-000000000305
-            role: HELPER
-            firstName: Example
+        detailsStatus: RELEASED
         detailsAvailableFrom: '2027-01-11T06:00:00Z'
         offlineRetainUntil: '2027-01-12T12:00:00Z'
         details:
@@ -3659,6 +4210,10 @@ components:
             longitude: 38.75
           customerFirstName: Example
           customerNotes: The gate is the green one; please ring twice.
+          team:
+            - assignmentId: 0194a1b2-3c00-7d00-8e00-000000000305
+              role: HELPER
+              firstName: Example
         allowedActions: [WITHDRAW]
     MyJobList:
       summary: Two upcoming jobs, one with released details
@@ -3697,10 +4252,7 @@ components:
                     currency: ETB
               basis: SCHEDULED_TIME
               publicHoliday: false
-            team:
-              - assignmentId: 0194a1b2-3c00-7d00-8e00-000000000305
-                role: HELPER
-                firstName: Example
+            detailsStatus: RELEASED
             detailsAvailableFrom: '2027-01-11T06:00:00Z'
             offlineRetainUntil: '2027-01-12T12:00:00Z'
             details:
@@ -3713,6 +4265,10 @@ components:
                 latitude: 9.0
                 longitude: 38.75
               customerFirstName: Example
+              team:
+                - assignmentId: 0194a1b2-3c00-7d00-8e00-000000000305
+                  role: HELPER
+                  firstName: Example
             allowedActions: [WITHDRAW]
           - assignmentId: 0194a1b2-3c00-7d00-8e00-000000000309
             occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
@@ -3743,7 +4299,7 @@ components:
                   paidMinutes: 180
               basis: SCHEDULED_TIME
               publicHoliday: false
-            team: []
+            detailsStatus: NOT_YET_RELEASED
             detailsAvailableFrom: '2027-01-14T06:00:00Z'
             offlineRetainUntil: '2027-01-15T11:00:00Z'
             allowedActions: [WITHDRAW]
@@ -3755,6 +4311,7 @@ components:
             agreementId: 0194a1b2-3c00-7d00-8e00-000000000201
             agreementReference: OT-7K3M-9QXC
             agreementKind: ONE_TIME_ORDER
+            agreementStatus: ACTIVE
             serviceCode: house-cleaning
             riskTierCode: standard
             occurrenceStatus: PROVIDER_CONFIRMED
@@ -3777,6 +4334,7 @@ components:
             agreementId: 0194a1b2-3c00-7d00-8e00-000000000202
             agreementReference: RP-4F7K-2M9X
             agreementKind: RECURRING_PLAN
+            agreementStatus: ACTIVE
             serviceCode: house-cleaning
             riskTierCode: standard
             occurrenceStatus: SCHEDULED
@@ -3800,6 +4358,7 @@ components:
         agreementId: 0194a1b2-3c00-7d00-8e00-000000000201
         agreementReference: OT-7K3M-9QXC
         agreementKind: ONE_TIME_ORDER
+        agreementStatus: ACTIVE
         requestId: 0194a1b2-3c00-7d00-8e00-000000000901
         serviceCode: house-cleaning
         variantCode: deep
@@ -3939,7 +4498,7 @@ components:
             flags: []
             recommended: true
             rank: 1
-            score: 0.81
+            score: 0.82
             scoreComponents:
               - factor: DISTANCE
                 value: 0.75
@@ -3984,7 +4543,7 @@ components:
             flags: [OUTSIDE_COVERAGE, LANGUAGE_MISMATCH]
             recommended: false
             rank: 2
-            score: 0.42
+            score: 0.35
             scoreComponents:
               - factor: DISTANCE
                 value: 0.4
