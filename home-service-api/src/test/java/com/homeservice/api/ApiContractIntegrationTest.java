@@ -11,12 +11,17 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
 import org.jspecify.annotations.NullMarked;
 import org.junit.jupiter.api.Test;
 import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationContext;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.stereotype.Controller;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import tools.jackson.core.type.TypeReference;
@@ -25,7 +30,13 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The implemented API matches the OpenAPI contract in {@code contracts/openapi/} (Plan §1.4,
  * P0.06): changing a controller without changing the contract fails this test, and so does a
- * contract operation that is not implemented.
+ * contract operation that is not implemented, unless the contract marks it
+ * {@code x-implementation: planned}. Implementing a planned operation fails it too, until the
+ * marker is removed. "Implemented" means mapped in this test's application context, so every
+ * controller of the application must be loaded in the {@code test} profile: a controller that
+ * only some configurations load ({@code @ConditionalOnProperty}, {@code @Profile}) would otherwise
+ * be compared with nothing, and marking its operations planned would hide them from both this test
+ * and the breaking-change check while they serve traffic.
  * <p>
  * springdoc (a test-scope dependency) derives an OpenAPI document from the running application's
  * controllers and response types, and {@link OpenApiSurface} compares what the code determines
@@ -49,6 +60,9 @@ class ApiContractIntegrationTest {
 	@Autowired
 	OpenApiWebMvcResource openApiResource;
 
+	@Autowired
+	ApplicationContext applicationContext;
+
 	private final OpenApiContract contract = OpenApiContract.load();
 
 	@Test
@@ -59,8 +73,37 @@ class ApiContractIntegrationTest {
 			.forEach(pattern -> info.getMethodsCondition().getMethods()
 				.forEach(method -> implemented.add(method.name() + " " + pattern))));
 
+		Set<String> planned = contract.plannedOperations();
+		Set<String> expected = new TreeSet<>(contract.operations());
+		expected.removeAll(planned);
+
 		assertThat(implemented).isNotEmpty();
-		assertThat(implemented).containsExactlyInAnyOrderElementsOf(contract.operations());
+		// Not doesNotContainAnyElementsOf: AssertJ rejects an empty iterable, and a contract may have
+		// no planned operation.
+		assertThat(implemented.stream().filter(planned::contains).toList())
+			.as("Implemented operations that the contract marks x-implementation: planned; remove the marker")
+			.isEmpty();
+		assertThat(implemented).containsExactlyInAnyOrderElementsOf(expected);
+	}
+
+	@Test
+	void everyControllerOfTheApplicationIsLoadedInTheTestProfile() {
+		// ArchUnit reads the class files without evaluating @Conditional, unlike Spring's scanner,
+		// which would skip a conditional controller just as the application context does.
+		Set<String> notLoaded = new TreeSet<>();
+		for (JavaClass type : new ClassFileImporter().withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+			.importPackages(HomeServiceApiApplication.class.getPackageName())) {
+			if (type.isMetaAnnotatedWith(Controller.class)
+					&& applicationContext.getBeanNamesForType(type.reflect()).length == 0) {
+				notLoaded.add(type.getName());
+			}
+		}
+
+		assertThat(notLoaded)
+			.as("Controllers that the test profile does not load, so the contract test cannot compare them. Load "
+					+ "every controller in the test profile (with a fake adapter if it needs one); never mark a "
+					+ "loaded-only-sometimes controller's operations x-implementation: planned")
+			.isEmpty();
 	}
 
 	@Test

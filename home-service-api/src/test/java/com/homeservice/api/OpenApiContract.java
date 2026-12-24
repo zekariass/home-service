@@ -42,6 +42,15 @@ public final class OpenApiContract {
 
 	static final Set<String> HTTP_METHODS = Set.of("get", "put", "post", "delete", "patch", "head", "options");
 
+	/**
+	 * The vendor extension that marks an operation as not implemented yet: {@code x-implementation:
+	 * planned} (Plan §1.4: a contract merges before its implementation). {@code planned} is its only
+	 * value.
+	 */
+	public static final String IMPLEMENTATION = "x-implementation";
+
+	public static final String PLANNED = "planned";
+
 	/** Stands in for the file name of a document that was not read from a file. */
 	private static final Path IN_MEMORY = Path.of("in-memory-openapi.json").toAbsolutePath();
 
@@ -89,6 +98,35 @@ public final class OpenApiContract {
 			.filter(HTTP_METHODS::contains)
 			.forEach(method -> operations.add(method.toUpperCase(Locale.ROOT) + " " + path)));
 		return operations;
+	}
+
+	/**
+	 * The operations marked {@code x-implementation: planned}, as {@code "GET /api/v1/markets"}: in
+	 * the contract, but not implemented yet.
+	 */
+	public Set<String> plannedOperations() {
+		Set<String> planned = new LinkedHashSet<>();
+		pathItems().forEach((path, item) -> item.node().keySet().stream()
+			.filter(HTTP_METHODS::contains)
+			.filter(method -> isPlanned(item.child(method)))
+			.forEach(method -> planned.add(method.toUpperCase(Locale.ROOT) + " " + path)));
+		return planned;
+	}
+
+	/**
+	 * Whether an operation is marked {@code x-implementation: planned}.
+	 * @throws IllegalArgumentException if the extension has another value
+	 */
+	public static boolean isPlanned(Node operation) {
+		Object value = operation.node().get(IMPLEMENTATION);
+		if (value == null) {
+			return false;
+		}
+		if (!PLANNED.equals(value)) {
+			throw new IllegalArgumentException(IMPLEMENTATION + " is '" + value + "' in " + operation.file()
+					+ "; its only value is " + PLANNED + " (remove it once the operation is implemented)");
+		}
+		return true;
 	}
 
 	/** The response the contract documents for an operation and status, with its references resolved. */
