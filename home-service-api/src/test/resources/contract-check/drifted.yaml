@@ -1,0 +1,152 @@
+# Fixture for com.homeservice.contractcheck.ContractCheckTests: a contract that differs from its
+# WidgetController in every way the check compares. Each difference is listed in the test.
+openapi: 3.1.1
+info:
+  title: contract check fixture
+  version: 0.1.0
+paths:
+  /fixture/widgets:
+    get:
+      operationId: listWidgets
+      summary: List widgets
+      parameters:
+        # The controller has a `kind` parameter instead.
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        # The controller allows 20 characters.
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 10
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [name, size]
+        - $ref: '#/components/parameters/Trace'
+      responses:
+        '200':
+          description: The widgets.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WidgetList'
+    post:
+      operationId: createWidget
+      summary: Create a widget
+      # Not required; the controller requires a body. The body lacks `size`, `name` is nullable and
+      # optional with a lower maximum, and `code` has no pattern.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: [string, 'null']
+                  maxLength: 40
+                note:
+                  type: string
+                code:
+                  type: string
+      responses:
+        # The controller answers 201.
+        '200':
+          description: The new widget.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+  /fixture/widgets/{id}:
+    parameters:
+      # The controller takes a UUID.
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: getWidget
+      summary: Get a widget
+      responses:
+        '200':
+          description: The widget.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriftedWidget'
+    # Not implemented; and the controller's DELETE is missing here.
+    put:
+      operationId: replaceWidget
+      summary: Replace a widget
+      responses:
+        '200':
+          description: The widget.
+components:
+  parameters:
+    Trace:
+      name: X-Trace
+      in: header
+      required: false
+      schema:
+        type: string
+  schemas:
+    Kind:
+      type: string
+      enum: [ROUND, SQUARE]
+    Widget:
+      type: object
+      required: [id, name, size, kind, labels]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        size:
+          type: integer
+        kind:
+          $ref: '#/components/schemas/Kind'
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        parent:
+          oneOf:
+            - $ref: '#/components/schemas/Widget'
+            - type: 'null'
+    WidgetList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Widget'
+    DriftedWidget:
+      # name is optional, size is a string, kind has an extra value, labels is missing, colour is extra.
+      type: object
+      required: [id, size, kind, colour]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        size:
+          type: string
+        kind:
+          type: string
+          enum: [ROUND, SQUARE, TRIANGLE]
+        colour:
+          type: string
+        parent:
+          anyOf:
+            - $ref: '#/components/schemas/DriftedWidget'
+            - type: 'null'

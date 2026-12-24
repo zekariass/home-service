@@ -1,0 +1,10 @@
+# Test-only additions to the `test` profile of src/main/resources/application.yaml. Spring Boot
+# reads classpath:/config/ after classpath:/, so these merge into that profile. springdoc is a test
+# dependency only (P0.06): the contract check (ApiContractIntegrationTest) compares the document it
+# derives from the controllers with contracts/openapi/.
+springdoc:
+  model-converters:
+    # Marks @Nullable record components as nullable, so the check can tell which response
+    # properties are guaranteed (OpenApiSurface).
+    java-nullable-property-customizer:
+      enabled: true

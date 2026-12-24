@@ -7,6 +7,7 @@ Managed home-services platform, kept in a single repository.
 | [`home-mobile/`](home-mobile/) | Customer mobile app | Expo, React Native, TypeScript |
 | [`home-website/`](home-website/) | Customer website | Next.js |
 | [`home-service-api/`](home-service-api/) | Backend REST API | Spring Boot, Java 25 |
+| [`contracts/`](contracts/) | OpenAPI contract of the API, and its tooling | OpenAPI 3.1 |
 | [`docs/`](docs/) | Design requirements and implementation plan | |
 
 ## Prerequisites
@@ -40,7 +41,7 @@ Run these from the repository root.
 
 | Command | Does |
 |---|---|
-| `npm run install:all` | Install mobile and website dependencies |
+| `npm run install:all` | Install the mobile, website and contract-tooling dependencies |
 | `npm run infra:up` | Start the local services and wait until they are healthy |
 | `npm run infra:down` | Stop the local services, keeping their data |
 | `npm run infra:reset` | Stop the local services and delete their data |
@@ -53,9 +54,31 @@ Run these from the repository root.
 | `npm run api:test` | Run the API tests (needs Docker; starts its own containers) |
 | `npm run api:build` | Package the API |
 | `npm run check:migrations` | Check the Flyway migrations against `origin/main` (or the ref given after `--`): no merged migration changed, new ones named `V<yyyyMMdd>_<HHmm>__<description>.sql`, later than every migration on the base and at most 24 hours in the future. It compares committed `HEAD` with the last-fetched base, so commit and `git fetch origin` first. |
+| `npm run contract:lint` | Lint the OpenAPI contract (Redocly, rules in `contracts/redocly.yaml`) |
+| `npm run contract:breaking` | Check the contract for breaking changes against `origin/main` (or the ref given after `--`), as CI does. It compares the working tree with the commit the branch started from, so `git fetch origin` first. |
+| `npm run contract:mock` | Start a mock API (Prism) on `http://127.0.0.1:4010` that answers from the contract's examples |
+| `npm run contract:bundle` | Bundle the contract into one file, `contracts/dist/openapi.yaml` (git-ignored) |
 | `npm run scripts:test` | Test the repository scripts in `scripts/` |
 
-Each app manages its own dependencies and lockfile.
+Each app, and `contracts/`, manages its own dependencies and lockfile.
+
+## API contract
+
+The API's contract is the OpenAPI 3.1 description in [`contracts/openapi/`](contracts/openapi/) (Plan §1.4). Each backend module has its own file in `modules/`, named after the module (`markets.yaml`), and the root file `openapi.yaml` lists every module path with one `$ref` line. Components every module uses, such as problem details and the `X-Correlation-Id` and `X-Market` headers, are in `modules/shared.yaml`. A contract change is its own pull request, reviewed and merged before the implementation.
+
+Four checks keep the contract and the code together:
+
+- **The implementation matches the contract.** `ApiContractIntegrationTest` (in the `api` job) has springdoc derive an OpenAPI document from the running application's controllers and compares it with the contract. It compares operations, parameters, request bodies, success statuses and schemas, property by property. A controller change without the matching contract change fails it, with one line per difference. springdoc is a test dependency only; the deployed API does not serve its document.
+  - *Responses* must match exactly, including which properties are guaranteed. A property is guaranteed when it is `required` and not nullable in the contract, and not `@Nullable` in the code. That is why controllers and the records they return must be in `@NullMarked` packages, which the test also checks.
+  - *Requests* may be looser in the code, never stricter, so every request that follows the contract is accepted. A parameter or property may be a plain `String` where the contract has an `enum` or `format` and the controller validates it by hand. It may also lack a `required` flag or a limit. Any flag or limit the code declares must be the contract's: Bean Validation (`@NotNull`, `@NotBlank`, `@Size`, `@Min`, `@Max`, `@Pattern`) on the code side, and `required`, `minLength`, `maxLength`, `minimum`, `maximum` and `pattern` in the contract. A property the contract allows to be null must be `@Nullable`.
+  - *External JSON Schemas* are opaque. Where the contract refers to a schema outside `contracts/openapi/`, such as `contracts/forms/form-definition.schema.json`, only whether the value is there (and, in a response, guaranteed) is compared, not its shape: the code handles such a document as a JSON tree, which springdoc cannot describe. External JSON Schemas are verified by the module's behaviour tests against real responses, for example `CatalogueContractIntegrationTest`.
+  - *Not compared:* descriptions and examples, limits and patterns of responses, error responses, headers, response media types, integer and number formats (`int32`, `int64`), string formats other than `uuid`, `date` and `date-time`, and whether an optional response property is left out or sent as null. Each module's own contract tests check real responses for these, for example `MarketsContractIntegrationTest`.
+- **The root file lists every module path exactly once** (`ContractLayoutTests`), and module files are named after backend modules.
+- **Lint** (`npm run contract:lint`). Among other rules: examples must match their schemas, operation IDs and component names must be unique across modules, and every operation documents a 4xx problem response.
+- **No breaking change without a version bump** (`npm run contract:breaking`, oasdiff). A change that can break a client fails unless `info.version` in `openapi.yaml` gets a major bump (a minor bump while it is 0.x). Breaking changes include a removed operation or property, a new required parameter, a response property that became optional, and a changed `operationId` (generated clients name their functions after it). Prefer a backwards-compatible change: add instead of changing, and deprecate before removing.
+  - *Deprecation:* mark the operation `deprecated: true` with an `x-sunset` date (`YYYY-MM-DD`) at least 90 days ahead (30 for operations marked `x-stability-level: beta`). Remove it after that date. Deprecating without a sunset, a sunset inside the window, and removal before the sunset all fail the check. **The window is an open question for the owner:** 90 and 30 days are illustrative placeholders (`DEPRECATION_DAYS` in `scripts/check-contract.mjs`).
+
+For frontend work, `npm run contract:mock` serves the contract's examples on port 4010, so the apps can be built before the backend exists. Prism validates requests against the contract, and the `Prefer: code=404` request header selects another documented response.
 
 ## Continuous integration
 
@@ -67,3 +90,4 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 | `website` | `npm ci`, lint, typecheck (`next typegen` then `tsc --noEmit`) and build in `home-website/` |
 | `mobile` | `npm ci`, `npx expo lint`, `npx tsc --noEmit` and `npx expo export --platform web` in `home-mobile/` |
 | `migrations` | The script tests, then `scripts/check-migrations.mjs`: on a pull request against its base branch, on a push to `main` against `main` before the push |
+| `contract` | `npm ci` in `contracts/`, the contract lint, the checker's tests, `scripts/check-contract.mjs` (breaking changes, against the same base as `migrations`) and a mock-server smoke test |
