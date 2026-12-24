@@ -13,6 +13,11 @@
  * log of high-impact administrative and financial actions (Design §15.5), with chain
  * verification and a {@link com.homeservice.api.administration.AuditDetailsRedactor redaction
  * hook}.</li>
+ * <li>The {@code versioning} named interface ({@code administration.versioning}): versioned
+ * configuration (Design §5.6), the draft, publish-at, approval and archive lifecycle with
+ * immutable published versions, history, diffs, and export and import between environments,
+ * used by the catalogue, pricing, pay, policy and template modules. Its implementation is in the
+ * internal {@code administration.versionstore}.</li>
  * </ul>
  * <p>
  * Other modules use only the types in this package (and any sub-package marked as a
