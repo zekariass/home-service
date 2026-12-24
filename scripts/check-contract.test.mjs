@@ -376,7 +376,7 @@ describe('run, against a temporary git repository', () => {
         assert.equal(result.code, 0, result.output);
       });
 
-      test('compares the operation again once the marker is gone', () => {
+      test('compares an operation whose marker an earlier commit removed, as an implemented one', () => {
         const result = fromPlannedBase(() => {
           write(MODULE_FILE, thingsModule());
           git('commit', '-q', '-am', 'implement the operation');
@@ -384,6 +384,76 @@ describe('run, against a temporary git repository', () => {
         });
         assert.equal(result.code, 1, result.output);
         assert.match(result.output, /response-property-became-optional/);
+      });
+
+      /** Runs `change` on a branch whose base contract has `module` (and `rootFile`) committed. */
+      const fromBase = (module, rootFile, change) => {
+        git('switch', '-q', '-c', 'shared', 'main');
+        try {
+          write(MODULE_FILE, module);
+          write(ROOT_FILE, rootFile);
+          git('commit', '-q', '-am', 'the base contract');
+          change();
+          return runIn(['shared']);
+        } finally {
+          git('switch', '-q', '--force', 'main');
+          git('branch', '-q', '-D', 'shared');
+        }
+      };
+
+      test('fails a change to a schema that an implemented operation uses, though a planned one uses it too', () => {
+        const getThing = `
+  /api/v1/things/{id}:
+    get:
+      operationId: getThing
+      summary: Get a thing${PLANNED}
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The thing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Thing'
+components:`;
+        const module = (required) => thingsModule({ required }).replace('\ncomponents:', getThing);
+        const rootFile = `${root('0.1.0')}  /api/v1/things/{id}:
+    $ref: './modules/things.yaml#/paths/~1api~1v1~1things~1%7Bid%7D'
+`;
+        const result = fromBase(module('[id, name]'), rootFile, () => write(MODULE_FILE, module('[id]')));
+        assert.equal(result.code, 1, result.output);
+        assert.match(result.output, /response-property-became-optional/);
+        assert.match(result.output, /GET \/api\/v1\/things\b(?!\/)/);
+      });
+
+      test('fails a required path-level parameter added to a path whose other operation is implemented', () => {
+        const deleteThings = `
+    delete:
+      operationId: deleteThings
+      summary: Delete all things
+      responses:
+        '204':
+          description: Deleted.
+components:`;
+        const module = (parameters) => thingsModule({ operation: PLANNED })
+          .replace('    get:\n', `${parameters}    get:\n`)
+          .replace('\ncomponents:', deleteThings);
+        const required = `    parameters:
+      - name: scope
+        in: query
+        required: true
+        schema:
+          type: string
+`;
+        const result = fromBase(module(''), root('0.1.0'), () => write(MODULE_FILE, module(required)));
+        assert.equal(result.code, 1, result.output);
+        assert.match(result.output, /new-required-request-(default-)?parameter/);
+        assert.match(result.output, /DELETE \/api\/v1\/things/);
       });
 
       test('fails marking an implemented operation as planned, which removes it, without a version bump', () => {
