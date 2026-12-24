@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": [
     "home-website",
+    "home-admin",
     "home-mobile",
     "packages/*"
   ],
@@ -19,6 +20,11 @@
     "web:build": "npm run build -w home-website",
     "web:lint": "npm run lint -w home-website",
     "web:typecheck": "npm run typecheck -w home-website",
+    "admin": "npm run dev -w home-admin",
+    "admin:build": "npm run build -w home-admin",
+    "admin:lint": "npm run lint -w home-admin",
+    "admin:typecheck": "npm run typecheck -w home-admin",
+    "admin:test": "npm run test -w home-admin",
     "packages:typecheck": "npm run typecheck -w packages",
     "packages:test": "npm run test -w packages --if-present",
     "i18n:check": "npm run check:messages -w @home-service/i18n",

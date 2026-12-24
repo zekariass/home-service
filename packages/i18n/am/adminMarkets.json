@@ -1,0 +1,18 @@
+{
+  "navigation.label": "ገበያዎች",
+  "page.title": "ገበያዎች",
+  "page.subtitle": "ንቁ ገበያዎችና የማጣቀሻ ውቅራቸው፣ ከገበያዎች ሞጁል።",
+  "table.caption": "ንቁ ገበያዎች",
+  "column.market": "ገበያ",
+  "column.currency": "ገንዘብ",
+  "column.languages": "ቋንቋዎች",
+  "column.timeZone": "የሰዓት ሰቅ",
+  "currency.value": "{code} · {exponent, plural, one {# የአስርዮሽ ቦታ} other {# የአስርዮሽ ቦታዎች}}",
+  "language.name": "{code, select, am {አማርኛ} en {እንግሊዝኛ} other {{name}}}",
+  "empty.title": "ንቁ ገበያ የለም",
+  "empty.body": "ገበያዎች ሥራ ሲጀምሩ እዚህ ይታያሉ። ገና ያልተጀመሩ ገበያዎች አይዘረዘሩም።",
+  "empty.action": "አድስ",
+  "error.title": "ገበያዎቹን መጫን አልቻልንም",
+  "error.body": "ኤፒአዩ እንደተጠበቀው አልመለሰም። ምንም አልተቀየረም። ትንሽ ቆይተው እንደገና ይሞክሩ።",
+  "loading.label": "ገበያዎች በመጫን ላይ"
+}
