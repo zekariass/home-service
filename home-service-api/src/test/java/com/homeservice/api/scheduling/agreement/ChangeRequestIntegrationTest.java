@@ -1,0 +1,460 @@
+package com.homeservice.api.scheduling.agreement;
+
+import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.CUSTOMER;
+import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.PROVIDER;
+import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.STAFF;
+import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.inEthiopia;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.awaitility.Awaitility.await;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.administration.versioning.ConfigType;
+import com.homeservice.api.administration.versioning.ConfigVersions;
+import com.homeservice.api.scheduling.agreement.ChangeRequestRefusedException.Reason;
+import com.homeservice.api.scheduling.policy.ChargeOutcome;
+import com.homeservice.api.scheduling.policy.PolicyKind;
+import com.homeservice.api.shared.money.Money;
+import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.TransitionRejectedException;
+import com.homeservice.api.shared.timers.Timer;
+import com.homeservice.api.shared.timers.TimerStatus;
+import com.homeservice.api.shared.timers.TimerTarget;
+import com.homeservice.api.shared.timers.Timers;
+import com.homeservice.api.shared.time.TestClock;
+
+/**
+ * Change requests against the real database: each kind requested, evaluated with the
+ * agreement's policies (illustrative values), approved and applied or declined, with the status
+ * history and timers. Covers the done-when criterion "a skip request is approved, applied and
+ * visible in the history".
+ */
+@IntegrationTest
+class ChangeRequestIntegrationTest {
+
+	static final LocalDate PLAN_START = LocalDate.of(2028, 9, 4);
+
+	/** Friday 1 September 2028, 09:00 in Addis Ababa. */
+	static final Instant NOW = Instant.parse("2028-09-01T06:00:00Z");
+
+	static final Duration TIMEOUT = Duration.ofSeconds(30);
+
+	@Autowired
+	AgreementService agreements;
+
+	@Autowired
+	ChangeRequestService changeRequests;
+
+	@Autowired
+	ConfigVersions versions;
+
+	@Autowired
+	List<ConfigType> configTypes;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	@Autowired
+	Timers timers;
+
+	@Autowired
+	TestClock clock;
+
+	SchedulingFixtures fixtures;
+
+	String policyKey;
+
+	@BeforeEach
+	void setUp() {
+		this.clock.fixAt(NOW.minus(Duration.ofDays(1)));
+		this.fixtures = new SchedulingFixtures(this.versions, this.configTypes, this.jdbc);
+		this.policyKey = SchedulingFixtures.freshPolicyKey();
+		this.fixtures.publishIllustrativePolicies(this.policyKey);
+		this.clock.fixAt(NOW);
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.fixtures.deleteCreated();
+		this.clock.useSystemTime();
+	}
+
+	// --- Done when: a skip request is approved, applied and visible in the history ---
+
+	@Test
+	void aSkipRequestIsApprovedAppliedAndVisibleInTheHistory() {
+		AgreementView plan = plan();
+		OccurrenceView wednesday = visitOn(plan, 6);
+
+		ChangeRequestView requested = request(new NewChangeRequest.Skip(wednesday.id()), CUSTOMER);
+		assertThat(requested.status()).isEqualTo(ChangeRequestStatus.REQUESTED);
+		// More than 24 hours' notice: free under the illustrative cancellation policy.
+		assertThat(requested.chargeOutcome()).isEqualTo(ChargeOutcome.FREE);
+		assertThat(requested.charge()).isEqualTo(Money.zero("ETB"));
+		assertThat(requested.policy()).isEqualTo(plan.policies().get(PolicyKind.CANCELLATION));
+		assertThat(requested.evaluatedAt()).isEqualTo(NOW);
+		assertThat(expiryTimer(requested.id()).status()).isEqualTo(TimerStatus.SCHEDULED);
+
+		this.clock.advance(Duration.ofMinutes(10));
+		ChangeRequestView applied = inEthiopia(
+				() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", "customer travelling"));
+
+		assertThat(applied.status()).isEqualTo(ChangeRequestStatus.APPLIED);
+		assertThat(applied.decidedAt()).isEqualTo(NOW.plus(Duration.ofMinutes(10)));
+		assertThat(applied.appliedAt()).isEqualTo(NOW.plus(Duration.ofMinutes(10)));
+		assertThat(occurrence(wednesday.id()).status()).isEqualTo(OccurrenceStatus.SKIPPED);
+		assertThat(inEthiopia(() -> this.changeRequests.history(requested.id())))
+			.extracting(StatusHistoryEntry::previousStatus, StatusHistoryEntry::newStatus, StatusHistoryEntry::event,
+					StatusHistoryEntry::actor, StatusHistoryEntry::source, StatusHistoryEntry::reason)
+			.containsExactly(tuple(null, "REQUESTED", "REQUEST", CUSTOMER, "customer-app", null),
+					tuple("REQUESTED", "APPROVED", "APPROVE", STAFF, "admin-console", "customer travelling"),
+					tuple("APPROVED", "APPLIED", "APPLY", ChangeRequestService.APPLIER, "admin-console", null));
+		assertThat(inEthiopia(() -> this.agreements.occurrenceHistory(wednesday.id())))
+			.extracting(StatusHistoryEntry::newStatus, StatusHistoryEntry::event, StatusHistoryEntry::reason)
+			.containsExactly(tuple("SCHEDULED", "GENERATE", null), tuple("SKIPPED", "SKIP", "skip-requested"));
+		assertThat(expiryTimer(requested.id()).status()).isEqualTo(TimerStatus.CANCELLED);
+
+		// Generating again never brings the skipped visit back.
+		inEthiopia(() -> this.agreements.generate(plan.id(), Actor.system("occurrence-generation"), "system"));
+		assertThat(occurrences(plan)).filteredOn(visit -> visit.slot() != null
+				&& visit.slot().toLocalDate().equals(LocalDate.of(2028, 9, 6)))
+			.singleElement()
+			.satisfies(visit -> assertThat(visit.status()).isEqualTo(OccurrenceStatus.SKIPPED));
+	}
+
+	@Test
+	void aLateSkipCostsWhatTheCancellationPolicySays() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+		this.clock.fixAt(monday.startsAt().minus(Duration.ofHours(23)));
+
+		ChangeRequestView requested = request(new NewChangeRequest.Skip(monday.id()), CUSTOMER);
+
+		assertThat(requested.chargeOutcome()).isEqualTo(ChargeOutcome.FEE);
+		assertThat(requested.charge()).isEqualTo(Money.of("625.00", "ETB"));
+		assertThat(requested.providerCompensated()).isTrue();
+		// It expires when the visit starts, before the 24-hour response window ends.
+		assertThat(requested.expiresAt()).isEqualTo(monday.startsAt());
+	}
+
+	@Test
+	void aSkipTheCustomerTriesToApproveIsRejectedByTheTable() {
+		AgreementView plan = plan();
+		ChangeRequestView requested = request(new NewChangeRequest.Skip(visitOn(plan, 6).id()), CUSTOMER);
+
+		assertThatExceptionOfType(TransitionRejectedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.changeRequests.approve(requested.id(), CUSTOMER, "customer-app", null)))
+			.satisfies(rejected -> assertThat(rejected.guard()).isEqualTo("decided-by-customer"));
+		assertThat(get(requested.id()).status()).isEqualTo(ChangeRequestStatus.REQUESTED);
+		assertThat(occurrence(visitOn(plan, 6).id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+	}
+
+	@Test
+	void aDeclinedSkipChangesNothing() {
+		AgreementView plan = plan();
+		OccurrenceView wednesday = visitOn(plan, 6);
+		ChangeRequestView requested = request(new NewChangeRequest.Skip(wednesday.id()), CUSTOMER);
+
+		ChangeRequestView declined = inEthiopia(
+				() -> this.changeRequests.decline(requested.id(), STAFF, "admin-console", "no reason given"));
+
+		assertThat(declined.status()).isEqualTo(ChangeRequestStatus.DECLINED);
+		assertThat(occurrence(wednesday.id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+		assertThat(expiryTimer(requested.id()).status()).isEqualTo(TimerStatus.CANCELLED);
+	}
+
+	@Test
+	void aSecondOpenSkipOfTheSameVisitIsRefused() {
+		AgreementView plan = plan();
+		OccurrenceView wednesday = visitOn(plan, 6);
+		request(new NewChangeRequest.Skip(wednesday.id()), CUSTOMER);
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(new NewChangeRequest.Skip(wednesday.id()), STAFF))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.ALREADY_REQUESTED));
+	}
+
+	@Test
+	void anUndecidedRequestExpiresByItsTimer() {
+		AgreementView plan = plan();
+		ChangeRequestView requested = request(new NewChangeRequest.Skip(visitOn(plan, 8).id()), CUSTOMER);
+		Timer expiry = expiryTimer(requested.id());
+		assertThat(expiry.dueAt()).isEqualTo(NOW.plus(Duration.ofHours(24)));
+
+		this.clock.fixAt(expiry.dueAt());
+		await().atMost(TIMEOUT).until(() -> get(requested.id()).status() == ChangeRequestStatus.EXPIRED);
+
+		assertThat(inEthiopia(() -> this.changeRequests.history(requested.id())).getLast())
+			.satisfies(entry -> assertThat(entry.actor().type().name()).isEqualTo("SYSTEM"));
+		assertThat(occurrence(visitOn(plan, 8).id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+	}
+
+	@Test
+	void aSkipOfAOneTimeOrderIsNotAChangeItHas() {
+		AgreementView order = this.fixtures.track(inEthiopia(() -> this.agreements.createFromAcceptedOffer(
+				SchedulingFixtures.oneTimeOrder(this.policyKey, LocalDate.of(2028, 9, 9), LocalTime.of(9, 0)), CUSTOMER,
+				"customer-app")));
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(new NewChangeRequest.Skip(occurrences(order).getFirst().id()), CUSTOMER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.KIND_NOT_FOR_AGREEMENT));
+	}
+
+	@Test
+	void aChangeNeedingAPolicyTheAgreementDoesNotHoldIsRefused() {
+		String withoutPolicies = SchedulingFixtures.freshPolicyKey();
+		AgreementView plan = this.fixtures.track(inEthiopia(() -> this.agreements.createFromAcceptedOffer(
+				SchedulingFixtures.fourWeekPlan(withoutPolicies, PLAN_START, HolidayRule.KEEP), CUSTOMER,
+				"customer-app")));
+
+		assertThat(plan.policies()).isEmpty();
+		assertThatExceptionOfType(PolicyNotConfiguredException.class)
+			.isThrownBy(() -> request(new NewChangeRequest.Skip(visitOn(plan, 6).id()), CUSTOMER))
+			.satisfies(refused -> assertThat(refused.kind()).isEqualTo(PolicyKind.CANCELLATION));
+	}
+
+	// --- Reschedule ---
+
+	@Test
+	void anAppliedRescheduleReplacesTheVisitWithANewLinkedOne() {
+		AgreementView plan = plan();
+		OccurrenceView friday = visitOn(plan, 8);
+
+		ChangeRequestView requested = request(
+				new NewChangeRequest.Reschedule(friday.id(), LocalDateTime.of(2028, 9, 9, 14, 0)), CUSTOMER);
+		assertThat(requested.newStartsAt()).isEqualTo(Instant.parse("2028-09-09T11:00:00Z"));
+		assertThat(requested.newEndsAt()).isEqualTo(Instant.parse("2028-09-09T15:00:00Z"));
+		assertThat(requested.chargeOutcome()).isEqualTo(ChargeOutcome.FREE);
+		ChangeRequestView applied = inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null));
+
+		assertThat(occurrence(friday.id()).status()).isEqualTo(OccurrenceStatus.RESCHEDULED);
+		OccurrenceView replacement = occurrence(applied.replacementOccurrenceId());
+		assertThat(replacement.status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+		assertThat(replacement.replacesOccurrenceId()).isEqualTo(friday.id());
+		assertThat(replacement.slot()).isNull();
+		assertThat(replacement.startsAt()).isEqualTo(Instant.parse("2028-09-09T11:00:00Z"));
+		assertThat(replacement.endsAt()).isEqualTo(Instant.parse("2028-09-09T15:00:00Z"));
+	}
+
+	@Test
+	void aLateRescheduleCostsTheFixedFee() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+		this.clock.fixAt(monday.startsAt().minus(Duration.ofHours(5)));
+
+		ChangeRequestView requested = request(
+				new NewChangeRequest.Reschedule(monday.id(), LocalDateTime.of(2028, 9, 5, 9, 0)), CUSTOMER);
+
+		assertThat(requested.chargeOutcome()).isEqualTo(ChargeOutcome.FEE);
+		assertThat(requested.charge()).isEqualTo(Money.of("150.00", "ETB"));
+		assertThat(requested.policy()).isEqualTo(plan.policies().get(PolicyKind.RESCHEDULING));
+	}
+
+	@Test
+	void aRescheduleAfterTheStartIsNotAllowedByThePolicy() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+		this.clock.fixAt(monday.startsAt().plus(Duration.ofMinutes(5)));
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(
+					new NewChangeRequest.Reschedule(monday.id(), LocalDateTime.of(2028, 9, 5, 9, 0)), CUSTOMER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.NOT_ALLOWED_BY_POLICY));
+		assertThat(inEthiopia(() -> this.changeRequests.forAgreement(plan.id()))).isEmpty();
+	}
+
+	// --- Pause ---
+
+	@Test
+	void anAppliedPauseSkipsItsVisitsAndPausesAndResumesTheAgreementByTimers() {
+		AgreementView plan = plan();
+		inEthiopia(() -> this.agreements.transition(plan.id(), AgreementEvent.CONFIRM_PAYMENT, STAFF, "admin-console", null));
+
+		ChangeRequestView requested = request(
+				new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, 11), LocalDate.of(2028, 9, 17)), CUSTOMER);
+		inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null));
+
+		Map<LocalDate, OccurrenceStatus> statuses = occurrences(plan).stream()
+			.collect(Collectors.toMap(visit -> visit.localStart().toLocalDate(), OccurrenceView::status));
+		assertThat(statuses).containsEntry(LocalDate.of(2028, 9, 8), OccurrenceStatus.SCHEDULED)
+			.containsEntry(LocalDate.of(2028, 9, 11), OccurrenceStatus.SKIPPED)
+			.containsEntry(LocalDate.of(2028, 9, 13), OccurrenceStatus.SKIPPED)
+			.containsEntry(LocalDate.of(2028, 9, 15), OccurrenceStatus.SKIPPED)
+			.containsEntry(LocalDate.of(2028, 9, 18), OccurrenceStatus.SCHEDULED);
+		assertThat(agreement(plan).status()).as("the pause has not started").isEqualTo(AgreementStatus.ACTIVE);
+
+		Timer start = pauseTimer(requested.id(), ChangeRequestService.PAUSE_START_ACTION);
+		assertThat(start.dueAt()).isEqualTo(Instant.parse("2028-09-10T21:00:00Z"));
+		this.clock.fixAt(start.dueAt());
+		await().atMost(TIMEOUT).until(() -> agreement(plan).status() == AgreementStatus.PAUSED);
+
+		Timer end = pauseTimer(requested.id(), ChangeRequestService.PAUSE_END_ACTION);
+		assertThat(end.dueAt()).isEqualTo(Instant.parse("2028-09-17T21:00:00Z"));
+		this.clock.fixAt(end.dueAt());
+		await().atMost(TIMEOUT).until(() -> agreement(plan).status() == AgreementStatus.ACTIVE);
+		assertThat(inEthiopia(() -> this.agreements.history(plan.id()))).extracting(StatusHistoryEntry::newStatus)
+			.containsExactly("AWAITING_PAYMENT", "ACTIVE", "PAUSED", "ACTIVE");
+	}
+
+	@Test
+	void aPauseLongerThanTheMaximumIsRefused() {
+		AgreementView plan = plan();
+		inEthiopia(() -> this.agreements.transition(plan.id(), AgreementEvent.CONFIRM_PAYMENT, STAFF, "admin-console", null));
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(
+					new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, 4), LocalDate.of(2028, 10, 2)), CUSTOMER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.INVALID_PAUSE));
+	}
+
+	// --- Extension ---
+
+	@Test
+	void anExtensionTheProviderAsksForAndTheCustomerApprovesMakesTheVisitLonger() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+		this.clock.fixAt(monday.startsAt().plus(Duration.ofHours(3)));
+
+		ChangeRequestView requested = request(
+				new NewChangeRequest.Extension(monday.id(), Duration.ofHours(1), Money.of("300.00", "ETB")), PROVIDER);
+		assertThat(requested.charge()).isEqualTo(Money.of("300.00", "ETB"));
+		assertThat(requested.policy()).isEqualTo(plan.policies().get(PolicyKind.OVERTIME));
+		assertThat(requested.expiresAt()).isEqualTo(this.clock.instant().plus(Duration.ofMinutes(30)));
+		assertThatExceptionOfType(TransitionRejectedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null)));
+
+		inEthiopia(() -> this.changeRequests.approve(requested.id(), CUSTOMER, "customer-app", null));
+
+		OccurrenceView extended = occurrence(monday.id());
+		assertThat(extended.endsAt()).isEqualTo(monday.endsAt().plus(Duration.ofHours(1)));
+		assertThat(extended.extension()).isEqualTo(Duration.ofHours(1));
+		assertThat(inEthiopia(() -> this.changeRequests.history(requested.id())))
+			.extracting(StatusHistoryEntry::event)
+			.containsExactly("REQUEST", "CUSTOMER_APPROVE", "APPLY");
+	}
+
+	@Test
+	void anExtensionPastThePolicysMaximumIsRefused() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(
+					new NewChangeRequest.Extension(monday.id(), Duration.ofMinutes(150), Money.of("750.00", "ETB")),
+					PROVIDER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.NOT_ALLOWED_BY_POLICY));
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(
+					new NewChangeRequest.Extension(monday.id(), Duration.ofHours(1), Money.of("300.00", "ETB")),
+					CUSTOMER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.REQUESTER_NOT_ALLOWED));
+	}
+
+	// --- Replacement ---
+
+	@Test
+	void aReplacementInThePlacementsTrialIsFreeAndAfterItCostsThePolicysShare() {
+		AgreementView placement = this.fixtures.track(inEthiopia(() -> this.agreements
+			.createFromAcceptedOffer(SchedulingFixtures.placement(this.policyKey, PLAN_START), CUSTOMER, "customer-app")));
+		inEthiopia(() -> this.agreements.transition(placement.id(), AgreementEvent.START_TRIAL, STAFF, "admin-console",
+				null));
+
+		ChangeRequestView inTrial = request(new NewChangeRequest.Replacement(placement.id()), CUSTOMER);
+		assertThat(inTrial.chargeOutcome()).isEqualTo(ChargeOutcome.FREE);
+		ChangeRequestView applied = inEthiopia(() -> this.changeRequests.approve(inTrial.id(), STAFF, "admin-console", null));
+		assertThat(applied.status()).isEqualTo(ChangeRequestStatus.APPLIED);
+
+		// The illustrative trial is 14 days from Monday 4 September, 08:00.
+		this.clock.fixAt(Instant.parse("2028-09-18T05:00:00Z"));
+		ChangeRequestView afterTrial = request(new NewChangeRequest.Replacement(placement.id()), CUSTOMER);
+		assertThat(afterTrial.chargeOutcome()).isEqualTo(ChargeOutcome.FEE);
+		assertThat(afterTrial.charge()).isEqualTo(Money.of("900.00", "ETB"));
+	}
+
+	// --- Scope change of a one-time order ---
+
+	@Test
+	void aOneTimeOrdersScopeChangeMovesItsOnlyVisit() {
+		AgreementView order = this.fixtures.track(inEthiopia(() -> this.agreements.createFromAcceptedOffer(
+				SchedulingFixtures.oneTimeOrder(this.policyKey, LocalDate.of(2028, 9, 9), LocalTime.of(9, 0)), CUSTOMER,
+				"customer-app")));
+		ScheduleRule.OneTime longer = new ScheduleRule.OneTime(LocalDate.of(2028, 9, 9), LocalTime.of(9, 0),
+				Duration.ofHours(6));
+
+		ChangeRequestView requested = request(
+				new NewChangeRequest.ScopeChange(order.id(), longer, Money.of("1800.00", "ETB")), CUSTOMER);
+		inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null));
+
+		assertThat(occurrences(order)).singleElement()
+			.satisfies(visit -> assertThat(visit.endsAt()).isEqualTo(Instant.parse("2028-09-09T12:00:00Z")));
+		assertThat(agreement(order).agreedPrice()).isEqualTo(Money.of("1800.00", "ETB"));
+		assertThat(agreement(order).schedule().number()).isEqualTo(2);
+	}
+
+	// --- Helpers ---
+
+	private AgreementView plan() {
+		return this.fixtures.track(inEthiopia(() -> this.agreements.createFromAcceptedOffer(
+				SchedulingFixtures.fourWeekPlan(this.policyKey, PLAN_START, HolidayRule.KEEP), CUSTOMER, "customer-app")));
+	}
+
+	private ChangeRequestView request(NewChangeRequest change, Actor actor) {
+		return inEthiopia(() -> this.changeRequests.request(change, actor, "customer-app", null));
+	}
+
+	private ChangeRequestView get(UUID changeRequestId) {
+		return inEthiopia(() -> this.changeRequests.get(changeRequestId));
+	}
+
+	private AgreementView agreement(AgreementView agreement) {
+		return inEthiopia(() -> this.agreements.get(agreement.id()));
+	}
+
+	private List<OccurrenceView> occurrences(AgreementView agreement) {
+		return inEthiopia(() -> this.agreements.occurrences(agreement.id()));
+	}
+
+	private OccurrenceView occurrence(UUID occurrenceId) {
+		return inEthiopia(() -> this.agreements.occurrence(occurrenceId));
+	}
+
+	private OccurrenceView visitOn(AgreementView agreement, int dayOfSeptember) {
+		Map<LocalDate, OccurrenceView> byDate = occurrences(agreement).stream()
+			.filter(visit -> visit.slot() != null)
+			.collect(Collectors.toMap(visit -> visit.slot().toLocalDate(), Function.identity()));
+		return byDate.get(LocalDate.of(2028, 9, dayOfSeptember));
+	}
+
+	private Timer expiryTimer(UUID changeRequestId) {
+		return pauseTimer(changeRequestId, ChangeRequestService.EXPIRE_ACTION);
+	}
+
+	private Timer pauseTimer(UUID changeRequestId, String action) {
+		return inEthiopia(
+				() -> this.timers.findByTarget(TimerTarget.of(SchedulingRecords.CHANGE_REQUEST, changeRequestId)))
+			.stream()
+			.filter(timer -> timer.action().equals(action))
+			.findFirst()
+			.orElseThrow();
+	}
+
+}

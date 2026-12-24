@@ -1,0 +1,308 @@
+package com.homeservice.api.scheduling.agreement;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.homeservice.api.administration.StatusChange;
+import com.homeservice.api.administration.StatusHistory;
+import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.scheduling.persistence.AgreementEntity;
+import com.homeservice.api.scheduling.persistence.AgreementRepository;
+import com.homeservice.api.scheduling.persistence.OccurrenceEntity;
+import com.homeservice.api.scheduling.persistence.OccurrenceRepository;
+import com.homeservice.api.scheduling.persistence.ScheduleEntity;
+import com.homeservice.api.scheduling.persistence.ScheduleRepository;
+import com.homeservice.api.scheduling.policy.PolicyKind;
+import com.homeservice.api.scheduling.policy.PolicyService;
+import com.homeservice.api.scheduling.policy.PolicyVersion;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
+import com.homeservice.api.shared.reference.ReferenceCodeGenerator;
+import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.SideEffect;
+import com.homeservice.api.shared.statemachine.TransitionResult;
+
+/**
+ * The agreement module's published API (Design §4.3, §15.7): agreements, their schedules and
+ * occurrences.
+ * <p>
+ * <b>Creating an agreement</b> is the booking module's entry point:
+ * {@link #createFromAcceptedOffer} when a customer accepts an offer (Plan P1.A1). It records the
+ * policy versions in force (P0.22), takes the first schedule into effect, and generates the
+ * occurrences up to the rolling horizon.
+ * <p>
+ * <b>Changes</b> to schedules and occurrences go through change requests
+ * ({@link ChangeRequestService}). The agreement's own lifecycle goes through {@link #transition},
+ * for billing (first payment), operations and timers. Assignment, notifications and billing lock
+ * the occurrences they have committed to with {@link #lock}, so that a plan change leaves them
+ * alone.
+ * <p>
+ * <b>Market scope.</b> Every method works in the caller's
+ * {@link com.homeservice.api.shared.market.MarketScope} and never enters one; without one it
+ * throws {@link com.homeservice.api.shared.market.MarketScopeRequiredException}.
+ */
+@Service
+public class AgreementService {
+
+	private final AgreementRepository agreements;
+
+	private final ScheduleRepository schedules;
+
+	private final OccurrenceRepository occurrences;
+
+	private final OccurrenceGenerator generator;
+
+	private final OccurrenceTransitions occurrenceTransitions;
+
+	private final PolicyService policies;
+
+	private final CurrencyDefinitions currencies;
+
+	private final ReferenceCodeGenerator references;
+
+	private final StatusHistory history;
+
+	private final ApplicationEventPublisher events;
+
+	private final SchedulingProperties properties;
+
+	private final Clock clock;
+
+	AgreementService(AgreementRepository agreements, ScheduleRepository schedules, OccurrenceRepository occurrences,
+			OccurrenceGenerator generator, OccurrenceTransitions occurrenceTransitions, PolicyService policies,
+			CurrencyDefinitions currencies, ReferenceCodeGenerator references, StatusHistory history,
+			ApplicationEventPublisher events, SchedulingProperties properties, Clock clock) {
+		this.agreements = agreements;
+		this.schedules = schedules;
+		this.occurrences = occurrences;
+		this.generator = generator;
+		this.occurrenceTransitions = occurrenceTransitions;
+		this.policies = policies;
+		this.currencies = currencies;
+		this.references = references;
+		this.history = history;
+		this.events = events;
+		this.properties = properties;
+		this.clock = clock;
+	}
+
+	/**
+	 * Creates the agreement for an accepted offer, awaiting payment, with its first schedule in
+	 * effect from now and its occurrences generated up to the horizon. Idempotent per offer: for an
+	 * offer that already has an agreement, that agreement is returned unchanged.
+	 * <p>
+	 * The policies are the versions in force now for the agreement's policy key, one per kind
+	 * that has one ({@link PolicyService#activeAt}); a kind without one is simply absent, and a
+	 * change request that needs it is refused ({@link PolicyNotConfiguredException}).
+	 * @param acceptedBy who accepted the offer (the customer, or staff on their behalf)
+	 * @param source the channel, for example {@code customer-app}
+	 * @throws IllegalArgumentException if the agreed price is finer than its currency allows, or a
+	 * one-time order's visit does not start in the future
+	 */
+	@Transactional
+	public AgreementView createFromAcceptedOffer(NewAgreement agreement, Actor acceptedBy, String source) {
+		Optional<AgreementEntity> existing = this.agreements.findByOfferId(agreement.offerId());
+		if (existing.isPresent()) {
+			return view(existing.get());
+		}
+		Instant now = this.clock.instant();
+		if (agreement.schedule() instanceof ScheduleRule.OneTime oneTime && !OccurrencePlanner
+			.at(oneTime.date().atTime(oneTime.startTime()), agreement.serviceTimeZone())
+			.isAfter(now)) {
+			throw new IllegalArgumentException("A one-time order's visit must start in the future");
+		}
+		Map<PolicyKind, PolicyVersion> inForce = new EnumMap<>(PolicyKind.class);
+		for (PolicyKind kind : PolicyKind.values()) {
+			this.policies.activeAt(kind, agreement.policyKey(), now).ifPresent(version -> inForce.put(kind, version));
+		}
+		HolidayRule holidayRule = (agreement.holidayRule() != null) ? agreement.holidayRule()
+				: this.properties.defaultHolidayRule();
+		String reference = this.references
+			.next(agreement.kind().referenceFormat(), code -> this.agreements.existsByReference(code.value()))
+			.value();
+		AgreementEntity entity = this.agreements.save(new AgreementEntity(reference, agreement.kind(),
+				agreement.offerId(), agreement.offerVersion(), agreement.payerCustomerId(),
+				agreement.recipientCustomerId(), agreement.businessAccountId(), agreement.policyKey(),
+				agreement.serviceTimeZone(), holidayRule, agreement.agreedPrice(),
+				this.currencies.require(agreement.agreedPrice().currency()), inForce));
+		UUID marketId = MarketScope.require();
+		this.history.recordTransition(StatusChange.created(SchedulingRecords.AGREEMENT, entity.id(), marketId,
+				entity.getStatus(), "CREATE", acceptedBy, source, null, now));
+		ScheduleEntity first = new ScheduleEntity(entity.id(), 1, agreement.schedule());
+		first.takeEffect(now);
+		this.schedules.save(first);
+		this.events.publishEvent(
+				new AgreementCreated(UuidV7.next(), marketId, entity.id(), entity.getOfferId(), entity.getKind()));
+		this.generator.generate(entity, acceptedBy, source, null);
+		return view(entity);
+	}
+
+	/**
+	 * An agreement.
+	 * @throws AgreementNotFoundException if the current market has none with this ID
+	 */
+	@Transactional(readOnly = true)
+	public AgreementView get(UUID agreementId) {
+		return view(agreement(agreementId));
+	}
+
+	/** The agreement created from an offer, if any. */
+	@Transactional(readOnly = true)
+	public Optional<AgreementView> findByOfferId(UUID offerId) {
+		MarketScope.require();
+		return this.agreements.findByOfferId(offerId).map(this::view);
+	}
+
+	/** Every version of an agreement's schedule, proposed ones included, by number. */
+	@Transactional(readOnly = true)
+	public List<ScheduleView> schedules(UUID agreementId) {
+		agreement(agreementId);
+		return this.schedules.findByAgreementIdOrderByNumber(agreementId)
+			.stream()
+			.map(SchedulingViews::schedule)
+			.toList();
+	}
+
+	/** An agreement's occurrences, in every status, by start. */
+	@Transactional(readOnly = true)
+	public List<OccurrenceView> occurrences(UUID agreementId) {
+		agreement(agreementId);
+		Instant now = this.clock.instant();
+		return this.occurrences.findByAgreementIdOrderByStartsAtAscIdAsc(agreementId)
+			.stream()
+			.map(occurrence -> SchedulingViews.occurrence(occurrence, now, this.properties.lockWindow()))
+			.toList();
+	}
+
+	/**
+	 * An occurrence.
+	 * @throws OccurrenceNotFoundException if the current market has none with this ID
+	 */
+	@Transactional(readOnly = true)
+	public OccurrenceView occurrence(UUID occurrenceId) {
+		return SchedulingViews.occurrence(occurrenceEntity(occurrenceId), this.clock.instant(),
+				this.properties.lockWindow());
+	}
+
+	/**
+	 * Applies an event of the agreement's transition table ({@link AgreementEvent}), with its
+	 * status history and an {@link AgreementStatusChanged} event. Cancelling also cancels the
+	 * agreement's open future occurrences; cancelling or completing stops rolling generation.
+	 * @param source the channel, for example {@code admin-console}
+	 * @param reason why, shown in the timeline (never personal data)
+	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the table
+	 * rejects the event
+	 */
+	@Transactional
+	public AgreementView transition(UUID agreementId, AgreementEvent event, Actor actor, String source,
+			@Nullable String reason) {
+		AgreementEntity agreement = agreement(agreementId);
+		apply(agreement, event, actor, source, reason);
+		return view(agreement);
+	}
+
+	/**
+	 * Applies one event of the agreement table, with its history, its side effects and the event.
+	 * Every agreement status change goes through here.
+	 */
+	@Transactional
+	TransitionResult<AgreementStatus, AgreementEvent> apply(AgreementEntity agreement, AgreementEvent event,
+			Actor actor, String source, @Nullable String reason) {
+		UUID agreementId = agreement.id();
+		TransitionResult<AgreementStatus, AgreementEvent> result = AgreementLifecycle.TABLE.apply(agreement.getStatus(),
+				event, actor, new AgreementLifecycle.Context(agreement.getKind()));
+		agreement.moveTo(result.to());
+		UUID marketId = MarketScope.require();
+		Instant now = this.clock.instant();
+		this.history.recordTransition(SchedulingRecords.AGREEMENT, agreementId, marketId, result, source, reason, now);
+		for (SideEffect sideEffect : result.sideEffects()) {
+			if (sideEffect.equals(AgreementLifecycle.CANCEL_OPEN_OCCURRENCES)) {
+				for (OccurrenceEntity occurrence : this.occurrences
+					.findByAgreementIdAndStatusInAndStartsAtGreaterThanEqualOrderByStartsAtAscIdAsc(agreementId,
+							List.of(OccurrenceStatus.SCHEDULED, OccurrenceStatus.PROVIDER_CONFIRMED), now)) {
+					this.occurrenceTransitions.apply(occurrence, OccurrenceEvent.CANCEL, actor, source,
+							"agreement-cancelled", null);
+				}
+			}
+			else if (sideEffect.equals(AgreementLifecycle.STOP_GENERATION)) {
+				agreement.stopGeneration();
+			}
+			else {
+				throw new IllegalStateException("Unknown side effect " + sideEffect);
+			}
+		}
+		this.events.publishEvent(
+				new AgreementStatusChanged(UuidV7.next(), marketId, agreementId, result.from(), result.to(), event));
+		return result;
+	}
+
+	/**
+	 * Locks an occurrence against plan regeneration for a reason (an assignment, a notification,
+	 * an invoice). Locking twice for the same reason changes nothing.
+	 * @throws OccurrenceNotFoundException if the current market has none with this ID
+	 */
+	@Transactional
+	public OccurrenceView lock(UUID occurrenceId, LockReason reason) {
+		OccurrenceEntity occurrence = occurrenceEntity(occurrenceId);
+		occurrence.lock(reason);
+		return SchedulingViews.occurrence(occurrence, this.clock.instant(), this.properties.lockWindow());
+	}
+
+	/**
+	 * Removes one lock, for example when an assignment is released. The lock window still applies.
+	 * @throws OccurrenceNotFoundException if the current market has none with this ID
+	 */
+	@Transactional
+	public OccurrenceView unlock(UUID occurrenceId, LockReason reason) {
+		OccurrenceEntity occurrence = occurrenceEntity(occurrenceId);
+		occurrence.unlock(reason);
+		return SchedulingViews.occurrence(occurrence, this.clock.instant(), this.properties.lockWindow());
+	}
+
+	/** An agreement's status history, from its creation. */
+	@Transactional(readOnly = true)
+	public List<StatusHistoryEntry> history(UUID agreementId) {
+		agreement(agreementId);
+		return this.history.timeline(MarketScope.require(), SchedulingRecords.AGREEMENT, agreementId);
+	}
+
+	/** An occurrence's status history, from its creation. */
+	@Transactional(readOnly = true)
+	public List<StatusHistoryEntry> occurrenceHistory(UUID occurrenceId) {
+		occurrenceEntity(occurrenceId);
+		return this.history.timeline(MarketScope.require(), SchedulingRecords.OCCURRENCE, occurrenceId);
+	}
+
+	/** Runs rolling generation for an open agreement; the generation timer's work. */
+	@Transactional
+	void generate(UUID agreementId, Actor actor, String source) {
+		this.generator.generate(agreement(agreementId), actor, source, null);
+	}
+
+	AgreementEntity agreement(UUID agreementId) {
+		MarketScope.require();
+		return this.agreements.findWithPoliciesById(agreementId)
+			.orElseThrow(() -> new AgreementNotFoundException(agreementId));
+	}
+
+	OccurrenceEntity occurrenceEntity(UUID occurrenceId) {
+		MarketScope.require();
+		return this.occurrences.findById(occurrenceId).orElseThrow(() -> new OccurrenceNotFoundException(occurrenceId));
+	}
+
+	AgreementView view(AgreementEntity agreement) {
+		return SchedulingViews.agreement(agreement, this.schedules.findByAgreementIdOrderByNumber(agreement.id()));
+	}
+
+}
