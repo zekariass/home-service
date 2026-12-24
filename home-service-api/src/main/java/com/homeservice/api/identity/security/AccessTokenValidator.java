@@ -1,5 +1,7 @@
 package com.homeservice.api.identity.security;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
@@ -18,6 +20,8 @@ import com.homeservice.api.shared.market.MarketScope;
  * Checks a decoded access token, stopping at the first failure:
  * <ol>
  * <li>the standard checks (expiry against the application {@code Clock}, issuer);</li>
+ * <li>the token is refused from its expiry instant on (RFC 7519 §4.1.4: "on or after"), where the
+ * standard check refuses it only after that instant;</li>
  * <li>{@code typ} is {@value AccessTokens#TYPE};</li>
  * <li>the claims are well formed, and the audience matches the principal type, so a customer or
  * provider token is never taken for a staff token (Design §15.10);</li>
@@ -32,9 +36,12 @@ final class AccessTokenValidator implements OAuth2TokenValidator<Jwt> {
 
 	private final SessionService sessions;
 
-	AccessTokenValidator(List<OAuth2TokenValidator<Jwt>> standard, SessionService sessions) {
+	private final Clock clock;
+
+	AccessTokenValidator(List<OAuth2TokenValidator<Jwt>> standard, SessionService sessions, Clock clock) {
 		this.standard = List.copyOf(standard);
 		this.sessions = sessions;
+		this.clock = clock;
 	}
 
 	@Override
@@ -44,6 +51,10 @@ final class AccessTokenValidator implements OAuth2TokenValidator<Jwt> {
 			if (result.hasErrors()) {
 				return result;
 			}
+		}
+		Instant expiresAt = jwt.getExpiresAt();
+		if (expiresAt == null || !clock.instant().isBefore(expiresAt)) {
+			return invalid("The token has expired.");
 		}
 		if (!AccessTokens.TYPE.equals(jwt.getHeaders().get("typ"))) {
 			return invalid("The token is not an access token.");

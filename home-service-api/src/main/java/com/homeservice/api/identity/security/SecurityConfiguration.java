@@ -84,7 +84,7 @@ class SecurityConfiguration {
 		timestamps.setClock(clock);
 		timestamps.setAllowEmptyExpiryClaim(false);
 		decoder.setJwtValidator(new AccessTokenValidator(
-				List.of(timestamps, new JwtIssuerValidator(properties.tokens().issuer())), sessions));
+				List.of(timestamps, new JwtIssuerValidator(properties.tokens().issuer())), sessions, clock));
 		return decoder;
 	}
 
