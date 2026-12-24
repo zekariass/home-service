@@ -6843,7 +6843,7 @@ export interface components {
             limit?: number;
             /** @description The `nextCursor` of the previous page, sent with the same search. */
             cursor?: string;
-        } | unknown | unknown;
+        };
         /** @description Staff changes to a record. A field that is sent replaces the current value; a field that is left out is unchanged; `yearsOfExperience` and `homeLocation` are removed with null. `phoneNumber` can be changed only while no account is linked (409 otherwise): once the record is linked, its number is the account's, changed through identity with step-up (Design §15.10, Q10). Changing it invalidates an unused account link code. */
         AdminProviderChanges: {
             lockVersion: components["schemas"]["LockVersion"];
@@ -6897,7 +6897,7 @@ export interface components {
             documentId?: string;
             /** @description Internal. Required when recording FAILED (400 without it) and when replacing an earlier outcome (422 `note_required`). Never health details, ID numbers or referees' contact details. */
             note?: string;
-        } & (unknown & unknown & unknown);
+        };
         ProviderSkillInput: {
             code: components["schemas"]["Code"];
             certificationLevel?: components["schemas"]["CertificationLevelCode"];

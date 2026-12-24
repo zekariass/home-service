@@ -1240,7 +1240,6 @@ paths:
   /api/v1/admin/providers:
     get:
       operationId: listAdminProviders
-      x-implementation: planned
       tags: [provider]
       summary: List providers (staff)
       description: >-
@@ -1282,7 +1281,6 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
     post:
       operationId: createAdminProvider
-      x-implementation: planned
       tags: [provider]
       summary: Record an application (staff)
       description: >-
@@ -1335,7 +1333,6 @@ paths:
   /api/v1/admin/providers/search:
     post:
       operationId: searchAdminProviders
-      x-implementation: planned
       tags: [provider]
       summary: Find providers by phone number or name (staff)
       description: >-
@@ -1388,7 +1385,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     get:
       operationId: getAdminProvider
-      x-implementation: planned
       tags: [provider]
       summary: Get a provider record (staff)
       description: >-
@@ -1426,7 +1422,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     patch:
       operationId: updateAdminProvider
-      x-implementation: planned
       tags: [provider]
       summary: Change a provider record (staff)
       description: >-
@@ -1632,7 +1627,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     get:
       operationId: getProviderHomeLocation
-      x-implementation: planned
       tags: [provider]
       summary: "Get a provider's exact home location (staff)"
       description: >-
@@ -1673,7 +1667,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     post:
       operationId: recordProviderStageOutcome
-      x-implementation: planned
       tags: [provider]
       summary: Record the outcome of a pipeline stage (staff)
       description: >-
@@ -1743,7 +1736,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     put:
       operationId: replaceProviderSkills
-      x-implementation: planned
       tags: [provider]
       summary: "Record a provider's skills and certification levels (staff)"
       description: >-
@@ -1798,7 +1790,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     post:
       operationId: activateProviderCategories
-      x-implementation: planned
       tags: [provider]
       summary: Activate a provider for categories (staff)
       description: >-
@@ -1858,7 +1849,6 @@ paths:
       - $ref: '#/components/parameters/CategoryCode'
     post:
       operationId: deactivateProviderCategory
-      x-implementation: planned
       tags: [provider]
       summary: Deactivate a provider for a category (staff)
       description: >-
@@ -1912,7 +1902,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     post:
       operationId: suspendProvider
-      x-implementation: planned
       tags: [provider]
       summary: Suspend a provider (staff)
       description: >-
@@ -1967,7 +1956,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     post:
       operationId: reinstateProvider
-      x-implementation: planned
       tags: [provider]
       summary: Reinstate a suspended provider (staff)
       description: >-
@@ -2019,7 +2007,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     post:
       operationId: offboardProvider
-      x-implementation: planned
       tags: [provider]
       summary: Offboard a provider (staff)
       description: >-
@@ -2079,7 +2066,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     post:
       operationId: closeProviderApplication
-      x-implementation: planned
       tags: [provider]
       summary: Close an application that does not proceed (staff)
       description: >-
@@ -2132,7 +2118,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     get:
       operationId: getProviderEligibility
-      x-implementation: planned
       tags: [provider]
       summary: Check whether a provider is eligible for a service (staff)
       description: >-
@@ -2178,7 +2163,6 @@ paths:
   /api/v1/admin/provider-requirements:
     get:
       operationId: getProviderRequirements
-      x-implementation: planned
       tags: [provider]
       summary: "The market's provider requirements and skills (staff)"
       description: >-
@@ -2215,7 +2199,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     get:
       operationId: listProviderDocuments
-      x-implementation: planned
       tags: [provider]
       summary: "List a provider's documents (staff)"
       description: >-
@@ -2250,7 +2233,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Start a document for a provider (staff)
       description: >-
@@ -2300,7 +2282,6 @@ paths:
   /api/v1/admin/provider-documents:
     get:
       operationId: listAdminProviderDocuments
-      x-implementation: planned
       tags: [provider]
       summary: The document review and expiry queues (staff)
       description: >-
@@ -2343,7 +2324,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     get:
       operationId: getAdminProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Get a provider document (staff)
       description: >-
@@ -2381,7 +2361,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     post:
       operationId: requestProviderDocumentFileUpload
-      x-implementation: planned
       tags: [provider]
       summary: Start uploading a file of a document (staff)
       description: >-
@@ -2437,7 +2416,6 @@ paths:
       - $ref: '#/components/parameters/FileId'
     post:
       operationId: completeProviderDocumentFileUpload
-      x-implementation: planned
       tags: [provider]
       summary: Finish uploading a file of a document (staff)
       description: >-
@@ -2530,7 +2508,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     post:
       operationId: submitProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Submit a document for review (staff)
       description: >-
@@ -2582,7 +2559,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     post:
       operationId: verifyProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Verify a document (staff)
       description: >-
@@ -2647,7 +2623,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     post:
       operationId: rejectProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Reject a document (staff)
       description: >-
@@ -2699,7 +2674,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     post:
       operationId: withdrawProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Withdraw a document before review (staff)
       description: >-
@@ -2751,7 +2725,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     post:
       operationId: revokeProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Revoke a verified document (staff)
       description: >-
@@ -4008,9 +3981,15 @@ components:
       description: >-
         A search by phone number or name (`searchAdminProviders`), at least one of them. Both are
         personal data: never logged, kept in the AuditLog only as Q21 says.
-      anyOf:
-        - required: [phoneNumber]
-        - required: [name]
+      if:
+        not:
+          required: [phoneNumber]
+          properties:
+            phoneNumber: {}
+      then:
+        required: [name]
+        properties:
+          name: {}
       additionalProperties: false
       properties:
         phoneNumber:
@@ -4149,18 +4128,39 @@ components:
         of the record's state (422 `note_required`).
       required: [lockVersion, stage, outcome]
       additionalProperties: false
-      allOf:
-        - if:
-            required: [outcome]
-            properties:
-              outcome:
-                const: FAILED
-          then:
-            required: [note]
-            properties:
-              note:
-                minLength: 1
-        - if:
+      if:
+        required: [stage]
+        properties:
+          stage:
+            enum: [SCREENING_CALL, INTERVIEW_AND_SKILLS_ASSESSMENT, REFERENCE_CHECKS, TRAINING]
+      then:
+        not:
+          required: [documentId]
+          properties:
+            documentId: {}
+        if:
+          required: [outcome]
+          properties:
+            outcome:
+              const: FAILED
+        then:
+          required: [note]
+          properties:
+            note:
+              minLength: 1
+      else:
+        if:
+          required: [outcome]
+          properties:
+            outcome:
+              const: FAILED
+        then:
+          required: [note]
+          properties:
+            note:
+              minLength: 1
+        else:
+          if:
             required: [stage, outcome]
             properties:
               stage:
@@ -4170,18 +4170,7 @@ components:
           then:
             required: [documentId]
             properties:
-              documentId:
-                format: uuid
-        - if:
-            required: [stage]
-            properties:
-              stage:
-                enum: [SCREENING_CALL, INTERVIEW_AND_SKILLS_ASSESSMENT, REFERENCE_CHECKS, TRAINING]
-          then:
-            not:
-              required: [documentId]
-              properties:
-                documentId: {}
+              documentId: {}
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'

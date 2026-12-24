@@ -334,6 +334,11 @@ home-service:
   catalogue:
     illustrative-forms:
       enabled: true
+  # OPEN-QUESTION (P1.B0-C, Q27, https://github.com/zekariass/home-service/pull/44): whether police clearance and
+  # health check processing needs recorded consent is not settled, so it is off unless configured
+  # (production refuses those documents and stages). On for local development and tests.
+  provider:
+    vetting-processing-enabled: true
   # The fake geocoder (markets module) until the maps and geocoding provider is chosen (D4).
   # Staging and production set no provider, so they refuse to start until the real one exists.
   markets:
@@ -424,6 +429,8 @@ home-service:
   catalogue:
     illustrative-forms:
       enabled: true
+  provider:
+    vetting-processing-enabled: true
   markets:
     geocoding:
       provider: fake
