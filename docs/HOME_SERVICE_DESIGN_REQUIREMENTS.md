@@ -3,11 +3,18 @@
 | | |
 |---|---|
 | **Document purpose** | A design and engineering brief for the UX flows, screen designs, interactive prototype and platform architecture of home-service. |
-| **Version** | 2.1 (December 2026). Replaces v2.0. |
+| **Version** | 2.2 (December 2026). Replaces v2.1. |
 | **Status** | Draft for product review. Section 19 lists the open decisions. |
 | **Product type** | An independent, multi-platform, **managed** home-services platform. It has a customer mobile app, a customer website, a provider app, its own Admin console and its own backend. |
 | **Launch market** | Ethiopia, starting in Addis Ababa. |
 | **First expansion market** | Uganda, starting in Kampala. Other East African markets (for example Kenya, Rwanda and Tanzania) follow, and each new country is added by configuration rather than by rewriting the product. |
+
+### What changed in v2.2
+
+v2.2 records two owner decisions of 2026-12-24.
+
+- **One complete launch.** There is no intermediate launch. Everything in this document ships together at the Ethiopia launch, including what v2.1 put in Phases 1b and 2 (Section 17). Uganda and further markets follow it.
+- **Assignment mode is configurable.** Each market and each service is set to manual or automatic assignment (Section 8.2). Admin gets assignment settings and shows automatic runs in the assignment queue (Sections 8.3 and 9.1), and a new open decision covers automatic assignment for the enhanced-safeguarding tier (Section 19).
 
 ### What changed in v2.1
 
@@ -220,7 +227,7 @@ Placements are central to Ethiopian demand for live-in and live-out housekeepers
 7. A **replacement guarantee** applies: if the provider leaves or is removed, operations find a replacement within a configured time. The customer gets a pro-rata credit or refund for any gap in cover, according to policy.
 8. Ending a placement requires the configured notice period and a final settlement.
 
-Placements raise employment-law questions about who employs the provider, minimum terms, leave and termination. The legal model is an open decision (Section 19). It affects pay, leave, scheduling and the ledger, so it **must be decided before the Phase 1 build**, choosing one model per market at launch. Building the platform-employed, contractor and agency-placement variants all at once is not required. Instead, the design keeps the employment model behind one seam: the market's pay rules and payout policy (Section 10.8). A market can then change model later without rewriting fulfilment or billing.
+Placements raise employment-law questions about who employs the provider, minimum terms, leave and termination. The legal model is an open decision (Section 19). It affects pay, leave, scheduling and the ledger, so it **must be decided before the launch build**, choosing one model per market at launch. Building the platform-employed, contractor and agency-placement variants all at once is not required. Instead, the design keeps the employment model behind one seam: the market's pay rules and payout policy (Section 10.8). A market can then change model later without rewriting fulfilment or billing.
 
 ### 4.3 One agreement model underneath
 
@@ -356,7 +363,7 @@ Design for the customer mobile app and the responsive customer website.
 20. Communication timeline for each request or booking, showing in-app messages and phone contacts recorded by operations.
 21. Referrals, promo codes and service credits.
 22. "Book for someone else": a recipient's name, phone and address, plus notifications sent to both payer and recipient.
-23. Business account: sites, users, approvals and consolidated invoices (Phase 2).
+23. Business account: sites, users, approvals and consolidated invoices.
 
 ### 6.2 Customer booking journey (quote or estimate mode)
 
@@ -389,7 +396,7 @@ Design for the customer mobile app and the responsive customer website.
 ### 6.4 Preferred provider and continuity
 
 - After a good visit, the customer can mark the provider as **preferred**. Assignment favours preferred providers when they are available, and this is never a guarantee.
-- The customer can also ask operations, without giving a reason, not to send a particular provider again. The request is recorded and respected in assignment.
+- The customer can also ask operations, without giving a reason, not to send a particular provider again. The request is recorded and respected in assignment, whether manual or automatic (Section 8.2).
 - Before each visit, the provider is briefed on the customer's household preferences.
 
 ### 6.5 Visit-day experience
@@ -428,7 +435,7 @@ Design for the customer mobile app and the responsive customer website.
 - Elderly-assistance packages can be bought this way, with a "family updates" option: a visit summary sent to the payer after each visit.
 - Rules on currency, settlement and foreign exchange depend on the market's regulations and the gateway's capabilities (Section 19).
 
-### 6.10 Business accounts (Phase 2)
+### 6.10 Business accounts
 
 - Several sites, several users with roles (requester, approver, finance), spending approvals, a consolidated monthly invoice, VAT invoices with the business's tax registration number, and payment by bank transfer against an invoice where configured.
 
@@ -508,7 +515,7 @@ Section 18 tracks provider retention at 30, 90 and 180 days, and utilisation.
 
 ### 8.1 Operations-led provider search and manual assignment
 
-Operators and authorised Admin users must be able to search the provider network and manually assign a provider to a request or job. This is a core capability.
+Operators and authorised Admin users must be able to search the provider network and manually assign a provider to a request or job. This is a core capability, in every assignment mode: a service set to automatic assignment (Section 8.2) still needs it whenever the automatic run hands a job over to staff, and staff can take over any automatic run.
 
 The provider search, as a list and a map view, filters by:
 
@@ -534,9 +541,27 @@ Authorised staff can:
 
 PostGIS handles distance, radius and coverage queries. The backend makes the final eligibility decision, never the Admin UI.
 
-### 8.2 Assignment rules
+### 8.2 Assignment rules and assignment mode
 
-The initial release uses rule-based recommendations, not AI. Candidates are ranked by a configurable weighted score: distance, continuity or preferred status, rating, workload balance and certification level. Admin can tune the weights per market. Automatic assignment (sending an offer to the top candidate, waiting, then moving to the next) can be switched on per service once ops trust the rules.
+The initial release uses rule-based recommendations, not AI. Candidates are ranked by a configurable weighted score: distance, continuity or preferred status, rating, workload balance and certification level. Admin can tune the weights per market.
+
+**Who assigns the provider is configuration, not code.** Each market has a default assignment mode, and each service can override it. Both are versioned configuration (Section 5.6), changed by a market manager and recorded in the audit log.
+
+| Mode | Who picks the provider | How it works |
+|---|---|---|
+| **Manual** | An operations agent | The backend ranks the eligible candidates and recommends the best (Section 8.1). The agent chooses one, sends the job offer, and records the response or reassigns. |
+| **Automatic** | The backend | When a job needs a provider, the backend offers it to the top-ranked eligible candidate and waits for the response window. After a decline or an expired window, it offers the job to the next candidate. It stops when a provider accepts. If it reaches the configured number of candidates, or the hand-over time before the visit, it hands the job to the assignment queue with an alert for staff. |
+
+In both modes:
+
+- Automatic assignment uses the same eligibility checks, ranking, holds, response windows and pay shown up front as manual assignment. It offers a job only to a provider who passes every mandatory requirement, and only to a recommended candidate: it never makes an override. Only staff can override, with a recorded reason (Section 8.1).
+- Staff see every automatic run in the assignment queue: who was offered the job and when, each response, and the next candidate. They can pause a run or take it over and assign by hand at any time. Every automatic step is recorded in the assignment's history with the system as the actor (Section 8.5).
+- A team job is filled one role at a time, lead first, in the same way.
+- The customer's preferred provider and "don't send again" requests (Section 6.4) apply in both modes.
+- A binding-price booking (Section 5.3) is assigned after payment in the service's mode.
+- These values are configured per market, and a service can override them: the mode, the number of candidates tried before the hand-over, the hand-over time before the visit, and the response window. Sample values are illustrative.
+- A new service starts in manual mode until a market manager switches it.
+- **Enhanced-safeguarding tier (childcare and elderly assistance):** whether these services may use automatic assignment is an open decision (Section 19, item 18). Until it is decided, they are manual only, and an override on them stays a maker-checker action (Section 9.2).
 
 ### 8.3 Service-level timers and queues
 
@@ -547,6 +572,7 @@ Admin shows work queues with timers:
 | New requests awaiting review | First response within 30 minutes during business hours |
 | Quotes due | Offer sent within 2 business hours |
 | Awaiting provider response | Provider replies within 30 minutes |
+| Automatic assignment handed over to staff | Alert immediately; a provider confirmed before the escalation for visits without one |
 | Offers awaiting payment | Payment window, for example 24 hours |
 | Visits today without a confirmed provider | Escalate 12 hours before the visit |
 | Provider no-show or late check-in | Alert 15 minutes after the window starts; replacement flow |
@@ -623,7 +649,8 @@ home-service has its **own Admin console** (Next.js), connected to its own backe
 - Orders, recurring plans, placements and scheduled visits.
 - The recruitment pipeline, onboarding and verification.
 - Provider skills, coverage areas, availability, leave and training records.
-- The assignment queue, provider search (list and map), comparison, manual assignment, override reasons, acceptance tracking and reassignment.
+- The assignment queue, provider search (list and map), comparison, manual assignment, override reasons, acceptance tracking and reassignment, and automatic-assignment runs with pause and take-over.
+- Assignment settings: the mode for the market and for each service, ranking weights, response windows, and the hand-over limits of automatic assignment (Section 8.2).
 - The contact panel, communication log and follow-up tasks.
 - Status timelines for every domain.
 - Recurring and placement billing: schedules, due dates, reminder configuration and dispatch status, overdue accounts and follow-up of failed payments.
@@ -633,7 +660,7 @@ home-service has its **own Admin console** (Next.js), connected to its own backe
 - Payments: transactions by gateway, webhook event log, reconciliation, and exceptions such as payments marked paid but not settled, or settled but unmatched.
 - Provider earnings, commissions, adjustments and payout batches.
 - Promotions, referrals and credits.
-- Business accounts (Phase 2).
+- Business accounts.
 - Notification templates for each channel and language.
 - Reports and operational metrics (Section 18).
 - Users, roles, permissions and the audit log.
@@ -643,7 +670,7 @@ home-service has its **own Admin console** (Next.js), connected to its own backe
 | Role | Main permissions |
 |---|---|
 | Super admin | All configuration, user management |
-| Market manager | Market configuration, catalogue and pricing for their market |
+| Market manager | Market configuration, catalogue, pricing and assignment settings for their market |
 | Operations agent | Requests, offers, contact, assignment |
 | Dispatcher / supervisor | Assignment overrides, live board, escalations |
 | Provider success | Recruitment pipeline, verification, training, provider records |
@@ -834,7 +861,7 @@ The app shows the **active market** wherever it affects availability, price or p
 
 | Topic | Requirement |
 |---|---|
-| Languages | **Amharic** (Ethiopic script) and English at launch; Afaan Oromo (Latin script) and Tigrinya (Ethiopic script) next. Fonts must render Ethiopic correctly (for example Noto Sans Ethiopic), and layouts must allow for text-length differences. |
+| Languages | **Amharic** (Ethiopic script), English and Afaan Oromo (Latin script) at launch; Tigrinya (Ethiopic script) next. Fonts must render Ethiopic correctly (for example Noto Sans Ethiopic), and layouts must allow for text-length differences. |
 | Calendar | Store everything in the Gregorian calendar and UTC. Offer **Ethiopian calendar display** (13 months) as a user preference, with Gregorian dates alongside on key screens such as offers, receipts and schedules. |
 | Time of day | Ethiopians commonly use local time, where the 12-hour clock starts at 6:00 international time. Booking screens must state the convention clearly (for example "8:00 AM (2:00 local time)"), or show both. Mis-read times cause missed visits. |
 | Addresses | No postcodes. Use a map pin as the primary input, plus city, sub-city (*kifle ketema*), woreda, an optional house number, a **landmark description** (for example "behind X building, blue gate") and building, floor and apartment. Never require a postcode. |
@@ -1077,18 +1104,22 @@ The order of work, the tasks and the rules for building with parallel AI agents 
 | Data protection | Comply with each market's data-protection law (for example Ethiopia's Personal Data Protection Proclamation and Uganda's Data Protection and Privacy Act, to be confirmed by counsel): consent records, data-subject requests, retention schedules, breach procedure. |
 | Performance | Catalogue and home screen respond in under 300 ms (p95) at the API, and provider search responds in under 1 s (p95) in the launch city. |
 
-## 17. Phased Roadmap (proposed)
+## 17. Roadmap
 
-| Phase | Scope |
+| Stage | Scope |
 |---|---|
 | **0. Foundations** | Monorepo, CI, environments, identity, market configuration (Ethiopia), versioned catalogue and form engine, pricing and pay rules, agreement model, outbox and durable timers, payment layer with the Chapa adapter, Admin skeleton (Section 15.12) |
-| **1a. Ops-assisted launch (Addis Ababa)** | Cleaning and household assistance; one-time visits and recurring plans; quote and estimate modes; Chapa; Amharic and English. Admin: requests, offers, provider search and manual assignment, holds, contact log, timelines, invoices, payments, payouts. Customer **website** with the request form and **payment-link checkout** (works from WhatsApp, Telegram and SMS). **Customer mobile app** with the same customer journeys as the website, and **push** notifications (moved from 1b by the owner decision of 2026-12-24). Provider app: jobs, check-in, earnings. SMS. |
-| **1b. Self-service (Addis Ababa)** | Self-service reschedule, skip and pause (in the app and on the website); cooking, laundry and home organisation; ArifPay and gateway failover |
-| **2. Depth and trust** | Childcare and elderly assistance with enhanced safeguarding; placements; preferred provider; overtime approval; tips; referrals and promo codes; WhatsApp and Telegram channels; diaspora and gifting; business accounts; training academy; automatic assignment; Afaan Oromo |
-| **3. Uganda pilot (Kampala)** | Uganda Market Pack, UGX, aggregator adapter for MTN and Airtel, English, mobile-money payouts, local legal and tax configuration |
-| **4. Scale** | More cities and countries through Market Packs, binding instant prices for more services, direct telco integrations, deeper analytics |
+| **1. Launch: the complete product (Ethiopia, Addis Ababa)** | Everything in Sections 3 to 16 for the Ethiopia market. **Services:** all seven initial categories (Section 3.1), including childcare and elderly assistance with enhanced safeguarding (Section 12.4). **Models:** one-time visits, recurring plans and placements (shortlist, meet-and-greet, trial, monthly billing, attendance, replacement guarantee). **Prices:** quote, estimate and binding instant price with capacity-checked holds (Section 5.3). **Customers:** website, payment-link checkout and customer app with the same journeys; self-service reschedule, skip and pause within policy; preferred provider; overtime approval; ratings and tips; referrals, promo codes and credits; gifting and diaspora purchases; business accounts. **Providers:** provider app with onboarding, documents, training academy, job offers, visit day, extension requests, SOS and earnings. **Operations:** the complete Admin console (Section 9), with manual and automatic assignment configurable per market and service (Section 8.2) and supply planning (Section 8.6). **Payments:** Chapa and ArifPay with routing and failover, payouts and reconciliation. **Channels:** SMS, push, WhatsApp and Telegram. **Languages:** Amharic, English and Afaan Oromo. |
+| **2. Uganda (Kampala)** | Uganda Market Pack, UGX, aggregator adapter for MTN and Airtel, English, mobile-money payouts, local legal and tax configuration |
+| **3. Scale** | More cities and countries through Market Packs, binding instant prices for more services, direct telco integrations, Tigrinya, deeper analytics |
 
-**Why Phase 1 is split.** Phase 1 in v2.0 included five categories, two gateways, two languages and four client applications at once. Splitting it gets a real service in front of customers sooner, and lets the business learn real prices, durations, provider supply and cancellation patterns through an ops-assisted service before automating them. Most early customers will start by phone, WhatsApp or Telegram anyway (Section 6.2). Nothing in 1a is thrown away: the web checkout and payment links are needed in every later phase, and Admin is the tool operations use for good. The trade-off is that a competitor with an app is ahead on app-store presence for a few months. If that matters more, move the customer app into 1a and keep the rest of the split. **The owner chose this on 2026-12-24:** the customer app ships with the website at the 1a launch, and the rest of the split stays.
+**One launch (owner decision of 2026-12-24).** The owner decided that there is no intermediate launch: "There is no middle launch. I need the complete system." v2.1 split Phase 1 into an ops-assisted launch (1a) and a self-service phase (1b), with depth and trust features in Phase 2. That split is withdrawn, and all of it ships at the Ethiopia launch.
+
+What this changes:
+
+- **The launch is bigger and later.** More owner decisions and external work must be finished before it (Section 19, and the owner track of the implementation plan): the employment model for placements, the binding-price model, the safeguarding procedures and officer, the ArifPay merchant account, WhatsApp and Telegram business accounts, the referral and promotion terms, and native-speaker review of Afaan Oromo as well as Amharic.
+- **There is no ops-only period to learn from.** v2.1 wanted the business to learn real prices, durations, supply and cancellation patterns before automating them. Configuration keeps that option without a second launch: automatic assignment and binding prices are switched on per service, so a service can start in manual mode with quotes and estimates and move once the data supports it. The Section 18 metrics are tracked from the first day.
+- **Nothing is built twice.** The agreement model (Section 4.3) already serves visits, plans and placements, so adding them at once adds configuration and screens, not new workflows.
 
 ## 18. Success Metrics
 
@@ -1108,13 +1139,14 @@ The order of work, the tasks and the rules for building with parallel AI agents 
 | Contribution margin per visit and per agreement (price − provider pay − gateway fees − incentives − direct ops cost) | Whether growth makes or loses money; the basis for every pricing and promotion decision |
 | Leakage rate: recurring plans and placements that end at the same time as their provider stops taking platform work; hire-direct conversions | Disintermediation (Section 1.4) |
 | Automatic refund rate on binding prices | Whether capacity checks work (Section 5.3) |
+| Automatic assignment: share of jobs filled without a hand-over, and median time to an accepted offer, by service | Whether the ranking and the configured limits work (Section 8.2) |
 | Reconciliation exceptions (count and age) | Financial control |
 
 ## 19. Legal, Compliance and Open Decisions
 
 These need business, legal or technical decisions. Designs must use configurable placeholders and flag them:
 
-1. **Provider employment model (blocking for the Phase 1 build):** employed staff, independent contractors or an agency-placement model, especially for placements. This affects payroll, payouts, tax withholding, leave, guaranteed hours and termination. Choose one model per market at launch (Section 4.2).
+1. **Provider employment model (blocking for the launch build):** employed staff, independent contractors or an agency-placement model, especially for placements. This affects payroll, payouts, tax withholding, leave, guaranteed hours and termination. Choose one model per market at launch (Section 4.2).
 2. **Licensing:** whether the business needs a licence to operate as an employment or placement agency in each market.
 3. **Payment custody and payouts:** whether funds are collected into a merchant account and paid out by home-service, or split at the gateway (for example through Chapa subaccounts). This needs regulatory and gateway confirmation.
 4. **Gateways:** the final list of methods, fees, settlement times, refund support and payout APIs from Chapa and ArifPay; the choice of Uganda aggregator.
@@ -1123,14 +1155,15 @@ These need business, legal or technical decisions. Designs must use configurable
 7. **Data protection:** registration, consent, retention and any data-residency requirements for each market.
 8. **Background checks:** which checks are available and legally permitted (police clearance, eKYC against the national ID), and who pays for them.
 9. **Damage cover and guarantees:** whether insurance or a damage policy is offered, and its terms.
-10. **Binding instant price:** whether a provider is guaranteed before payment or assigned after payment with an automatic refund. Recommended: capacity-checked holds, then assignment after payment (Section 5.3).
+10. **Binding instant price (needed before the launch):** whether a provider is guaranteed before payment or assigned after payment with an automatic refund. Recommended: capacity-checked holds, then assignment after payment (Section 5.3).
 11. **Provider interface packaging:** a dedicated Expo app is recommended (Section 7.1).
 12. **Identity provider:** build in-house, or self-host a home-service-owned IdP. Recommended: identity inside the backend for customers and providers, and separate staff SSO with MFA (Section 15.10).
 13. **Automatic renewal and recurring charges:** whether opt-in auto-payment is offered, and on which gateways.
 14. **Telegram and WhatsApp:** business account availability and template approval for each market.
-15. **Cash:** whether cash is accepted in any form, for example collected by ops agents and never by providers. The current rule is no cash (Section 21). That protects against leakage, fraud and provider safety risks, but it may exclude households that prefer cash. Review it with data from Phase 1a.
+15. **Cash:** whether cash is accepted in any form, for example collected by ops agents and never by providers. The current rule is no cash (Section 21). That protects against leakage, fraud and provider safety risks, but it may exclude households that prefer cash. Review it with data from the first months after launch.
 16. **Hire-direct terms:** whether customers may employ a provider directly for a conversion fee, how the fee is set, and whether non-solicitation terms can be enforced in each market (Section 1.4).
 17. **Early access to earned pay:** whether it can be offered to providers in each market without a lending licence (Section 7.5).
+18. **Automatic assignment for the enhanced-safeguarding tier:** whether childcare and elderly-assistance services may use automatic assignment, and if so with which extra checks (for example a supervisor confirming each automatic acceptance). Until decided, these services are manual only (Section 8.2).
 
 ## 20. Design Deliverables
 
@@ -1145,7 +1178,7 @@ Produce a coherent design system and a complete, navigable prototype ready for e
 7. Order tracking, visit-day screens (en route, check-in code, completion), overtime approval, and rating with tip.
 8. Recurring plan and placement management, payment schedules, reminders, and due, overdue and failed states.
 9. Provider app: onboarding, documents, training, job offers, schedule, check-in, extension request, SOS and earnings.
-10. Admin console: queues with SLA timers, request review, offer builder, provider search (list and map) and manual assignment, live operations board, contact panel, timelines, recruitment pipeline, payments and reconciliation, payouts, Market Pack configuration.
+10. Admin console: queues with SLA timers, request review, offer builder, provider search (list and map), manual assignment, automatic-assignment runs and assignment settings, live operations board, contact panel, timelines, recruitment pipeline, payments and reconciliation, payouts, Market Pack configuration.
 11. Empty, loading, offline, error, unavailable-in-area, payment-failed, payment-pending, offer-expired, no-provider-available and success states.
 12. Localisation samples: Amharic (Ethiopic script) and English screens; an Ethiopian calendar and local-time display; a Uganda variant in UGX with MTN and Airtel methods.
 13. Reusable components, form patterns, design tokens and interaction notes.
@@ -1161,7 +1194,7 @@ All sample content and prices must be labelled **illustrative**. Create an origi
 
 ## 21. Scope Boundaries
 
-- This brief covers product design and architecture direction. Implementation follows in phases (Section 17).
+- This brief covers product design and architecture direction. The product launches complete in Ethiopia, and Uganda and further markets follow (Section 17).
 - No plumbing, electrical or other trades in the initial scope, and no unmanaged provider directory.
 - Customers do not pick providers from a directory or negotiate with them. They may mark a provider as preferred, and choose between shortlisted candidates only in placements.
 - No payment is taken at request submission in quote or estimate mode. Payment follows the customer's acceptance of the offer.
