@@ -8,6 +8,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -116,12 +119,17 @@ class OccurrenceGenerator {
 	 * Slots are planned from a little before now (the holiday move reach), so a visit moved off a
 	 * holiday whose own slot is past is still matched to its slot; but nothing that starts before
 	 * now is created or changed. Occurrences that stay where they are (locked ones, rescheduled
-	 * ones) hold their day against holiday moves.
+	 * ones) hold their day against holiday moves, and their start against regular slots: a slot
+	 * planned at such a start is not generated (an unlocked occurrence that would move there is
+	 * cancelled), and is reported in {@code dropped} with the occurrence in {@code keptLocked}. Two
+	 * open visits of one agreement never start at once (the database refuses it too), so the run
+	 * never fails on it.
 	 * <p>
 	 * A <b>one-time order</b> has one visit (Design §4.3): a rescheduled visit, which has no slot,
 	 * is the order's visit. When a scope change plans a new visit, the rescheduled one is cancelled,
 	 * or the new one is not made if the rescheduled one is locked (the scope change refuses that
-	 * case before it gets here).
+	 * case before it gets here). A scope change back to the slot the visit was rescheduled from
+	 * gives the rescheduled visit the new times.
 	 * <p>
 	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, owner question 9): a
 	 * holiday entered after a visit was generated changes it only while it is unlocked; a locked one
@@ -184,32 +192,83 @@ class OccurrenceGenerator {
 			.stream()
 			.anyMatch(owner -> !owner.equals(Optional.of(slot)));
 
+		// The starts held by open occurrences that stay where they are: a planned slot at one of
+		// them gives way (two open visits of one agreement never start at once). A one-time order's
+		// unlocked rescheduled visit does not stay: a new visit replaces it.
+		boolean oneTime = agreement.getKind() == AgreementKind.ONE_TIME_ORDER;
+		Map<Instant, OccurrenceEntity> staying = new HashMap<>();
+		for (OccurrenceEntity existing : bySlot.values()) {
+			if (existing.getStatus().isOpen() && !existing.getStartsAt().isBefore(now)
+					&& existing.isLockedAt(now, lockWindow)) {
+				staying.put(existing.getStartsAt(), existing);
+			}
+		}
+		for (OccurrenceEntity existing : rescheduled) {
+			if (!oneTime || existing.isLockedAt(now, lockWindow)) {
+				staying.put(existing.getStartsAt(), existing);
+			}
+		}
+
 		OccurrencePlanner.Plan plan = OccurrencePlanner.plan(spans, zone, planFrom, until, isHoliday,
 				agreement.getHolidayRule(), pauses, moveDays, takenByOther);
 		List<OccurrencePlanner.Planned> toCreate = new ArrayList<>();
 		List<UUID> retimed = new ArrayList<>();
 		List<UUID> cancelled = new ArrayList<>();
-		List<UUID> keptLocked = new ArrayList<>();
+		Set<UUID> keptLocked = new LinkedHashSet<>();
+		// Slots not generated because a staying occurrence holds their start, with that occurrence.
+		Map<LocalDateTime, OccurrenceEntity> taken = new LinkedHashMap<>();
+		// Slots given up by this run because a staying occurrence holds their new start.
+		List<Instant> givenUp = new ArrayList<>();
+		// Rescheduled visits whose own slot this run changes or removes.
+		Set<UUID> changedOriginals = new HashSet<>();
 		for (OccurrencePlanner.Planned planned : plan.planned()) {
 			OccurrenceEntity existing = bySlot.remove(planned.slot());
 			if (planned.startsAt().isBefore(now)) {
 				continue;
 			}
-			if (existing == null) {
-				toCreate.add(planned);
-				continue;
+			OccurrenceEntity holder = staying.get(planned.startsAt());
+			if (holder == existing) {
+				holder = null;
 			}
-			if (!existing.getStatus().isOpen() || existing.getStartsAt().isBefore(now)) {
+			if (existing == null) {
+				if (holder != null) {
+					taken.put(planned.slot(), holder);
+				}
+				else {
+					toCreate.add(planned);
+				}
 				continue;
 			}
 			// An approved extension stays: the planned end plus what was added.
 			Instant endsAt = planned.endsAt().plus(existing.getExtension());
 			boolean timesDiffer = !existing.getStartsAt().equals(planned.startsAt()) || !existing.getEndsAt().equals(endsAt)
 					|| existing.isOnPublicHoliday() != planned.onPublicHoliday();
+			if (!existing.getStatus().isOpen() || existing.getStartsAt().isBefore(now)) {
+				if (existing.getStatus() == OccurrenceStatus.RESCHEDULED && timesDiffer) {
+					changedOriginals.add(existing.id());
+				}
+				if (oneTime && changeRequestId != null && existing.getStatus() == OccurrenceStatus.RESCHEDULED
+						&& !existing.getScheduleId().equals(planned.scheduleId())) {
+					// A scope change back to the slot the visit was rescheduled from: the
+					// rescheduled visit takes the new times (it is the order's one visit).
+					for (OccurrenceEntity visit : rescheduled) {
+						replanRescheduled(visit, planned, now, lockWindow, retimed, keptLocked);
+					}
+				}
+				continue;
+			}
 			if (existing.isLockedAt(now, lockWindow)) {
 				if (timesDiffer) {
 					keptLocked.add(existing.id());
 				}
+			}
+			else if (holder != null) {
+				// Its new start is held by an occurrence that stays: it gives way.
+				this.transitions.apply(existing, OccurrenceEvent.CANCEL, actor, source, "slot-taken", changeRequestId);
+				existing.releaseSlot();
+				cancelled.add(existing.id());
+				givenUp.add(planned.startsAt());
+				keptLocked.add(holder.id());
 			}
 			else if (timesDiffer || !existing.getScheduleId().equals(planned.scheduleId())) {
 				existing.retime(planned.scheduleId(), planned.startsAt(), endsAt, planned.onPublicHoliday());
@@ -219,6 +278,9 @@ class OccurrenceGenerator {
 			}
 		}
 		for (OccurrenceEntity unwanted : bySlot.values()) {
+			if (unwanted.getStatus() == OccurrenceStatus.RESCHEDULED) {
+				changedOriginals.add(unwanted.id());
+			}
 			if (!unwanted.getStatus().isOpen() || unwanted.getStartsAt().isBefore(now)) {
 				continue;
 			}
@@ -236,7 +298,7 @@ class OccurrenceGenerator {
 				cancelled.add(unwanted.id());
 			}
 		}
-		if (agreement.getKind() == AgreementKind.ONE_TIME_ORDER) {
+		if (oneTime) {
 			if (!toCreate.isEmpty() && !rescheduled.isEmpty()) {
 				boolean anyLocked = false;
 				for (OccurrenceEntity visit : rescheduled) {
@@ -256,7 +318,13 @@ class OccurrenceGenerator {
 			}
 		}
 		else if (changeRequestId != null) {
-			rescheduled.forEach(visit -> keptLocked.add(visit.id()));
+			// A plan's rescheduled visit stays where it is; it is reported when this change touches
+			// it: the slot it was rescheduled from changed or went, or its day is paused.
+			for (OccurrenceEntity visit : rescheduled) {
+				if (changedOriginals.contains(visit.getReplacesOccurrenceId()) || paused(localDate(visit, zone), pauses)) {
+					keptLocked.add(visit.id());
+				}
+			}
 		}
 
 		List<UUID> created = new ArrayList<>();
@@ -266,14 +334,27 @@ class OccurrenceGenerator {
 			this.transitions.recordCreated(occurrence, "GENERATE", actor, source, null);
 			created.add(occurrence.id());
 		}
-		// A dropped slot is reported by the run that first plans it, or by a plan change.
-		List<Instant> dropped = plan.dropped()
-			.stream()
-			.filter(slot -> !existingSlots.contains(slot))
-			.map(slot -> OccurrencePlanner.at(slot, zone))
-			.filter(start -> !start.isBefore(now)
-					&& (changeRequestId != null || previousUntil == null || !start.isBefore(previousUntil)))
-			.toList();
+		// A slot never generated (no free day for its move, or its start held by an occurrence that
+		// stays) is reported by the run that first plans it, or by a run applying a change request;
+		// a slot this run gave up is always reported.
+		Predicate<Instant> report = start -> !start.isBefore(now)
+				&& (changeRequestId != null || previousUntil == null || !start.isBefore(previousUntil));
+		List<Instant> dropped = new ArrayList<>();
+		for (LocalDateTime slot : plan.dropped()) {
+			Instant start = OccurrencePlanner.at(slot, zone);
+			if (!existingSlots.contains(slot) && report.test(start)) {
+				dropped.add(start);
+			}
+		}
+		taken.forEach((slot, holder) -> {
+			Instant start = OccurrencePlanner.at(slot, zone);
+			if (report.test(start)) {
+				dropped.add(start);
+				keptLocked.add(holder.id());
+			}
+		});
+		dropped.addAll(givenUp);
+		dropped.sort(null);
 
 		Instant next = OccurrencePlanner.hasSlotsAfter(spans, zone, until, agreement.getHolidayRule(), moveDays)
 				? now.plus(this.properties.horizonRefreshInterval()) : null;
@@ -283,12 +364,31 @@ class OccurrenceGenerator {
 					next, Map.of(GENERATION, Integer.toString(agreement.getGenerationNumber())),
 					ACTION + ":" + agreement.id() + ":" + agreement.getGenerationNumber()));
 		}
-		Result result = new Result(created, retimed, cancelled, keptLocked, dropped);
+		Result result = new Result(created, retimed, cancelled, List.copyOf(keptLocked), dropped);
 		if (result.changedAnything()) {
 			this.events.publishEvent(new OccurrencesGenerated(UuidV7.next(), MarketScope.require(), agreement.id(),
-					created, retimed, cancelled, keptLocked, dropped));
+					created, retimed, cancelled, result.keptLocked(), dropped));
 		}
 		return result;
+	}
+
+	/** A one-time order's rescheduled visit takes the times a scope change planned, if unlocked. */
+	private static void replanRescheduled(OccurrenceEntity visit, OccurrencePlanner.Planned planned, Instant now,
+			Duration lockWindow, List<UUID> retimed, Set<UUID> keptLocked) {
+		Instant endsAt = planned.endsAt().plus(visit.getExtension());
+		boolean timesDiffer = !visit.getStartsAt().equals(planned.startsAt()) || !visit.getEndsAt().equals(endsAt)
+				|| visit.isOnPublicHoliday() != planned.onPublicHoliday();
+		if (visit.isLockedAt(now, lockWindow)) {
+			if (timesDiffer) {
+				keptLocked.add(visit.id());
+			}
+		}
+		else {
+			visit.retime(planned.scheduleId(), planned.startsAt(), endsAt, planned.onPublicHoliday());
+			if (timesDiffer) {
+				retimed.add(visit.id());
+			}
+		}
 	}
 
 	private static LocalDate localDate(OccurrenceEntity occurrence, ZoneId zone) {

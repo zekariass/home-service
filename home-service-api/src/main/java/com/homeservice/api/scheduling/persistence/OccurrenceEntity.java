@@ -187,7 +187,6 @@ public class OccurrenceEntity extends MarketScopedEntity {
 		this.endsAt = this.endsAt.plus(extra);
 	}
 
-	/** Adds a lock; returns whether it was not there yet. */
 	/**
 	 * Records extensions this occurrence's times already include: a rescheduled visit's
 	 * replacement keeps the old visit's length and so its extensions.
@@ -202,7 +201,8 @@ public class OccurrenceEntity extends MarketScopedEntity {
 		this.extendedMinutes = Math.toIntExact(extension.toMinutes());
 	}
 
-		public boolean lock(LockReason reason) {
+	/** Adds a lock; returns whether it was not there yet. */
+	public boolean lock(LockReason reason) {
 		return this.locks.add(Objects.requireNonNull(reason, "reason"));
 	}
 

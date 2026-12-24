@@ -32,6 +32,7 @@ import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.reference.ReferenceCodeGenerator;
 import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.statemachine.SideEffect;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 
@@ -118,11 +119,15 @@ public class AgreementService {
 	 * @param source the channel, for example {@code customer-app}
 	 * @throws IllegalArgumentException if the agreed price is finer than its currency allows, or a
 	 * one-time order's visit does not start in the future
+	 * @throws NotAgreementPartyException if a customer other than the payer accepted it
 	 * @throws OfferAlreadyAgreedException if the offer already has an agreement with other terms
 	 * (two concurrent first calls for one offer fail one of them on the unique offer key instead)
 	 */
 	@Transactional
 	public AgreementView createFromAcceptedOffer(NewAgreement agreement, Actor acceptedBy, String source) {
+		if (acceptedBy.type() == ActorType.CUSTOMER && !acceptedBy.id().equals(agreement.payerCustomerId().toString())) {
+			throw new NotAgreementPartyException(acceptedBy.id(), agreement.offerId());
+		}
 		Optional<AgreementEntity> existing = this.agreements.findByOfferId(agreement.offerId());
 		if (existing.isPresent()) {
 			requireSameTerms(existing.get(), agreement);
@@ -249,6 +254,7 @@ public class AgreementService {
 	 * @param reason why, shown in the timeline (never personal data)
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the table
 	 * rejects the event
+	 * @throws NotAgreementPartyException if a customer other than the payer acts (giving notice)
 	 */
 	@Transactional
 	public AgreementView transition(UUID agreementId, AgreementEvent event, Actor actor, String source,
@@ -268,12 +274,16 @@ public class AgreementService {
 		UUID agreementId = agreement.id();
 		TransitionResult<AgreementStatus, AgreementEvent> result = AgreementLifecycle.TABLE.apply(agreement.getStatus(),
 				event, actor, new AgreementLifecycle.Context(agreement.getKind()));
+		// The table decides which actor types may act; of customers, only the payer.
+		if (actor.type() == ActorType.CUSTOMER && !actor.id().equals(agreement.getPayerCustomerId().toString())) {
+			throw new NotAgreementPartyException(actor.id(), agreementId);
+		}
 		agreement.moveTo(result.to());
 		UUID marketId = MarketScope.require();
 		Instant now = this.clock.instant();
 		this.history.recordTransition(SchedulingRecords.AGREEMENT, agreementId, marketId, result, source, reason, now);
 		for (SideEffect sideEffect : result.sideEffects()) {
-			if (sideEffect.equals(AgreementLifecycle.CANCEL_UNLOCKED_OCCURRENCES)) {
+			if (sideEffect.equals(AgreementLifecycle.CANCEL_FUTURE_OCCURRENCES)) {
 				endOccurrences(agreement, event, actor, source, now);
 			}
 			else if (sideEffect.equals(AgreementLifecycle.STOP_GENERATION)) {
@@ -289,8 +299,10 @@ public class AgreementService {
 	}
 
 	/**
-	 * Cancels the agreement's open future occurrences that are unlocked, and reports the locked
-	 * ones it keeps (see {@link AgreementLifecycle}, owner question 5).
+	 * Cancels the agreement's future occurrences that have no lock reason, inside the lock window
+	 * too: the window guards customers' changes, not the end of the agreement. An occurrence with
+	 * a lock reason (assigned, notified, invoiced) or past scheduled stays and is reported (see
+	 * {@link AgreementLifecycle}, owner question 5).
 	 */
 	private void endOccurrences(AgreementEntity agreement, AgreementEvent event, Actor actor, String source,
 			Instant now) {
@@ -300,7 +312,7 @@ public class AgreementService {
 		for (OccurrenceEntity occurrence : this.occurrences
 			.findByAgreementIdAndStatusInAndStartsAtGreaterThanEqualOrderByStartsAtAscIdAsc(agreement.id(),
 					List.copyOf(OccurrenceStatus.openStatuses()), now)) {
-			if (occurrence.isLockedAt(now, this.properties.lockWindow())) {
+			if (!occurrence.getLocks().isEmpty() || occurrence.getStatus() != OccurrenceStatus.SCHEDULED) {
 				keptLocked.add(occurrence.id());
 			}
 			else {

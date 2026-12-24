@@ -295,6 +295,10 @@ public class ChangeRequestService {
 	 * A pause ends (its timer's work): a paused agreement resumes, unless another applied pause
 	 * covers the day it would resume on. That holds in whichever order an adjacent pause's start
 	 * and this end run.
+	 * <p>
+	 * P1.R1 (pausing for an unpaid cycle) must tell its own pause apart from a customer's: this end
+	 * resumes an agreement paused for any reason, and a pause continuing an adjacent one cannot
+	 * tell a staff pause from it (see {@link #continuesAppliedPause}).
 	 */
 	@Transactional
 	void endPause(UUID changeRequestId) {
@@ -455,7 +459,8 @@ public class ChangeRequestService {
 	}
 
 	/**
-	 * A reschedule moves one visit to a new time in the future, with the same length.
+	 * A reschedule moves one visit to a new time in the future, with the same length, never onto
+	 * another open visit's start ({@link Reason#SLOT_TAKEN}).
 	 * <p>
 	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, owner question 3): which
 	 * other constraints the new time has (lead time or the lock window, business hours, not into a
@@ -469,12 +474,31 @@ public class ChangeRequestService {
 		if (!newStart.isAfter(now)) {
 			throw new ChangeRequestRefusedException(Reason.INVALID_TIME, "The new start is not in the future");
 		}
+		requireFreeStart(agreement, occurrence, newStart);
 		Instant newEnd = newStart.plus(Duration.between(occurrence.getStartsAt(), occurrence.getEndsAt()));
 		ChangeRequestEntity request = ChangeRequestEntity.reschedule(agreement.id(), occurrence.id(), requestedBy,
 				expiresAt, newStart, newEnd);
 		NoticeChargeQuote quote = this.policies.rescheduling(policy(agreement, PolicyKind.RESCHEDULING),
 				occurrence.getStartsAt(), agreement.getAgreedPrice());
 		return withNoticeCharge(request, quote);
+	}
+
+	/**
+	 * Two open visits of one agreement never start at the same instant (the database refuses it
+	 * too): a reschedule onto another open visit's start is refused, when it is asked for and when
+	 * it is applied. A slot of the plan not generated yet gives way to the rescheduled visit when it
+	 * is (see {@link OccurrenceGenerator#generate}).
+	 */
+	private void requireFreeStart(AgreementEntity agreement, OccurrenceEntity rescheduled, Instant newStart) {
+		boolean taken = this.occurrences
+			.findByAgreementIdAndStatusInOrderByStartsAtAscIdAsc(agreement.id(),
+					List.copyOf(OccurrenceStatus.openStatuses()))
+			.stream()
+			.anyMatch(other -> !other.id().equals(rescheduled.id()) && other.getStartsAt().equals(newStart));
+		if (taken) {
+			throw new ChangeRequestRefusedException(Reason.SLOT_TAKEN,
+					"Another visit of agreement " + agreement.id() + " starts at " + newStart);
+		}
 	}
 
 	/**
@@ -669,9 +693,16 @@ public class ChangeRequestService {
 	}
 
 	/**
-	 * Whether the pause starts the day after an applied pause ends: the agreement is then paused by
-	 * that pause (its end has not run yet), and this one continues it. Paused for any other reason,
-	 * the agreement cannot take a pause.
+	 * Whether the pause starts the day after an applied pause ends: the agreement is then taken to
+	 * be paused by that pause (its end has not run yet), and this one continues it. Paused for any
+	 * other reason, the agreement cannot take a pause.
+	 * <p>
+	 * Residual, with the P1.R1 note on {@link #endPause}: who paused the agreement is not recorded.
+	 * If staff pause it (through {@link AgreementService#transition}) after the adjacent pause's end
+	 * ran and before this one is approved, this one is accepted as a continuation, and its end then
+	 * resumes the staff pause. The window is short (this pause starts on or after its request day,
+	 * and its approval is bounded by {@code expiresAt}); P1.R1, which adds a second reason to pause,
+	 * should record the pause's owner.
 	 */
 	private boolean continuesAppliedPause(ChangeRequestEntity request, AgreementEntity agreement) {
 		LocalDate startsOn = Objects.requireNonNull(request.getPauseStartsOn());
@@ -715,6 +746,7 @@ public class ChangeRequestService {
 			throw new ChangeRequestRefusedException(Reason.INVALID_TIME, "The new start " + newStart + " has passed");
 		}
 		OccurrenceEntity old = this.agreements.occurrenceEntity(Objects.requireNonNull(request.getOccurrenceId()));
+		requireFreeStart(agreement, old, newStart);
 		this.occurrenceTransitions.apply(old, OccurrenceEvent.RESCHEDULE, actor, source, "rescheduled", request.id());
 		ZoneId zone = agreement.getTimeZone();
 		boolean holiday = this.calendar.calendar().isHoliday(newStart.atZone(zone).toLocalDate());

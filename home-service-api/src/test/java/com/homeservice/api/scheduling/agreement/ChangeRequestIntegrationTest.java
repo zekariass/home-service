@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
@@ -107,6 +108,12 @@ class ChangeRequestIntegrationTest {
 		this.clock.fixAt(NOW);
 	}
 
+	/** Moves the clock, then lets the generation timers now due run (see the fixture). */
+	private void moveClockTo(Instant now) {
+		this.clock.fixAt(now);
+		this.fixtures.awaitDueGeneration(now);
+	}
+
 	@AfterEach
 	void tearDown() {
 		this.fixtures.deleteCreated();
@@ -160,7 +167,7 @@ class ChangeRequestIntegrationTest {
 	void aLateSkipCostsWhatTheCancellationPolicySays() {
 		AgreementView plan = plan();
 		OccurrenceView monday = visitOn(plan, 4);
-		this.clock.fixAt(monday.startsAt().minus(Duration.ofHours(23)));
+		moveClockTo(monday.startsAt().minus(Duration.ofHours(23)));
 
 		ChangeRequestView requested = request(new NewChangeRequest.Skip(monday.id()), CUSTOMER);
 
@@ -176,12 +183,12 @@ class ChangeRequestIntegrationTest {
 		AgreementView plan = plan();
 		OccurrenceView monday = visitOn(plan, 4);
 		// 25 hours before the visit: free. It expires an hour before the visit.
-		this.clock.fixAt(monday.startsAt().minus(Duration.ofHours(25)));
+		moveClockTo(monday.startsAt().minus(Duration.ofHours(25)));
 		ChangeRequestView requested = request(new NewChangeRequest.Skip(monday.id()), CUSTOMER);
 		assertThat(requested.chargeOutcome()).isEqualTo(ChargeOutcome.FREE);
 
 		// Approved 23 hours before: evaluated now, the policy would charge 50%.
-		this.clock.fixAt(monday.startsAt().minus(Duration.ofHours(23)));
+		moveClockTo(monday.startsAt().minus(Duration.ofHours(23)));
 		ChangeRequestView applied = inEthiopia(
 				() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null));
 
@@ -198,7 +205,7 @@ class ChangeRequestIntegrationTest {
 		ConfigVersion scheduled = this.fixtures.publish(PolicyKind.CANCELLATION, this.policyKey,
 				SchedulingFixtures.CANCELLATION_JSON, NOW.plus(Duration.ofDays(2)));
 		this.fixtures.archive(PolicyKind.CANCELLATION, scheduled);
-		this.clock.fixAt(NOW.plus(Duration.ofDays(3)));
+		moveClockTo(NOW.plus(Duration.ofDays(3)));
 
 		AgreementView plan = this.fixtures.track(inEthiopia(() -> this.agreements.createFromAcceptedOffer(
 				SchedulingFixtures.fourWeekPlan(this.policyKey, LocalDate.of(2028, 9, 11), HolidayRule.KEEP), CUSTOMER,
@@ -267,7 +274,7 @@ class ChangeRequestIntegrationTest {
 		Timer expiry = expiryTimer(requested.id());
 		assertThat(expiry.dueAt()).isEqualTo(NOW.plus(Duration.ofHours(24)));
 
-		this.clock.fixAt(expiry.dueAt());
+		moveClockTo(expiry.dueAt());
 		await().atMost(TIMEOUT).until(() -> get(requested.id()).status() == ChangeRequestStatus.EXPIRED);
 
 		assertThat(inEthiopia(() -> this.changeRequests.history(requested.id())).getLast())
@@ -326,7 +333,7 @@ class ChangeRequestIntegrationTest {
 	void aLateRescheduleCostsTheFixedFee() {
 		AgreementView plan = plan();
 		OccurrenceView monday = visitOn(plan, 4);
-		this.clock.fixAt(monday.startsAt().minus(Duration.ofHours(5)));
+		moveClockTo(monday.startsAt().minus(Duration.ofHours(5)));
 
 		ChangeRequestView requested = request(
 				new NewChangeRequest.Reschedule(monday.id(), LocalDateTime.of(2028, 9, 5, 9, 0)), CUSTOMER);
@@ -340,7 +347,7 @@ class ChangeRequestIntegrationTest {
 	void aRescheduleAfterTheStartIsNotAllowedByThePolicy() {
 		AgreementView plan = plan();
 		OccurrenceView monday = visitOn(plan, 4);
-		this.clock.fixAt(monday.startsAt().plus(Duration.ofMinutes(5)));
+		moveClockTo(monday.startsAt().plus(Duration.ofMinutes(5)));
 
 		assertThatExceptionOfType(ChangeRequestRefusedException.class)
 			.isThrownBy(() -> request(
@@ -371,12 +378,12 @@ class ChangeRequestIntegrationTest {
 
 		Timer start = pauseTimer(requested.id(), ChangeRequestService.PAUSE_START_ACTION);
 		assertThat(start.dueAt()).isEqualTo(Instant.parse("2028-09-10T21:00:00Z"));
-		this.clock.fixAt(start.dueAt());
+		moveClockTo(start.dueAt());
 		await().atMost(TIMEOUT).until(() -> agreement(plan).status() == AgreementStatus.PAUSED);
 
 		Timer end = pauseTimer(requested.id(), ChangeRequestService.PAUSE_END_ACTION);
 		assertThat(end.dueAt()).isEqualTo(Instant.parse("2028-09-17T21:00:00Z"));
-		this.clock.fixAt(end.dueAt());
+		moveClockTo(end.dueAt());
 		await().atMost(TIMEOUT).until(() -> agreement(plan).status() == AgreementStatus.ACTIVE);
 		assertThat(inEthiopia(() -> this.agreements.history(plan.id()))).extracting(StatusHistoryEntry::newStatus)
 			.containsExactly("AWAITING_PAYMENT", "ACTIVE", "PAUSED", "ACTIVE");
@@ -399,7 +406,7 @@ class ChangeRequestIntegrationTest {
 	void anExtensionTheProviderAsksForAndTheCustomerApprovesMakesTheVisitLonger() {
 		AgreementView plan = plan();
 		OccurrenceView monday = visitOn(plan, 4);
-		this.clock.fixAt(monday.startsAt().plus(Duration.ofHours(3)));
+		moveClockTo(monday.startsAt().plus(Duration.ofHours(3)));
 
 		ChangeRequestView requested = request(
 				new NewChangeRequest.Extension(monday.id(), Duration.ofHours(1), Money.of("300.00", "ETB")), PROVIDER);
@@ -451,7 +458,7 @@ class ChangeRequestIntegrationTest {
 		assertThat(applied.status()).isEqualTo(ChangeRequestStatus.APPLIED);
 
 		// The illustrative trial is 14 days from Monday 4 September, 08:00.
-		this.clock.fixAt(Instant.parse("2028-09-18T05:00:00Z"));
+		moveClockTo(Instant.parse("2028-09-18T05:00:00Z"));
 		ChangeRequestView afterTrial = request(new NewChangeRequest.Replacement(placement.id()), CUSTOMER);
 		assertThat(afterTrial.chargeOutcome()).isEqualTo(ChargeOutcome.FEE);
 		assertThat(afterTrial.charge()).isEqualTo(Money.of("900.00", "ETB"));
@@ -502,6 +509,57 @@ class ChangeRequestIntegrationTest {
 	}
 
 	@Test
+	void aScopeChangeBackToTheSlotAOneTimeOrderWasRescheduledFromGivesTheRescheduledVisitTheNewTimes() {
+		AgreementView order = oneTimeOrder();
+		ChangeRequestView reschedule = request(
+				new NewChangeRequest.Reschedule(occurrences(order).getFirst().id(), LocalDateTime.of(2028, 9, 10, 14, 0)),
+				CUSTOMER);
+		UUID replacement = inEthiopia(() -> this.changeRequests.approve(reschedule.id(), STAFF, "admin-console", null))
+			.replacementOccurrenceId();
+
+		// Back to Saturday 9 at 09:00, the original slot, for 6 hours instead of 4.
+		ChangeRequestView scopeChange = request(new NewChangeRequest.ScopeChange(order.id(),
+				new ScheduleRule.OneTime(LocalDate.of(2028, 9, 9), LocalTime.of(9, 0), Duration.ofHours(6)), null),
+				CUSTOMER);
+		inEthiopia(() -> this.changeRequests.approve(scopeChange.id(), STAFF, "admin-console", null));
+
+		List<OccurrenceView> open = occurrences(order).stream().filter(visit -> visit.status().isOpen()).toList();
+		assertThat(open).singleElement().satisfies(visit -> {
+			assertThat(visit.id()).isEqualTo(replacement);
+			assertThat(visit.startsAt()).isEqualTo(Instant.parse("2028-09-09T06:00:00Z"));
+			assertThat(visit.endsAt()).isEqualTo(Instant.parse("2028-09-09T12:00:00Z"));
+		});
+		this.fixtures.assertNoTwoOpenVisitsAtOnce(order.id());
+	}
+
+	@Test
+	void aRescheduleOntoAnotherOpenVisitsStartIsRefused() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+		OccurrenceView wednesday = visitOn(plan, 6);
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(
+					new NewChangeRequest.Reschedule(monday.id(), Objects.requireNonNull(wednesday.slot())), CUSTOMER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.SLOT_TAKEN));
+	}
+
+	@Test
+	void aRescheduleOntoAStartTakenSinceItWasRequestedIsRefusedWhenApproved() {
+		AgreementView plan = plan();
+		LocalDateTime thursday = LocalDateTime.of(2028, 9, 7, 10, 0);
+		ChangeRequestView first = request(new NewChangeRequest.Reschedule(visitOn(plan, 4).id(), thursday), CUSTOMER);
+		ChangeRequestView second = request(new NewChangeRequest.Reschedule(visitOn(plan, 6).id(), thursday), CUSTOMER);
+		inEthiopia(() -> this.changeRequests.approve(first.id(), STAFF, "admin-console", null));
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.changeRequests.approve(second.id(), STAFF, "admin-console", null)))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.SLOT_TAKEN));
+		assertThat(get(second.id()).status()).isEqualTo(ChangeRequestStatus.REQUESTED);
+		this.fixtures.assertNoTwoOpenVisitsAtOnce(plan.id());
+	}
+
+	@Test
 	void aScopeChangeOfAOneTimeOrderWhoseRescheduledVisitIsLockedIsRefused() {
 		AgreementView order = oneTimeOrder();
 		ChangeRequestView reschedule = request(
@@ -544,7 +602,7 @@ class ChangeRequestIntegrationTest {
 		ChangeRequestView requested = request(new NewChangeRequest.Skip(visitOn(plan, 8).id()), CUSTOMER);
 		// The expiry timer has not run yet (cancelled here, so it cannot race the test).
 		inEthiopia(() -> this.timers.cancel(expiryTimer(requested.id()).id()));
-		this.clock.fixAt(requested.expiresAt());
+		moveClockTo(requested.expiresAt());
 
 		for (Runnable decision : List.<Runnable>of(
 				() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null),
@@ -563,7 +621,7 @@ class ChangeRequestIntegrationTest {
 		// Friday 1 September, 09:00: to 15:00 the same day.
 		ChangeRequestView requested = request(
 				new NewChangeRequest.Reschedule(monday.id(), LocalDateTime.of(2028, 9, 1, 15, 0)), CUSTOMER);
-		this.clock.fixAt(Instant.parse("2028-09-01T13:00:00Z"));
+		moveClockTo(Instant.parse("2028-09-01T13:00:00Z"));
 
 		assertThatExceptionOfType(ChangeRequestRefusedException.class)
 			.isThrownBy(() -> inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null)))
@@ -577,11 +635,11 @@ class ChangeRequestIntegrationTest {
 		AgreementView plan = activePlan();
 		inEthiopia(() -> this.agreements.lock(visitOn(plan, 11).id(), LockReason.ASSIGNED));
 		// Monday 4 September, 07:00: a pause from today to Friday 15.
-		this.clock.fixAt(Instant.parse("2028-09-04T04:00:00Z"));
+		moveClockTo(Instant.parse("2028-09-04T04:00:00Z"));
 		ChangeRequestView requested = request(
 				new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, 4), LocalDate.of(2028, 9, 15)), CUSTOMER);
 		// Approved at 20:00: Monday's visit has happened, Wednesday's is inside the lock window.
-		this.clock.fixAt(Instant.parse("2028-09-04T17:00:00Z"));
+		moveClockTo(Instant.parse("2028-09-04T17:00:00Z"));
 		this.events.clear();
 
 		inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null));
@@ -608,10 +666,10 @@ class ChangeRequestIntegrationTest {
 	@Test
 	void aPauseThatIsOverWhenApprovedIsRefused() {
 		AgreementView plan = activePlan();
-		this.clock.fixAt(Instant.parse("2028-09-04T04:00:00Z"));
+		moveClockTo(Instant.parse("2028-09-04T04:00:00Z"));
 		ChangeRequestView requested = request(
 				new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, 4), LocalDate.of(2028, 9, 4)), CUSTOMER);
-		this.clock.fixAt(Instant.parse("2028-09-05T03:00:00Z"));
+		moveClockTo(Instant.parse("2028-09-05T03:00:00Z"));
 
 		assertThatExceptionOfType(ChangeRequestRefusedException.class)
 			.isThrownBy(() -> inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null)))
@@ -656,11 +714,16 @@ class ChangeRequestIntegrationTest {
 	void aPauseApprovedOnTheDayItStartsWhileTheAdjacentPauseHasNotEndedYetKeepsTheAgreementPaused() {
 		AgreementView plan = activePlan();
 		UUID first = appliedPause(plan, 11, 13);
-		this.clock.fixAt(Instant.parse("2028-09-13T18:00:00Z"));
+		// This test runs the first pause's timers itself.
+		inEthiopia(() -> this.timers.cancel(TimerTarget.of(SchedulingRecords.CHANGE_REQUEST, first),
+				ChangeRequestService.PAUSE_START_ACTION));
+		inEthiopia(() -> this.timers.cancel(TimerTarget.of(SchedulingRecords.CHANGE_REQUEST, first),
+				ChangeRequestService.PAUSE_END_ACTION));
+		moveClockTo(Instant.parse("2028-09-13T18:00:00Z"));
 		ChangeRequestView requested = request(
 				new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, 14), LocalDate.of(2028, 9, 16)), CUSTOMER);
 		inEthiopia(() -> this.changeRequests.startPause(first));
-		this.clock.fixAt(Instant.parse("2028-09-14T05:00:00Z"));
+		moveClockTo(Instant.parse("2028-09-14T05:00:00Z"));
 
 		UUID second = inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null)).id();
 

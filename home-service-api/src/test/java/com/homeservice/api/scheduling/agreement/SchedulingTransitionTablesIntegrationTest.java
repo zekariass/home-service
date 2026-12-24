@@ -34,6 +34,8 @@ import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.administration.versioning.ConfigType;
 import com.homeservice.api.administration.versioning.ConfigVersions;
 import com.homeservice.api.shared.money.Money;
+import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.statemachine.Transition;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
@@ -148,6 +150,13 @@ class SchedulingTransitionTablesIntegrationTest {
 		@Override
 		public AgreementLifecycle.Context anyContext(AgreementStatus state, AgreementEvent event) {
 			return new AgreementLifecycle.Context(AgreementKind.ONE_TIME_ORDER);
+		}
+
+		/** A customer acts as the agreement's payer: only the payer may (owner question 4). */
+		@Override
+		public Actor actor(ActorType type) {
+			return (type == ActorType.CUSTOMER) ? CUSTOMER
+					: TransitionTableTestFactory.Fixtures.super.actor(type);
 		}
 
 	}

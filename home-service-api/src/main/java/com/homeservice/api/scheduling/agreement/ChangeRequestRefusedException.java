@@ -64,7 +64,10 @@ public class ChangeRequestRefusedException extends RuntimeException {
 		INVALID_PRICE,
 
 		/** A customer who is not the agreement's payer. */
-		NOT_A_PARTY
+		NOT_A_PARTY,
+
+		/** A reschedule onto the start of another open visit of the agreement. */
+		SLOT_TAKEN
 
 	}
 

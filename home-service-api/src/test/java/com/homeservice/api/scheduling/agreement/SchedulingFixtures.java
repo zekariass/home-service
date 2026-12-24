@@ -1,7 +1,9 @@
 package com.homeservice.api.scheduling.agreement;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
+import java.sql.Timestamp;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
@@ -222,6 +224,23 @@ final class SchedulingFixtures {
 				""").param("agreement", agreementId).query(Long.class).single())
 			.as("open occurrences sharing a start")
 			.isZero();
+	}
+
+	/**
+	 * Waits until the rolling generation timers due by {@code now} have run. A test that moves the
+	 * clock past one would otherwise race the timer scheduler, which regenerates the agreement on
+	 * its own thread (and its optimistic lock fails the test's transaction or its own). Other
+	 * timers (expiry, pauses) are left alone: tests fire those deliberately.
+	 */
+	void awaitDueGeneration(Instant now) {
+		await().atMost(Duration.ofSeconds(20)).until(() -> this.jdbc.sql("""
+				SELECT count(*) FROM shared_timer
+				WHERE action = :action AND status = 'SCHEDULED' AND next_attempt_at <= :now
+				""")
+			.param("action", OccurrenceGenerator.ACTION)
+			.param("now", Timestamp.from(now))
+			.query(Long.class)
+			.single() == 0);
 	}
 
 	/** Puts an occurrence in another status, as a later module's transition would (test setup only). */
