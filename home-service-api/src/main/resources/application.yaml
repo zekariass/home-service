@@ -43,10 +43,11 @@ spring:
       # Completed publications stay in event_publication until housekeeping purges them
       # (homeservice.events.completed-retention).
       completion-mode: update
-      # Deliver incomplete publications again when an instance starts (crash recovery). With
-      # several instances this can redeliver one that another instance is processing, so
-      # listeners use ProcessedEvents.
-      republish-outstanding-events-on-restart: true
+      # Off: on restart it would redeliver every incomplete publication, including ones another
+      # instance is processing right now. Crash recovery instead goes through the staleness
+      # monitor below, which marks stuck publications FAILED, and housekeeping, which resubmits
+      # FAILED ones with backoff (homeservice.events.resubmit-*).
+      republish-outstanding-events-on-restart: false
       # Publications stuck in these states (a crash or a hung listener) are marked FAILED, and
       # then resubmitted by housekeeping. Illustrative.
       staleness:
@@ -55,8 +56,10 @@ spring:
         resubmitted: PT15M
         check-interval: PT1M
       resubmission:
-        # Give up on a publication (status ABANDONED) after this many failed attempts. Illustrative.
-        abandon-after-attempts: 10
+        # Give up on a publication (status ABANDONED) after this many failed attempts. With the
+        # resubmission backoff (1 minute doubling to 1 hour) that is about nine hours of retrying.
+        # Watch the homeservice.events.abandoned gauge. Illustrative.
+        abandon-after-attempts: 15
 
 server:
   port: ${SERVER_PORT:8080}

@@ -12,12 +12,30 @@ import java.util.UUID;
 public interface Timers {
 
 	/**
-	 * Schedules a timer and returns its ID. With an idempotency key that is already used, returns
-	 * the existing timer's ID and changes nothing.
+	 * Schedules a timer and returns it.
+	 * <p>
+	 * With an idempotency key that is already used, nothing changes and the timer that has the key
+	 * is returned <em>as it is now</em>: possibly already {@link TimerStatus#FIRED fired},
+	 * {@link TimerStatus#CANCELLED cancelled} or {@link TimerStatus#DEAD dead}, so check
+	 * {@link Timer#status()}. To bring back a cancelled timer (the invoice was paid, then the
+	 * payment was reversed), call {@link #reschedule}.
 	 *
+	 * @throws TimerKeyConflictException if the key belongs to a timer with another target, action
+	 *     or due time: a repeated request must be identical, and a changed deadline is rescheduled
 	 * @throws IllegalArgumentException if the payload is larger than allowed
 	 */
-	UUID schedule(TimerRequest request);
+	Timer schedule(TimerRequest request);
+
+	/**
+	 * Moves a timer to a new due time and makes it {@link TimerStatus#SCHEDULED scheduled} again,
+	 * with its attempts reset. Works on scheduled, cancelled and dead timers; it keeps the timer's
+	 * ID, payload and idempotency key.
+	 *
+	 * @throws IllegalStateException if the timer has fired (a fired deadline is done; schedule a
+	 *     new timer with a new key) or is firing at this moment
+	 * @throws IllegalArgumentException if there is no such timer
+	 */
+	Timer reschedule(UUID timerId, Instant dueAt);
 
 	/**
 	 * Cancels a scheduled timer. Returns {@code false} if it is not scheduled any more (fired,

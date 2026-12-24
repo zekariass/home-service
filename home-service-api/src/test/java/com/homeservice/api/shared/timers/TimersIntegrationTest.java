@@ -1,9 +1,11 @@
 package com.homeservice.api.shared.timers;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -15,6 +17,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -30,6 +37,8 @@ import com.homeservice.api.shared.work.DurableWorkQueue;
 import com.homeservice.api.shared.work.QueueWorker;
 import com.homeservice.api.shared.work.RetryPolicy;
 import com.homeservice.api.shared.work.SqlTimestamps;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * Durable, cluster-safe timers (Design §15.8). Each test runs its own scheduler instances (as
@@ -58,6 +67,9 @@ class TimersIntegrationTest {
 	@Autowired
 	Clock clock;
 
+	@Autowired
+	MeterRegistry meterRegistry;
+
 	private final List<TimerScheduler> schedulers = new ArrayList<>();
 
 	private final String action = "test.timers." + UUID.randomUUID();
@@ -71,7 +83,7 @@ class TimersIntegrationTest {
 
 	@Test
 	void dueTimerFiresOnceAndIsMarkedFired() {
-		UUID id = timers.schedule(request(clock.instant()).withPayload(Map.of("reminder", "1")));
+		UUID id = timers.schedule(request(clock.instant()).withPayload(Map.of("reminder", "1"))).id();
 		List<Timer> handled = new CopyOnWriteArrayList<>();
 		scheduler("instance-a", defaultRetries(), handled::add).start();
 
@@ -87,7 +99,7 @@ class TimersIntegrationTest {
 
 	@Test
 	void timerDoesNotFireBeforeItIsDue() {
-		UUID id = timers.schedule(request(clock.instant().plus(Duration.ofHours(1))));
+		UUID id = timers.schedule(request(clock.instant().plus(Duration.ofHours(1)))).id();
 		TimerScheduler scheduler = scheduler("instance-a", defaultRetries(), this::count);
 
 		assertThat(scheduler.fireDueTimers()).isZero();
@@ -151,9 +163,124 @@ class TimersIntegrationTest {
 	}
 
 	@Test
+	void concurrentClaimsAreDisjointAndDoNotWaitForEachOther() throws Exception {
+		List<UUID> ids = scheduleDueTimers(10);
+		CountDownLatch locked = new CountDownLatch(1);
+		CountDownLatch finish = new CountDownLatch(1);
+		List<UUID> heldByOther = new CopyOnWriteArrayList<>();
+		ExecutorService pool = Executors.newSingleThreadExecutor();
+		try {
+			// Another instance's claim, caught with its transaction still open: it holds row locks on
+			// the five oldest due timers.
+			Future<?> otherClaim = pool.submit(() -> new TransactionTemplate(transactionManager)
+				.executeWithoutResult(status -> {
+					heldByOther.addAll(jdbc.sql("""
+							SELECT id FROM shared_timer WHERE action = :action AND status = 'SCHEDULED'
+							ORDER BY next_attempt_at LIMIT 5 FOR UPDATE
+							""").param("action", action).query(UUID.class).list());
+					locked.countDown();
+					waitFor(finish);
+				}));
+			assertThat(locked.await(20, TimeUnit.SECONDS)).isTrue();
+
+			// This claim must skip the locked rows, not wait for them.
+			List<UUID> claimed = assertTimeoutPreemptively(Duration.ofSeconds(5),
+					() -> timerQueue.claim(QueueWorker.newWorkerId("instance-b"), Set.of(action), 10,
+							Duration.ofMinutes(1)));
+
+			assertThat(heldByOther).hasSize(5);
+			assertThat(claimed).hasSize(5).doesNotContainAnyElementsOf(heldByOther);
+			assertThat(ids).containsAll(claimed);
+			finish.countDown();
+			otherClaim.get(20, TimeUnit.SECONDS);
+		}
+		finally {
+			finish.countDown();
+			pool.shutdownNow();
+		}
+	}
+
+	@Test
+	void handlerOutlivingItsLeaseKeepsTheTimerAndFiresOnce() throws Exception {
+		UUID id = timers.schedule(request(clock.instant())).id();
+		TimerTarget followUp = TimerTarget.of("test.follow-up", UUID.randomUUID());
+		CountDownLatch handlerStarted = new CountDownLatch(1);
+		CountDownLatch releaseHandler = new CountDownLatch(1);
+		AtomicInteger invocations = new AtomicInteger();
+		Consumer<Timer> work = timer -> {
+			if (invocations.incrementAndGet() == 1) {
+				handlerStarted.countDown();
+				waitFor(releaseHandler);
+			}
+			// The handler's database effect: exactly one of these may ever commit.
+			timers.schedule(TimerRequest.of(followUp, action, clock.instant().plus(Duration.ofDays(1))));
+		};
+		Duration shortLease = Duration.ofSeconds(1);
+		TimerScheduler first = new TimerScheduler(timerQueue, List.of(handler(action, work)),
+				settings("instance-a", defaultRetries(), 1, shortLease), false);
+		TimerScheduler second = new TimerScheduler(timerQueue, List.of(handler(action, work)),
+				settings("instance-b", defaultRetries(), 1, shortLease), false);
+		ExecutorService pool = Executors.newSingleThreadExecutor();
+		try {
+			Future<Integer> firstRun = pool.submit(first::fireDueTimers);
+			assertThat(handlerStarted.await(20, TimeUnit.SECONDS)).isTrue();
+			await().atMost(TIMEOUT).until(() -> !leaseUntil(id).isAfter(clock.instant()));
+
+			// The lease has run out, but the running handler's transaction still holds the row: the
+			// second instance neither waits for it nor takes it over.
+			int claimedBySecond = assertTimeoutPreemptively(Duration.ofSeconds(5), second::fireDueTimers);
+			assertThat(claimedBySecond).isZero();
+
+			releaseHandler.countDown();
+			firstRun.get(30, TimeUnit.SECONDS);
+		}
+		finally {
+			releaseHandler.countDown();
+			pool.shutdownNow();
+		}
+
+		assertThat(status(id)).isEqualTo(TimerStatus.FIRED);
+		assertThat(timers.findByTarget(followUp)).as("the handler's effect committed once").hasSize(1);
+		assertThat(invocations).hasValue(1);
+	}
+
+	@Test
+	void staleClaimTakenOverByAnotherInstanceIsSkippedWhenTheFirstOneCatchesUp() {
+		UUID id = timers.schedule(request(clock.instant())).id();
+		String stalledWorker = QueueWorker.newWorkerId("instance-a");
+		// Instance A claims and then stalls (a long GC pause) before executing; its lease runs out.
+		assertThat(timerQueue.claim(stalledWorker, Set.of(action), 1, Duration.ofSeconds(1))).containsExactly(id);
+		await().atMost(TIMEOUT).until(() -> !leaseUntil(id).isAfter(clock.instant()));
+
+		TimerScheduler second = scheduler("instance-b", defaultRetries(), this::count);
+		assertThat(second.fireDueTimers()).isEqualTo(1);
+		assertThat(status(id)).isEqualTo(TimerStatus.FIRED);
+
+		// A wakes up and executes what it claimed: it must see the timer fired and skip it.
+		DurableWorkQueue.Outcome late = timerQueue.execute(id, this::count, defaultRetries(), Duration.ofSeconds(30));
+
+		assertThat(late).isEqualTo(DurableWorkQueue.Outcome.SKIPPED);
+		assertThat(firings.get(id)).hasValue(1);
+	}
+
+	@Test
+	void deadTimersAreCountedByAGauge() {
+		UUID id = timers.schedule(request(clock.instant())).id();
+		TimerScheduler scheduler = scheduler("instance-a", FAST_RETRIES, timer -> {
+			throw new IllegalStateException("simulated handler failure");
+		});
+		for (int attempt = 0; attempt < FAST_RETRIES.maxAttempts(); attempt++) {
+			scheduler.fireDueTimers();
+		}
+
+		assertThat(status(id)).isEqualTo(TimerStatus.DEAD);
+		assertThat(meterRegistry.get("homeservice.timers.dead").gauge().value()).isGreaterThanOrEqualTo(1.0);
+	}
+
+	@Test
 	void timerClaimedByACrashedInstanceFiresAfterItsLeaseRunsOut() {
-		UUID abandoned = timers.schedule(request(clock.instant()));
-		UUID stillLeased = timers.schedule(request(clock.instant()));
+		UUID abandoned = timers.schedule(request(clock.instant())).id();
+		UUID stillLeased = timers.schedule(request(clock.instant())).id();
 		Instant now = clock.instant();
 		lease(abandoned, "crashed-instance", now.minusSeconds(1));
 		lease(stillLeased, "live-instance", now.plus(Duration.ofHours(1)));
@@ -168,7 +295,7 @@ class TimersIntegrationTest {
 
 	@Test
 	void failingHandlerIsRetriedThenMarkedDeadAndItsChangesRolledBack() {
-		UUID id = timers.schedule(request(clock.instant()));
+		UUID id = timers.schedule(request(clock.instant())).id();
 		TimerTarget followUpTarget = TimerTarget.of("test.follow-up", UUID.randomUUID());
 		TimerScheduler scheduler = scheduler("instance-a", FAST_RETRIES, timer -> {
 			count(timer);
@@ -192,7 +319,7 @@ class TimersIntegrationTest {
 
 	@Test
 	void failedTimerWaitsForItsBackoffThenFires() {
-		UUID id = timers.schedule(request(clock.instant()));
+		UUID id = timers.schedule(request(clock.instant())).id();
 		AtomicInteger calls = new AtomicInteger();
 		RetryPolicy hourlyRetries = new RetryPolicy(5, Duration.ofHours(1), Duration.ofHours(1), 1.0);
 		TimerScheduler scheduler = scheduler("instance-a", hourlyRetries, timer -> {
@@ -224,8 +351,8 @@ class TimersIntegrationTest {
 	@Test
 	void cancelledTimerNeverFires() {
 		TimerTarget target = TimerTarget.of("test.invoice", UUID.randomUUID());
-		UUID single = timers.schedule(request(clock.instant()));
-		UUID byTarget = timers.schedule(TimerRequest.of(target, action, clock.instant()));
+		UUID single = timers.schedule(request(clock.instant())).id();
+		UUID byTarget = timers.schedule(TimerRequest.of(target, action, clock.instant())).id();
 		TimerScheduler scheduler = scheduler("instance-a", defaultRetries(), this::count);
 
 		assertThat(timers.cancel(single)).isTrue();
@@ -241,7 +368,7 @@ class TimersIntegrationTest {
 
 	@Test
 	void firedTimerCannotBeCancelled() {
-		UUID id = timers.schedule(request(clock.instant()));
+		UUID id = timers.schedule(request(clock.instant())).id();
 		scheduler("instance-a", defaultRetries(), this::count).fireDueTimers();
 
 		assertThat(timers.cancel(id)).isFalse();
@@ -252,12 +379,74 @@ class TimersIntegrationTest {
 	void schedulingWithTheSameIdempotencyKeyCreatesOneTimer() {
 		TimerTarget target = TimerTarget.of("test.invoice", UUID.randomUUID());
 		String key = action + ":" + target.id() + ":reminder-1";
+		Instant due = clock.instant().plus(Duration.ofDays(3));
 
-		UUID first = timers.schedule(TimerRequest.of(target, action, clock.instant()).withIdempotencyKey(key));
-		UUID second = timers.schedule(TimerRequest.of(target, action, clock.instant()).withIdempotencyKey(key));
+		Timer first = timers.schedule(TimerRequest.of(target, action, due).withIdempotencyKey(key));
+		Timer second = timers.schedule(TimerRequest.of(target, action, due).withIdempotencyKey(key));
 
-		assertThat(second).isEqualTo(first);
+		assertThat(second.id()).isEqualTo(first.id());
+		assertThat(second.status()).isEqualTo(TimerStatus.SCHEDULED);
 		assertThat(timers.findByTarget(target)).hasSize(1);
+	}
+
+	@Test
+	void repeatingAKeyReturnsTheTimerInItsCurrentStatus() {
+		TimerTarget target = TimerTarget.of("test.invoice", UUID.randomUUID());
+		Instant due = clock.instant().plus(Duration.ofDays(3));
+		TimerRequest request = TimerRequest.of(target, action, due).withIdempotencyKey(action + ":" + target.id());
+		Timer scheduled = timers.schedule(request);
+		timers.cancel(scheduled.id());
+
+		Timer repeated = timers.schedule(request);
+
+		assertThat(repeated.id()).isEqualTo(scheduled.id());
+		assertThat(repeated.status()).as("the caller can see it is not live").isEqualTo(TimerStatus.CANCELLED);
+	}
+
+	@Test
+	void reusingAKeyForAnotherTimerIsRejected() {
+		TimerTarget target = TimerTarget.of("test.invoice", UUID.randomUUID());
+		Instant due = clock.instant().plus(Duration.ofDays(3));
+		String key = action + ":" + target.id();
+		Timer existing = timers.schedule(TimerRequest.of(target, action, due).withIdempotencyKey(key));
+
+		assertThatExceptionOfType(TimerKeyConflictException.class)
+			.isThrownBy(() -> timers.schedule(TimerRequest.of(target, action, due.plusSeconds(60)).withIdempotencyKey(key)))
+			.satisfies(conflict -> assertThat(conflict.existing().id()).isEqualTo(existing.id()));
+		assertThatExceptionOfType(TimerKeyConflictException.class).isThrownBy(() -> timers
+			.schedule(TimerRequest.of(TimerTarget.of("test.invoice", UUID.randomUUID()), action, due).withIdempotencyKey(key)));
+		assertThatExceptionOfType(TimerKeyConflictException.class).isThrownBy(
+				() -> timers.schedule(TimerRequest.of(target, action + ".other", due).withIdempotencyKey(key)));
+		assertThat(timers.find(existing.id()).orElseThrow().dueAt()).isEqualTo(existing.dueAt());
+	}
+
+	@Test
+	void cancelledTimerCanBeRescheduledAndThenFires() {
+		// The invoice is paid (reminder cancelled), then the payment is reversed (reminder back).
+		TimerTarget target = TimerTarget.of("test.invoice", UUID.randomUUID());
+		Timer reminder = timers.schedule(TimerRequest.of(target, action, clock.instant().plus(Duration.ofDays(3)))
+			.withIdempotencyKey(action + ":" + target.id()));
+		timers.cancel(reminder.id());
+		TimerScheduler scheduler = scheduler("instance-a", defaultRetries(), this::count);
+
+		Timer rescheduled = timers.reschedule(reminder.id(), clock.instant());
+
+		assertThat(rescheduled.id()).isEqualTo(reminder.id());
+		assertThat(rescheduled.status()).isEqualTo(TimerStatus.SCHEDULED);
+		assertThat(rescheduled.cancelledAt()).isNull();
+		scheduler.fireDueTimers();
+		assertThat(status(reminder.id())).isEqualTo(TimerStatus.FIRED);
+		assertThat(firings.get(reminder.id())).hasValue(1);
+	}
+
+	@Test
+	void firedTimerCannotBeRescheduled() {
+		UUID id = timers.schedule(request(clock.instant())).id();
+		scheduler("instance-a", defaultRetries(), this::count).fireDueTimers();
+
+		assertThatIllegalStateException().isThrownBy(() -> timers.reschedule(id, clock.instant().plusSeconds(60)));
+		assertThat(status(id)).isEqualTo(TimerStatus.FIRED);
+		assertThat(firings.get(id)).hasValue(1);
 	}
 
 	@Test
@@ -276,8 +465,8 @@ class TimersIntegrationTest {
 	void listsTimersByTargetAndDueTimers() {
 		TimerTarget target = TimerTarget.of("test.offer", UUID.randomUUID());
 		Instant now = clock.instant();
-		UUID later = timers.schedule(TimerRequest.of(target, action, now.plus(Duration.ofHours(2))));
-		UUID sooner = timers.schedule(TimerRequest.of(target, action, now.minus(Duration.ofMinutes(5))));
+		UUID later = timers.schedule(TimerRequest.of(target, action, now.plus(Duration.ofHours(2)))).id();
+		UUID sooner = timers.schedule(TimerRequest.of(target, action, now.minus(Duration.ofMinutes(5)))).id();
 
 		assertThat(timers.findByTarget(target)).extracting(Timer::id).containsExactly(sooner, later);
 		assertThat(timers.findDue(now, 1000)).extracting(Timer::id).contains(sooner).doesNotContain(later);
@@ -312,7 +501,7 @@ class TimersIntegrationTest {
 	private List<UUID> scheduleDueTimers(int count) {
 		List<UUID> ids = new ArrayList<>();
 		for (int i = 0; i < count; i++) {
-			ids.add(timers.schedule(request(clock.instant())));
+			ids.add(timers.schedule(request(clock.instant())).id());
 		}
 		return ids;
 	}
@@ -329,8 +518,12 @@ class TimersIntegrationTest {
 	}
 
 	private static QueueWorker.Settings settings(String name, RetryPolicy retryPolicy, int batchSize) {
-		return new QueueWorker.Settings(QueueWorker.newWorkerId(name), Duration.ofMillis(20), batchSize,
-				Duration.ofMinutes(1), retryPolicy, Duration.ofSeconds(10));
+		return settings(name, retryPolicy, batchSize, Duration.ofMinutes(1));
+	}
+
+	private static QueueWorker.Settings settings(String name, RetryPolicy retryPolicy, int batchSize, Duration lease) {
+		return new QueueWorker.Settings(QueueWorker.newWorkerId(name), Duration.ofMillis(20), batchSize, lease,
+				Duration.ofSeconds(30), retryPolicy, Duration.ofSeconds(10));
 	}
 
 	private static RetryPolicy defaultRetries() {
@@ -382,6 +575,24 @@ class TimersIntegrationTest {
 			.param("until", SqlTimestamps.timestamp(until))
 			.param("id", id)
 			.update();
+	}
+
+	private Instant leaseUntil(UUID id) {
+		return jdbc.sql("SELECT locked_until FROM shared_timer WHERE id = :id")
+			.param("id", id)
+			.query((rs, rowNum) -> SqlTimestamps.instant(rs, "locked_until"))
+			.single();
+	}
+
+	private static void waitFor(CountDownLatch latch) {
+		try {
+			if (!latch.await(30, TimeUnit.SECONDS)) {
+				throw new IllegalStateException("latch not released");
+			}
+		}
+		catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	private static void pause(long millis) {

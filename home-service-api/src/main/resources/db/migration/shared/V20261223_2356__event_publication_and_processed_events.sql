@@ -20,6 +20,8 @@ CREATE TABLE event_publication
 );
 CREATE INDEX event_publication_serialized_event_hash_idx ON event_publication USING hash (serialized_event);
 CREATE INDEX event_publication_by_completion_date_idx ON event_publication (completion_date);
+-- Not part of Spring Modulith's schema: backs the homeservice.events.abandoned gauge.
+CREATE INDEX event_publication_abandoned_idx ON event_publication (id) WHERE status = 'ABANDONED';
 
 -- Idempotent consumers: one row per (consumer, event) whose side effects have run. The row is
 -- inserted in the consumer's transaction, so it commits together with the side effects or not at

@@ -2,15 +2,21 @@ package com.homeservice.api.shared.inbox;
 
 import static com.homeservice.api.shared.work.SqlTimestamps.timestamp;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +25,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** {@link WebhookInbox} on the {@code shared_webhook_inbox} table. */
 class JdbcWebhookInbox implements WebhookInbox {
+
+	private static final Logger log = LoggerFactory.getLogger(JdbcWebhookInbox.class);
 
 	/** Headers that carry credentials. They are never stored, whatever the source. */
 	static final Set<String> CREDENTIAL_HEADERS = Set.of("authorization", "proxy-authorization", "cookie",
@@ -46,14 +54,16 @@ class JdbcWebhookInbox implements WebhookInbox {
 	@Override
 	@Transactional
 	public WebhookReceipt store(InboundWebhook webhook) {
+		String payloadSha256 = sha256(webhook.payload());
 		InboundWebhook redacted = redact(webhook);
 		Instant now = clock.instant();
 		// TEMPORARY: random UUIDs until P0.05 adds the shared UUIDv7 generator (AGENTS.md section 7).
 		UUID id = UUID.randomUUID();
 		Optional<UUID> inserted = jdbc.sql("""
-				INSERT INTO shared_webhook_inbox (id, source, external_event_id, headers, payload, received_at, status,
-				  attempts, next_attempt_at)
-				VALUES (:id, :source, :externalEventId, CAST(:headers AS jsonb), :payload, :now, 'RECEIVED', 0, :now)
+				INSERT INTO shared_webhook_inbox (id, source, external_event_id, headers, payload, payload_sha256,
+				  received_at, status, attempts, next_attempt_at)
+				VALUES (:id, :source, :externalEventId, CAST(:headers AS jsonb), :payload, :payloadSha256, :now,
+				  'RECEIVED', 0, :now)
 				ON CONFLICT (source, external_event_id) DO NOTHING
 				RETURNING id
 				""")
@@ -62,20 +72,42 @@ class JdbcWebhookInbox implements WebhookInbox {
 			.param("externalEventId", redacted.externalEventId())
 			.param("headers", jsonMapper.writeValueAsString(redacted.headers()))
 			.param("payload", redacted.payload())
+			.param("payloadSha256", payloadSha256)
 			.param("now", timestamp(now))
 			.query(UUID.class)
 			.optional();
 		if (inserted.isPresent()) {
-			return new WebhookReceipt(inserted.get(), false);
+			return new WebhookReceipt(inserted.get(), false, false);
 		}
-		UUID existing = jdbc.sql("""
-				SELECT id FROM shared_webhook_inbox WHERE source = :source AND external_event_id = :externalEventId
+		StoredDigest existing = jdbc.sql("""
+				SELECT id, payload_sha256 FROM shared_webhook_inbox
+				WHERE source = :source AND external_event_id = :externalEventId
 				""")
 			.param("source", redacted.source())
 			.param("externalEventId", redacted.externalEventId())
-			.query(UUID.class)
+			.query((rs, rowNum) -> new StoredDigest(rs.getObject("id", UUID.class), rs.getString("payload_sha256")))
 			.single();
-		return new WebhookReceipt(existing, true);
+		boolean mismatch = !existing.payloadSha256().equals(payloadSha256);
+		if (mismatch) {
+			// Never log the payload itself: it may hold personal or payment data.
+			log.warn("Webhook {} {} arrived again with a different body; kept the stored message {} and dropped "
+					+ "the new body", redacted.source(), redacted.externalEventId(), existing.id());
+		}
+		return new WebhookReceipt(existing.id(), true, mismatch);
+	}
+
+	private record StoredDigest(UUID id, String payloadSha256) {
+	}
+
+	private static String sha256(String payload) {
+		try {
+			return HexFormat.of()
+				.formatHex(MessageDigest.getInstance("SHA-256").digest(payload.getBytes(StandardCharsets.UTF_8)));
+		}
+		catch (NoSuchAlgorithmException impossible) {
+			// Every Java platform must provide SHA-256.
+			throw new IllegalStateException(impossible);
+		}
 	}
 
 	@Override

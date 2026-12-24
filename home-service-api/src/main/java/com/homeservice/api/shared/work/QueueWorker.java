@@ -35,12 +35,13 @@ public final class QueueWorker<T> {
 	 * @param workerId this worker's identity in {@code locked_by}; unique per instance
 	 * @param pollInterval wait between polls when there is no more due work
 	 * @param batchSize most items claimed per poll
-	 * @param lease how long a claim lasts; also the transaction timeout of one item
+	 * @param lease how long a claim lasts
+	 * @param executionTimeout transaction timeout of one item; shorter than the lease
 	 * @param retryPolicy retries and backoff for failing items
 	 * @param shutdownTimeout how long {@link #stop()} waits for the item in progress
 	 */
 	public record Settings(String workerId, Duration pollInterval, int batchSize, Duration lease,
-			RetryPolicy retryPolicy, Duration shutdownTimeout) {
+			Duration executionTimeout, RetryPolicy retryPolicy, Duration shutdownTimeout) {
 	}
 
 	private final DurableWorkQueue<T> queue;
@@ -142,7 +143,7 @@ public final class QueueWorker<T> {
 				// The rest stay claimed until stop() releases them.
 				break;
 			}
-			queue.execute(id, work, settings.retryPolicy(), settings.lease());
+			queue.execute(id, work, settings.retryPolicy(), settings.executionTimeout());
 		}
 		return claimed.size();
 	}

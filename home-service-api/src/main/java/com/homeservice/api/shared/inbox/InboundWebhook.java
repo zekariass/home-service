@@ -8,7 +8,10 @@ import java.util.TreeMap;
  * A webhook as received, before it is stored.
  *
  * @param source who sent it, for example {@code chapa}; selects the {@link WebhookHandler}
- * @param externalEventId the sender's ID for the event; with the source, identifies duplicates
+ * @param externalEventId the sender's own ID for this one event (its event or delivery ID), the
+ *     same on every redelivery; with the source, identifies duplicates. Never a payment or
+ *     transaction reference: one transaction produces several events (success, refund,
+ *     reversal), and keying them by the reference would drop all but the first.
  * @param headers the request headers worth keeping (names are stored in lower case)
  * @param payload the request body, unchanged
  */

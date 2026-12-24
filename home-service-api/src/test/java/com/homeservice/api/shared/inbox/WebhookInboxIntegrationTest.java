@@ -31,6 +31,7 @@ import com.homeservice.api.shared.work.DurableWorkQueue;
 import com.homeservice.api.shared.work.QueueWorker;
 import com.homeservice.api.shared.work.RetryPolicy;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -60,6 +61,9 @@ class WebhookInboxIntegrationTest {
 
 	@Autowired
 	Clock clock;
+
+	@Autowired
+	MeterRegistry meterRegistry;
 
 	private final String source = "test-gateway-" + UUID.randomUUID();
 
@@ -93,6 +97,20 @@ class WebhookInboxIntegrationTest {
 		assertThat(rows("evt-1")).isEqualTo(1);
 		assertThat(processed).containsOnlyKeys("evt-1");
 		assertThat(processed.get("evt-1")).hasValue(1);
+	}
+
+	@Test
+	void duplicateWithADifferentBodyIsFlaggedAndItsBodyDropped() {
+		WebhookReceipt first = inbox.store(webhook("evt-reused", "{\"status\":\"pending\"}"));
+		WebhookReceipt sameBody = inbox.store(webhook("evt-reused", "{\"status\":\"pending\"}"));
+		WebhookReceipt otherBody = inbox.store(webhook("evt-reused", "{\"status\":\"success\"}"));
+
+		assertThat(sameBody.duplicate()).isTrue();
+		assertThat(sameBody.payloadMismatch()).isFalse();
+		assertThat(otherBody.duplicate()).isTrue();
+		assertThat(otherBody.payloadMismatch()).isTrue();
+		assertThat(otherBody.messageId()).isEqualTo(first.messageId());
+		assertThat(inbox.find(first.messageId()).orElseThrow().payload()).isEqualTo("{\"status\":\"pending\"}");
 	}
 
 	@Test
@@ -157,6 +175,7 @@ class WebhookInboxIntegrationTest {
 		assertThat(dead.lastError()).contains("simulated handler failure");
 		assertThat(processed.get("evt-poison")).hasValue(3);
 		assertThat(processor.processWaitingMessages()).isZero();
+		assertThat(meterRegistry.get("homeservice.inbox.dead").gauge().value()).isGreaterThanOrEqualTo(1.0);
 	}
 
 	@Test
@@ -235,7 +254,7 @@ class WebhookInboxIntegrationTest {
 		};
 		WebhookInboxProcessor processor = new WebhookInboxProcessor(webhookInboxQueue, List.of(handler),
 				new QueueWorker.Settings(QueueWorker.newWorkerId(name), Duration.ofMillis(20), batchSize,
-						Duration.ofMinutes(1), retryPolicy, Duration.ofSeconds(10)),
+						Duration.ofMinutes(1), Duration.ofSeconds(30), retryPolicy, Duration.ofSeconds(10)),
 				false);
 		processors.add(processor);
 		return processor;

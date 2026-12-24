@@ -9,8 +9,13 @@
  * timers.schedule(TimerRequest.of(TimerTarget.of("booking.offer", offer.id()), "booking.offer.expire",
  *         offer.expiresAt()).withIdempotencyKey("booking.offer.expire:" + offer.id()));
  * }</pre>
- * Cancel with {@link com.homeservice.api.shared.timers.Timers#cancel(java.util.UUID)} or by target
- * and action, for example when the invoice is paid.
+ * The idempotency key names one logical deadline. Scheduling it again returns the existing timer
+ * in its current status (it may have fired or been cancelled) and throws
+ * {@link com.homeservice.api.shared.timers.TimerKeyConflictException} if the target, action or due
+ * time differ. Cancel with {@link com.homeservice.api.shared.timers.Timers#cancel(java.util.UUID)}
+ * or by target and action, for example when the invoice is paid; move a scheduled, cancelled or
+ * dead timer to a new time with {@link com.homeservice.api.shared.timers.Timers#reschedule}, for
+ * example when the payment is reversed. A fired timer is done: a new deadline gets a new key.
  * <p>
  * <b>Handling.</b> Register a {@link com.homeservice.api.shared.timers.TimerHandler} bean per
  * action. The handler runs inside the transaction that marks the timer fired, so its database
@@ -21,7 +26,7 @@
  * <li>re-check the target record's state (the offer may already be accepted);</li>
  * <li>keep external side effects (SMS, gateway calls) out of the handler: publish a domain event
  * instead, and do the side effect in an idempotent event listener;</li>
- * <li>finish well within the lease ({@code homeservice.timers.lease}).</li>
+ * <li>finish well within {@code homeservice.timers.execution-timeout}.</li>
  * </ul>
  * Timers are stored in {@code shared_timer}, so Admin can list them by record.
  */

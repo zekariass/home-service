@@ -3,6 +3,7 @@ package com.homeservice.api.shared.inbox;
 import java.time.Clock;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,6 +12,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 import com.homeservice.api.shared.work.DurableWorkQueue;
 import com.homeservice.api.shared.work.QueueWorker;
+import com.homeservice.api.shared.work.StuckWorkGauge;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -39,9 +43,17 @@ class WebhookInboxConfiguration {
 				settings(properties, QueueWorker.newWorkerId("inbox")), properties.isEnabled());
 	}
 
+	@Bean
+	SmartInitializingSingleton deadWebhooksGauge(ObjectProvider<MeterRegistry> registry, JdbcClient jdbc) {
+		return () -> registry.ifAvailable(meters -> StuckWorkGauge.register(meters, "homeservice.inbox.dead",
+				"Inbox messages whose handler failed on every allowed attempt", jdbc,
+				"SELECT count(*) FROM shared_webhook_inbox WHERE status = 'DEAD'"));
+	}
+
 	static QueueWorker.Settings settings(WebhookInboxProperties properties, String workerId) {
 		return new QueueWorker.Settings(workerId, properties.getPollInterval(), properties.getBatchSize(),
-				properties.getLease(), properties.getRetry().toPolicy(), properties.getShutdownTimeout());
+				properties.getLease(), properties.getExecutionTimeout(), properties.getRetry().toPolicy(),
+				properties.getShutdownTimeout());
 	}
 
 }

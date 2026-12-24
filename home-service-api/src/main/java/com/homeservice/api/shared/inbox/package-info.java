@@ -3,11 +3,15 @@
  * raw, acknowledged at once, and processed asynchronously, so a slow handler never makes the
  * sender retry or give up.
  * <p>
- * <b>Receiving.</b> A webhook controller (added with each gateway adapter) verifies the request's
- * signature, then calls {@link com.homeservice.api.shared.inbox.WebhookInbox#store} with the source,
- * the sender's event ID, the headers worth keeping and the raw body, and answers 2xx as soon as it
- * returns. It does no other work. A redelivered webhook (same source and event ID) is stored once
- * and reported as a duplicate; the controller still answers 2xx.
+ * <b>Receiving.</b> A webhook controller (added with each gateway adapter, P0.28) first checks the
+ * request is genuine and fresh: it verifies the signature over the raw body with the source's
+ * signing secret, and rejects a request whose signed timestamp is outside a small tolerance, so a
+ * captured request cannot be replayed later. The inbox does neither; it trusts what it is given.
+ * The controller then calls {@link com.homeservice.api.shared.inbox.WebhookInbox#store} with the
+ * source, the sender's own per-event ID (not a payment or transaction reference), the headers worth
+ * keeping and the raw body, and answers 2xx as soon as it returns. It does no other work. A
+ * redelivered webhook (same source and event ID) is stored once and reported as a duplicate; one
+ * whose body differs is also flagged and logged. The controller still answers 2xx.
  * <p>
  * <b>Redacting.</b> Credential headers ({@code Authorization}, {@code Cookie} and similar) are
  * never stored. For anything else sensitive in a source's payload or headers, register a

@@ -38,7 +38,7 @@ class JdbcTimers implements Timers {
 
 	@Override
 	@Transactional
-	public UUID schedule(TimerRequest request) {
+	public Timer schedule(TimerRequest request) {
 		String payload = jsonMapper.writeValueAsString(request.payload());
 		if (payload.getBytes(StandardCharsets.UTF_8).length > maxPayloadBytes) {
 			throw new IllegalArgumentException("timer payload is larger than " + maxPayloadBytes + " bytes");
@@ -65,13 +65,39 @@ class JdbcTimers implements Timers {
 			.query(UUID.class)
 			.optional();
 		if (inserted.isPresent()) {
-			return inserted.get();
+			return find(inserted.get()).orElseThrow();
 		}
-		// The idempotency key is taken: return the timer that already has it.
-		return jdbc.sql("SELECT id FROM shared_timer WHERE idempotency_key = :key")
+		// The idempotency key is taken: the request is a repeat of that timer, or a mistake.
+		Timer existing = jdbc.sql("SELECT * FROM shared_timer WHERE idempotency_key = :key")
 			.param("key", request.idempotencyKey())
-			.query(UUID.class)
+			.query(rowMapper)
 			.single();
+		if (!existing.target().equals(request.target()) || !existing.action().equals(request.action())
+				|| !existing.dueAt().equals(request.dueAt())) {
+			throw new TimerKeyConflictException(request, existing);
+		}
+		return existing;
+	}
+
+	@Override
+	@Transactional
+	public Timer reschedule(UUID timerId, Instant dueAt) {
+		Instant due = TimerRequest.storedPrecision(dueAt);
+		int updated = jdbc.sql("""
+				UPDATE shared_timer SET status = 'SCHEDULED', due_at = :dueAt, next_attempt_at = :dueAt, attempts = 0,
+				  last_error = NULL, cancelled_at = NULL, locked_by = NULL, locked_until = NULL
+				WHERE id = :id AND status IN ('SCHEDULED', 'CANCELLED', 'DEAD')
+				""")
+			.param("dueAt", timestamp(due))
+			.param("id", timerId)
+			.update();
+		if (updated == 0) {
+			Timer current = find(timerId)
+				.orElseThrow(() -> new IllegalArgumentException("no timer " + timerId));
+			throw new IllegalStateException("timer " + timerId + " is " + current.status()
+					+ " and cannot be rescheduled; schedule a new timer with a new idempotency key");
+		}
+		return find(timerId).orElseThrow();
 	}
 
 	@Override

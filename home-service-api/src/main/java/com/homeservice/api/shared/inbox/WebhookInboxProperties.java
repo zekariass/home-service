@@ -23,8 +23,14 @@ class WebhookInboxProperties {
 	/** Most messages claimed per poll. Illustrative. */
 	private int batchSize = 20;
 
-	/** How long a claim lasts, and the longest a handler's transaction may run. Illustrative. */
+	/** How long a claim lasts before another instance may take the message over. Illustrative. */
 	private Duration lease = Duration.ofMinutes(5);
+
+	/**
+	 * The longest a handler's transaction may run. Shorter than the lease, so a slow handler is
+	 * stopped before another instance may take the item over. Illustrative.
+	 */
+	private Duration executionTimeout = Duration.ofMinutes(4);
 
 	/** How long shutdown waits for a running handler. Illustrative. */
 	private Duration shutdownTimeout = Duration.ofSeconds(30);
@@ -63,6 +69,14 @@ class WebhookInboxProperties {
 
 	public void setLease(Duration lease) {
 		this.lease = lease;
+	}
+
+	public Duration getExecutionTimeout() {
+		return executionTimeout;
+	}
+
+	public void setExecutionTimeout(Duration executionTimeout) {
+		this.executionTimeout = executionTimeout;
 	}
 
 	public Duration getShutdownTimeout() {

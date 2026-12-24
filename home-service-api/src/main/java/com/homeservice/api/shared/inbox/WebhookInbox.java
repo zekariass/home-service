@@ -9,7 +9,8 @@ public interface WebhookInbox {
 	/**
 	 * Redacts and stores a webhook, unless the same source and external event ID is already
 	 * stored, and returns quickly: processing happens later, on a worker. Joins the caller's
-	 * transaction if there is one; the webhook is safe once that commits.
+	 * transaction if there is one; the webhook is safe once that commits. A duplicate whose body
+	 * differs from the stored one is logged and flagged in the receipt, and its body is dropped.
 	 */
 	WebhookReceipt store(InboundWebhook webhook);
 

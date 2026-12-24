@@ -30,5 +30,7 @@ CREATE TABLE shared_timer
 );
 -- The scheduler's poll: scheduled timers by next attempt.
 CREATE INDEX shared_timer_due_idx ON shared_timer (next_attempt_at) WHERE status = 'SCHEDULED';
+-- Dead timers, for the homeservice.timers.dead gauge and Admin.
+CREATE INDEX shared_timer_dead_idx ON shared_timer (id) WHERE status = 'DEAD';
 -- Listing and cancelling the timers of one record (Admin, Design §15.8).
 CREATE INDEX shared_timer_target_idx ON shared_timer (target_type, target_id);

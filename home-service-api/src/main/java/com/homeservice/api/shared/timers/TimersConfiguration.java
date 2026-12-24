@@ -3,6 +3,7 @@ package com.homeservice.api.shared.timers;
 import java.time.Clock;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,6 +12,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 import com.homeservice.api.shared.work.DurableWorkQueue;
 import com.homeservice.api.shared.work.QueueWorker;
+import com.homeservice.api.shared.work.StuckWorkGauge;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -37,9 +41,17 @@ class TimersConfiguration {
 				settings(properties, QueueWorker.newWorkerId("timers")), properties.isEnabled());
 	}
 
+	@Bean
+	SmartInitializingSingleton deadTimersGauge(ObjectProvider<MeterRegistry> registry, JdbcClient jdbc) {
+		return () -> registry.ifAvailable(meters -> StuckWorkGauge.register(meters, "homeservice.timers.dead",
+				"Timers whose handler failed on every allowed attempt", jdbc,
+				"SELECT count(*) FROM shared_timer WHERE status = 'DEAD'"));
+	}
+
 	static QueueWorker.Settings settings(TimersProperties properties, String workerId) {
 		return new QueueWorker.Settings(workerId, properties.getPollInterval(), properties.getBatchSize(),
-				properties.getLease(), properties.getRetry().toPolicy(), properties.getShutdownTimeout());
+				properties.getLease(), properties.getExecutionTimeout(), properties.getRetry().toPolicy(),
+				properties.getShutdownTimeout());
 	}
 
 }

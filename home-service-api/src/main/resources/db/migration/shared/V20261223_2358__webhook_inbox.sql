@@ -12,6 +12,9 @@ CREATE TABLE shared_webhook_inbox
     headers           JSONB                    NOT NULL DEFAULT '{}'::jsonb,
     -- The request body as received, after redaction.
     payload           TEXT                     NOT NULL,
+    -- SHA-256 (hex) of the body as received, before redaction. A redelivery with another body
+    -- under the same event ID is reported, not stored.
+    payload_sha256    TEXT                     NOT NULL,
     received_at       TIMESTAMP WITH TIME ZONE NOT NULL,
     status            TEXT                     NOT NULL
         CONSTRAINT shared_webhook_inbox_status_check CHECK (status IN ('RECEIVED', 'PROCESSED', 'DEAD')),
@@ -24,3 +27,5 @@ CREATE TABLE shared_webhook_inbox
     CONSTRAINT shared_webhook_inbox_source_event_key UNIQUE (source, external_event_id)
 );
 CREATE INDEX shared_webhook_inbox_due_idx ON shared_webhook_inbox (next_attempt_at) WHERE status = 'RECEIVED';
+-- Dead messages, for the homeservice.inbox.dead gauge and Admin.
+CREATE INDEX shared_webhook_inbox_dead_idx ON shared_webhook_inbox (id) WHERE status = 'DEAD';

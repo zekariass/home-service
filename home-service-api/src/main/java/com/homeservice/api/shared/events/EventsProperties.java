@@ -16,11 +16,17 @@ class EventsProperties {
 	/** Whether this instance resubmits failed publications and purges old records. */
 	private boolean housekeepingEnabled = true;
 
-	/** How often failed publications are resubmitted to their listeners. Illustrative. */
+	/** How often failed publications are checked for resubmission. Illustrative. */
 	private Duration resubmitInterval = Duration.ofMinutes(1);
 
-	/** Failed publications younger than this wait for the next round. Illustrative. */
-	private Duration resubmitMinAge = Duration.ofMinutes(1);
+	/** Wait before resubmitting a publication that failed once. Illustrative. */
+	private Duration resubmitInitialBackoff = Duration.ofMinutes(1);
+
+	/** Longest wait between resubmissions. Illustrative. */
+	private Duration resubmitMaxBackoff = Duration.ofHours(1);
+
+	/** Growth of the wait per failed attempt. Illustrative. */
+	private double resubmitMultiplier = 2.0;
 
 	/** How often old records are purged. Illustrative. */
 	private Duration purgeInterval = Duration.ofHours(1);
@@ -50,12 +56,28 @@ class EventsProperties {
 		this.resubmitInterval = resubmitInterval;
 	}
 
-	public Duration getResubmitMinAge() {
-		return resubmitMinAge;
+	public Duration getResubmitInitialBackoff() {
+		return resubmitInitialBackoff;
 	}
 
-	public void setResubmitMinAge(Duration resubmitMinAge) {
-		this.resubmitMinAge = resubmitMinAge;
+	public void setResubmitInitialBackoff(Duration resubmitInitialBackoff) {
+		this.resubmitInitialBackoff = resubmitInitialBackoff;
+	}
+
+	public Duration getResubmitMaxBackoff() {
+		return resubmitMaxBackoff;
+	}
+
+	public void setResubmitMaxBackoff(Duration resubmitMaxBackoff) {
+		this.resubmitMaxBackoff = resubmitMaxBackoff;
+	}
+
+	public double getResubmitMultiplier() {
+		return resubmitMultiplier;
+	}
+
+	public void setResubmitMultiplier(double resubmitMultiplier) {
+		this.resubmitMultiplier = resubmitMultiplier;
 	}
 
 	public Duration getPurgeInterval() {

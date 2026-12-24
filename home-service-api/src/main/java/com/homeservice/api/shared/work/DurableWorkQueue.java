@@ -146,7 +146,10 @@ public final class DurableWorkQueue<T> {
 
 	/**
 	 * Runs {@code work} on the item in one transaction and marks it done, or records the failure.
-	 * The transaction is limited to {@code timeout}, which should not exceed the claim's lease.
+	 * The transaction is limited to {@code timeout}, which should be shorter than the claim's lease.
+	 * If it is not, and the lease runs out while the work is still running, another worker may
+	 * claim the item; its own execution then waits for this transaction's row lock and skips the
+	 * item once this one has marked it done.
 	 */
 	public Outcome execute(UUID id, Consumer<T> work, RetryPolicy retryPolicy, Duration timeout) {
 		String lockSql = """
@@ -191,10 +194,18 @@ public final class DurableWorkQueue<T> {
 		}
 	}
 
-	/** Gives up the leases {@code workerId} still holds, so other workers can claim the items now. */
+	/**
+	 * Gives up the leases {@code workerId} still holds, so other workers can claim the items now.
+	 * Items locked at this moment (a handler still running, here or elsewhere) are skipped rather
+	 * than waited for, so a hung handler cannot stall shutdown; their leases simply run out.
+	 */
 	public int release(String workerId) {
 		String sql = """
-				UPDATE %s SET locked_by = NULL, locked_until = NULL WHERE locked_by = :worker AND status = :pending
+				WITH held AS MATERIALIZED (
+				  SELECT id FROM %1$s WHERE locked_by = :worker AND status = :pending FOR UPDATE SKIP LOCKED)
+				UPDATE %1$s AS item SET locked_by = NULL, locked_until = NULL
+				FROM held
+				WHERE item.id = held.id
 				""".formatted(definition.table());
 		Integer released = transactions.execute(status -> jdbc.sql(sql)
 			.param("worker", workerId)
