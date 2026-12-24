@@ -3,7 +3,7 @@
 -- environment. The category, service, variants, inclusions, exclusions and zone availability are
 -- sample data (illustrative = true), not the launch catalogue, and carry NO PRICES: pricing is
 -- configured separately (P0.23).
--- OPEN-QUESTION (P0.21 PR, "launch catalogue"): operations define the launch catalogue for
+-- OPEN-QUESTION (P0.21, https://github.com/zekariass/home-service/pull/29, "launch catalogue"): operations define the launch catalogue for
 -- Ethiopia (Design §3.1 lists the categories); these illustrative rows are replaced then.
 --
 -- The service's illustrative form is a published catalogue.form configuration version, which only
