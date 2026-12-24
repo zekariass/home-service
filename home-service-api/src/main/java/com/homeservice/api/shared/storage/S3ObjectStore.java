@@ -125,8 +125,11 @@ class S3ObjectStore implements ObjectStore, AutoCloseable {
 	}
 
 	@Override
-	public PresignedUpload presignPut(String key, Duration expiry, FileContentType contentType, long contentLength) {
-		PutObjectRequest put = putRequest(key, contentType, contentLength).build();
+	public PresignedUpload presignPut(String key, Duration expiry, FileContentType contentType, long contentLength,
+			byte[] sha256) {
+		PutObjectRequest put = putRequest(key, contentType, contentLength)
+			.checksumSHA256(Base64.getEncoder().encodeToString(sha256))
+			.build();
 		PresignedPutObjectRequest presigned = this.presigner
 			.presignPutObject(presign -> presign.signatureDuration(expiry).putObjectRequest(put));
 		Map<String, List<String>> headers = presigned.signedHeaders()

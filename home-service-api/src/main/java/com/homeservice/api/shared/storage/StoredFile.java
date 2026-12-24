@@ -17,7 +17,8 @@ import org.jspecify.annotations.Nullable;
  * @param status where the file is in its life
  * @param contentType the type detected from the bytes; {@code null} until validated
  * @param sizeBytes the size in bytes; {@code null} until validated
- * @param sha256 the SHA-256 checksum of the content, lower-case hex; {@code null} until validated
+ * @param sha256 the SHA-256 checksum of the content, lower-case hex: the client's declaration
+ * while pending, verified against the content once available
  * @param createdAt when the file record was created
  * @param retentionUntil when the file is due for deletion
  * @param deletedAt when the object was deleted, if it was

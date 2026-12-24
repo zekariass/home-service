@@ -83,6 +83,73 @@ class ContentInspectorTests {
 	}
 
 	@Test
+	void rejectsPdfLinkFormAndRemoteActions() {
+		assertRejected(pdfWith("/Annots [<< /A << /S /URI /URI (https://example.invalid) >> >>]"),
+				Reason.SUSPICIOUS_CONTENT);
+		assertRejected(pdfWith("/AcroForm << /A << /S /SubmitForm >> >>"), Reason.SUSPICIOUS_CONTENT);
+		assertRejected(pdfWith("/OpenAction << /S /GoToR /F (other.pdf) >>"), Reason.SUSPICIOUS_CONTENT);
+		assertRejected(pdfWith("/OpenAction << /S /ImportData >>"), Reason.SUSPICIOUS_CONTENT);
+	}
+
+	@Test
+	void aStreamKeywordInACommentOrStringCannotHideActiveContent() {
+		// Without comment and string handling, "stream" here would skip ahead to "endstream".
+		assertRejected(ascii("""
+				%PDF-1.4
+				%>>stream
+				1 0 obj << /OpenAction << /S /JavaScript >> >> endobj
+				% endstream
+				trailer << /Root 1 0 R >>
+				%%EOF
+				"""), Reason.SUSPICIOUS_CONTENT);
+		assertRejected(ascii("""
+				%PDF-1.4
+				1 0 obj << /Title (>>stream
+				) /OpenAction << /S /JavaScript >> /Subject (endstream) >> endobj
+				trailer << /Root 1 0 R >>
+				%%EOF
+				"""), Reason.SUSPICIOUS_CONTENT);
+	}
+
+	@Test
+	void aStreamKeywordNotAfterADictionaryDoesNotStartStreamData() {
+		assertRejected(ascii("""
+				%PDF-1.4
+				1 0 obj [ 1 ] stream
+				/JavaScript
+				endstream
+				trailer << /Root 1 0 R >>
+				%%EOF
+				"""), Reason.SUSPICIOUS_CONTENT);
+	}
+
+	@Test
+	void rejectsAPdfWithAnUnterminatedString() {
+		assertRejected(pdfWith("/Title (never closed"), Reason.SUSPICIOUS_CONTENT);
+	}
+
+	@Test
+	void acceptsAPdfWithStringsAndCommentsThatAreHarmless() {
+		assertThat(ContentInspector.inspect(pdfWith("/Title (Fake test \\(1\\) document) % a comment")))
+			.isEqualTo(FileContentType.PDF);
+	}
+
+	@Test
+	void rejectsSvgIframeAndOtherEmbeddableMarkupInsideAnImage() {
+		assertRejected(TestFiles.pngWithChunk("tEXt", ascii("Comment\0<svg onload=alert(1)>")), Reason.SUSPICIOUS_CONTENT);
+		assertRejected(TestFiles.pngWithChunk("tEXt", ascii("Comment\0<iframe src=x>")), Reason.SUSPICIOUS_CONTENT);
+		assertRejected(TestFiles.pngWithChunk("tEXt", ascii("Comment\0<object data=x>")), Reason.SUSPICIOUS_CONTENT);
+		assertRejected(TestFiles.pngWithChunk("tEXt", ascii("Comment\0<embed src=x>")), Reason.SUSPICIOUS_CONTENT);
+		assertRejected(TestFiles.pngWithChunk("tEXt", ascii("Comment\0<BODY onload=x>")), Reason.SUSPICIOUS_CONTENT);
+	}
+
+	@Test
+	void anSvgPrefixWithoutATagEndIsNotMarkup() {
+		assertThat(ContentInspector.inspect(TestFiles.pngWithChunk("tEXt", ascii("Comment\0<svgx"))))
+			.isEqualTo(FileContentType.PNG);
+	}
+
+	@Test
 	void rejectsPdfJavaScriptHiddenBehindNameEscapes() {
 		assertRejected(pdfWith("/OpenAction << /S /J#61vaScript >>"), Reason.SUSPICIOUS_CONTENT);
 	}

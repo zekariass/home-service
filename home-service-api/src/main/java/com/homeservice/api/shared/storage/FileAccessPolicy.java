@@ -9,6 +9,10 @@ package com.homeservice.api.shared.storage;
  * and {@link FileClassification#CHILD_OR_ELDERLY} file, and allows a
  * {@link FileClassification#NORMAL} file only to a request acting as the file's owner.
  * Implementations must fail closed: when in doubt, return {@code false}.
+ * <p>
+ * Only the identity and access module (or this package's default) may define the bean;
+ * {@code FileAccessPolicyBoundaryTests} fails the build otherwise, and the active policy is
+ * logged at startup.
  */
 @FunctionalInterface
 public interface FileAccessPolicy {

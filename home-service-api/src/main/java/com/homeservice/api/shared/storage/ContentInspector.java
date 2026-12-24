@@ -21,15 +21,21 @@ import com.homeservice.api.shared.storage.UploadRejectedException.Reason;
  * {@code %%EOF}. Appending a ZIP, JAR or script to an image is the classic polyglot.</li>
  * <li><b>No ZIP archive.</b> A ZIP is read from its end-of-central-directory record, which sits in
  * the last 64 KiB of the file, so that tail is searched for it.</li>
- * <li><b>No markup or script</b> anywhere ({@code <script}, {@code <html}, {@code <?php},
+ * <li><b>No markup or script</b> anywhere ({@code <script}, {@code <html}, {@code <body},
+ * {@code <iframe}, {@code <object}, {@code <embed}, {@code <svg}, {@code <?php},
  * {@code <!doctype}), which a browser could otherwise render if the file was ever served
  * inline.</li>
- * <li><b>No active PDF content</b>: JavaScript, launch actions, embedded files, rich media or XFA
- * forms. Names are decoded from PDF's {@code #xx} escapes before comparing.</li>
+ * <li><b>No active PDF content</b>: JavaScript, launch, remote and embedded go-to actions, URI,
+ * form submission and data import actions, embedded files, rich media or XFA forms. Names are
+ * decoded from PDF's {@code #xx} escapes before comparing. Comments and literal strings are
+ * skipped as PDF defines them, so a {@code stream} keyword inside one cannot hide what follows,
+ * and only a {@code stream} directly after a dictionary ({@code >>}) starts stream data.</li>
  * </ul>
- * Limits: content inside compressed PDF object streams is not inflated, so this is a filter, not
- * a malware scanner. Files are always downloaded as attachments with a fixed content type, never
- * rendered by the API. A malware scan is listed as a follow-up.
+ * <b>Limits: this is a best-effort filter, not a guarantee and not a malware scanner.</b> Content
+ * inside compressed PDF object streams is not inflated, so active content can hide there. Files
+ * are always downloaded as attachments with a fixed content type, never rendered by the API. Real
+ * PDF parsing or content disarm and reconstruction, plus a malware scan, are follow-ups required
+ * before staff download sensitive files.
  */
 final class ContentInspector {
 
@@ -48,11 +54,15 @@ final class ContentInspector {
 	/** The end-of-central-directory record (22 bytes) plus the longest possible ZIP comment. */
 	private static final int ZIP_TAIL_SEARCH_BYTES = 22 + 0xFFFF;
 
-	private static final List<byte[]> MARKUP_MARKERS = List.of(ascii("<script"), ascii("<html"), ascii("<?php"),
-			ascii("<!doctype"));
+	/** Long enough that compressed image or PDF data almost never contains one by chance. */
+	private static final List<byte[]> MARKUP_MARKERS = List.of(ascii("<script"), ascii("<html"), ascii("<body"),
+			ascii("<iframe"), ascii("<object"), ascii("<embed"), ascii("<?php"), ascii("<!doctype"));
 
-	private static final Set<String> ACTIVE_PDF_NAMES = Set.of("JavaScript", "JS", "Launch", "EmbeddedFile",
-			"EmbeddedFiles", "RichMedia", "XFA");
+	/** Too short to search alone: only counts when followed by whitespace, {@code >} or {@code /}. */
+	private static final byte[] SVG_MARKER = ascii("<svg");
+
+	private static final Set<String> ACTIVE_PDF_NAMES = Set.of("JavaScript", "JS", "Launch", "GoToR", "GoToE", "URI",
+			"SubmitForm", "ImportData", "EmbeddedFile", "EmbeddedFiles", "RichMedia", "XFA");
 
 	private ContentInspector() {
 	}
@@ -145,23 +155,36 @@ final class ContentInspector {
 	}
 
 	/**
-	 * Scans every PDF name token ({@code /Name}) outside stream data, decoding {@code #xx}
-	 * escapes. Stream data ({@code stream} to {@code endstream}) is binary, usually compressed, and
-	 * skipped: scanning it would reject ordinary files on chance byte sequences.
+	 * Scans every PDF name token ({@code /Name}) outside comments, literal strings and stream data,
+	 * decoding {@code #xx} escapes. Stream data ({@code stream} to {@code endstream}) is binary,
+	 * usually compressed, and skipped: scanning it would reject ordinary files on chance byte
+	 * sequences. Malformed structure (an unterminated string or stream) counts as active content.
 	 */
 	private static boolean hasActivePdfContent(byte[] content) {
 		int i = 0;
 		while (i < content.length) {
+			byte current = content[i];
+			if (current == '%') {
+				i = endOfLine(content, i);
+				continue;
+			}
+			if (current == '(') {
+				int end = endOfLiteralString(content, i);
+				if (end < 0) {
+					return true;
+				}
+				i = end;
+				continue;
+			}
 			if (isStreamStart(content, i)) {
 				int end = indexOf(content, PDF_END_STREAM, i + PDF_STREAM.length, false);
 				if (end < 0) {
-					// An unterminated stream is malformed; refuse rather than guess.
 					return true;
 				}
 				i = end + PDF_END_STREAM.length;
 				continue;
 			}
-			if (content[i] != '/') {
+			if (current != '/') {
 				i++;
 				continue;
 			}
@@ -188,7 +211,40 @@ final class ContentInspector {
 		return false;
 	}
 
-	/** The {@code stream} keyword: not preceded by a letter, followed by an end of line. */
+	/** The index of the end of line that ends the comment starting at {@code start}. */
+	private static int endOfLine(byte[] content, int start) {
+		int i = start;
+		while (i < content.length && content[i] != '\r' && content[i] != '\n') {
+			i++;
+		}
+		return i;
+	}
+
+	/**
+	 * The index after the literal string starting at {@code start}: balanced parentheses, with
+	 * backslash escapes. -1 if it is never closed.
+	 */
+	private static int endOfLiteralString(byte[] content, int start) {
+		int depth = 0;
+		for (int i = start; i < content.length; i++) {
+			byte value = content[i];
+			if (value == '\\') {
+				i++;
+			}
+			else if (value == '(') {
+				depth++;
+			}
+			else if (value == ')' && --depth == 0) {
+				return i + 1;
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * The {@code stream} keyword: directly after a stream dictionary's {@code >>} (whitespace
+	 * allowed between), and followed by an end of line, as PDF requires.
+	 */
 	private static boolean isStreamStart(byte[] content, int i) {
 		if (content[i] != 's' || !matchesAt(content, PDF_STREAM, i)) {
 			return false;
@@ -197,7 +253,11 @@ final class ContentInspector {
 		if (after >= content.length || (content[after] != '\r' && content[after] != '\n')) {
 			return false;
 		}
-		return i == 0 || !Character.isLetter((char) (content[i - 1] & 0xFF));
+		int before = i - 1;
+		while (before >= 0 && isPdfWhitespace(content[before])) {
+			before--;
+		}
+		return before >= 1 && content[before] == '>' && content[before - 1] == '>';
 	}
 
 	private static boolean hasZipArchive(byte[] content) {
@@ -206,7 +266,17 @@ final class ContentInspector {
 	}
 
 	private static boolean hasMarkup(byte[] content) {
-		return MARKUP_MARKERS.stream().anyMatch(marker -> indexOf(content, marker, 0, true) >= 0);
+		if (MARKUP_MARKERS.stream().anyMatch(marker -> indexOf(content, marker, 0, true) >= 0)) {
+			return true;
+		}
+		for (int i = indexOf(content, SVG_MARKER, 0, true); i >= 0; i = indexOf(content, SVG_MARKER, i + 1, true)) {
+			int after = i + SVG_MARKER.length;
+			if (after < content.length
+					&& (isPdfWhitespace(content[after]) || content[after] == '>' || content[after] == '/')) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Index of {@code pattern} in {@code content} from {@code from}, ASCII case-insensitive if asked. */

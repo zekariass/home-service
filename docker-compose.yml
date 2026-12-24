@@ -57,7 +57,8 @@ services:
       RUSTFS_CONSOLE_ENABLE: "true"
     ports:
       - "${OBJECT_STORAGE_PORT:-59000}:9000"
-      - "${OBJECT_STORAGE_CONSOLE_PORT:-59001}:9001"
+      # The console listens on this machine only.
+      - "127.0.0.1:${OBJECT_STORAGE_CONSOLE_PORT:-59001}:9001"
     volumes:
       - object-storage-data:/data
     healthcheck:

@@ -44,6 +44,15 @@ class StoragePropertiesTests {
 	}
 
 	@Test
+	void refusesAnAbandonedUploadWindowNotLongerThanTheUploadUrlPlusSkew() {
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> new StorageProperties(URI.create("http://localhost:1"), null, "us-east-1", "bucket", true,
+					"a", "b", EncryptionMode.AES256, null, true, Duration.ofMinutes(5), Duration.ofMinutes(10),
+					Duration.ofMinutes(15), RETENTION, allPurposes()))
+			.withMessageContaining("abandoned-upload-after");
+	}
+
+	@Test
 	void refusesAPurposeWithoutRules() {
 		Map<FilePurpose, PurposeRules> purposes = allPurposes();
 		purposes.remove(FilePurpose.HEALTH_CERTIFICATE);

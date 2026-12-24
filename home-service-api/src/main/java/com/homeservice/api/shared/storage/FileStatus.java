@@ -9,6 +9,12 @@ public enum FileStatus {
 	/** The content passed validation and can be downloaded. */
 	AVAILABLE,
 
+	/**
+	 * Claimed for deletion: the object is being deleted. No URL is issued and no upload is
+	 * completed for it. The retention job finishes deleting files left in this state.
+	 */
+	DELETING,
+
 	/** The content failed validation. The object was deleted. */
 	REJECTED,
 

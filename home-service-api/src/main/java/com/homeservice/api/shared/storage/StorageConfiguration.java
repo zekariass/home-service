@@ -2,7 +2,10 @@ package com.homeservice.api.shared.storage;
 
 import java.time.Clock;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -33,6 +36,8 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 @EnableConfigurationProperties(StorageProperties.class)
 class StorageConfiguration {
 
+	private static final Logger log = LoggerFactory.getLogger(StorageConfiguration.class);
+
 	@Bean(destroyMethod = "close")
 	S3ObjectStore objectStore(StorageProperties properties) {
 		AwsCredentialsProvider credentials = credentials(properties);
@@ -61,10 +66,13 @@ class StorageConfiguration {
 	@Bean
 	FileStorageService fileStorageService(StoredFileRepository files, ObjectStore objectStore,
 			StorageProperties properties, Clock clock, ObjectProvider<FileAccessPolicy> accessPolicy,
-			ObjectProvider<FileAccessRecorder> accessRecorder) {
-		return new FileStorageService(files, objectStore, properties, clock,
-				accessPolicy.getIfAvailable(OwnerOnlyFileAccessPolicy::new),
-				accessRecorder.getIfAvailable(LoggingFileAccessRecorder::new));
+			ObjectProvider<FileAccessRecorder> accessRecorder, MeterRegistry meters) {
+		FileAccessPolicy policy = accessPolicy.getIfAvailable(OwnerOnlyFileAccessPolicy::new);
+		FileAccessRecorder recorder = accessRecorder.getIfAvailable(LoggingFileAccessRecorder::new);
+		// Which policy decides who gets sensitive files is a security fact operators must see.
+		log.info("File storage uses access policy {} and access recorder {}", policy.getClass().getName(),
+				recorder.getClass().getName());
+		return new FileStorageService(files, objectStore, properties, clock, policy, recorder, meters);
 	}
 
 	private static AwsCredentialsProvider credentials(StorageProperties properties) {

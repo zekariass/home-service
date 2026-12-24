@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
@@ -285,7 +288,8 @@ class FileStorageIntegrationTest {
 				Reason.TOO_LARGE);
 		assertThatExceptionOfType(UploadRejectedException.class)
 			.isThrownBy(() -> this.storage.requestUpload(
-					newFile(FilePurpose.COMPLETION_PHOTO, FileClassification.NORMAL, "image/jpeg"), limit + 1))
+					newFile(FilePurpose.COMPLETION_PHOTO, FileClassification.NORMAL, "image/jpeg"), limit + 1,
+					hex(new byte[0])))
 			.satisfies(ex -> assertThat(ex.reason()).isEqualTo(Reason.TOO_LARGE));
 		assertRejected(FilePurpose.COMPLETION_PHOTO, FileClassification.NORMAL, "image/jpeg", new byte[0],
 				Reason.EMPTY);
@@ -297,7 +301,7 @@ class FileStorageIntegrationTest {
 		byte[] content = TestFiles.png();
 		UploadSlot slot = this.storage.requestUpload(
 				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
-				content.length);
+				content.length, hex(content));
 		assertThat(this.storage.find(slot.fileId())).hasValueSatisfying(
 				file -> assertThat(file.status()).isEqualTo(FileStatus.PENDING));
 
@@ -316,7 +320,8 @@ class FileStorageIntegrationTest {
 	void aSpoofedPresignedUploadIsRejectedAndDeleted() throws Exception {
 		byte[] html = TestFiles.html();
 		UploadSlot slot = this.storage.requestUpload(
-				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"), html.length);
+				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"), html.length,
+				hex(html));
 		assertThat(put(slot, html).statusCode()).isEqualTo(200);
 
 		assertThatExceptionOfType(UploadRejectedException.class)
@@ -334,7 +339,7 @@ class FileStorageIntegrationTest {
 		byte[] content = TestFiles.png();
 		UploadSlot slot = this.storage.requestUpload(
 				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
-				content.length);
+				content.length, hex(content));
 
 		assertThat(put(slot, TestFiles.concat(content, content)).statusCode()).isEqualTo(403);
 		assertThatExceptionOfType(UploadRejectedException.class)
@@ -356,18 +361,160 @@ class FileStorageIntegrationTest {
 		assertThat(child.retentionUntil()).isEqualTo(clock.instant().plus(Duration.ofDays(365)));
 
 		clock.advance(Duration.ofDays(365).minusSeconds(1));
-		assertThat(service.purgeExpired(100)).as("one second before the first retention date").isZero();
+		service.purgeExpired(100);
+		assertAvailable(child);
+		assertAvailable(sensitive);
+		assertAvailable(normal);
 
 		clock.advance(Duration.ofSeconds(1));
-		assertThat(service.purgeExpired(100)).isEqualTo(1);
+		service.purgeExpired(100);
 		assertDeleted(child, clock.instant());
 		assertAvailable(sensitive);
 		assertAvailable(normal);
 
 		clock.advance(Duration.ofDays(365));
-		assertThat(service.purgeExpired(100)).isEqualTo(1);
+		service.purgeExpired(100);
 		assertDeleted(sensitive, clock.instant());
 		assertAvailable(normal);
+	}
+
+	@Test
+	void aPresignedUploadUrlCannotOverwriteValidatedContent() throws Exception {
+		byte[] content = TestFiles.png();
+		UploadSlot slot = this.storage.requestUpload(
+				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
+				content.length, hex(content));
+		assertThat(slot.requiredHeaders().keySet()).anyMatch(header -> header.equalsIgnoreCase("x-amz-checksum-sha256"));
+		assertThat(put(slot, content).statusCode()).isEqualTo(200);
+		this.storage.completeUpload(slot.fileId());
+
+		// Same URL, same length, different content: markup the validation would have refused.
+		byte[] attack = new byte[content.length];
+		java.util.Arrays.fill(attack, (byte) ' ');
+		byte[] markup = TestFiles.ascii("<html><script>alert(1)</script>");
+		System.arraycopy(markup, 0, attack, 0, Math.min(markup.length, attack.length));
+		HttpResponse<byte[]> reused = put(slot, attack);
+
+		assertThat(reused.statusCode()).as("re-used upload URL").isBetween(400, 499);
+		assertThat(this.objectStore.read(storageKey(slot.fileId()), 1_000_000)).hasValue(content);
+	}
+
+	@Test
+	void anUploadWithADifferentChecksumIsRefused() throws Exception {
+		byte[] content = TestFiles.png();
+		byte[] other = TestFiles.jpeg();
+		UploadSlot slot = this.storage.requestUpload(
+				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
+				content.length, hex(other));
+
+		assertThat(put(slot, content).statusCode()).isBetween(400, 499);
+		assertThatExceptionOfType(UploadRejectedException.class).isThrownBy(() -> this.storage.requestUpload(
+				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
+				content.length, "not-a-checksum"))
+			.satisfies(ex -> assertThat(ex.reason()).isEqualTo(Reason.INVALID_CHECKSUM));
+	}
+
+	@Test
+	void aDeletionDuringValidationNeverLeavesAnAvailableFileWithoutItsObject() throws Exception {
+		UUID[] fileId = new UUID[1];
+		ObjectStore racing = new ForwardingObjectStore(this.objectStore) {
+			@Override
+			public java.util.Optional<byte[]> read(String key, long maxBytes) {
+				java.util.Optional<byte[]> content = super.read(key, maxBytes);
+				// Another request deletes the file while this one validates it.
+				FileStorageIntegrationTest.this.storage.delete(fileId[0]);
+				return content;
+			}
+		};
+		FileStorageService service = service(racing, new OwnerOnlyFileAccessPolicy(), new LoggingFileAccessRecorder(),
+				new SimpleMeterRegistry());
+		byte[] content = TestFiles.png();
+		UploadSlot slot = service.requestUpload(
+				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
+				content.length, hex(content));
+		fileId[0] = slot.fileId();
+		assertThat(put(slot, content).statusCode()).isEqualTo(200);
+
+		assertThatExceptionOfType(OptimisticLockingFailureException.class)
+			.isThrownBy(() -> service.completeUpload(slot.fileId()));
+
+		assertThat(this.storage.find(slot.fileId())).hasValueSatisfying(
+				file -> assertThat(file.status()).isEqualTo(FileStatus.DELETED));
+		assertThat(this.objectStore.metadata(storageKey(slot.fileId()))).isEmpty();
+	}
+
+	@Test
+	void anUploadCompletedAfterItsWindowIsRefused() throws Exception {
+		TestClock clock = this.clock.fixAt(Instant.parse("2020-09-01T00:00:00Z"));
+		byte[] content = TestFiles.png();
+		UploadSlot slot = this.storage.requestUpload(
+				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
+				content.length, hex(content));
+		assertThat(put(slot, content).statusCode()).isEqualTo(200);
+
+		clock.advance(this.properties.abandonedUploadAfter());
+
+		assertThatExceptionOfType(UploadRejectedException.class)
+			.isThrownBy(() -> this.storage.completeUpload(slot.fileId()))
+			.satisfies(ex -> assertThat(ex.reason()).isEqualTo(Reason.UPLOAD_EXPIRED));
+		assertThat(this.storage.find(slot.fileId())).hasValueSatisfying(
+				file -> assertThat(file.status()).isEqualTo(FileStatus.PENDING));
+	}
+
+	@Test
+	void noDownloadUrlIsIssuedOnceTheRetentionDateHasPassed() {
+		TestClock clock = this.clock.fixAt(Instant.parse("2020-02-01T00:00:00Z"));
+		StoredFile stored = storeNormalPhoto();
+
+		clock.advance(Duration.between(stored.createdAt(), stored.retentionUntil()));
+
+		assertThatExceptionOfType(StoredFileNotFoundException.class)
+			.isThrownBy(() -> this.storage.issueDownloadUrl(new FileAccessRequest(this.provider), stored.id()));
+	}
+
+	@Test
+	void aFileThatKeepsFailingToPurgeBacksOffAndDoesNotBlockTheOthers() {
+		TestClock clock = this.clock.fixAt(Instant.parse("2020-03-01T00:00:00Z"));
+		String[] failingKey = new String[1];
+		ObjectStore failing = new ForwardingObjectStore(this.objectStore) {
+			@Override
+			public void delete(String key) {
+				if (key.equals(failingKey[0])) {
+					throw new IllegalStateException("store unavailable");
+				}
+				super.delete(key);
+			}
+		};
+		SimpleMeterRegistry meters = new SimpleMeterRegistry();
+		FileStorageService service = service(failing, new OwnerOnlyFileAccessPolicy(), new LoggingFileAccessRecorder(),
+				meters);
+		StoredFile stuck = service.store(newFile(FilePurpose.COMPLETION_PHOTO, FileClassification.CHILD_OR_ELDERLY,
+				"image/jpeg"), new ByteArrayInputStream(TestFiles.jpeg()));
+		failingKey[0] = storageKey(stuck.id());
+		clock.advance(Duration.ofDays(1));
+		StoredFile next = service.store(newFile(FilePurpose.COMPLETION_PHOTO, FileClassification.CHILD_OR_ELDERLY,
+				"image/jpeg"), new ByteArrayInputStream(TestFiles.jpeg()));
+		clock.advance(Duration.ofDays(366));
+
+		// The stuck file has the earliest retention date, so it comes first, and fails.
+		service.purgeExpired(1);
+		StoredFileEntity afterFailure = this.repository.findById(stuck.id()).orElseThrow();
+		assertThat(afterFailure.status()).isEqualTo(FileStatus.DELETING);
+		assertThat(afterFailure.purgeAttempts()).isEqualTo(1);
+		assertThat(afterFailure.nextPurgeAttemptAt()).isEqualTo(clock.instant().plus(FileStorageService.FIRST_PURGE_BACKOFF));
+		assertThat(meters.counter(FileStorageService.PURGE_FAILURES_METRIC).count()).isEqualTo(1.0);
+		assertThatExceptionOfType(StoredFileNotFoundException.class)
+			.isThrownBy(() -> service.issueDownloadUrl(new FileAccessRequest(this.provider), stuck.id()));
+
+		// The next run skips it until its next attempt, so the other file is purged.
+		service.purgeExpired(1);
+		assertDeleted(next, clock.instant());
+
+		// Once due again, and the store works, the unfinished deletion is completed.
+		clock.advance(FileStorageService.FIRST_PURGE_BACKOFF);
+		failingKey[0] = null;
+		service.purgeExpired(1);
+		assertDeleted(stuck, clock.instant());
 	}
 
 	@Test
@@ -377,12 +524,12 @@ class FileStorageIntegrationTest {
 		byte[] content = TestFiles.png();
 		UploadSlot slot = service.requestUpload(
 				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
-				content.length);
+				content.length, hex(content));
 		// The URL is signed with the real time, so the upload works although the clock is old.
 		assertThat(put(slot, content).statusCode()).isEqualTo(200);
 
 		clock.advance(this.properties.abandonedUploadAfter());
-		assertThat(service.purgeExpired(100)).isEqualTo(1);
+		service.purgeExpired(100);
 
 		assertThat(service.find(slot.fileId())).hasValueSatisfying(
 				file -> assertThat(file.status()).isEqualTo(FileStatus.DELETED));
@@ -437,8 +584,16 @@ class FileStorageIntegrationTest {
 	}
 
 	private FileStorageService service(FileAccessPolicy policy, FileAccessRecorder recorder) {
-		return new FileStorageService(this.repository, this.objectStore, this.properties, this.clock, policy,
-				recorder);
+		return service(this.objectStore, policy, recorder, new SimpleMeterRegistry());
+	}
+
+	private FileStorageService service(ObjectStore objects, FileAccessPolicy policy, FileAccessRecorder recorder,
+			MeterRegistry meters) {
+		return new FileStorageService(this.repository, objects, this.properties, this.clock, policy, recorder, meters);
+	}
+
+	private static String hex(byte[] content) throws Exception {
+		return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
 	}
 
 	private String storageKey(UUID fileId) {

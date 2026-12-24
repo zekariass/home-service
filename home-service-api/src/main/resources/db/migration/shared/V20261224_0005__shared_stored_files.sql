@@ -11,15 +11,19 @@ CREATE TABLE stored_files (
     classification  varchar(32)  NOT NULL
                     CHECK (classification IN ('NORMAL', 'SENSITIVE', 'CHILD_OR_ELDERLY')),
     status          varchar(16)  NOT NULL
-                    CHECK (status IN ('PENDING', 'AVAILABLE', 'REJECTED', 'DELETED')),
+                    CHECK (status IN ('PENDING', 'AVAILABLE', 'DELETING', 'REJECTED', 'DELETED')),
     -- While PENDING: the declared type and size. Once AVAILABLE: detected from the bytes.
     content_type    varchar(100) NOT NULL,
     size_bytes      bigint       NOT NULL CHECK (size_bytes > 0),
-    -- Lower-case hex SHA-256 of the content, known once the content is validated.
+    -- Lower-case hex SHA-256: declared by the client while PENDING (and signed into the upload
+    -- URL), verified against the content once AVAILABLE.
     checksum_sha256 varchar(64)  CHECK (checksum_sha256 ~ '^[0-9a-f]{64}$'),
     storage_key     varchar(200) NOT NULL UNIQUE,
     retention_until timestamptz  NOT NULL,
     deleted_at      timestamptz,
+    -- Retention job bookkeeping: failed attempts back off so they don't block other files.
+    purge_attempts        integer     NOT NULL DEFAULT 0 CHECK (purge_attempts >= 0),
+    next_purge_attempt_at timestamptz,
     version         bigint       NOT NULL,
     created_at      timestamptz  NOT NULL,
     updated_at      timestamptz  NOT NULL,

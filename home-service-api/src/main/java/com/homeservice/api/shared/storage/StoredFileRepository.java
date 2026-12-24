@@ -12,15 +12,21 @@ import org.springframework.data.jpa.repository.Query;
 interface StoredFileRepository extends JpaRepository<StoredFileEntity, UUID> {
 
 	/**
-	 * The current market's files whose object must be deleted: past their retention date, or
-	 * presigned uploads never completed. Oldest retention date first.
+	 * The current market's files whose object must be deleted: past their retention date,
+	 * presigned uploads never completed, and deletions left unfinished. Files whose last purge
+	 * attempt failed are skipped until their next attempt is due, so they can't block the rest.
+	 * Oldest retention date first.
 	 */
 	@Query("""
 			select f from StoredFileEntity f
 			where f.deletedAt is null
-			  and (f.retentionUntil <= :now or (f.status = :pending and f.createdAt <= :abandonedBefore))
+			  and (f.nextPurgeAttemptAt is null or f.nextPurgeAttemptAt <= :now)
+			  and (f.retentionUntil <= :now
+			       or f.status = :deleting
+			       or (f.status = :pending and f.createdAt <= :abandonedBefore))
 			order by f.retentionUntil, f.id
 			""")
-	List<StoredFileEntity> findDueForDeletion(Instant now, Instant abandonedBefore, FileStatus pending, Limit limit);
+	List<StoredFileEntity> findDueForDeletion(Instant now, Instant abandonedBefore, FileStatus pending,
+			FileStatus deleting, Limit limit);
 
 }

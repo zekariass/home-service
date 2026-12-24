@@ -52,7 +52,16 @@ public class UploadRejectedException extends RuntimeException {
 		SIZE_MISMATCH,
 
 		/** A presigned upload was completed, but nothing was uploaded. */
-		NOT_UPLOADED
+		NOT_UPLOADED,
+
+		/** The declared SHA-256 is not 64 hex digits. */
+		INVALID_CHECKSUM,
+
+		/** The uploaded content's SHA-256 differs from the one declared for it. */
+		CHECKSUM_MISMATCH,
+
+		/** A presigned upload was completed after its upload window; the file is purged. */
+		UPLOAD_EXPIRED
 
 	}
 

@@ -38,10 +38,13 @@ interface ObjectStore {
 	PresignedUrl presignGet(String key, Duration expiry, FileContentType contentType, String downloadName);
 
 	/**
-	 * A URL that uploads exactly {@code contentLength} bytes of {@code contentType} to {@code key}
-	 * until it expires.
+	 * A URL that uploads exactly {@code contentLength} bytes of {@code contentType}, whose SHA-256
+	 * is {@code sha256}, to {@code key} until it expires. The checksum is part of the signature and
+	 * the store verifies it, so the URL can only ever write that exact content: re-using it after
+	 * the content was validated cannot replace it with something else.
 	 */
-	PresignedUpload presignPut(String key, Duration expiry, FileContentType contentType, long contentLength);
+	PresignedUpload presignPut(String key, Duration expiry, FileContentType contentType, long contentLength,
+			byte[] sha256);
 
 	/** What the store reports about an object. */
 	record ObjectMetadata(long sizeBytes, String contentType, Optional<String> serverSideEncryption) {

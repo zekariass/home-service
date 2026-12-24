@@ -62,6 +62,12 @@ class StoredFileEntity extends MarketScopedEntity {
 	@Column(name = "deleted_at")
 	private @Nullable Instant deletedAt;
 
+	@Column(name = "purge_attempts", nullable = false)
+	private int purgeAttempts;
+
+	@Column(name = "next_purge_attempt_at")
+	private @Nullable Instant nextPurgeAttemptAt;
+
 	/** For JPA. */
 	protected StoredFileEntity() {
 		this.ownerType = "";
@@ -75,11 +81,11 @@ class StoredFileEntity extends MarketScopedEntity {
 	}
 
 	/**
-	 * A new pending file. Until the content is validated, {@code contentType} and
-	 * {@code sizeBytes} are the declared values and the checksum is unknown.
+	 * A new pending file. Until the content is validated, {@code contentType}, {@code sizeBytes}
+	 * and the checksum are the declared values (the checksum may be unknown).
 	 */
-	StoredFileEntity(NewFile file, FileContentType contentType, long sizeBytes, String storageKey,
-			Instant retentionUntil) {
+	StoredFileEntity(NewFile file, FileContentType contentType, long sizeBytes, @Nullable String sha256Hex,
+			String storageKey, Instant retentionUntil) {
 		this.ownerType = file.owner().type();
 		this.ownerId = file.owner().id();
 		this.purpose = file.purpose();
@@ -87,6 +93,7 @@ class StoredFileEntity extends MarketScopedEntity {
 		this.status = FileStatus.PENDING;
 		this.contentType = Objects.requireNonNull(contentType, "contentType");
 		this.sizeBytes = sizeBytes;
+		this.checksumSha256 = sha256Hex;
 		this.storageKey = Objects.requireNonNull(storageKey, "storageKey");
 		this.retentionUntil = Objects.requireNonNull(retentionUntil, "retentionUntil");
 	}
@@ -103,9 +110,37 @@ class StoredFileEntity extends MarketScopedEntity {
 		this.deletedAt = now;
 	}
 
+	/** Claims the file for deletion; saved before the object is deleted (see the service). */
+	void markDeleting() {
+		this.status = FileStatus.DELETING;
+	}
+
 	void markDeleted(Instant now) {
 		this.status = FileStatus.DELETED;
 		this.deletedAt = now;
+		this.nextPurgeAttemptAt = null;
+	}
+
+	/** A purge attempt failed; the retention job skips the file until {@code nextAttemptAt}. */
+	void recordPurgeFailure(Instant nextAttemptAt) {
+		this.purgeAttempts++;
+		this.nextPurgeAttemptAt = nextAttemptAt;
+	}
+
+	int purgeAttempts() {
+		return this.purgeAttempts;
+	}
+
+	@Nullable Instant nextPurgeAttemptAt() {
+		return this.nextPurgeAttemptAt;
+	}
+
+	@Nullable String checksumSha256() {
+		return this.checksumSha256;
+	}
+
+	Instant retentionUntil() {
+		return this.retentionUntil;
 	}
 
 	FileStatus status() {

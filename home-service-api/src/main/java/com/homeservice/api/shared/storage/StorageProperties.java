@@ -47,6 +47,12 @@ record StorageProperties(@Nullable URI endpoint, @Nullable URI presignEndpoint, 
 	/** Signed URLs are short-lived (Design §16); a longer setting is a mistake, not a choice. */
 	static final Duration MAX_URL_EXPIRY = Duration.ofHours(1);
 
+	/**
+	 * How much later than an upload URL's expiry a pending upload may be purged: room for clock
+	 * skew between the API and the store, and for a slow upload that started just before expiry.
+	 */
+	static final Duration UPLOAD_SKEW_MARGIN = Duration.ofMinutes(5);
+
 	/** Files are validated in memory, so no purpose may allow more than this. */
 	static final DataSize MAX_FILE_SIZE = DataSize.ofMegabytes(25);
 
@@ -67,6 +73,11 @@ record StorageProperties(@Nullable URI endpoint, @Nullable URI presignEndpoint, 
 		requireUrlExpiry(downloadUrlExpiry, "download-url-expiry");
 		requireUrlExpiry(uploadUrlExpiry, "upload-url-expiry");
 		requirePositive(abandonedUploadAfter, "abandoned-upload-after");
+		// A pending upload must not be purged (or refused completion) while its URL may still work.
+		if (abandonedUploadAfter.compareTo(uploadUrlExpiry.plus(UPLOAD_SKEW_MARGIN)) <= 0) {
+			throw new IllegalArgumentException("abandoned-upload-after must be longer than upload-url-expiry plus "
+					+ UPLOAD_SKEW_MARGIN);
+		}
 		Objects.requireNonNull(retention, "retention");
 		Objects.requireNonNull(purposes, "purposes");
 		Set<FilePurpose> missing = EnumSet.allOf(FilePurpose.class);
