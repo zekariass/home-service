@@ -19,8 +19,9 @@ class CatalogueConfigTypes {
 	 * {@link FormDefinition#problems}. Publishing needs no maker-checker approval: Design §9.2 asks
 	 * for it on pricing changes, and a form cannot change a price by itself, since prices are
 	 * computed from dimensions by pricing rules that are approved on their own (P0.23).
-	 * OPEN-QUESTION (P0.21, https://github.com/zekariass/home-service/pull/29, "form approval"): a form change can still change which dimensions
-	 * an answer sets, so the owner may want maker-checker approval for forms too; that is one
+	 * OPEN-QUESTION (P0.21, https://github.com/zekariass/home-service/pull/29, "form approval"):
+	 * a form change can still change which dimensions an answer sets, so the owner may want
+	 * maker-checker approval for forms too; that is one
 	 * {@code .publishApproval(PublishApproval.REQUIRED)} line here.
 	 */
 	static final ConfigType FORM = ConfigType.builder("catalogue.form", 1)
