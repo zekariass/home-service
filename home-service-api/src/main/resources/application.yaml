@@ -38,6 +38,16 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+    hikari:
+      data-source-properties:
+        # Personal data must never reach the logs (AGENTS.md section 7). Without this, the
+        # PostgreSQL driver copies the server's error detail into every SQLException message: a
+        # constraint violation includes "Failing row contains (...)" with the whole row, such as an
+        # agreement's service address and map pin (P1.SL). Hibernate and GlobalExceptionHandler
+        # log that message. Set on the pool, not the URL, so it holds in every environment and for
+        # the Testcontainers database too. A logServerErrorDetail parameter in DB_URL would take
+        # precedence over this, so never put one there.
+        logServerErrorDetail: false
   data:
     redis:
       host: ${REDIS_HOST}
