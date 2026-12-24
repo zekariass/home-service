@@ -3824,6 +3824,312 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/markets/{code}/payment-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the payment methods an active market offers
+         * @description Public: every payment method the market offers, in display order, from the market's configuration (Design §10.2, §10.3, §10.5, §13.1), with their names in the market's languages. Clients render what this returns and never a list of their own; a market that offers no method yet returns an empty list. The gateway handling a method is not shown. A checkout lists only the methods usable for its amount, so pay with the checkout's own `methods`; this list is for pages shown before checkout ("we accept ..."). A code that is not an active market's code is answered with 404. It holds no personal data and may be cached. The methods each market offers are Q4.
+         */
+        get: operations["listMarketPaymentMethods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoiceId}/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the checkout of one of the signed-in customer's invoices
+         * @description What the invoice owes, the methods usable for that amount, the invoice's current payment intent, its attempts and any attempt still not final on an earlier intent (newest first), and `state`, the screen to show (file header, "CHECKOUT STATE": the invoice's balance and the attempts not final decide it). Reading changes nothing: an intent is raised by the first attempt, not by reading. Use it to open the checkout; to follow a payment, poll the attempt (`getMyPaymentAttempt`). Customers only, for invoices whose payer they are (404 otherwise, and for a DRAFT invoice); staff and provider tokens are answered with 403; too many requests are answered with 429. Sent with `Cache-Control: no-store`: it can hold a gateway's checkout URL. The website's server calls it with the customer's access token plus its own `X-Service-Key` and the customer's `X-Client-IP` (file header, "PAYMENT-LINK TOKEN"); the app sends the access token only.
+         */
+        get: operations["getMyInvoiceCheckout"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoiceId}/payment-attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start paying one of the signed-in customer's invoices with a payment method
+         * @description Starts a payment attempt with `method` (Design §10.1 steps 2 and 3): on the invoice's open single-invoice payment intent, or on a new one for what the invoice owes if it has none (an expired or cancelled intent is replaced; its pending attempts stay listed, as they can still succeed). The attempt is recorded first and the gateway asked after that, outside the transaction (as main's PaymentService.startAttempt). The answer is the attempt: AWAITING_CUSTOMER_ACTION with `checkoutUrl` (REDIRECT: send the customer there) or with `phoneNumberMasked` and `customerActionExpiresAt` (APPROVE_ON_PHONE: show "check your phone"), or FAILED if the gateway refused to start it. Never SUCCEEDED: only the gateway's server-side confirmation pays (Design §10.1 step 5); poll `getMyPaymentAttempt`. When another attempt of the invoice is still CREATED or AWAITING_CUSTOMER_ACTION, the start is refused with 409 `earlier-payment-awaiting` (naming that attempt's method and channel only) BEFORE anything is charged: warn that approving both pays twice and, if the customer goes on, send the same request with `acknowledgeEarlierAttemptAwaiting: true`. The server then verifies the earlier attempt afresh and starts the new one only if it still awaits the customer (file header, "RETRY, CHANGE OF METHOD AND NO DUPLICATE CHARGES"; Q9).
+         *
+         *     Retries: file header, "RETRY, CHANGE OF METHOD AND NO DUPLICATE CHARGES". The Idempotency-Key belongs to the customer, not to an intent: the same key and body answer with the ORIGINAL attempt as it is now, never a second attempt, even after its intent expired, was cancelled or was replaced. `expectedAmount` must equal what the checkout showed as `amountToPay` (409 `payment-amount-changed` otherwise). Order of checks, each answered before the next: 401; 403 (not a customer token, or another market); 404 (not the payer's invoice, or a draft); 400 (malformed); 429 (the customer's request limit); 409 `idempotency-request-in-progress`; 422 `idempotency-key-reused`; a known key answers with its attempt here; 409 `payment-state-conflict` (nothing owed, invoice closed, `IN_COMBINED_PAYMENT`, a payment being confirmed); 409 `payment-in-progress` (an attempt of the invoice is PROCESSING or VERIFICATION_PENDING); 409 `payment-amount-changed`; 409 `payment-attempts-exhausted` (Q9); 409 `earlier-payment-awaiting` (an earlier attempt awaits the customer and the body does not acknowledge it); with the acknowledgement, the fresh verify of earlier attempts, which can still answer 409 `payment-in-progress`, 409 `payment-state-conflict` (now paid) or 503; 422 (method not offered for this market or amount, a missing or invalid phone number); 429 (prompts to this phone number, Q9, with Retry-After); 503 `payment-gateway-unavailable` (retry with the same key). Customers only, for invoices whose payer they are.
+         */
+        post: operations["startMyPaymentAttempt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payment-attempts/{attemptId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
+                 * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+                 */
+                attemptId: components["parameters"]["AttemptId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a payment attempt of the signed-in customer, to follow its status
+         * @description The attempt's status and the checkout's `checkoutState` (an attempt can be FAILED while another attempt paid the invoice: show PAID then). Poll it every `pollAfterSeconds` while `pollAfterSeconds` is present, which it is while the attempt is not final, and stop when it is absent (file header, "STATUS POLLING AND VERIFY CALLS"). A read of an attempt that is not final may ask for a server-side verify call, at most one per attempt per `attemptVerifyIntervalSeconds` whatever asks; it never waits for the gateway and never takes the client's word for anything. Customers only, for attempts on invoices whose payer they are (404 otherwise); `checkoutUrl` and `phoneNumberMasked` only for attempts the customer started signed in. Too many requests are answered with 429. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyPaymentAttempt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payment-attempts/{attemptId}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
+                 * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+                 */
+                attemptId: components["parameters"]["AttemptId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record that the customer came back from the gateway's hosted page
+         * @description Called by the app or website when the customer returns from a REDIRECT attempt's hosted page (main's PaymentService.customerReturned). It is no proof of payment and changes no status (Design §8.5: a status is never inferred from a payment redirect, §10.1 step 5): it only asks for a server-side verify call, subject to `attemptVerifyIntervalSeconds` per attempt and merged with any already requested. Nothing the client sends is an argument (no body; the gateway's query parameters on the return URL are ignored). Idempotent: repeating it, or calling it for a final attempt, answers 200 with the attempt as it is. Customers only, for attempts on invoices whose payer they are (404 otherwise); too many requests are answered with 429. Sent with `Cache-Control: no-store`.
+         */
+        post: operations["recordMyPaymentAttemptReturn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payment-links/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read the checkout a payment link opens
+         * @description The checkout of the link's invoice (as `getMyInvoiceCheckout`, without any personal data, and with `checkoutUrl` and `phoneNumberMasked` only on attempts started through this link) and when the link expires. Public: the token in the body is the credential (file header, "PAYMENT-LINK TOKEN"); it is a POST only so that the token stays out of paths and logs. It changes nothing but the link's `lastOpenedAt` (best-effort: link-preview bots may set it). Use it to open the checkout; to follow a payment, poll the attempt (`getPaymentLinkAttempt`). Order of checks: 400 (malformed body or token, before any lookup); 429 (per client IP, per link, and the global limit on unknown tokens); 404 (no link has this token); 410 `payment-link-expired` (expired or revoked). A link whose invoice is paid still opens and shows PAID until the link expires. Every answer, problems included, is sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The website's server sends its `X-Service-Key` and the customer's `X-Client-IP`, so the per-IP limit counts the customer, not the website (file header).
+         */
+        post: operations["getPaymentLinkCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payment-links/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start paying a payment link's invoice with a payment method
+         * @description As `startMyPaymentAttempt`, for the link's invoice, with the token in the body and no access token. The Idempotency-Key belongs to the link: the same key and body answer with the original attempt as it is now, never a second attempt, whichever intent is current. Order of checks: 400 (malformed body or token, before any lookup); 429 (per client IP, per link, the global limit on unknown tokens); 404 (no link has this token); 410 `payment-link-expired` (expired or revoked); then as `startMyPaymentAttempt` from `idempotency-request-in-progress` on, with two more limits of the link (Q9, Q10): `attemptsPerPaymentLink` and `linkAttemptsPerIntent` (409 `payment-attempts-exhausted`) and `distinctPhoneNumbersPerPaymentLink` (422 `phone_number_limit_reached`). A link attempt also counts toward the intent's `max-attempts-per-intent`, as on main; `linkAttemptsPerIntent` keeps part of that budget for the signed-in payer (file header, "ATTEMPT BUDGETS"). The 409 `earlier-payment-awaiting` and its acknowledgement work as for `startMyPaymentAttempt`. The attempt is recorded with the link as its source. Every answer, problems included, is sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+         */
+        post: operations["startPaymentLinkAttempt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payment-links/attempts/{attemptId}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
+                 * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+                 */
+                attemptId: components["parameters"]["AttemptId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a payment attempt of a payment link's invoice, to follow its status
+         * @description As `getMyPaymentAttempt`, for an attempt on the link's invoice, with the token in the body; a POST only to keep the token out of paths and logs. An attempt of another invoice is answered with 404. `checkoutUrl` and `phoneNumberMasked` are shown only for attempts started through this link. An attempt started through this link stays readable, STATUS ONLY (no `checkoutUrl`, no `phoneNumberMasked`), for `paymentLinkAttemptReadableHours` after the link expires or is revoked, so a payment under way never shows as expired; any other attempt then answers 410. Order of checks: 400 (malformed, before any lookup); 429; 404 (no link has this token, or the attempt is not on its invoice); 410. Every answer, problems included, is sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+         */
+        post: operations["getPaymentLinkAttempt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payment-links/attempts/{attemptId}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
+                 * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+                 */
+                attemptId: components["parameters"]["AttemptId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record that the payer came back from the gateway's hosted page, through a payment link
+         * @description As `recordMyPaymentAttemptReturn`, for an attempt on the link's invoice, with the token in the body (the website's return page reads it from its own cookie, never from the gateway's return URL). It only asks for a verify call, changes no status, and is idempotent. Allowed, for attempts started through the link, for `paymentLinkAttemptReadableHours` after the link expires or is revoked, as `getPaymentLinkAttempt`. Order of checks as `getPaymentLinkAttempt`. Every answer, problems included, is sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+         */
+        post: operations["recordPaymentLinkAttemptReturn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invoices/{invoiceId}/payment-intents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List an invoice's payment intents with their attempts
+         * @description The payment status for staff: every payment intent that pays the invoice, newest first, with main's intent statuses (and CANCELLED), the invoices each pays, and each intent's attempts oldest first with their gateway, the gateway's transaction ID and failure code, and how they were started (signed in or through which link). The status history of each record is in the timeline (Design §8.5), not here. Staff only, with `billing.view-payments` in the market (403 otherwise). A missing `X-Market` header or an ID that is not a UUID is answered with 400; an ID of no invoice in the market with 404. An invoice with no intent gives an empty list.
+         */
+        get: operations["listAdminInvoicePaymentIntents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invoices/{invoiceId}/payment-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List an invoice's payment links
+         * @description Every payment link of the invoice, newest first, with its status, origin, expiry and when it was last opened; never its token or URL, which no response holds after the one that created it. Staff only, with `billing.view-payment-links` in the market (403 otherwise). A missing `X-Market` header or an ID that is not a UUID is answered with 400; an ID of no invoice in the market with 404.
+         */
+        get: operations["listAdminInvoicePaymentLinks"];
+        put?: never;
+        /**
+         * Create a payment link for an invoice
+         * @description Creates a payment link for the invoice (Design §6.2 assisted journeys), expiring `paymentLinkLifetimeHours` from now (Q3), and returns it with its URL, ONCE, in the first answer only (sent with `Cache-Control: no-store`). The same Idempotency-Key within `idempotencyKeyRetentionHours` answers with the same link as it is now, WITHOUT `url`: no reversible copy of a token is ever kept, so a lost answer means revoking that link and creating a new one. The invoice must be issued, owe something (ISSUED, DUE, OVERDUE or PARTLY_PAID with a positive balance) and not be held by a combined payment (409 `payment-state-conflict` otherwise). Older links stay active (Q3). Staff send the URL to the payer themselves in Phase 1a; reminders are sent by the communications module, which creates their links through billing's Java API at send time (file header). There is no body: the lifetime is configuration, never chosen per link. Recorded in the AuditLog (link and invoice IDs, never the URL). Staff only, with `billing.manage-payment-links` and `billing.view-payment-links` in the market (403 otherwise); 404 for an ID of no invoice in the market, or a DRAFT; 422 only for an Idempotency-Key used with another invoice.
+         */
+        post: operations["createAdminInvoicePaymentLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payment-links/{linkId}/revocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the payment link (never its token).
+                 * @example 01941f6e-b000-7a00-8b00-0c0d0e0fb0bb
+                 */
+                linkId: components["parameters"]["PaymentLinkId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a payment link
+         * @description ACTIVE to REVOKED, with a reason code (for example a link sent to the wrong number): from then on every link operation answers 410, except status reads of attempts started through it (for `paymentLinkAttemptReadableHours`), and an attempt already started through it is unaffected at the gateway (it can still succeed and pay the invoice; main's gateway interface cannot cancel it). `lockVersion` must be the link's current one (409 `concurrent-change` otherwise). An EXPIRED or already REVOKED link is answered with 409 `payment-state-conflict`. Recorded in the AuditLog. Staff only, with `billing.manage-payment-links` and `billing.view-payment-links` in the market (403 otherwise); 404 for an ID of no link in the market.
+         */
+        post: operations["revokeAdminPaymentLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -8253,6 +8559,307 @@ export interface components {
             to: string;
             days: components["schemas"]["AdminWorkDay"][];
         };
+        /**
+         * @description A payment method's code in the market's configuration, as main's PaymentProperties validates it. Codes never change; clients show `names`. The fake gateway's `fake-wallet` and `fake-card` exist in local development and tests only.
+         * @example fake-wallet
+         */
+        PaymentMethodCode: string;
+        /**
+         * @description How checkout groups the methods (Design §10.5). Clients show the groups in this order.
+         * @enum {string}
+         */
+        PaymentMethodGroup: "MOBILE_MONEY" | "BANK_WALLET" | "CARD" | "BANK_TRANSFER";
+        /**
+         * @description How the customer completes an attempt with the method (Design §10.1 step 4). `REDIRECT`: the attempt has a `checkoutUrl`, the gateway's hosted page (cards with 3-D Secure, bank payments); the customer comes back to the return page. `APPROVE_ON_PHONE`: the gateway sends a USSD or app prompt to the phone; show "Check your phone and approve the payment" with the amount and a countdown to `customerActionExpiresAt`.
+         * @enum {string}
+         */
+        PaymentCustomerAction: "REDIRECT" | "APPROVE_ON_PHONE";
+        /** @description One payment method of the market, from its configuration (Q4). `names` has one entry per language the market's configuration has for it. `customerActionTimeoutSeconds` is present for APPROVE_ON_PHONE methods: the length of the countdown, after which the client shows the timeout state ("I didn't get the prompt": resend or switch method), never "failed". `minimumAmount` and `maximumAmount` are present when the market sets them (Design §10.2). */
+        PaymentMethod: {
+            code: components["schemas"]["PaymentMethodCode"];
+            group: components["schemas"]["PaymentMethodGroup"];
+            names: components["schemas"]["CatalogueName"][];
+            /**
+             * Format: uri
+             * @description The method's logo, a public static image.
+             */
+            iconUrl?: string;
+            customerAction: components["schemas"]["PaymentCustomerAction"];
+            /** @description Whether an attempt must send `phoneNumber`, the number the gateway prompts. */
+            requiresPhoneNumber: boolean;
+            customerActionTimeoutSeconds?: number;
+            minimumAmount?: components["schemas"]["MoneyAmount"];
+            maximumAmount?: components["schemas"]["MoneyAmount"];
+        };
+        PaymentMethodList: {
+            items: components["schemas"]["PaymentMethod"][];
+        };
+        /** @description An invoice line as checkout shows it, with no internal reference. */
+        CheckoutInvoiceLine: {
+            lineNumber: number;
+            item: components["schemas"]["InvoiceItem"];
+            quantity: number;
+            unitAmount: components["schemas"]["MoneyAmount"];
+            amount: components["schemas"]["MoneyAmount"];
+        };
+        /** @description The invoice being paid, without its payer, agreement, credit notes or payments. `balance` is what it still owes. Never a DRAFT (a draft is answered with 404). */
+        CheckoutInvoice: {
+            /** Format: uuid */
+            id: string;
+            number?: string;
+            kind: components["schemas"]["InvoiceKind"];
+            status: components["schemas"]["InvoiceStatus"];
+            total: components["schemas"]["MoneyAmount"];
+            balance: components["schemas"]["MoneyAmount"];
+            /** Format: date-time */
+            dueAt?: string;
+            lines: components["schemas"]["CheckoutInvoiceLine"][];
+        };
+        /**
+         * @description The screen to show, derived on every read from the invoice's balance and the attempts not final; not a status domain (file header, "CHECKOUT STATE", which gives the order of the rules: PAID, NOT_PAYABLE `IN_COMBINED_PAYMENT`, IN_PROGRESS, any other NOT_PAYABLE, PAYABLE). `PAID`: the invoice is paid, or a confirmed payment is being allocated to it. `IN_PROGRESS`: an attempt on any unpaid single-invoice intent of the invoice (open, expired or cancelled) is not final; show its waiting screen. `NOT_PAYABLE`: `notPayableReason` says why. `PAYABLE`: show the methods.
+         * @enum {string}
+         */
+        CheckoutState: "PAYABLE" | "IN_PROGRESS" | "PAID" | "NOT_PAYABLE";
+        /**
+         * @description `NOTHING_OWED`: the balance is zero without a payment here (for example credited in full). `INVOICE_CLOSED`: the invoice is VOID or WRITTEN_OFF. `ATTEMPTS_EXHAUSTED`: the open intent has had all its attempts (Q9), or, in a link's checkout, the link has used its own caps (`attemptsPerPaymentLink`, `linkAttemptsPerIntent`). `NO_METHOD_AVAILABLE`: the market offers no method for this amount (Q4). `IN_COMBINED_PAYMENT`: an open payment that covers more than this invoice holds it (file header, "ONE INVOICE PER CHECKOUT"); it wins over IN_PROGRESS, and which other invoices, and that intent's attempts, are never shown.
+         * @enum {string}
+         */
+        NotPayableReason: "NOTHING_OWED" | "INVOICE_CLOSED" | "ATTEMPTS_EXHAUSTED" | "NO_METHOD_AVAILABLE" | "IN_COMBINED_PAYMENT";
+        /**
+         * @description The payment intent's status as customers see it. `PAID` stands for main's PAID, ALLOCATED and ALLOCATION_REFUSED (AdminPaymentIntentStatus). `CANCELLED` is new (file header): the invoices no longer owe what it pays.
+         * @enum {string}
+         */
+        CheckoutStatus: "OPEN" | "PAID" | "EXPIRED" | "CANCELLED";
+        /** @description The invoice's current payment intent: its open one, else the most recent one. Its `amount` is fixed. `paidAt` is present once PAID. */
+        CheckoutIntent: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["CheckoutStatus"];
+            amount: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: date-time
+             * @description When an unpaid intent expires (Q8); the next attempt then raises a new one.
+             */
+            expiresAt: string;
+            /** Format: date-time */
+            paidAt?: string;
+        };
+        /**
+         * @description A payment attempt's status (Design §8.5 "Payment"; transitions in the file header). `CREATED`: recorded, the gateway being asked. `AWAITING_CUSTOMER_ACTION`: the customer must approve the prompt or complete the hosted page (main: PENDING). `PROCESSING`: the customer acted and the gateway is still working on it. `VERIFICATION_PENDING`: the gateway or the customer reported an outcome and the server-side verify call has not confirmed it yet. `SUCCEEDED` (the design's "successful"): confirmed by the gateway, the intent's one success. `FAILED`, `EXPIRED`, `CANCELLED`: confirmed by the gateway as not paid; a later confirmed success still counts. `DUPLICATE`: confirmed, but the invoice was already paid; clients say only "our team will contact you about the second payment" (Q7). `PARTIALLY_REFUNDED`, `REFUNDED`, `DISPUTED`, `CHARGED_BACK` (a dispute lost: the money was taken back through the gateway; the invoice owes that amount again, Q11 decided): after a success (P1.D4). `EXPIRED` also ends an attempt the gateway still had no record of after `attemptNotFoundGraceMinutes` (confirm-not-found). Final for the customer's waiting screen: every status but CREATED, AWAITING_CUSTOMER_ACTION, PROCESSING and VERIFICATION_PENDING.
+         * @enum {string}
+         */
+        PaymentStatus: "CREATED" | "AWAITING_CUSTOMER_ACTION" | "PROCESSING" | "VERIFICATION_PENDING" | "SUCCEEDED" | "FAILED" | "EXPIRED" | "CANCELLED" | "DUPLICATE" | "PARTIALLY_REFUNDED" | "REFUNDED" | "DISPUTED" | "CHARGED_BACK";
+        /**
+         * @description Why a FAILED attempt failed, for the customer's translated message, mapped by each gateway adapter from the gateway's own code (which staff see as `failureCode`). `DECLINED`: refused by the bank, card or wallet. `INSUFFICIENT_FUNDS`. `GATEWAY_ERROR`: the gateway could not process it. `OTHER`.
+         * @enum {string}
+         */
+        PaymentFailureReason: "DECLINED" | "INSUFFICIENT_FUNDS" | "GATEWAY_ERROR" | "OTHER";
+        /** @description One payment attempt as the customer sees it. `checkoutUrl` is present while a REDIRECT attempt is AWAITING_CUSTOMER_ACTION (send the customer there, or back there). `phoneNumberMasked` and `customerActionExpiresAt` are present for APPROVE_ON_PHONE attempts. `checkoutUrl` and `phoneNumberMasked` are shown only to the channel that started the attempt (the signed-in payer, or the same payment link), and never in a status-only read after a link expired or was revoked. `failureReason` is present when FAILED. `confirmedAt` is when the gateway's confirmation was recorded. */
+        CustomerPaymentAttempt: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["PaymentStatus"];
+            method: components["schemas"]["PaymentMethodCode"];
+            customerAction: components["schemas"]["PaymentCustomerAction"];
+            amount: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: uri
+             * @description The gateway's hosted page. Never cache or log it.
+             */
+            checkoutUrl?: string;
+            /** @description The prompted number with every digit but the last two masked. */
+            phoneNumberMasked?: string;
+            /**
+             * Format: date-time
+             * @description The end of the countdown: the gateway's own expiry if it gives one, otherwise the start plus the method's `customerActionTimeoutSeconds`. Not a failure: the attempt stays as it is until the gateway confirms its outcome.
+             */
+            customerActionExpiresAt?: string;
+            failureReason?: components["schemas"]["PaymentFailureReason"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            confirmedAt?: string;
+        };
+        /** @description The checkout of one invoice. `amountToPay` (present when PAYABLE, and when IN_PROGRESS while the invoice owes) is the open intent's fixed amount, or what the invoice owes when it has none; the customer sends it back as `expectedAmount` (Q5: no surcharge). `methods` are the market's methods usable for that amount, in display order (empty when PAID or NOT_PAYABLE, and when IN_PROGRESS while the invoice owes nothing). `intent` is absent before the first attempt. `attempts` are the current intent's attempts and every attempt still not final on an earlier single-invoice intent of the invoice (expired or cancelled; it can still succeed), newest first; never the attempts of a multi-invoice intent. `earlierPaymentUnderReview` is true when an earlier payment's allocation was refused and the invoice still owes (Q12, decided: paying again is allowed): say "an earlier payment is being reviewed by our team". `earlierPaymentReversed` is true when an earlier payment of the invoice was charged back and the invoice owes that amount again (Q11, decided): say "an earlier payment was reversed, and this amount is due again". `pollAfterSeconds` is present while IN_PROGRESS: poll the newest attempt not final (`getMyPaymentAttempt`, `getPaymentLinkAttempt`) after that many seconds, not the checkout. */
+        Checkout: {
+            /** @description The invoice's market, for formatting and language (markets module). */
+            marketCode: string;
+            invoice: components["schemas"]["CheckoutInvoice"];
+            state: components["schemas"]["CheckoutState"];
+            notPayableReason?: components["schemas"]["NotPayableReason"];
+            amountToPay?: components["schemas"]["MoneyAmount"];
+            intent?: components["schemas"]["CheckoutIntent"];
+            attempts: components["schemas"]["CustomerPaymentAttempt"][];
+            methods: components["schemas"]["PaymentMethod"][];
+            earlierPaymentUnderReview?: boolean;
+            earlierPaymentReversed?: boolean;
+            pollAfterSeconds?: number;
+        };
+        /** @description `phoneNumber` is required for a method with `requiresPhoneNumber` (422 `phone_number_required`) and refused for any other (422 `phone_number_invalid`). It goes to the gateway and is never stored in full (Q10). */
+        CustomerPaymentAttemptInput: {
+            method: components["schemas"]["PaymentMethodCode"];
+            expectedAmount: components["schemas"]["MoneyAmount"];
+            phoneNumber?: components["schemas"]["PhoneNumber"];
+            /**
+             * @description True only after the client showed the warning of a 409 `earlier-payment-awaiting` and the customer chose to go on (file header, "RETRY"; Q9). Ignored when no earlier attempt awaits the customer.
+             * @default false
+             */
+            acknowledgeEarlierAttemptAwaiting: boolean;
+        };
+        /** @description An attempt and the state of its checkout. `checkoutState` can be PAID while this attempt is FAILED (another attempt paid). `pollAfterSeconds` is present while the attempt is not final: poll again after that many seconds; when it is absent, stop polling. The warning about an earlier attempt that still awaits the customer comes before a start, as 409 `earlier-payment-awaiting`, never in this answer. */
+        PaymentAttemptProgress: {
+            attempt: components["schemas"]["CustomerPaymentAttempt"];
+            checkoutState: components["schemas"]["CheckoutState"];
+            pollAfterSeconds?: number;
+        };
+        /**
+         * @description How the attempt was started. `SIGNED_IN`: by the payer in the app or website. `PAYMENT_LINK`: through a payment link.
+         * @enum {string}
+         */
+        PaymentAttemptChannel: "SIGNED_IN" | "PAYMENT_LINK";
+        /** @description 409 `earlier-payment-awaiting` (shared Problem): attempts of the invoice that still await the customer, newest first, each with its method and channel only; no ID, amount, phone number or checkout URL. */
+        EarlierPaymentAwaitingProblem: components["schemas"]["Problem"] & {
+            /** @constant */
+            type: "urn:home-service:problem:earlier-payment-awaiting";
+            earlierAttempts: {
+                method: components["schemas"]["PaymentMethodCode"];
+                channel: components["schemas"]["PaymentAttemptChannel"];
+            }[];
+        };
+        /**
+         * @description A payment link's token: a bearer secret for one invoice's checkout, opaque to clients (file header). Only ever in a request body; never in a path, a query string, a log or an analytics event.
+         * @example EXAMPLE_fake_payment_link_token_not_real_000000
+         */
+        PaymentLinkToken: string;
+        PaymentLinkTokenInput: {
+            token: components["schemas"]["PaymentLinkToken"];
+        };
+        /** @description What a payment link opens. No personal data (file header). */
+        PaymentLinkCheckout: {
+            link: {
+                /**
+                 * Format: date-time
+                 * @description When the link stops working (Q3).
+                 */
+                expiresAt: string;
+            };
+            checkout: components["schemas"]["Checkout"];
+        };
+        /** @description As CustomerPaymentAttemptInput, with the link's token. */
+        PaymentLinkAttemptInput: {
+            token: components["schemas"]["PaymentLinkToken"];
+            method: components["schemas"]["PaymentMethodCode"];
+            expectedAmount: components["schemas"]["MoneyAmount"];
+            phoneNumber?: components["schemas"]["PhoneNumber"];
+            /**
+             * @description True only after the client showed the warning of a 409 `earlier-payment-awaiting` and the customer chose to go on (file header, "RETRY"; Q9). Ignored when no earlier attempt awaits the customer.
+             * @default false
+             */
+            acknowledgeEarlierAttemptAwaiting: boolean;
+        };
+        /**
+         * @description A payment intent's status (Design §8.5, §10.1): main's PaymentIntentStatus, plus CANCELLED, which P1.D1 adds (file header). `OPEN`: attempts can start. `EXPIRED`: past its expiry unpaid; a pending attempt can still pay it. `PAID`: one attempt succeeded; being allocated to the invoices. `ALLOCATED`: paid and allocated. `ALLOCATION_REFUSED`: paid, but billing refused the allocation; for finance (P0.28 open question 7). `CANCELLED`: its invoices no longer owe what it pays.
+         * @enum {string}
+         */
+        AdminPaymentIntentStatus: "OPEN" | "EXPIRED" | "PAID" | "ALLOCATED" | "ALLOCATION_REFUSED" | "CANCELLED";
+        /** @description One attempt as staff see it. `paymentLinkId` is present for PAYMENT_LINK attempts. `failureCode` is the gateway's own code; `failureReason` its category. */
+        AdminPaymentAttempt: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["PaymentStatus"];
+            method: components["schemas"]["PaymentMethodCode"];
+            /** @description The gateway that handles it, for example `fake` in local development. */
+            gateway: string;
+            channel: components["schemas"]["PaymentAttemptChannel"];
+            /** Format: uuid */
+            paymentLinkId?: string;
+            amount: components["schemas"]["MoneyAmount"];
+            gatewayTransactionId?: string;
+            failureCode?: string;
+            failureReason?: components["schemas"]["PaymentFailureReason"];
+            phoneNumberMasked?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            confirmedAt?: string;
+        };
+        /** @description A payment intent with the invoices it pays and its attempts, oldest first. `paidAttemptId` and `paidAt` are present once paid; `allocationRefusal` when billing refused the allocation. */
+        AdminPaymentIntent: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["AdminPaymentIntentStatus"];
+            /** Format: uuid */
+            payerCustomerId: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            paidAttemptId?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** @description Billing's reason, in English, for finance. Never personal data. */
+            allocationRefusal?: string;
+            invoices: {
+                /** Format: uuid */
+                invoiceId: string;
+                amount: components["schemas"]["MoneyAmount"];
+            }[];
+            attempts: components["schemas"]["AdminPaymentAttempt"][];
+        };
+        AdminPaymentIntentList: {
+            items: components["schemas"]["AdminPaymentIntent"][];
+        };
+        /**
+         * @description A payment link's status. ACTIVE -expire-> EXPIRED [system, at `expiresAt`]; ACTIVE -revoke-> REVOKED [staff]. Both are final. A paid invoice does not change its links' status (they then show PAID until they expire).
+         * @enum {string}
+         */
+        PaymentLinkStatus: "ACTIVE" | "EXPIRED" | "REVOKED";
+        /**
+         * @description `STAFF`: created in Admin (`createAdminInvoicePaymentLink`). `PAYMENT_REMINDER`: created by the system for a payment reminder (Design §6.3).
+         * @enum {string}
+         */
+        PaymentLinkOrigin: "STAFF" | "PAYMENT_REMINDER";
+        /** @enum {string} */
+        PaymentLinkRevocationReason: "SENT_TO_WRONG_RECIPIENT" | "REPLACED" | "CUSTOMER_REQUEST" | "OTHER";
+        /** @description A payment link, never with its token or URL. `createdByStaffUserId` is present for STAFF links; `revokedAt` and `revocationReason` once revoked; `lastOpenedAt` once its checkout was read. */
+        AdminPaymentLink: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            invoiceId: string;
+            status: components["schemas"]["PaymentLinkStatus"];
+            origin: components["schemas"]["PaymentLinkOrigin"];
+            /** Format: uuid */
+            createdByStaffUserId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            lastOpenedAt?: string;
+            /** Format: date-time */
+            revokedAt?: string;
+            revocationReason?: components["schemas"]["PaymentLinkRevocationReason"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminPaymentLinkList: {
+            items: components["schemas"]["AdminPaymentLink"][];
+        };
+        /** @description A new payment link. `url` is present in the first answer only; a replay of the same Idempotency-Key gives the link as it is now without it, and no later response holds it. */
+        AdminCreatedPaymentLink: {
+            link: components["schemas"]["AdminPaymentLink"];
+            /**
+             * Format: uri
+             * @description The link to send to the payer, `<website>/pay/<token>`. A bearer secret; never log it.
+             */
+            url?: string;
+        };
+        AdminPaymentLinkRevocationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            reason: components["schemas"]["PaymentLinkRevocationReason"];
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -8733,6 +9340,155 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 409, with one of seven problem types. `urn:home-service:problem:payment-state-conflict`: the invoice's or checkout's state does not allow this (nothing owed, invoice closed, in a combined payment, a payment being confirmed, a link already revoked or expired); retrying does not help. `urn:home-service:problem:payment-in-progress`: an attempt of the invoice is PROCESSING or VERIFICATION_PENDING, so money may be moving; wait for it (poll the attempt). `urn:home-service:problem:earlier-payment-awaiting` (EarlierPaymentAwaitingProblem): an earlier attempt of the invoice still awaits the customer's approval; `earlierAttempts` names each one's method and channel only. Warn that approving both pays twice, and resend with `acknowledgeEarlierAttemptAwaiting: true` only if the customer goes on. `urn:home-service:problem:payment-amount-changed`: what is owed is no longer `expectedAmount`; reload the checkout and show the new amount. `urn:home-service:problem:payment-attempts-exhausted`: the intent has had all its attempts (Q9); the customer contacts support. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or a concurrent change; reload and retry. Sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`, as it also answers link operations. */
+        PaymentConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] | components["schemas"]["EarlierPaymentAwaitingProblem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): `method_not_available` (the market offers no such method, or not for this amount), `phone_number_required` or `phone_number_invalid` (not a number of the market's formats, or a number for a method that takes none), and for a payment link `phone_number_limit_reached` (the link has prompted its `distinctPhoneNumbersPerPaymentLink` numbers). Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without `errors`): this Idempotency-Key was used with another path or body. Sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. */
+        PaymentInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 503 `urn:home-service:problem:payment-gateway-unavailable`: the attempt was recorded, but the gateway's answer is unknown (a timeout or an error). Retry after `Retry-After` seconds with the SAME Idempotency-Key and body: the gateway is asked again with the same gateway idempotency key, and never charges twice. A new key would start another attempt. Sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. */
+        PaymentGatewayUnavailable: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:payment-gateway-unavailable",
+                 *       "title": "Payment provider unavailable",
+                 *       "status": 503,
+                 *       "detail": "The payment provider did not answer. Retry with the same Idempotency-Key.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 400 on a link operation: the body or the token is malformed. Checked before any lookup, so a malformed token is never looked up and never counts as an unknown one. */
+        PaymentLinkBadRequest: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Bad Request",
+                 *       "status": 400,
+                 *       "detail": "The request body is not valid.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 404 on a link operation: no payment link has this token, or the attempt is not on the link's invoice. The same body whatever the reason; it never says whether a similar token exists. Unknown tokens count against the global limit on unknown lookups. */
+        PaymentLinkNotFound: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Not Found",
+                 *       "status": 404,
+                 *       "detail": "This payment link is not valid. Check the link you received or ask for a new one.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 410 `urn:home-service:problem:payment-link-expired`: the link expired or was revoked (one problem for both). The page asks the customer for a new link; nothing about the invoice is shown. Status reads of attempts started through the link still answer for `paymentLinkAttemptReadableHours` (file header). */
+        PaymentLinkGone: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:payment-link-expired",
+                 *       "title": "Payment link expired",
+                 *       "status": 410,
+                 *       "detail": "This payment link can no longer be used. Ask for a new one.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 429 on a link operation: too many requests from one client IP (forwarded by the website's server, file header), for one link, or across all clients for unknown tokens. Try again after `Retry-After` seconds. */
+        PaymentLinkTooManyRequests: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Too Many Requests",
+                 *       "status": 429,
+                 *       "detail": "Too many requests. Try again later.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422 `urn:home-service:problem:idempotency-key-reused`: this Idempotency-Key was used with another path or body. Sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. */
+        PaymentIdempotencyKeyReused: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:idempotency-key-reused",
+                 *       "title": "Idempotency key reused",
+                 *       "status": 422,
+                 *       "detail": "This Idempotency-Key was used for a different request.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -8862,6 +9618,21 @@ export interface components {
         StaffingServiceFilter: components["schemas"]["Code"];
         /** @description The occurrence's ID (scheduling module); its staffing record has the same ID. */
         StaffingOccurrenceId: string;
+        /**
+         * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+         * @example 192.0.2.10
+         */
+        ClientIp: string | unknown | unknown;
+        /**
+         * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
+         * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+         */
+        AttemptId: string;
+        /**
+         * @description ID of the payment link (never its token).
+         * @example 01941f6e-b000-7a00-8b00-0c0d0e0fb0bb
+         */
+        PaymentLinkId: string;
     };
     requestBodies: never;
     headers: {
@@ -8887,6 +9658,11 @@ export interface components {
         PragmaNoCache: "no-cache";
         /** @description `no-store`: the response holds a signed URL or exact coordinates, which no browser, proxy or app cache may keep. */
         NoStore: "no-store";
+        /**
+         * @description Always `no-referrer`: a response to a request that carried a payment-link token. The website's checkout pages, whose URL holds the token, must send the same header (file header, "PAYMENT-LINK TOKEN"), so the token never leaves in a Referer.
+         * @example no-referrer
+         */
+        ReferrerPolicyNoReferrer: "no-referrer";
     };
     pathItems: never;
 }
@@ -18165,6 +18941,748 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listMarketPaymentMethods: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The market's payment methods. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "code": "fake-wallet",
+                     *           "group": "MOBILE_MONEY",
+                     *           "names": [
+                     *             {
+                     *               "language": "am",
+                     *               "name": "የሙከራ ዋሌት"
+                     *             },
+                     *             {
+                     *               "language": "en",
+                     *               "name": "Example wallet (fake)"
+                     *             }
+                     *           ],
+                     *           "iconUrl": "https://static.example.test/payment-methods/fake-wallet.svg",
+                     *           "customerAction": "APPROVE_ON_PHONE",
+                     *           "requiresPhoneNumber": true,
+                     *           "customerActionTimeoutSeconds": 180,
+                     *           "maximumAmount": {
+                     *             "amount": "100000.00",
+                     *             "currency": "ETB"
+                     *           }
+                     *         },
+                     *         {
+                     *           "code": "fake-card",
+                     *           "group": "CARD",
+                     *           "names": [
+                     *             {
+                     *               "language": "am",
+                     *               "name": "የሙከራ ካርድ"
+                     *             },
+                     *             {
+                     *               "language": "en",
+                     *               "name": "Example card (fake)"
+                     *             }
+                     *           ],
+                     *           "iconUrl": "https://static.example.test/payment-methods/fake-card.svg",
+                     *           "customerAction": "REDIRECT",
+                     *           "requiresPhoneNumber": false
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PaymentMethodList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyInvoiceCheckout: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /**
+                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invoice's checkout. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Checkout"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    startMyPaymentAttempt: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /**
+                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerPaymentAttemptInput"];
+            };
+        };
+        responses: {
+            /** @description The attempt, started at the gateway or refused by it; also the replayed first answer to the same Idempotency-Key and body. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAttemptProgress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PaymentConflict"];
+            422: components["responses"]["PaymentInvalidInput"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["PaymentGatewayUnavailable"];
+        };
+    };
+    getMyPaymentAttempt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /**
+                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
+                 * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+                 */
+                attemptId: components["parameters"]["AttemptId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attempt. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAttemptProgress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    recordMyPaymentAttemptReturn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /**
+                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
+                 * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+                 */
+                attemptId: components["parameters"]["AttemptId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attempt, as it is; the verify call runs after this answer. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAttemptProgress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getPaymentLinkCheckout: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /**
+                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "token": "EXAMPLE_fake_payment_link_token_not_real_000000"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PaymentLinkTokenInput"];
+            };
+        };
+        responses: {
+            /** @description The link's checkout. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentLinkCheckout"];
+                };
+            };
+            400: components["responses"]["PaymentLinkBadRequest"];
+            404: components["responses"]["PaymentLinkNotFound"];
+            410: components["responses"]["PaymentLinkGone"];
+            429: components["responses"]["PaymentLinkTooManyRequests"];
+        };
+    };
+    startPaymentLinkAttempt: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /**
+                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "token": "EXAMPLE_fake_payment_link_token_not_real_000000",
+                 *       "method": "fake-wallet",
+                 *       "expectedAmount": {
+                 *         "amount": "1250.00",
+                 *         "currency": "ETB"
+                 *       },
+                 *       "phoneNumber": "+251900000001"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PaymentLinkAttemptInput"];
+            };
+        };
+        responses: {
+            /** @description The attempt, started at the gateway or refused by it; also the replayed first answer to the same Idempotency-Key and body. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAttemptProgress"];
+                };
+            };
+            400: components["responses"]["PaymentLinkBadRequest"];
+            404: components["responses"]["PaymentLinkNotFound"];
+            409: components["responses"]["PaymentConflict"];
+            410: components["responses"]["PaymentLinkGone"];
+            422: components["responses"]["PaymentInvalidInput"];
+            429: components["responses"]["PaymentLinkTooManyRequests"];
+            503: components["responses"]["PaymentGatewayUnavailable"];
+        };
+    };
+    getPaymentLinkAttempt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /**
+                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
+            };
+            path: {
+                /**
+                 * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
+                 * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+                 */
+                attemptId: components["parameters"]["AttemptId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "token": "EXAMPLE_fake_payment_link_token_not_real_000000"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PaymentLinkTokenInput"];
+            };
+        };
+        responses: {
+            /** @description The attempt. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAttemptProgress"];
+                };
+            };
+            400: components["responses"]["PaymentLinkBadRequest"];
+            404: components["responses"]["PaymentLinkNotFound"];
+            410: components["responses"]["PaymentLinkGone"];
+            429: components["responses"]["PaymentLinkTooManyRequests"];
+        };
+    };
+    recordPaymentLinkAttemptReturn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /**
+                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
+            };
+            path: {
+                /**
+                 * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
+                 * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+                 */
+                attemptId: components["parameters"]["AttemptId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "token": "EXAMPLE_fake_payment_link_token_not_real_000000"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PaymentLinkTokenInput"];
+            };
+        };
+        responses: {
+            /** @description The attempt, as it is; the verify call runs after this answer. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "Referrer-Policy": components["headers"]["ReferrerPolicyNoReferrer"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAttemptProgress"];
+                };
+            };
+            400: components["responses"]["PaymentLinkBadRequest"];
+            404: components["responses"]["PaymentLinkNotFound"];
+            410: components["responses"]["PaymentLinkGone"];
+            429: components["responses"]["PaymentLinkTooManyRequests"];
+        };
+    };
+    listAdminInvoicePaymentIntents: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invoice's payment intents. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "01941f6e-a000-7a00-8b00-0c0d0e0fa0aa",
+                     *           "status": "OPEN",
+                     *           "payerCustomerId": "01941f6e-3000-7a00-8b00-0c0d0e0f3033",
+                     *           "amount": {
+                     *             "amount": "1250.00",
+                     *             "currency": "ETB"
+                     *           },
+                     *           "createdAt": "2028-09-02T07:58:00Z",
+                     *           "expiresAt": "2028-09-03T07:58:00Z",
+                     *           "invoices": [
+                     *             {
+                     *               "invoiceId": "01941f6e-2000-7a00-8b00-0c0d0e0f2022",
+                     *               "amount": {
+                     *                 "amount": "1250.00",
+                     *                 "currency": "ETB"
+                     *               }
+                     *             }
+                     *           ],
+                     *           "attempts": [
+                     *             {
+                     *               "id": "01941f6e-c000-7a00-8b00-0c0d0e0fc0cc",
+                     *               "status": "FAILED",
+                     *               "method": "fake-card",
+                     *               "gateway": "fake",
+                     *               "channel": "SIGNED_IN",
+                     *               "amount": {
+                     *                 "amount": "1250.00",
+                     *                 "currency": "ETB"
+                     *               },
+                     *               "failureCode": "fake_declined",
+                     *               "failureReason": "DECLINED",
+                     *               "createdAt": "2028-09-02T07:58:00Z"
+                     *             },
+                     *             {
+                     *               "id": "01941f6e-8000-7a00-8b00-0c0d0e0f8088",
+                     *               "status": "AWAITING_CUSTOMER_ACTION",
+                     *               "method": "fake-wallet",
+                     *               "gateway": "fake",
+                     *               "channel": "PAYMENT_LINK",
+                     *               "paymentLinkId": "01941f6e-b000-7a00-8b00-0c0d0e0fb0bb",
+                     *               "amount": {
+                     *                 "amount": "1250.00",
+                     *                 "currency": "ETB"
+                     *               },
+                     *               "gatewayTransactionId": "fake_tx_01941f6e-9000-7a00-8b00-0c0d0e0f9099",
+                     *               "phoneNumberMasked": "+**********01",
+                     *               "createdAt": "2028-09-02T08:00:00Z"
+                     *             }
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPaymentIntentList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminInvoicePaymentLinks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invoice's payment links. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "01941f6e-b000-7a00-8b00-0c0d0e0fb0bb",
+                     *           "invoiceId": "01941f6e-2000-7a00-8b00-0c0d0e0f2022",
+                     *           "status": "ACTIVE",
+                     *           "origin": "STAFF",
+                     *           "createdByStaffUserId": "01941f6e-e000-7a00-8b00-0c0d0e0fe0ee",
+                     *           "createdAt": "2028-09-02T06:00:00Z",
+                     *           "expiresAt": "2028-09-05T06:00:00Z",
+                     *           "lastOpenedAt": "2028-09-02T07:55:00Z",
+                     *           "lockVersion": 0
+                     *         },
+                     *         {
+                     *           "id": "01941f6e-d000-7a00-8b00-0c0d0e0fd0dd",
+                     *           "invoiceId": "01941f6e-2000-7a00-8b00-0c0d0e0f2022",
+                     *           "status": "REVOKED",
+                     *           "origin": "STAFF",
+                     *           "createdByStaffUserId": "01941f6e-e000-7a00-8b00-0c0d0e0fe0ee",
+                     *           "createdAt": "2028-09-01T09:00:00Z",
+                     *           "expiresAt": "2028-09-04T09:00:00Z",
+                     *           "revokedAt": "2028-09-01T09:05:00Z",
+                     *           "revocationReason": "SENT_TO_WRONG_RECIPIENT",
+                     *           "lockVersion": 1
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPaymentLinkList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminInvoicePaymentLink: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new link, with its URL, shown in this first answer only; a replay of the same Idempotency-Key gives the link as it is now, without `url`. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "link": {
+                     *         "id": "01941f6e-b000-7a00-8b00-0c0d0e0fb0bb",
+                     *         "invoiceId": "01941f6e-2000-7a00-8b00-0c0d0e0f2022",
+                     *         "status": "ACTIVE",
+                     *         "origin": "STAFF",
+                     *         "createdByStaffUserId": "01941f6e-e000-7a00-8b00-0c0d0e0fe0ee",
+                     *         "createdAt": "2028-09-02T06:00:00Z",
+                     *         "expiresAt": "2028-09-05T06:00:00Z",
+                     *         "lockVersion": 0
+                     *       },
+                     *       "url": "https://www.example.test/pay/EXAMPLE_fake_payment_link_token_not_real_000000"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminCreatedPaymentLink"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PaymentConflict"];
+            422: components["responses"]["PaymentIdempotencyKeyReused"];
+        };
+    };
+    revokeAdminPaymentLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the payment link (never its token).
+                 * @example 01941f6e-b000-7a00-8b00-0c0d0e0fb0bb
+                 */
+                linkId: components["parameters"]["PaymentLinkId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "reason": "SENT_TO_WRONG_RECIPIENT"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPaymentLinkRevocationInput"];
+            };
+        };
+        responses: {
+            /** @description The link, revoked. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "01941f6e-b000-7a00-8b00-0c0d0e0fb0bb",
+                     *       "invoiceId": "01941f6e-2000-7a00-8b00-0c0d0e0f2022",
+                     *       "status": "REVOKED",
+                     *       "origin": "STAFF",
+                     *       "createdByStaffUserId": "01941f6e-e000-7a00-8b00-0c0d0e0fe0ee",
+                     *       "createdAt": "2028-09-02T06:00:00Z",
+                     *       "expiresAt": "2028-09-05T06:00:00Z",
+                     *       "lastOpenedAt": "2028-09-02T07:55:00Z",
+                     *       "revokedAt": "2028-09-02T09:00:00Z",
+                     *       "revocationReason": "SENT_TO_WRONG_RECIPIENT",
+                     *       "lockVersion": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminPaymentLink"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PaymentConflict"];
         };
     };
 }
