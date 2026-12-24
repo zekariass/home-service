@@ -105,7 +105,7 @@ Phase 0  Foundations
   Wave 0.3  Domain core: config, catalogue, pricing, pay,  (parallel in two lanes)
             agreements, billing, ledger
 Phase 1a Ops-assisted launch, Addis Ababa
-  Workstreams A–G, K, L, R, W                     (parallel, contract-first)
+  Workstreams A–G, K, L, M, R, W                  (parallel, contract-first)
   Milestones M1–M4, ending in a real paid visit
 Phase 1b Self-service            ┐
 Phase 2  Depth and trust         │ milestone level only;
@@ -147,7 +147,7 @@ Agents cannot do these. Each one lists the tasks it blocks. Until a decision is 
 | H.3 | SMS provider for Ethiopia and a registered sender ID | Weeks | P1.G2 real OTP and SMS (fake adapter until then) |
 | H.4 | GitHub repository settings: branch protection, Actions enabled, issue labels | Hours | P0.03 |
 | H.5 | Cloud account, domain and DNS | Days, after D2 and D3 | P1.L |
-| H.6 | Apple and Google developer accounts | Days to weeks | P1.K store builds (internal testing builds don't need store accounts) |
+| H.6 | Apple and Google developer accounts | Days to weeks | P1.K and P1.M6 store builds and listings (internal testing builds don't need store accounts) |
 | H.7 | Terms of service, privacy notice and provider agreement in Amharic and English, reviewed by counsel; data-protection registration if required | Weeks | Launch |
 | H.8 | Hire and train the first operations staff (at least one operator who runs Admin daily) | Weeks | milestone M4 |
 | H.9 | Recruit, vet and train the first providers (enough for the launch zones) | Weeks | milestone M4 |
@@ -221,7 +221,7 @@ These are the heart of the system. Lane A is configuration-driven; lane B is the
 
 ## 5. Phase 1a: Ops-assisted launch (Addis Ababa)
 
-**Scope** (Design §17): cleaning and household assistance; one-time visits and recurring plans; quote and estimate modes; Chapa; Amharic and English; Admin as the main tool; the customer website with request form and payment-link checkout; the provider app; SMS; basic provider SOS.
+**Scope** (Design §17): cleaning and household assistance; one-time visits and recurring plans; quote and estimate modes; Chapa; Amharic and English; Admin as the main tool; the customer website with request form and payment-link checkout; **the customer mobile app with the same customer journeys as the website, and push notifications** (moved from Phase 1b by the owner decision of 2026-12-24: "For launch, I need complete products of both website and app"); the provider app; SMS; basic provider SOS.
 
 Basic SOS is pulled forward from Phase 2 into 1a because providers work alone in private homes from the first day (Design §12.3). It is small: a button, a location, an alert on the live board and a phone escalation.
 
@@ -251,7 +251,8 @@ Each workstream follows the contract-first pattern (Section 1.4): its `-C` contr
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
 | P1.C0-C | Contract: candidate search, holds, assignments, provider responses | P1.B0-C | Contract approved and merged |
-| P1.C1 | Backend: eligibility rules and ranked candidate search (PostGIS distance and coverage via jOOQ, availability, workload, continuity, language), holds with a database exclusion constraint, manual assignment with override reasons, team jobs with roles, offer-to-provider with response-window timers, reassignment | P1.C0-C, P1.B1, P0.25 | Two concurrent assignments of one provider to overlapping times: one fails, proven by a test against PostgreSQL. Search answers in under 1 second (p95) on a seeded dataset of the launch city's size. |
+| P1.SL | Scheduling: store the service-location snapshot (map pin, coverage zone, time zone, address details) on the agreement when it is created, and publish it to assignment and fulfilment; added because the assignment contract (P1.C0-C) needs it [critical] | P0.25 | An agreement created with a snapshot returns it unchanged; one created before has none and candidate search answers `service_location_unknown` |
+| P1.C1 | Backend: eligibility rules and ranked candidate search (PostGIS distance and coverage via jOOQ, availability, workload, continuity, language), holds with a database exclusion constraint, manual assignment with override reasons, team jobs with roles, offer-to-provider with response-window timers, reassignment | P1.C0-C, P1.B1, P0.25, P1.SL | Two concurrent assignments of one provider to overlapping times: one fails, proven by a test against PostgreSQL. Search answers in under 1 second (p95) on a seeded dataset of the launch city's size. |
 | P1.C2 | Admin UI: assignment queue, candidate list and map, comparison, assign and override, response tracking | P1.C0-C, D4 | An operator assigns a team of two to a deep clean and sees both responses |
 
 **D. Payments** (Design §10)
@@ -298,7 +299,22 @@ Each workstream follows the contract-first pattern (Section 1.4): its `-C` contr
 
 | ID | Task | Depends on | Done when |
 |---|---|---|---|
-| P1.W1 | Replace the starter page: brand shell (D3), Amharic and English with a language switcher and Ethiopic font, OTP sign-in, customer account with saved addresses (map pin, sub-city, woreda, landmark), my requests and orders, receipts | P0.07, P0.12, D3 | WCAG 2.2 AA checks pass on the main pages. An Amharic page renders without broken Ethiopic glyphs. |
+| P1.W0-C | Contract: the customer account (profile, language, saved addresses with map pin, sub-city, woreda and landmark), my requests, orders, agreements and upcoming visits, receipts, notification preferences and push-device registration. Shared by the website (W1) and the customer app (M1 to M5). | P0.12 | Contract approved and merged |
+| P1.W1 | Replace the starter page: brand shell (D3), Amharic and English with a language switcher and Ethiopic font, OTP sign-in, customer account with saved addresses (map pin, sub-city, woreda, landmark), my requests and orders, receipts | P0.07, P0.12, D3, P1.W0-C | WCAG 2.2 AA checks pass on the main pages. An Amharic page renders without broken Ethiopic glyphs. |
+
+**M. Customer mobile app** (Design §6, §2.1; in Phase 1a by the owner decision of 2026-12-24)
+
+The customer app (`home-mobile/`, Expo) gives customers the same journeys as the website at launch, built from the approved Figma "Customer mobile" frames on the shared packages (api-client, design-tokens, i18n, forms). Self-service reschedule, skip and pause stay in Phase 1b, as on the website; in 1a, operations record change requests.
+
+| ID | Task | Depends on | Done when |
+|---|---|---|---|
+| P1.M0 | App foundation: replace the Expo starter with the brand shell (D3), design tokens, Figtree and Menbere fonts, Amharic and English with a language switcher, navigation per the Figma frames, the typed API client with the market, secure session storage, loading, empty, error and offline states | P0.07, P0.15 | The app runs on a low-end Android emulator; an Amharic screen renders without broken Ethiopic glyphs; lint, typecheck and tests pass in CI |
+| P1.M1 | Sign-in and account: phone OTP sign-in with rotating refresh tokens, profile and language, saved addresses with map pin, sub-city, woreda and landmark | P1.M0, P1.W0-C, P0.12 | A customer signs in, adds an address and signs out on a throttled network; a stolen refresh token is refused after rotation |
+| P1.M2 | Services and requests: service pages, the dynamic request form from the shared form schema, request status with the quote SLA, offer view with versions and revisions, acceptance | P1.M1, P1.A0-C | A customer completes the cleaning form in Amharic, then sees and accepts an offer, against the mock server |
+| P1.M3 | In-app checkout: payment methods for the market, the hosted payment page in an in-app browser, the mobile-money "approve on your phone" waiting state, pending, success, failed and expired, retry and change of method with the earlier-payment acknowledgement [critical] | P1.M2, P1.D0-C | Every payment state from Design §10.5 has a screen; a retry after a failed attempt never starts a second charge without the customer's acknowledgement |
+| P1.M4 | Orders, visits and plans: my orders and agreements, upcoming visits with the visit-day status, recurring plan view with its invoices, receipts, rating and feedback after a visit, contact and support | P1.M1, P1.E0-C, P1.W0-C | A customer follows a visit from booking to rating, and opens a receipt, against the mock server |
+| P1.M5 | Push notifications: device registration, an Expo push adapter behind the communications module (fake adapter in CI), Amharic and English templates for offers, payment, visit-day and rating events, deep links into the app | P0.14, P1.M0, P1.W0-C | A test event sends one push per registered device, and its deep link opens the right screen |
+| P1.M6 | Store readiness: app name and bundle IDs (D3), icons and splash from the Figma file, EAS build profiles and signed release builds in CI, store listings and privacy and data-safety declarations in Amharic and English, minimum app version check (with P1.L2), crash reporting (with P1.L3) | P1.M1 to M5, D3, owner task H.6 | A signed release build installs from internal testing on Android and iOS; the store checklist is complete except items owned by the owner track |
 
 **K. Provider app** (Design §7)
 
@@ -315,7 +331,7 @@ Each workstream follows the contract-first pattern (Section 1.4): its `-C` contr
 | P1.L1 | Infrastructure as code for staging and production on the provider from D2: database with PostGIS and automated backups, Redis, object storage, secrets manager, TLS, separate configuration per environment | D2, H.5 | Staging is created from code. A restore from backup is rehearsed and documented. |
 | P1.L2 | Deployment pipeline: build, migrate, deploy to staging on merge, deploy to production on approval; minimum app version check for mobile clients | P1.L1, P0.03 | A merged change reaches staging without manual steps |
 | P1.L3 | Observability: error tracking, metrics, dashboards and alerts for API errors, webhook backlog, overdue timers and payment failure rate; uptime check | P1.L1 | A forced webhook-processing failure raises an alert |
-| P1.L4 | Security review of identity, payments, payouts and personal-data access; dependency and secret scanning in CI | Workstreams A to G and R merged | No open critical or high findings |
+| P1.L4 | Security review of identity, payments, payouts and personal-data access; dependency and secret scanning in CI | Workstreams A to G, M and R merged | No open critical or high findings |
 | P1.L5 | Analytics events for the Design §18 metrics (offer viewed, payment started, payment succeeded, check-in, and so on) | P0.29 | The Phase 1a metrics can be computed from staging data |
 | P1.L6 | Ethiopia Market Pack seed: launch services, forms, illustrative then real prices (D8) and pay rules (D1), policies (D7), templates, zones, holidays | D1, D7, D8 | The Market Pack checklist in Design §13.4 is complete in staging, except the items owned by the owner track |
 
@@ -324,7 +340,7 @@ Each workstream follows the contract-first pattern (Section 1.4): its `-C` contr
 | Milestone | What it proves | Entry | Exit |
 |---|---|---|---|
 | **M1. Ops loop on fakes** | An operator can run a job end to end in Admin, with the fake gateway and fake SMS | Tasks P1.A1, A2, B1, B2, C1, C2, D1, E1, E2, F1, F2 and G1 merged | Golden journey J1 passes in CI against fakes, with the provider's response recorded by the operator in Admin instead of the app |
-| **M2. Customers and providers in the loop** | The website, payment-link checkout and provider app work against the real backend | M1; tasks P1.W1, A3, D3, K1, K2, K3, R1, R2 and G3 merged | Golden journeys J1 to J6 pass end to end in CI against fakes, using the real website and provider app |
+| **M2. Customers and providers in the loop** | The website, payment-link checkout, customer app and provider app work against the real backend | M1; tasks P1.W1, A3, D3, M1 to M5, K1, K2, K3, R1, R2 and G3 merged | Golden journeys J1 to J7 pass end to end in CI against fakes, using the real website, customer app and provider app |
 | **M3. Staging with real integrations** | Chapa sandbox, real SMS, staging infrastructure, monitoring, security review | M2; decisions D2 and D4; owner tasks H.2 (sandbox keys), H.3 and H.5; tasks P1.D2, D4, G2 and L1 to L5 merged | Golden journeys J1 to J6 pass in staging; reconciliation runs nightly with no unexplained exceptions |
 | **M4. First real paid visit** | The business works with real money and real people | M3; owner tasks H.1, H.2 (live keys and payout access), H.7 to H.10 done; task P1.L6 complete | One real customer pays a real invoice through Chapa, a real provider completes the visit, and the provider is paid out and reconciled |
 
@@ -339,6 +355,7 @@ Throughout this plan, "D1" to "D11" are owner decisions (Section 3.1), "H.1" to 
 | J3 | A 4-week recurring plan: cycle invoice, reminder, payment, the next cycle's invoice; one visit skipped through an ops change request. |
 | J4 | The first provider declines, the response window of the second expires, the third accepts; the holds on the first two are released. |
 | J5 | A mobile-money payment fails, the customer retries with another method, and exactly one payment succeeds. A duplicated webhook changes nothing. |
+| J7 | A customer signs in on the customer app in Amharic, submits a cleaning request, receives the offer as a push notification, accepts and pays in the app, follows the visit and rates it. |
 | J6 | A customer cancels inside the late-cancellation window: a fee invoice is issued, the provider receives their configured share, and the timeline shows every step. |
 
 ### 5.4 Parallel plan for Phase 1a
@@ -347,17 +364,19 @@ Throughout this plan, "D1" to "D11" are owner decisions (Section 3.1), "H.1" to 
 Agent tasks only, without the "P1." prefix. Items in the same row can run in
 parallel; arrows are dependencies; contracts merge before their row below.
 
- Contracts     A0-C  B0-C → C0-C  D0-C  E0-C
+ Contracts     A0-C  B0-C → C0-C  D0-C  E0-C  W0-C
                 │     │      │     │     │
  Backend       A1    B1  →  C1    D1    E1 → F1 → F2      R1 (after C1)   G1  G3
+               SL (scheduling snapshot) → C1
                                   D2 (needs owner task H.2) → D4
  Admin UI      A2    B2     C2          E2                R2
  Website       W1 → A3, D3
+ Customer app  M0 → M1 → M2 → M3, M4;  M5 with the backend;  M6 at the end
  Provider app  K1 → K2, K3
  Hardening     L1 → L2, L3 (after D2)   L5 any time   L4, L6 at the end
 ```
 
-With 3 to 4 implementers, a good order is: all `-C` contracts first, then backends A1, B1, D1 and E1 with the Admin and website UIs against mocks, then C1, R1 and the provider app, then payouts, integrations and hardening.
+With 3 to 4 implementers, a good order is: all `-C` contracts first, then backends A1, B1, D1 and E1 with the Admin, website and customer-app UIs against mocks, then C1, R1, the customer app and the provider app, then payouts, integrations and hardening.
 
 ---
 
