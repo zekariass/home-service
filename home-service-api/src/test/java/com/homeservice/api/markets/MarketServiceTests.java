@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.ZoneId;
 import java.util.LinkedHashSet;
@@ -35,6 +36,8 @@ import com.homeservice.api.shared.market.MarketScopeRequiredException;
 class MarketServiceTests {
 
 	static final UUID ETHIOPIA = UUID.fromString("01a2a257-e900-707e-b680-b0b449442485");
+
+	static final UUID UGANDA = UUID.fromString("01a2a257-e901-71c7-8714-5553c9e209db");
 
 	static final UUID ADDIS_ABABA = UUID.fromString("01a2a257-e902-720c-ae6b-21560f08ddbf");
 
@@ -69,6 +72,53 @@ class MarketServiceTests {
 
 		assertThatThrownBy(() -> service.getActiveMarket("UG")).isInstanceOf(MarketNotFoundException.class)
 			.hasMessageContaining("UG");
+	}
+
+	@Test
+	void aMarketBeingSetUpIsFoundByIdWithItsCurrencyAndLanguages() {
+		MarketEntity uganda = uganda();
+		given(markets.findWithConfigurationById(UGANDA)).willReturn(Optional.of(uganda));
+
+		Optional<MarketView> view = service.findMarket(UGANDA);
+
+		assertThat(view).contains(new MarketView(UGANDA, "UG", "Uganda", new CurrencyView("UGX", 0, "Ugandan Shilling"),
+				List.of(new LanguageView("en", "English", "Latn")), ZoneId.of("Africa/Kampala"), false));
+	}
+
+	@Test
+	void anUnknownMarketIdIsEmpty() {
+		UUID unknown = UUID.fromString("01a2a257-e9ff-7000-8000-000000000000");
+		given(markets.findWithConfigurationById(unknown)).willReturn(Optional.empty());
+
+		assertThat(service.findMarket(unknown)).isEmpty();
+	}
+
+	@Test
+	void theCurrentMarketIsTheCallersMarketScopeWhateverItsStatus() {
+		MarketEntity uganda = uganda();
+		given(markets.findWithConfigurationById(UGANDA)).willReturn(Optional.of(uganda));
+
+		MarketView view = MarketScope.call(UGANDA, () -> service.currentMarket());
+
+		assertThat(view.id()).isEqualTo(UGANDA);
+		assertThat(view.active()).isFalse();
+		assertThat(view.defaultCurrency().code()).isEqualTo("UGX");
+	}
+
+	@Test
+	void theCurrentMarketWithoutAMarketScopeIsAProgrammingError() {
+		assertThatThrownBy(service::currentMarket).isInstanceOf(MarketScopeRequiredException.class);
+		verifyNoInteractions(markets);
+	}
+
+	@Test
+	void aCurrentMarketIdThatNamesNoMarketIsAProgrammingError() {
+		UUID unknown = UUID.fromString("01a2a257-e9ff-7000-8000-000000000000");
+		given(markets.findWithConfigurationById(unknown)).willReturn(Optional.empty());
+
+		assertThatThrownBy(() -> MarketScope.call(unknown, () -> service.currentMarket()))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining(unknown.toString());
 	}
 
 	@Test
@@ -163,6 +213,24 @@ class MarketServiceTests {
 		given(market.getLanguages()).willReturn(languages);
 		given(market.getTimeZone()).willReturn(ZoneId.of("Africa/Addis_Ababa"));
 		given(market.isActive()).willReturn(true);
+		return market;
+	}
+
+	private static MarketEntity uganda() {
+		CurrencyEntity shilling = mock();
+		given(shilling.getCode()).willReturn("UGX");
+		given(shilling.getExponent()).willReturn(0);
+		given(shilling.getName()).willReturn("Ugandan Shilling");
+		LinkedHashSet<LanguageEntity> languages = new LinkedHashSet<>();
+		languages.add(language("en", "English", "Latn"));
+		MarketEntity market = mock();
+		given(market.getId()).willReturn(UGANDA);
+		given(market.getCode()).willReturn("UG");
+		given(market.getName()).willReturn("Uganda");
+		given(market.getDefaultCurrency()).willReturn(shilling);
+		given(market.getLanguages()).willReturn(languages);
+		given(market.getTimeZone()).willReturn(ZoneId.of("Africa/Kampala"));
+		given(market.isActive()).willReturn(false);
 		return market;
 	}
 

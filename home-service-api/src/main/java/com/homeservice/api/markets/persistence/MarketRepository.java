@@ -17,6 +17,10 @@ public interface MarketRepository extends JpaRepository<MarketEntity, UUID> {
 	@EntityGraph(attributePaths = { "defaultCurrency", "languages" })
 	Optional<MarketEntity> findByCodeAndActiveTrue(String code);
 
+	/** The market with this ID, active or not, with its currency and languages. */
+	@EntityGraph(attributePaths = { "defaultCurrency", "languages" })
+	Optional<MarketEntity> findWithConfigurationById(UUID id);
+
 	/** The ID of the market with this code, active or not. */
 	@Query("select m.id from MarketEntity m where m.code = :code")
 	Optional<UUID> findIdByCode(String code);
