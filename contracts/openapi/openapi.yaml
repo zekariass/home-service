@@ -304,6 +304,30 @@ paths:
     $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1ratings~1%7BratingId%7D~1moderation'
   /api/v1/payments/webhooks/{gateway}/{marketCode}:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1payments~1webhooks~1%7Bgateway%7D~1%7BmarketCode%7D'
+  /api/v1/markets/{code}/payment-methods:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1payment-methods'
+  /api/v1/invoices/{invoiceId}/checkout:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1invoices~1%7BinvoiceId%7D~1checkout'
+  /api/v1/invoices/{invoiceId}/payment-attempts:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1invoices~1%7BinvoiceId%7D~1payment-attempts'
+  /api/v1/payment-attempts/{attemptId}:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1payment-attempts~1%7BattemptId%7D'
+  /api/v1/payment-attempts/{attemptId}/return:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1payment-attempts~1%7BattemptId%7D~1return'
+  /api/v1/payment-links/checkout:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1payment-links~1checkout'
+  /api/v1/payment-links/attempts:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1payment-links~1attempts'
+  /api/v1/payment-links/attempts/{attemptId}/status:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1payment-links~1attempts~1%7BattemptId%7D~1status'
+  /api/v1/payment-links/attempts/{attemptId}/return:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1payment-links~1attempts~1%7BattemptId%7D~1return'
+  /api/v1/admin/invoices/{invoiceId}/payment-intents:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1invoices~1%7BinvoiceId%7D~1payment-intents'
+  /api/v1/admin/invoices/{invoiceId}/payment-links:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1invoices~1%7BinvoiceId%7D~1payment-links'
+  /api/v1/admin/payment-links/{linkId}/revocation:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1payment-links~1%7BlinkId%7D~1revocation'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:
