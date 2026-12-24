@@ -12,7 +12,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * Settings of payments, {@code home-service.payments.*} in {@code application.yaml}. There are no
  * defaults in code: every value is configuration, and the API refuses to start without it.
  * <p>
- * OPEN-QUESTION (P0.28 pull request, open questions 2, 3 and 6): {@code intent-lifetime},
+ * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): {@code intent-lifetime},
  * {@code max-attempts-per-intent} and the methods each market offers are business decisions the
  * design leaves open (§10.1 "with ... expiry", §10.3 "designs must not hardcode a list of
  * methods"); every value configured today is illustrative. {@code webhook-tolerance} is an

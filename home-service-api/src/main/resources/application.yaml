@@ -277,7 +277,7 @@ home-service:
     # How long before the due date each payment reminder goes out.
     reminder-offsets: 48h, 24h
   # Payments (billing module, Design §10.1, §10.2, §10.5). Every value here is required.
-  # OPEN-QUESTION (P0.28, pull request open questions 2, 3 and 6): intent-lifetime and
+  # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): intent-lifetime and
   # max-attempts-per-intent are ILLUSTRATIVE; the design gives an intent an expiry (§10.1) and lets a
   # customer retry (§10.5) but sets no values. webhook-tolerance is an engineering value.
   payments:
@@ -355,7 +355,7 @@ home-service:
     otp:
       sender: fake
   # The fake payment gateway (billing.payment.gateway.fake) until the real gateways are configured.
-  # OPEN-QUESTION (P0.28, pull request open question 6): the method codes are ILLUSTRATIVE; which
+  # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 6): the method codes are ILLUSTRATIVE; which
   # methods each market offers is decided with each gateway (Design §10.3).
   payments:
     markets:
@@ -435,7 +435,7 @@ home-service:
     otp:
       sender: fake
   # The fake payment gateway (billing.payment.gateway.fake) until the real gateways are configured.
-  # OPEN-QUESTION (P0.28, pull request open question 6): the method codes are ILLUSTRATIVE; which
+  # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 6): the method codes are ILLUSTRATIVE; which
   # methods each market offers is decided with each gateway (Design §10.3).
   payments:
     markets:

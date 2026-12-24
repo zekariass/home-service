@@ -20,7 +20,7 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * completed before the expiry can be confirmed after it (a late webhook or a slow mobile-money
  * approval): money the gateway collected is never ignored.
  * <p>
- * OPEN-QUESTION (P0.28 pull request, open questions 2 and 7): how long an intent lives, whether an
+ * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2 and 7): how long an intent lives, whether an
  * expired intent should refuse a late success instead (and refund it), and what finance does with
  * an intent whose allocation billing refused are not decided.
  */

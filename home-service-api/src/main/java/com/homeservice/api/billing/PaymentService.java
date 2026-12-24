@@ -166,7 +166,7 @@ public class PaymentService {
 	 * payer's issued invoices in one currency, each paid in full. It is open until it is paid or
 	 * expires.
 	 * <p>
-	 * OPEN-QUESTION (P0.28 pull request, open question 5): whether a customer may pay part of an
+	 * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 5): whether a customer may pay part of an
 	 * invoice (billing accepts part payments) is not decided; built: each invoice's whole balance.
 	 * @param actor the payer, staff or the system
 	 * @throws InvoiceNotFoundException if the market has no such invoice
@@ -223,7 +223,7 @@ public class PaymentService {
 	 * gateway's checkout URL (or none, for a prompt on the customer's phone), or {@code FAILED} if the
 	 * gateway refused.
 	 * <p>
-	 * OPEN-QUESTION (P0.28 pull request, open question 3): how many attempts an intent may have, and
+	 * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 3): how many attempts an intent may have, and
 	 * whether a new one may start while another is still pending (the customer could then pay
 	 * twice; the second success becomes a duplicate), are not decided. Built: up to
 	 * {@code home-service.payments.max-attempts-per-intent} (illustrative), pending or not.
@@ -468,7 +468,7 @@ public class PaymentService {
 	 * {@code ALLOCATION_REFUSED} with the reason, for finance. Repeating it is harmless: billing's
 	 * allocation is idempotent per payment.
 	 * <p>
-	 * OPEN-QUESTION (P0.28 pull request, open question 7): what finance does with a refused
+	 * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 7): what finance does with a refused
 	 * allocation (allocate elsewhere, refund) is not decided.
 	 */
 	void allocate(UUID intentId) {
@@ -587,7 +587,7 @@ public class PaymentService {
 			this.timers.cancel(TimerTarget.of(PaymentRecords.PAYMENT_INTENT, intent.id()), EXPIRE_ACTION);
 		}
 		else if (sideEffect.equals(PaymentIntentLifecycle.POST_PAYMENT_RECEIVED)) {
-			// OPEN-QUESTION (P0.28 pull request, open question 1; P0.27 open question 3; decision D6): the
+			// OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 1; P0.27 open question 3; decision D6): the
 			// ledger's payment-received credits the whole receipt to platform revenue, with no output-tax
 			// line until VAT treatment is decided. Posted as it is; VAT must be settled before live money.
 			this.ledger.recordPaymentReceived(LedgerReference.of(PaymentRecords.PAYMENT, paymentId), intent.getAmount(),
