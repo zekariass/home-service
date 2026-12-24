@@ -297,25 +297,22 @@ class PayRuleServiceIntegrationTest {
 		assertThat(inUganda(() -> this.payRules.activeAt(this.key, this.clock.instant()))).isEmpty();
 	}
 
-	// --- A market that is not active (fail closed) ---
+	// --- A market that is not active ---
 
 	@Test
-	void aMarketThatIsNotActiveSavesNoPayBookAndPaysNobody() {
-		ConfigVersion published = publish(ETHIOPIA, IllustrativePayBooks.ETB_HOURLY);
-		PayBookVersion stored = inEthiopia(() -> this.payRules.activeAt(this.key, this.clock.instant())).orElseThrow();
-
-		// Uganda is seeded inactive: its currency is not published, so it cannot be confirmed.
+	void aMarketThatIsNotActiveIsCheckedAgainstItsOwnCurrency() {
+		// Uganda is seeded inactive (being set up): its pay books are still checked against UGX.
 		assertThatExceptionOfType(InvalidConfigContentException.class)
 			.isThrownBy(() -> inUganda(() -> this.versions.createDraft(this.payBookType, this.key,
-					IllustrativePayBooks.content(IllustrativePayBooks.UGX_HOURLY), null, MAKER)))
-			.satisfies(ex -> assertThat(ex.problems())
-				.containsExactly("/currency: market currency not available (market not active)"));
-		assertThatExceptionOfType(MarketCurrencyUnavailableException.class)
-			.isThrownBy(() -> inUganda(() -> this.payRules.evaluate(stored, visit(Duration.ofHours(2)))));
-		assertThatExceptionOfType(MarketCurrencyUnavailableException.class)
-			.isThrownBy(() -> inUganda(() -> this.payRules.evaluate(published.ref(), visit(Duration.ofHours(2)))));
-		assertThatExceptionOfType(MarketCurrencyUnavailableException.class)
-			.isThrownBy(() -> inUganda(() -> this.payRules.preview(published.id(), visit(Duration.ofHours(2)))));
+					IllustrativePayBooks.content(IllustrativePayBooks.ETB_HOURLY), null, MAKER)))
+			.satisfies(ex -> assertThat(ex.problems()).containsExactly("/currency: must be UGX, the currency of the market"));
+
+		ConfigVersion published = publish(UGANDA, IllustrativePayBooks.UGX_HOURLY);
+
+		assertThat(inUganda(() -> this.payRules.evaluate(published.ref(), visit(Duration.ofHours(2)))).total())
+			.isEqualTo(Money.of("9000", "UGX"));
+		assertThat(inUganda(() -> this.payRules.preview(published.id(), visit(Duration.ofHours(2)))).total())
+			.isEqualTo(Money.of("9000", "UGX"));
 	}
 
 	// --- Holidays and currencies ---

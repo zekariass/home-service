@@ -58,10 +58,8 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * <p>
  * <b>Market scope.</b> Works in the caller's {@link MarketScope} and never enters one. Every
  * method throws {@link com.homeservice.api.shared.market.MarketScopeRequiredException} without a
- * current market. {@link #evaluate} and {@link #preview} also refuse, with
- * {@link MarketCurrencyUnavailableException}, when the market's currency cannot be confirmed
- * because the market is not active ({@link MarketCurrency}): pay is never evaluated without
- * checking that the pay book pays in the market's currency.
+ * current market. {@link #evaluate} and {@link #preview} check that the pay book pays in the
+ * market's currency, whether the market is active or not ({@link MarketCurrency}).
  */
 @Service
 public class PayRuleService {
@@ -136,8 +134,6 @@ public class PayRuleService {
 	 * is not a pay book
 	 * @throws PayBookVersionNotUsableException if the version is not, was not and will not be in
 	 * force
-	 * @throws MarketCurrencyUnavailableException if the current market is not active, so its
-	 * currency cannot be confirmed
 	 * @throws InvalidPayBookException if the version cannot be evaluated, for example because its
 	 * currency is not the market's
 	 * @throws IllegalArgumentException if the pay book pays a commission and the facts have no
@@ -165,8 +161,6 @@ public class PayRuleService {
 	 * @param versionId the version's ID
 	 * @throws ConfigVersionNotFoundException if there is no pay-book version with this ID in the
 	 * current market
-	 * @throws MarketCurrencyUnavailableException if the current market is not active, so its
-	 * currency cannot be confirmed
 	 */
 	@Transactional(readOnly = true)
 	public PayResult preview(UUID versionId, PayFacts facts) {
@@ -205,17 +199,9 @@ public class PayRuleService {
 		return version;
 	}
 
-	/**
-	 * The current market's currency, checked before anything else so that nothing is evaluated
-	 * in a market whose currency cannot be confirmed.
-	 */
+	/** The current market's currency, read before anything else. */
 	private String requireMarketCurrency() {
-		String currency = this.marketCurrency.current();
-		if (currency == null) {
-			throw new MarketCurrencyUnavailableException("The current market is not active, so its currency cannot "
-					+ "be confirmed and no pay is evaluated in it");
-		}
-		return currency;
+		return this.marketCurrency.current();
 	}
 
 	private PayResult evaluate(ConfigVersion version, String marketCurrencyCode, PayFacts facts, boolean preview) {

@@ -107,10 +107,14 @@ class NotificationServiceTests {
 			return delivery;
 		});
 		given(templates.findCurrent(anyString(), any(), anyString(), any())).willReturn(Optional.empty());
-		given(marketService.findActiveMarkets()).willReturn(List.of(new MarketView(ETHIOPIA, "ET", "Ethiopia",
-				new CurrencyView("ETB", 2, "Ethiopian birr"), List.of(new LanguageView("am", "Amharic", "Ethi"),
-						new LanguageView("en", "English", "Latn")),
-				ZoneId.of("Africa/Addis_Ababa"), true)));
+		given(marketService.findMarket(ETHIOPIA)).willReturn(Optional.of(ethiopia(true)));
+	}
+
+	/** Ethiopia as the markets module publishes it, offering am and en. */
+	private static MarketView ethiopia(boolean active) {
+		return new MarketView(ETHIOPIA, "ET", "Ethiopia", new CurrencyView("ETB", 2, "Ethiopian birr"),
+				List.of(new LanguageView("am", "Amharic", "Ethi"), new LanguageView("en", "English", "Latn")),
+				ZoneId.of("Africa/Addis_Ababa"), active);
 	}
 
 	private void templatesOn(String type, NotificationChannel... channels) {
@@ -310,6 +314,18 @@ class NotificationServiceTests {
 	void aLanguageTheMarketDoesNotOfferFallsBackToTheFallbackLanguage() {
 		templatesOn(NOTICE, SMS);
 		// Ethiopia offers am and en, so a template in om, were there one, is not used.
+		template(NOTICE, SMS, "om", "Illustrative om text for {name}");
+
+		DispatchResult result = dispatch(request(NOTICE).inLanguage("om"));
+
+		assertThat(result.notification().languageCode()).isEqualTo("en");
+		assertThat(saved).extracting(NotificationDeliveryEntity::getBody).containsExactly("Illustrative SMS text for Test");
+	}
+
+	@Test
+	void aMarketThatIsNotActiveYetIsCheckedForItsLanguagesToo() {
+		given(marketService.findMarket(ETHIOPIA)).willReturn(Optional.of(ethiopia(false)));
+		templatesOn(NOTICE, SMS);
 		template(NOTICE, SMS, "om", "Illustrative om text for {name}");
 
 		DispatchResult result = dispatch(request(NOTICE).inLanguage("om"));

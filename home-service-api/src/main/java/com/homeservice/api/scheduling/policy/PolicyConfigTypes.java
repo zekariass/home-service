@@ -1,7 +1,6 @@
 package com.homeservice.api.scheduling.policy;
 
 import java.util.Optional;
-import java.util.UUID;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,7 +19,7 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * through {@code ConfigVersions} with these types (P0.20's guidance).
  * <p>
  * The validators check content against the configured currencies and, when they run in a market
- * scope for an active market, against that market's currency.
+ * scope, against that market's currency, whether the market is active or still being set up.
  * <p>
  * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, O1; Plan §3 decision D7): the
  * thresholds, percentages, fees, trial length and replacement time of the launch services are not
@@ -61,21 +60,11 @@ class PolicyConfigTypes {
 	}
 
 	/**
-	 * The current market's currency, if there is a current market and it is active. An inactive
-	 * market being set up is not in {@link MarketService#findActiveMarkets()}, so its currency is
-	 * not checked here; evaluation still refuses a price in another currency.
+	 * The current market's currency, if there is a current market, active or not: a market being
+	 * set up has its currency checked too.
 	 */
 	private static Optional<String> marketCurrency(MarketService markets) {
-		Optional<UUID> market = MarketScope.current();
-		if (market.isEmpty()) {
-			return Optional.empty();
-		}
-		return markets.findActiveMarkets()
-			.stream()
-			.filter(view -> view.id().equals(market.get()))
-			.findFirst()
-			.map(MarketView::defaultCurrency)
-			.map(CurrencyView::code);
+		return MarketScope.current().flatMap(markets::findMarket).map(MarketView::defaultCurrency).map(CurrencyView::code);
 	}
 
 }

@@ -3,7 +3,6 @@ package com.homeservice.api.pricing;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.context.annotation.Bean;
@@ -27,8 +26,8 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * type, which would skip the price test cases.
  * <p>
  * The validator ({@link PriceBookReader}) checks the content against the configured currencies
- * and, when it runs in a market scope for an active market, against that market's currency and
- * languages.
+ * and, when it runs in a market scope, against that market's currency and languages, whether the
+ * market is active or still being set up.
  * <p>
  * <b>Approval.</b> Every price book version is published through maker-checker approval
  * ({@link PublishApproval#REQUIRED}): Design §9.2 lists "pricing changes" among the high-impact
@@ -60,8 +59,8 @@ class PricingConfigTypes {
 	@Bean
 	PriceBookType priceBookType(CurrencyDefinitions currencies, MarketService markets) {
 		MarketRules rules = new MarketRules(currencies,
-				() -> activeMarket(markets).map(MarketView::defaultCurrency).map(CurrencyView::code),
-				() -> activeMarket(markets).map(PricingConfigTypes::languages));
+				() -> currentMarket(markets).map(MarketView::defaultCurrency).map(CurrencyView::code),
+				() -> currentMarket(markets).map(PricingConfigTypes::languages));
 		return new PriceBookType(ConfigType.builder(PRICE_BOOK, PriceBookReader.SCHEMA_VERSION)
 			.publishApproval(PublishApproval.REQUIRED)
 			.validator(content -> PriceBookReader.problems(content.tree(), rules))
@@ -74,16 +73,11 @@ class PricingConfigTypes {
 	}
 
 	/**
-	 * The current market, if there is a current market and it is active. An inactive market being
-	 * set up is not in {@link MarketService#findActiveMarkets()}, so its currency and languages are
-	 * not checked here (a follow-up for when markets are set up through Admin).
+	 * The current market, active or not, if there is a current market: a market being set up has
+	 * its currency and languages checked too.
 	 */
-	private static Optional<MarketView> activeMarket(MarketService markets) {
-		Optional<UUID> market = MarketScope.current();
-		if (market.isEmpty()) {
-			return Optional.empty();
-		}
-		return markets.findActiveMarkets().stream().filter(view -> view.id().equals(market.get())).findFirst();
+	private static Optional<MarketView> currentMarket(MarketService markets) {
+		return MarketScope.current().flatMap(markets::findMarket);
 	}
 
 	private static Set<String> languages(MarketView market) {
