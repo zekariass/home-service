@@ -217,10 +217,11 @@
 #       same provider is inserted, in that transaction and under the provider lock, for every one
 #       of their holds whose `expiresAt` has passed (lazy expiry), so a late timer never blocks
 #       anyone]. Lazy expiry only deactivates the expired hold and its block, in the same lock
-#       scope (the provider lock and that provider's blocks, CONCURRENCY): it never changes the
-#       assignment an ASSIGNMENT hold belongs to, which may be another occurrence's. That
-#       assignment lapses or expires at its own timer, or at its next guarded step, which the hold
-#       guards already refuse (above); until then its slot stays PENDING;
+#       scope (the provider lock and that provider's blocks, CONCURRENCY): it never cancels the
+#       hold's timer (its handler later finds the hold EXPIRED and does nothing), and it never
+#       changes the assignment an ASSIGNMENT hold belongs to, which may be another
+#       occurrence's. That assignment lapses or expires at its own timer, or at its next guarded
+#       step, which the hold guards already refuse (above); until then its slot stays PENDING;
 #     ACTIVE -convert-> CONVERTED [system: its assignment was accepted (the hold becomes a
 #       commitment, ended first and the commitment inserted after it, in the same transaction), or
 #       a booking hold became an assignment offer (HOLDS)].
@@ -294,18 +295,37 @@
 # order and every tie-break. The same holds for every other distance this module computes (the
 # provider app's `approximateDistanceKm`, JOB OFFERS).
 # - The search point is a stored random displacement of the home location. Assignment keeps it in
-#   its own `provider_search_points` table (market_id, provider_id, the point, and a keyed
-#   fingerprint, an HMAC, of the home coordinates it was drawn from, so the table does not reveal
-#   them); it is never returned, logged, put in an event or shown to anyone. Its distance from the
-#   home is at least `providerSearchPointMinOffsetMeters` and at most
-#   `providerSearchPointMaxOffsetMeters` (an annulus): a uniformly random bearing and a distance
-#   drawn uniformly over the annulus's area, from a cryptographically secure random source,
-#   computed on WGS 84 with PostGIS. So the point is never near the home.
-# - It is drawn when assignment first needs it and drawn again ONLY when the home location's
-#   coordinates change (the fingerprint differs); saving the same location again keeps it, and
-#   changing the offset values does not redraw existing points (a redraw would give a second
-#   independent sample around the same home). A provider without a home location has no search
-#   point.
+#   its own `provider_search_points` table (market_id, provider_id, the point, and the times of
+#   its redraws; nothing derived from the home coordinates); it is never returned, logged, put in
+#   an event or shown to anyone. When drawn, its distance from the home is at least
+#   `providerSearchPointMinOffsetMeters` and at most `providerSearchPointMaxOffsetMeters` (an
+#   annulus): a uniformly random bearing and a distance drawn uniformly over the annulus's area,
+#   from a cryptographically secure random source, computed on WGS 84 with PostGIS. So the point
+#   is never near the home.
+# - The point stays as stable as it can, because every redraw is one more independent sample
+#   around the home, and averaging two or three of them narrows the home a lot:
+#   - It is drawn when assignment first needs it, for a provider with a home location.
+#   - When the home location changes (GPS jitter, a nudge, a move, or staff with
+#     `provider.manage-providers` overwriting it), the existing point is KEPT as long as the new
+#     home is still between the minimum and the maximum offset from it. Only a new home outside
+#     that annulus draws a new point.
+#   - When the home location is removed, the point is kept, unused: the provider has no distance
+#     and is in neither list, as any provider without a home location. When a home location is
+#     added again, the same rule applies, so removing and re-adding a home gives no new sample.
+#   - The point is deleted only at offboarding (`ProviderStatusChanged` to OFFBOARDED) or when the
+#     provider's personal data is erased under the provider module's retention rule (provider
+#     module event, Follow-ups).
+#   - Changing the offset values does not redraw existing points; they apply to new draws.
+#   - Redraws are capped: at most `providerSearchPointRedrawsPerYear` per provider in any 365
+#     days (the first draw does not count). A change that would redraw over the cap keeps the old
+#     point, and the provider is left out of every candidate search (both lists) until staff
+#     review it. Assignment then records an AuditLog entry (action
+#     `assignment.search-point-redraw-limit`, the provider ID and the count; never coordinates)
+#     and publishes `ProviderSearchPointReviewRequired` (EVENTS) for the operations notification.
+#     This is an audit entry and an event, not an attention code: attention codes belong to slots,
+#     and this concerns the provider. Pending and ACCEPTED assignments are not affected. The staff
+#     review (confirm a redraw, or keep the old point) is an Admin action outside this contract
+#     (Follow-ups).
 # - Rounding on top: the distance from the search point to the pin is rounded UP to a multiple of
 #   `candidateDistanceRoundingMeters` and the exact value discarded. `radiusMeters` is rounded up
 #   to a multiple of the same step before use, and a provider is within the radius when their
@@ -317,25 +337,36 @@
 #   point, at the illustrative limit within an hour. The search point is at most
 #   `providerSearchPointMaxOffsetMeters` from the home, so that is all staff can learn: a circle
 #   of that radius around the point, which contains the home (outside the minimum offset), never
-#   the home itself. Each change of the home location draws a new point around the new home, one
-#   more sample; a provider who moves their pin by a few metres many times gives more away.
+#   the home itself. Small changes, jitter and removing and re-adding the home give no new
+#   sample (the point is kept); a new sample needs a home outside the annulus around the old
+#   point, and there are at most `providerSearchPointRedrawsPerYear` of them a year, so staff who
+#   overwrite a provider's home to force redraws get at most that many samples.
 # - Each search is rate-limited per staff user (`candidateSearchesPerStaffPerHour`, 429 above it)
 #   and recorded in the AuditLog with the target, the radius and the provider IDs of both lists.
 #   Changing the map pin of a REQUEST target that has been searched is itself audited: booking
 #   passes the staff actor to `CandidateTargets.record`, and when the pin of a target with at
 #   least one recorded search changes, assignment appends an AuditLog entry in booking's
 #   transaction (the request ID, the actor, that the pin moved and the number of searches of the
-#   target so far; never coordinates), so a search, move, search series shows in the audit. The
-#   exact home location stays behind provider.yaml's audited `getProviderHomeLocation`.
+#   target so far; never coordinates), so a search, move, search series shows in the audit.
+#   Because that appends to the market's audit chain, which is taken last (CONCURRENCY, "the
+#   AuditLog last"), booking calls `CandidateTargets.record` last in its transaction, after all
+#   its other locks. The exact home location stays behind provider.yaml's audited
+#   `getProviderHomeLocation`.
 #   OPEN-QUESTION (P1.C0-C, Q20; https://github.com/zekariass/home-service/pull/50): how far the
 #   search point is from the home is a privacy choice the design does not make (Design §7.2 says
 #   only that the home location is "used for distance, never shown to customers"). Placeholder:
 #   `providerSearchPointMinOffsetMeters` 1000 and `providerSearchPointMaxOffsetMeters` 2000,
 #   ILLUSTRATIVE per-market values (CONFIGURATION). Larger offsets protect the home better but
 #   make the radius filter, the distances, BEYOND_RADIUS and the DISTANCE component less accurate:
-#   a provider can appear up to the maximum offset nearer or farther than they are. Also open:
-#   whether the offsets should depend on how dense the area is, and whether staff should be told
-#   in Admin that distances are approximate by that much.
+#   a provider can appear up to the maximum offset nearer or farther than they are. The offsets
+#   must be sized against the market's coverage-zone sizes: every candidate shows `homeZoneId`
+#   (the zone of the exact home), and that zone intersected with the circle around the search
+#   point narrows the area; where zones are small compared with the offsets, the zone, not the
+#   offsets, bounds what staff can learn. The redraw cap, `providerSearchPointRedrawsPerYear` 2
+#   (ILLUSTRATIVE), trades protection against a provider who really moves twice in a year and
+#   then waits for a staff review. Also open: whether the offsets should depend on how dense the
+#   area is, and whether staff should be told in Admin that distances are approximate by that
+#   much.
 # BLOCKERS (never overridable, Design §8.1: "an override can never bypass safety, qualification or
 # legal requirements"):
 #   PROVIDER_NOT_ELIGIBLE: the provider module's eligibility for the service (status, category,
@@ -449,12 +480,16 @@
 #   in booking's transaction (booking ProviderArrangementInput), after releasing the superseded
 #   version's hold; a conflict is booking's 409 `provider-hold-conflict`. Booking releases the
 #   hold when the version is superseded, withdrawn or rejected; the hold's own timer
-#   (`assignment.hold-expiry:<holdId>`) ends it at the version's `expiresAt`. Assignment stores
-#   the offer ID and version as opaque IDs and never calls booking.
+#   (`assignment.hold-expiry:<holdId>`) ends it at the version's `expiresAt`. A hold-expiry timer
+#   is never cancelled, whoever ends the hold (release, conversion, lazy expiry): its handler
+#   finds the hold no longer ACTIVE and does nothing, so ending a hold never waits on a timer row
+#   (CONCURRENCY, step 0). Assignment stores the offer ID and version as opaque IDs and never
+#   calls booking.
 # - Conversion. When the agreement created from that version becomes ACTIVE (payment verified;
 #   scheduling's `AgreementStatusChanged`; the hold is the one whose offer ID is the agreement's
 #   `offerId`), assignment decides, in one transaction that takes the first occurrence's staffing
-#   record and then the provider lock, in the lock order (CONCURRENCY), whether the hold becomes
+#   record and then the provider lock, in the lock order (CONCURRENCY; it cancels no timer at
+#   step 0: the booking hold's expiry timer is left, HOLDS), whether the hold becomes
 #   a LEAD offer on the agreement's first occurrence. It applies the rules of a staff
 #   assignment, recomputed then: the provider's blockers, flags and rank for that slot,
 #   the agreement gate (Q18), pay, the offer cut-off and the quiet hours. A provisional
@@ -500,9 +535,13 @@
 #   Placeholder: one ILLUSTRATIVE per-market value, the same for every pair of jobs, after each
 #   job, stored on each block; a buffer from the travel distance between the two jobs is future
 #   work. Whether an approved overtime extension (scheduling's EXTENSION change request) that
-#   would overlap the next block is refused or flagged is open too (placeholder: the commitment is
-#   lengthened if it fits, otherwise the slot shows EXTENSION_NOT_COVERED; OCCURRENCE CHANGES,
-#   Follow-ups).
+#   would overlap the next block or exceed a work limit should be refused or only flagged is open
+#   too. Assignment cannot refuse one: scheduling decides and applies an extension without
+#   calling assignment (the dependency runs the other way), unless scheduling later gets an SPI
+#   that assignment implements. Placeholder: the commitment is lengthened unless it would
+#   overlap another block; over a work limit the slot shows EXTENSION_OVER_WORK_LIMIT, and on an
+#   overlap the commitment keeps its period and the slot shows EXTENSION_NOT_COVERED (OCCURRENCE
+#   CHANGES, Follow-ups).
 #
 # CONCURRENCY (Plan P1.C1: "two concurrent assignments of one provider to overlapping times: one
 # fails, proven by a test against PostgreSQL"). Guidance for P1.C1:
@@ -524,19 +563,38 @@
 #   assignments of one provider are thus serialised; the second sees the first's block and is
 #   refused with 422 `provider_not_assignable` (`work_limit`) or 409 `provider-hold-conflict`.
 #   P1.C1's race tests cover overlapping and non-overlapping pairs.
-# - Lock order, the same on every path: (1) the staffing records, in ascending occurrence ID
-#   order (each by its optimistic `lockVersion`, then the row), (2) the assignments the
-#   transaction changes, in ascending ID order, (3) the provider locks, in ascending provider ID
-#   order (a replacement touches two providers), (4) the providers' time blocks and holds, in
-#   ascending ID order, (5) StatusHistory and the AuditLog last (the market chain). A path may
-#   skip a step but never goes back to an earlier one: once it holds a lock of step n, it takes
-#   no lock of a step before n. Listeners and timer handlers that touch several records (a
-#   provider event, an extension) read them first without locks and then lock them in this order.
+# - Lock order, the same on every path:
+#   (0) timer rows. On main a timer handler holds its own timer row for its whole transaction,
+#       and `Timers.cancel` and `Timers.reschedule` wait for it. So a transaction first reads,
+#       without locks, which timers it will end, and cancels or reschedules them, in ascending
+#       timer ID order, before step (1). A timer handler starts from its own timer row, which is
+#       its step (0), and ends no other timer. Scheduling a new timer is an insert and may happen
+#       at any step. A transaction that cannot know at step (0) which timers it will end (the
+#       extension listener, whose pending assignments are cancelled only if their holds do not
+#       fit) leaves them: a timer whose record has moved on re-checks and does nothing. Hold-expiry
+#       timers are never cancelled (HOLDS), and lazy expiry never cancels a timer.
+#   (1) the staffing records, in ascending occurrence ID order (each by its optimistic
+#       `lockVersion`, then the row);
+#   (2) the assignments the transaction changes, in ascending ID order;
+#   (3) the provider locks, in ascending provider ID order (a replacement touches two providers);
+#   (4) the providers' time blocks and holds, in ascending ID order;
+#   (5) scheduling's occurrence rows, in ascending occurrence ID order, after all staffing
+#       records: changed through scheduling's entry point by confirm-provider, release-lead and
+#       replace-lead, and by `AgreementService.lock` and `unlock`;
+#   (6) StatusHistory and the AuditLog last (the market chain).
+#   A path may skip a step but never goes back to an earlier one: once it holds a lock of step n,
+#   it takes no lock of a step before n. Listeners and timer handlers that touch several records
+#   (a provider event, an extension) read them first without locks and then lock them in this
+#   order. Example: a provider accepting at `respondBy` cancels the response timer at (0) first;
+#   if its handler is running, the acceptance waits for it, then finds the offer EXPIRED and
+#   answers 409 `job-offer-unavailable`, instead of the two waiting for each other.
 #   Lazy expiry keeps to this: it runs at (3) and (4) and only deactivates expired holds and their
-#   blocks; it never changes an assignment or a staffing record (STATUS DOMAINS, Hold), so it
-#   never reaches back to (1) or (2). Callers that enter at a later step never take an earlier
-#   lock: booking's `sendOffer` takes its own offer row first and then enters at (3) through
-#   `ProviderHolds` (placing, releasing and lazily expiring holds only), and never at (1) or (2).
+#   blocks; it never cancels a timer and never changes an assignment or a staffing record (STATUS
+#   DOMAINS, Hold), so it never reaches back to (0), (1) or (2). Callers that enter at a later step
+#   never take an earlier lock: booking's `sendOffer` takes its own offer row first and then
+#   enters at (3) through `ProviderHolds` (placing, releasing and lazily expiring holds only, none
+#   of which cancels a timer), and never at (0), (1) or (2); booking's `CandidateTargets.record`
+#   enters at (6) (CANDIDATE SEARCH).
 #   A deadlock (40P01) or serialisation failure (40001) that still happens, as a backstop, rolls
 #   back: a staff or provider request is answered with 409 `concurrent-change`, and a timer
 #   handler or listener throws and is retried.
@@ -749,21 +807,32 @@
 #     occurrence (OccurrenceView `endsAt` includes approved extensions); that changes no
 #     occurrence status and publishes no `OccurrencesGenerated`, so this event is the only
 #     trigger. Assignment reads the request's `occurrenceId` and `extension` and the occurrence's
-#     new `endsAt`, and in one transaction, in the lock order (CONCURRENCY): lengthens the
-#     commitment of each ACCEPTED assignment to the new `endsAt` plus the block's own buffer, under
-#     the provider lock, if the longer block still fits (no overlap, no WORK_LIMIT); otherwise the
-#     commitment keeps its period and the slot shows EXTENSION_NOT_COVERED for staff, escalated at
-#     once when the visit is under way or starts within `unstaffedEscalationHoursBefore` (Q11).
-#     Pending assignments of the occurrence are CANCELLED with reason OCCURRENCE_RETIMED and their
-#     holds RELEASED, as for a retime, because their holds, pay and windows were for the old end;
-#     their slots show OCCURRENCE_RETIMED. The pay stored with an ACCEPTED assignment is not
-#     re-evaluated (PAY SHOWN UP FRONT); what the extra time pays is P1.F1's.
+#     new `endsAt`, and in one transaction, in the lock order (CONCURRENCY), under each provider's
+#     lock:
+#     - ACCEPTED assignments: the commitment is lengthened to the new `endsAt` plus the block's own
+#       buffer whenever the longer block overlaps no other block of the provider, even if it now
+#       exceeds WORK_LIMIT: scheduling has already extended the visit and the provider works the
+#       extra time, so the commitment must count the real time for every later WORK_LIMIT check.
+#       If it then exceeds `maxAssignedMinutesPerDay` or `maxAssignedMinutesPerWeek`, the slot
+#       shows EXTENSION_OVER_WORK_LIMIT. Only when the longer block would overlap another block
+#       does the commitment keep its old period, and the slot shows EXTENSION_NOT_COVERED. Either
+#       code is escalated at once when the visit is under way or starts within
+#       `unstaffedEscalationHoursBefore` (Q11).
+#     - Pending assignments: the hold is lengthened the same way when the longer hold still fits
+#       (no overlap, within WORK_LIMIT, since a pending assignment can still be refused); only
+#       those whose hold does not fit are CANCELLED with reason OCCURRENCE_RETIMED and their holds
+#       RELEASED, and their slots show OCCURRENCE_RETIMED. Their timers are left (CONCURRENCY,
+#       step 0).
+#     The pay stored with an assignment is not re-evaluated (PAY SHOWN UP FRONT); what the extra
+#     time pays is P1.F1's.
 #   - kind RESCHEDULE: `replacementOccurrenceId` names the occurrence the reschedule created;
 #     assignment creates its staffing record, idempotently, as on `OccurrenceStatusChanged` to
 #     RESCHEDULED (RECORDS), whichever of the two events arrives first.
 #   - Other kinds are handled through the other events (SKIP through `OccurrenceStatusChanged`,
 #     PAUSE through `AgreementStatusChanged` and `OccurrencesGenerated`, SCOPE_CHANGE through
 #     `OccurrencesGenerated`); REPLACEMENT (placements) is Phase 2. This listener ignores them.
+#     Scheduling's `ChangeRequestStatusChanged` javadoc on main says assignment finds a provider
+#     for an applied REPLACEMENT; that belongs to the Phase 2 placements task (Follow-ups).
 #   OPEN-QUESTION (P1.C0-C, Q14): whether the provider of a rescheduled visit is offered the new
 #   time first is not settled. Placeholder: no carry-over; the earlier provider ranks higher by
 #   continuity, and staff decide.
@@ -875,6 +944,9 @@
 #     communications tells the
 #     customer about a replacement;
 #   `OccurrenceStaffingEscalated` (occurrenceId), when the escalation fires;
+#   `ProviderSearchPointReviewRequired` (providerId), when a redraw of a provider's search point
+#     would exceed `providerSearchPointRedrawsPerYear` (CANDIDATE SEARCH), for the operations
+#     notification;
 #   `ProviderHoldEnded` (holdId, ownerType, ownerId, status), when a hold is RELEASED, EXPIRED or
 #     CONVERTED, so booking can show it.
 # Assignment's listeners (ProcessedEvents.processOnce, in the event's market): scheduling's
@@ -899,6 +971,7 @@
 #   candidateSearchesPerStaffPerHour        60   (Q12)
 #   providerSearchPointMinOffsetMeters      1000 (Q20)
 #   providerSearchPointMaxOffsetMeters      2000 (Q20)
+#   providerSearchPointRedrawsPerYear       2    (Q20)
 #   requestTargetRetentionDays              30   (Q12)
 #   recommendedCandidateCount               3    (Q4)
 #   rankingWeights                          DISTANCE 0.35, CONTINUITY 0.25, RATING 0.15,
@@ -917,7 +990,8 @@
 # target (CANDIDATE SEARCH),
 # every staff creation, offer, recorded response, cancellation, release and replacement, every
 # override with its reason code and the flags it covers, every override approval request, every
-# slot change, and every system release on offboarding. The AuditLog and StatusHistory never hold
+# slot change, every system release on offboarding, and every search-point redraw refused by
+# the cap (CANDIDATE SEARCH). The AuditLog and StatusHistory never hold
 # free text: their entries carry IDs, reason codes and a reference to the note. Staff notes are
 # kept on the assignment, where they can be erased (for example on a data-subject request), are
 # never logged, are never shown to the provider, and must not hold contact or health details or ID
@@ -2234,9 +2308,10 @@ components:
         made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a
         provider is still committed to a kept occurrence (Q18). EXTENSION_NOT_COVERED: an approved
         extension lengthened the visit, but an ACCEPTED provider's commitment could not be
-        lengthened (it would overlap their next block or exceed a work limit; file header,
-        OCCURRENCE CHANGES, Q11).
-      enum: [LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE, HOLD_CONVERSION_FAILED, OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED, REPLACEMENT_DECLINED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE, AGREEMENT_ENDED, EXTENSION_NOT_COVERED]
+        lengthened, because it would overlap their next block (file header, OCCURRENCE CHANGES,
+        Q11). EXTENSION_OVER_WORK_LIMIT: the commitment was lengthened to the extended visit, and
+        the provider is now over the day or week work limit (Q5, Q11).
+      enum: [LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE, HOLD_CONVERSION_FAILED, OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED, REPLACEMENT_DECLINED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE, AGREEMENT_ENDED, EXTENSION_NOT_COVERED, EXTENSION_OVER_WORK_LIMIT]
     HoldConversionFailureReason:
       type: string
       description: >-
