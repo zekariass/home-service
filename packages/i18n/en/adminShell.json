@@ -17,9 +17,9 @@
   "language.am": "አማርኛ",
   "signIn.title": "Sign in to the admin console",
   "signIn.unavailableTitle": "Staff sign-in is not available yet",
-  "signIn.unavailableBody": "Staff sign in through a separate identity provider with multi-factor authentication. It is chosen in open decision D5 and arrives with the staff part of identity and access (P0.12).",
+  "signIn.unavailableBody": "Staff will sign in through a separate identity provider with multi-factor authentication. It is not set up yet.",
   "signIn.devTitle": "Development sign-in (placeholder)",
-  "signIn.devBody": "For local development only. It is not staff sign-in: it signs nothing, the API never sees it, and a production build cannot use it. Choose permissions to preview the role-aware navigation.",
+  "signIn.devBody": "For local development only. It is not staff sign-in: it signs nothing and the API never sees it. It appears only on a development server opened at localhost with the placeholder switched on. Choose permissions to preview the role-aware navigation.",
   "signIn.displayName": "Display name",
   "signIn.permissions": "Permissions",
   "signIn.permissionsHint": "Permission codes such as module.action, separated by commas or spaces. They change what the menu shows, not what the API allows.",
@@ -31,7 +31,9 @@
   "errors.retry": "Try again",
   "errors.reference": "Error reference {reference} (share with support)",
   "errors.configTitle": "The API address is not configured",
-  "errors.configBody": "Set HOME_SERVICE_API_BASE_URL for the admin console (see .env.example).",
+  "errors.configBody": "The admin console does not know the address of the home-service API. Ask whoever runs this installation to set it.",
+  "errors.unexpectedTitle": "Something went wrong",
+  "errors.unexpectedBody": "This page could not be shown. Try again; if it keeps happening, share the reference with support.",
   "home.noAccessTitle": "No pages for you in this market",
   "home.noAccessBody": "Your permissions open no page in this market yet. Choose another market or ask an administrator."
 }

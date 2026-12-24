@@ -24,7 +24,7 @@
 }
 
 .head th {
-  padding-block: 10px;
+  padding-block: calc(var(--space-8) + var(--space-2)); /* 10px, as in the frame */
   border-bottom: 1px solid var(--color-border-default);
 }
 

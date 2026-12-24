@@ -1,14 +1,18 @@
-import { cookies } from "next/headers";
+import "server-only";
+
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { canOpen } from "@/lib/navigation/access";
 import { navigationRegistry } from "@/lib/navigation/registry";
+import { isDevelopmentBuild, runtimeVariable } from "@/lib/runtime/environment";
 
 import {
   DEVELOPMENT_SESSION_COOKIE,
+  DEVELOPMENT_SIGN_IN_FLAG,
   decodeDevelopmentSession,
-  isDevelopmentSignInEnabled,
+  developmentSignInGate,
   type DevelopmentSession,
 } from "./development-session";
 
@@ -19,9 +23,23 @@ import {
  */
 export type StaffSession = DevelopmentSession;
 
+/**
+ * Whether this request may use the development sign-in placeholder: a `next dev` build, the
+ * HOME_ADMIN_DEVELOPMENT_SIGN_IN=enabled run-time flag, and a loopback Host
+ * (lib/session/development-session.ts). Used by the sign-in page, the sign-in action and every
+ * session read, so the three always agree.
+ */
+export async function isDevelopmentSignInAllowed(): Promise<boolean> {
+  return developmentSignInGate({
+    developmentBuild: isDevelopmentBuild(),
+    flag: runtimeVariable(DEVELOPMENT_SIGN_IN_FLAG),
+    host: (await headers()).get("host"),
+  });
+}
+
 /** The current staff session, or null. Memoised for one render pass. */
 export const getStaffSession = cache(async (): Promise<StaffSession | null> => {
-  if (!isDevelopmentSignInEnabled()) return null;
+  if (!(await isDevelopmentSignInAllowed())) return null;
   return decodeDevelopmentSession((await cookies()).get(DEVELOPMENT_SESSION_COOKIE)?.value);
 });
 

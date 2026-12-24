@@ -1,3 +1,5 @@
+import "server-only";
+
 import type { paths } from "@home-service/api-client";
 
 /** GET /api/v1/markets, 200: the type generated from the contract (contracts/openapi/modules/markets.yaml). */
@@ -31,6 +33,17 @@ export interface ApiClient {
 const MARKET_CODE = /^[A-Z]{2}$/;
 
 /**
+ * The API's correlation IDs are 1 to 64 letters, digits or hyphens (shared.yaml, CorrelationId).
+ * Anything else in the header is dropped rather than shown to the user as an error reference.
+ */
+const CORRELATION_ID = /^[0-9A-Za-z-]{1,64}$/;
+
+export function correlationIdFrom(response: Pick<Response, "headers">): string | null {
+  const value = response.headers.get("X-Correlation-Id");
+  return value !== null && CORRELATION_ID.test(value) ? value : null;
+}
+
+/**
  * A small typed client over the generated contract types, used from server components and server
  * actions only. Request and response types come from @home-service/api-client; a runtime client
  * shared by every app (with authentication) is a later task (packages/api-client README).
@@ -50,7 +63,7 @@ export function createApiClient({ baseUrl, market, fetch: fetchImpl = fetch }: A
     } catch {
       return { ok: false, status: null, correlationId: null };
     }
-    const correlationId = response.headers.get("X-Correlation-Id");
+    const correlationId = correlationIdFrom(response);
     if (!response.ok) return { ok: false, status: response.status, correlationId };
     try {
       return { ok: true, data: (await response.json()) as T };

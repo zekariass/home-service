@@ -4,10 +4,11 @@ import { navigationEntry, type NavigationEntry } from "./entry";
  * The admin console's navigation registry: every sidebar item, in display order.
  *
  * APPEND-ONLY (AGENTS.md §3, "Admin and website routes"). A feature task adds exactly one line at
- * the end of the list and appends the same id to `registry.lock.json`. Never remove, reorder or
- * rename an entry. `test/navigation-registry.test.ts` fails when the list and the lock file differ
- * or the lock file is not a prefix of the list, and `scripts/check-navigation-append-only.mjs`
- * (CI, admin job) fails when the lock file no longer starts with the base branch's lock file.
+ * the end of the list and appends the same entry's id, route and permission as one line to
+ * `registry.lock.jsonl`. Never remove, reorder, rename or re-route an entry, or drop or change its
+ * permission (adding one where it had none is allowed). `test/navigation-registry.test.ts` fails
+ * when the list and the lock file differ, and `scripts/check-navigation-append-only.mjs` (CI, admin
+ * job) fails when the lock file is not an append to the base branch's lock file.
  *
  * Which items a staff member sees is decided by `visibleNavigation` from their permissions in the
  * selected market; the page itself checks the same permission (see lib/navigation/access.ts).

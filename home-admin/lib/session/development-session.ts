@@ -1,3 +1,5 @@
+import "server-only";
+
 import { PERMISSION_FORMAT } from "@/lib/navigation/entry";
 
 /*
@@ -7,8 +9,13 @@ import { PERMISSION_FORMAT } from "@/lib/navigation/entry";
  * Design §15.10); the identity contract has no staff sign-in operation and its staff port is
  * disabled. Until it exists, `next dev` offers this placeholder so the shell, the market switcher
  * and the role-aware navigation can be built and tried. It:
- *   - works only when NODE_ENV is "development" (`next dev`). `next build` inlines NODE_ENV as
- *     "production", so a production build cannot create or read this session at all;
+ *   - works only when all three hold (`developmentSignInGate`): the code was compiled by
+ *     `next dev` (NODE_ENV "development", inlined at compile time); the server runs with
+ *     HOME_ADMIN_DEVELOPMENT_SIGN_IN=enabled (read at run time; set by the committed
+ *     .env.development, which only `next dev` loads); and the request's Host is the loopback
+ *     interface. A normal production build fails the first; a build compiled as development by
+ *     other means (`next build --debug-prerender`, experimental.allowDevelopmentBuild) still fails
+ *     the second unless someone sets the variable on purpose, and the third keeps it off the network;
  *   - holds a display name and a list of permission codes in an httpOnly cookie, nothing else;
  *   - is not an identity: it carries no token, the API never sees it, and the API's own checks
  *     (403 for a staff user without the permission in the market) are untouched by it.
@@ -24,9 +31,29 @@ export interface DevelopmentSession {
   readonly permissions: readonly string[];
 }
 
-/** Whether the placeholder may be used: only in `next dev`. */
-export function isDevelopmentSignInEnabled(nodeEnv: string | undefined = process.env.NODE_ENV): boolean {
-  return nodeEnv === "development";
+/** The run-time switch for the placeholder; `.env.development` sets it to "enabled". */
+export const DEVELOPMENT_SIGN_IN_FLAG = "HOME_ADMIN_DEVELOPMENT_SIGN_IN";
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** The hostname of a Host header value, without its port, in lower case. */
+function hostnameOf(host: string | null): string | null {
+  if (host === null) return null;
+  const match = /^(\[[0-9a-f:.]+\]|[^:]+)(?::\d+)?$/i.exec(host.trim());
+  return match?.[1]?.toLowerCase() ?? null;
+}
+
+/**
+ * The placeholder's gate: a development build, the run-time flag set to "enabled", and a request
+ * addressed to the loopback interface. All three, or no placeholder.
+ */
+export function developmentSignInGate(conditions: {
+  readonly developmentBuild: boolean;
+  readonly flag: string | undefined;
+  readonly host: string | null;
+}): boolean {
+  const hostname = hostnameOf(conditions.host);
+  return conditions.developmentBuild && conditions.flag === "enabled" && hostname !== null && LOOPBACK_HOSTS.has(hostname);
 }
 
 const MAX_NAME_LENGTH = 60;

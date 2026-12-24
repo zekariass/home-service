@@ -40,7 +40,7 @@
 .market {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: calc(var(--space-4) + var(--space-2)); /* 6px, as in the frame */
   padding: var(--space-8) var(--space-12);
 }
 

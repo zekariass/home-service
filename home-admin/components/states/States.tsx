@@ -45,7 +45,8 @@ export function ErrorState({
 }: {
   title: string;
   body: string;
-  retry?: { label: string; href: string };
+  /** A link that reloads the page, or (in an error boundary) a button that calls `onRetry`. */
+  retry?: { label: string; href: string } | { label: string; onRetry: () => void };
   /** "Error reference … (share with support)", when the API gave a correlation ID. */
   reference?: ReactNode;
 }) {
@@ -58,11 +59,16 @@ export function ErrorState({
         {title}
       </h2>
       <p className={`text-body-m ${styles.secondary}`}>{body}</p>
-      {retry === undefined ? null : (
+      {retry === undefined ? null : "href" in retry ? (
         <Link href={retry.href} className={`text-label-l ${styles.primaryButton}`}>
           <Icon name="refresh" size="md" />
           {retry.label}
         </Link>
+      ) : (
+        <button type="button" onClick={retry.onRetry} className={`text-label-l ${styles.primaryButton}`}>
+          <Icon name="refresh" size="md" />
+          {retry.label}
+        </button>
       )}
       {reference === undefined ? null : <p className={`text-caption ${styles.secondary}`}>{reference}</p>}
     </section>

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createApiClient } from "@/lib/api/client";
+import { correlationIdFrom, createApiClient } from "@/lib/api/client";
 import { apiBaseUrl } from "@/lib/api/config";
 import { chosenMarket, resolveSelectedMarket } from "@/lib/market/selection";
 
@@ -47,9 +47,30 @@ describe("market switcher", () => {
 });
 
 describe("API base URL", () => {
-  it("comes from HOME_SERVICE_API_BASE_URL, with a local default only in development", () => {
-    expect(apiBaseUrl({ HOME_SERVICE_API_BASE_URL: "http://127.0.0.1:4010", NODE_ENV: "production" })).toBe("http://127.0.0.1:4010");
-    expect(apiBaseUrl({ NODE_ENV: "development" })).toBe("http://localhost:8080");
-    expect(apiBaseUrl({ NODE_ENV: "production" })).toBeNull();
+  it("comes from HOME_SERVICE_API_BASE_URL, with a local default only in a development build", () => {
+    expect(apiBaseUrl({ HOME_SERVICE_API_BASE_URL: "http://127.0.0.1:4010" }, false)).toBe("http://127.0.0.1:4010");
+    expect(apiBaseUrl({}, true)).toBe("http://localhost:8080");
+    expect(apiBaseUrl({}, false)).toBeNull();
+  });
+
+  it("decides development from the build, not from a NODE_ENV set at run time", () => {
+    // Under Vitest the build is not a development build; a run-time NODE_ENV in the environment
+    // object must not turn the local default on (the same rule as the development sign-in).
+    expect(apiBaseUrl({ NODE_ENV: "development" })).toBeNull();
+  });
+});
+
+describe("correlation ID shown as the error reference", () => {
+  const withHeader = (value: string) => ({ headers: new Headers({ "X-Correlation-Id": value }) });
+
+  it("passes on an ID in the contract's format", () => {
+    expect(correlationIdFrom(withHeader("0f3c2a9e-5b7d-4c1e-9a2b-7d6e5f4c3b2a"))).toBe("0f3c2a9e-5b7d-4c1e-9a2b-7d6e5f4c3b2a");
+  });
+
+  it("drops a missing, overlong or malformed one instead of showing it", () => {
+    expect(correlationIdFrom({ headers: new Headers() })).toBeNull();
+    expect(correlationIdFrom(withHeader("a".repeat(65)))).toBeNull();
+    expect(correlationIdFrom(withHeader("<script>alert(1)</script>"))).toBeNull();
+    expect(correlationIdFrom(withHeader("id with spaces"))).toBeNull();
   });
 });

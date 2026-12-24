@@ -32,6 +32,8 @@
   "errors.reference",
   "errors.configTitle",
   "errors.configBody",
+  "errors.unexpectedTitle",
+  "errors.unexpectedBody",
   "home.noAccessTitle",
   "home.noAccessBody"
 ]

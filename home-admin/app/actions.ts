@@ -7,13 +7,9 @@ import { redirect } from "next/navigation";
 import { LOCALE_COOKIE } from "@/lib/i18n/locale";
 import { getMarketContext } from "@/lib/market/server";
 import { chosenMarket, MARKET_COOKIE } from "@/lib/market/selection";
-import {
-  DEVELOPMENT_SESSION_COOKIE,
-  encodeDevelopmentSession,
-  isDevelopmentSignInEnabled,
-  parseDevelopmentSignIn,
-} from "@/lib/session/development-session";
-import { getStaffSession } from "@/lib/session/session";
+import { isDevelopmentBuild } from "@/lib/runtime/environment";
+import { DEVELOPMENT_SESSION_COOKIE, encodeDevelopmentSession, parseDevelopmentSignIn } from "@/lib/session/development-session";
+import { getStaffSession, isDevelopmentSignInAllowed } from "@/lib/session/session";
 
 const ONE_YEAR = 60 * 60 * 24 * 365;
 const EIGHT_HOURS = 60 * 60 * 8;
@@ -22,7 +18,8 @@ const cookieDefaults = {
   httpOnly: true,
   sameSite: "lax",
   path: "/",
-  secure: process.env.NODE_ENV === "production",
+  // Secure everywhere except a development build, which `next dev` serves over plain http.
+  secure: !isDevelopmentBuild(),
 } as const;
 
 /** Market switcher: remembers the chosen market. Every later API call sends it as X-Market. */
@@ -49,8 +46,8 @@ export interface DevelopmentSignInState {
 
 /** The development-only sign-in placeholder (lib/session/development-session.ts). */
 export async function signInForDevelopment(_previous: DevelopmentSignInState, formData: FormData): Promise<DevelopmentSignInState> {
-  if (!isDevelopmentSignInEnabled()) {
-    // A production build never offers the form; refuse a hand-made request too.
+  if (!(await isDevelopmentSignInAllowed())) {
+    // Where the form is not offered, refuse a hand-made request too, and set no cookie.
     return { error: null };
   }
   const parsed = parseDevelopmentSignIn(String(formData.get("displayName") ?? ""), String(formData.get("permissions") ?? ""));

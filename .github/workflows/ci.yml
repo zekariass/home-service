@@ -82,7 +82,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build -w home-website
 
-  # The admin console (home-admin, P0.08): lint, typecheck, unit and component tests, build, and the
+  # The admin console (home-admin, P0.08): lint, typecheck, unit and component tests, build, a smoke
+  # test of the production build (next start), and the
   # append-only rule of its navigation registry against the base (chosen as in the migrations job).
   # The build fetches nothing from the API: every page renders at request time.
   admin:
@@ -112,8 +113,15 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run test -w home-admin
       - name: Build
+        id: build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build -w home-admin
+      - name: Production smoke test
+        # next start on a free port: no development sign-in form, the sign-in action sets no
+        # cookie, a forged session cookie is not read, and the security headers are sent.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: node home-admin/scripts/smoke-production.mjs
       - name: Navigation registry is append-only
         if: ${{ !cancelled() }}
         env:
