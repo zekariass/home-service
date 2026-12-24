@@ -34,11 +34,15 @@ It needs Docker running and `JAVA_HOME` pointing at JDK 25. It first starts the 
 | API | http://localhost:8080 | `/actuator/health` answers 200 with status `UP` |
 | Admin | http://127.0.0.1:3001 (loopback only) | `/sign-in` answers 200 |
 | Website | http://localhost:3000 | `/` answers 200 |
-| Provider app (Expo dev server, Metro) | port 8081, `exp://` address in the output | Metro's `/status` answers `packager-status:running` |
+| Provider app (Expo dev server, Metro) | port 8081, `exp://` address in the output | Metro's `/status` answers `packager-status:running`: Metro is up. The app itself is bundled only when a device or emulator opens it, so this doesn't show that it bundles (`npm run provider:export` and the `provider` CI job check that) |
 
 The ports are fixed. If one is taken, the command says which and starts nothing. The Expo server runs without key shortcuts or prompts, because its output is piped; open the app from the `exp://` address it prints, or run `npm run provider` in its own terminal to use the shortcuts (`a` for the Android emulator).
 
-**To stop it,** press Ctrl+C: it stops every app it started (a second Ctrl+C kills them at once). It also stops them all when any app exits with an error, and shows that app's last lines. The local services keep running; `npm run infra:down` stops them. Options, after `--`: `--skip-infra` when the services are already running, `--dry-run` to print what would start, and `--smoke` for the CI mode (below). `npm run dev -- --help` lists them.
+**To stop it,** press Ctrl+C. Every app it started gets time to shut down (30 seconds, then it is killed), with its child processes, such as the API's JVM. If an app hangs, press Ctrl+C again (more than a second later) to kill everything at once. It exits with status 130 after Ctrl+C. It also stops everything when any app exits with an error, and shows that app's last lines. The local services keep running; `npm run infra:down` stops them.
+
+If the script itself fails, it kills the apps before it exits. Only a forced kill of the script (`kill -9`, or ending the task in Task Manager) leaves them running; then stop them by hand, for example by closing whatever still listens on ports 8080, 3000, 3001 and 8081.
+
+**From a git worktree,** `npm run dev` runs that worktree's API, so its Flyway migrations are applied to the shared Compose database that every worktree on the machine uses. Run it only from a branch whose migrations you want in that database; a migration that later changes before merging breaks the start of every other checkout (Flyway's checksum check). Tests don't have this problem: `npm run api:test` gets its own database. Options, after `--`: `--skip-infra` when the services are already running, `--dry-run` to print what would start, and `--smoke` for the CI mode (below). `npm run dev -- --help` lists them.
 
 To run one app at a time instead:
 
@@ -155,4 +159,4 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 | `packages` | Root `npm ci`, then typecheck and test every package in `packages/`, the message catalogue check (`npm run i18n:check`) and the single-React check (`npm run check:react`) |
 | `migrations` | The script tests, then `scripts/check-migrations.mjs`: on a pull request against its base branch, on a push to `main` against `main` before the push |
 | `contract` | `npm ci` in `contracts/`, the contract lint, the checker's tests, `scripts/check-contract.mjs` (breaking changes, against the same base as `migrations`), a mock-server smoke test, and that the generated API types in `packages/api-client` are current |
-| `smoke` | Root `npm ci` on JDK 25, then `npm run dev -- --smoke`: starts the Compose services and all four apps, waits until each answers (15-minute limit), then stops them all. On failure it prints each app's last lines and uploads the full logs and the services' logs as the `smoke-logs` artifact |
+| `smoke` | Root `npm ci` on JDK 25, then `npm run dev -- --smoke`: starts the Compose services and all four apps, waits until each answers (15-minute limit), then stops them all and checks that nothing is left running and no app port still answers. On failure it prints each app's last lines and uploads the full logs and the services' logs as the `smoke-logs` artifact |

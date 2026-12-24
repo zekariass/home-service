@@ -12,7 +12,10 @@
 // start together: none of them needs the API at start-up (Admin and the website call it per
 // request, Metro bundles the provider app on request), so they don't wait for it. Each app's
 // output is shown line by line behind its name, and it counts as ready once its URL answers.
-// Ctrl+C (or SIGTERM) stops every app this started, and so does any app exiting with an error.
+// Ctrl+C (or SIGTERM, SIGHUP) stops every app this started, with its child processes, and so does
+// any app exiting with an error. The copy of Ctrl+C that npm forwards (within a second) is the same
+// press; a later Ctrl+C kills at once. If this script fails or exits, its exit and crash handlers
+// kill the apps first; only `kill -9` of the script itself leaves them running.
 // The local services keep running: `npm run infra:down` stops them.
 //
 // A plain Node script, no dependency: it runs on Windows (PowerShell, Git Bash), Linux and macOS.
@@ -230,7 +233,90 @@ export async function probe(ready, { fetchImpl = fetch, timeoutMs = 30_000, sign
   }
 }
 
+
+// Windows process trees. `taskkill /T` walks the tree from a live root only, and a JVM that Maven
+// or Spring Boot started can outlive its parent there. So the supervisor keeps a snapshot of each
+// app's descendants (at start, when it becomes ready, and when stopping starts) and kills those
+// too. A process is identified by its PID and creation time, so a reused PID is never killed.
+
+const PROCESS_LIST =
+  "Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToFileTimeUtc() } }";
+const POWERSHELL = ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PROCESS_LIST]];
+
+/** `pid ppid created` lines into a map by PID. Creation times are FILETIMEs, kept as BigInt. */
+export function parseProcessList(text) {
+  const processes = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s*(\d+) (\d+) (\d+)\s*$/.exec(line);
+    if (match) processes.set(Number(match[1]), { pid: Number(match[1]), ppid: Number(match[2]), created: BigInt(match[3]) });
+  }
+  return processes;
+}
+
+/** A JavaScript time as a Windows FILETIME (100 ns since 1601). */
+export const fileTime = (ms) => (BigInt(Math.trunc(ms)) + 11_644_473_600_000n) * 10_000n;
+
+/** Every process on Windows, or null if the list can't be read. */
+function windowsProcesses() {
+  return new Promise((done) => {
+    let text = '';
+    const lister = spawn(...POWERSHELL, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const timer = setTimeout(() => lister.kill(), 20_000);
+    lister.stdout.setEncoding('utf8').on('data', (chunk) => (text += chunk));
+    lister.once('error', () => done(null));
+    lister.once('close', (code) => {
+      clearTimeout(timer);
+      done(code === 0 ? parseProcessList(text) : null);
+    });
+  });
+}
+
+function windowsProcessesSync() {
+  const result = spawnSync(...POWERSHELL, { encoding: 'utf8', timeout: 20_000, windowsHide: true });
+  return result.status === 0 ? parseProcessList(result.stdout) : null;
+}
+
+/**
+ * The processes in `processes` that are one of `known` (same PID and creation time) or descend
+ * from one. A known process that has exited still counts as a parent, unless its PID now belongs
+ * to a newer process. A known process whose creation time is not known yet (null) matches its PID
+ * only while that process's parent is still `entry.ppid` (the root's parent is this script); once
+ * gone, it is the parent of processes created after `entry.notBefore` (when it was spawned).
+ */
+export function treeOf(known, processes) {
+  const children = new Map();
+  for (const process of processes.values()) {
+    if (process.pid === process.ppid) continue;
+    if (!children.has(process.ppid)) children.set(process.ppid, []);
+    children.get(process.ppid).push(process);
+  }
+  const found = new Map();
+  const queue = [];
+  for (const entry of known) {
+    const live = processes.get(entry.pid);
+    const same = live && (entry.created === null ? entry.ppid !== undefined && live.ppid === entry.ppid : live.created === entry.created);
+    if (same) {
+      found.set(live.pid, live);
+      queue.push(live);
+    } else if (!live) {
+      // Gone: still the parent of what it started, created after it (or after it was spawned).
+      const bound = entry.created ?? entry.notBefore;
+      if (bound !== undefined && bound !== null) queue.push({ pid: entry.pid, created: bound });
+    }
+  }
+  while (queue.length > 0) {
+    const parent = queue.shift();
+    for (const child of children.get(parent.pid) ?? []) {
+      if (found.has(child.pid) || (parent.created !== null && child.created < parent.created)) continue;
+      found.set(child.pid, child);
+      queue.push(child);
+    }
+  }
+  return [...found.values()];
+}
+
 const COLOURS = [36, 35, 33, 32, 34, 31];
+const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
 const sleep = (ms, signal) =>
   new Promise((done) => {
     const timer = setTimeout(done, ms);
@@ -241,9 +327,11 @@ const sleep = (ms, signal) =>
   });
 
 /**
- * Starts the stack and supervises it. Returns `{ done, stop }`: `done` resolves with the exit
- * code once every child has stopped, and `stop()` stops them (a second call kills at once).
- * Everything the real command does is configurable, so the tests run it with stub apps.
+ * Starts the stack and supervises it. Returns `{ done, stop, killAllSync }`: `done` resolves with
+ * the exit code once every child has stopped; `stop(signal)` stops them gracefully (a repeat
+ * within `repeatSignalMs`, such as the copy npm forwards of the terminal's Ctrl+C, is ignored; a
+ * later one kills at once); `killAllSync()` kills every child still running, synchronously, for
+ * the process's exit and crash handlers. Everything is configurable, so the tests use stub apps.
  */
 export function startStack({
   apps = APPS,
@@ -258,12 +346,26 @@ export function startStack({
   colour = Boolean(out.isTTY) && !env.NO_COLOR,
   probeIntervalMs = 2000,
   stopGraceMs = 30_000,
+  repeatSignalMs = 1000,
   cwd = ROOT,
+  // Windows only: how to list every process (null when the list can't be read).
+  listProcesses = windowsProcesses,
+  listProcessesSync = windowsProcessesSync,
 } = {}) {
+  const windows = platform === 'win32';
   const width = Math.max('dev'.length, infra.name.length, ...apps.map((app) => app.name.length));
   const paint = (code, text) => (colour ? `\x1b[${code}m${text}\x1b[0m` : text);
+  let outBroken = false;
+  const write = (text) => {
+    if (outBroken) return;
+    try {
+      out.write(text);
+    } catch {
+      outBroken = true;
+    }
+  };
   const say = (text) => {
-    for (const line of text.split('\n')) out.write(`${paint(1, 'dev'.padEnd(width))} | ${line}\n`);
+    for (const line of text.split('\n')) write(`${paint(1, 'dev'.padEnd(width))} | ${line}\n`);
   };
 
   const childEnv = { ...env };
@@ -272,22 +374,59 @@ export function startStack({
   if (smoke && childEnv.CI === undefined) childEnv.CI = 'true';
 
   const started = Date.now();
-  const seconds = () => Math.round((Date.now() - started) / 1000);
-  const children = [];
+  const seconds = (since = started) => Math.round((Date.now() - since) / 1000);
+  const everyone = []; // every child ever started, for killAllSync
+  const children = []; // the apps
   const probes = new AbortController();
   let stopping = false;
   let forced = false;
+  let signalledAt = null;
   let exitCode = 0;
   let resolveDone;
   const done = new Promise((resolveFn) => (resolveDone = resolveFn));
+  const finish = () => resolveDone(exitCode);
+  const running = () => everyone.filter((child) => !child.closedFlag);
 
-  if (logDir) mkdirSync(logDir, { recursive: true });
+  // A terminal that went away (EIO) or a closed pipe (EPIPE): stop, as for a hang-up.
+  out.on?.('error', () => {
+    if (outBroken) return;
+    outBroken = true;
+    if (exitCode === 0) exitCode = 1;
+    if (!stopping) stop();
+  });
 
-  function killTree(child, signal) {
+  /** Adds the child's current descendants to what it is known to have started (Windows). */
+  async function refreshTrees(list = children) {
+    if (!windows) return;
+    const processes = await listProcesses();
+    if (processes === null) return;
+    for (const child of list) remember(child, processes);
+  }
+
+  function remember(child, processes) {
+    const root = child.known.get(child.process.pid);
+    const live = processes.get(child.process.pid);
+    if (root && root.created === null && live && live.ppid === root.ppid) root.created = live.created;
+    for (const process of treeOf([...child.known.values()], processes)) {
+      child.known.set(process.pid, { pid: process.pid, created: process.created });
+    }
+  }
+
+  function taskkill(pids) {
+    if (pids.length === 0) return;
+    spawnSync('taskkill', ['/F', '/T', ...pids.flatMap((pid) => ['/PID', String(pid)])], { stdio: 'ignore', windowsHide: true });
+  }
+
+  /** Kills a child's whole tree: its process group on Linux and macOS, its known tree on Windows. */
+  function killTree(child, signal, processes) {
     const { pid } = child.process;
     if (pid === undefined) return;
-    if (platform === 'win32') {
-      spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    if (windows) {
+      if (processes) remember(child, processes);
+      const tree = processes ? treeOf([...child.known.values()], processes).map((process) => process.pid) : [];
+      // The root first, with /T for what it still has; then whatever survived it.
+      taskkill(child.exit === null ? [pid] : []);
+      taskkill(tree.filter((other) => other !== pid));
       return;
     }
     try {
@@ -301,9 +440,20 @@ export function startStack({
     }
   }
 
+  /** Synchronous last resort, for the exit and crash handlers. */
+  let killedSync = false;
+  function killAllSync() {
+    if (killedSync) return;
+    killedSync = true;
+    const left = running();
+    if (left.length === 0) return;
+    const processes = windows ? listProcessesSync() : null;
+    for (const child of left) killTree(child, 'SIGKILL', processes);
+  }
+
   function printTail(child) {
     say(`---- last ${child.tail.length} lines of ${child.step.name} ----`);
-    for (const line of child.tail) out.write(`${child.prefix} | ${line}\n`);
+    for (const line of child.tail) write(`${child.prefix} | ${line}\n`);
   }
 
   /** Spawns a step with prefixed, logged output. */
@@ -315,8 +465,8 @@ export function startStack({
       shell,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Its own process group on Linux and macOS, so stopping it reaches its children too.
-      // On Windows detached would open a console window; taskkill /T walks the tree instead.
-      detached: platform !== 'win32',
+      // On Windows detached would open a console window; the tree is killed with taskkill instead.
+      detached: !windows,
       windowsHide: true,
     });
     const child = {
@@ -324,12 +474,25 @@ export function startStack({
       process: proc,
       prefix: paint(COLOURS[index % COLOURS.length], step.name.padEnd(width)),
       tail: [],
-      exit: null,
+      exit: null, // set when the root process exits
+      closedFlag: false, // set when its output closed: every process holding it has exited
       ready: false,
-      log: logDir ? createWriteStream(join(logDir, `${step.name}.log`)) : null,
+      startedAt: Date.now(),
+      known: new Map(proc.pid === undefined ? [] : [[proc.pid, { pid: proc.pid, ppid: process.pid, created: null, notBefore: fileTime(Date.now() - 2000) }]]),
+      log: null,
     };
+    everyone.push(child);
+    if (logDir) {
+      const log = createWriteStream(join(logDir, `${step.name}.log`));
+      log.on('error', (error) => {
+        if (child.log !== log) return;
+        child.log = null;
+        say(`Can't write ${step.name}.log (${error.code ?? error.message}): its output is no longer logged.`);
+      });
+      child.log = log;
+    }
     const onLine = (line) => {
-      out.write(`${child.prefix} | ${line}\n`);
+      write(`${child.prefix} | ${line}\n`);
       const plain = stripAnsi(line);
       child.tail.push(plain);
       if (child.tail.length > TAIL_LINES) child.tail.shift();
@@ -341,19 +504,30 @@ export function startStack({
       stream.on('data', (chunk) => splitter.push(chunk));
       return splitter;
     });
+    child.exited = new Promise((exited) => {
+      proc.once('exit', (code, signal) => {
+        child.exit ??= { code, signal };
+        exited();
+      });
+      proc.once('error', (error) => {
+        onLine(`could not start: ${error.message}`);
+        child.exit ??= { code: null, signal: 'error' };
+        exited();
+      });
+    });
     child.closed = new Promise((closed) => {
-      const finish = (code, signal) => {
-        if (child.exit !== null) return;
+      const finishChild = () => {
+        if (child.closedFlag) return;
         for (const splitter of splitters) splitter.end();
-        child.exit = { code, signal };
+        child.closedFlag = true;
         child.log?.end();
         closed();
       };
-      proc.once('close', finish);
-      proc.once('error', (error) => {
-        onLine(`could not start: ${error.message}`);
-        finish(null, 'error');
+      proc.once('close', (code, signal) => {
+        child.exit ??= { code, signal };
+        finishChild();
       });
+      proc.once('error', finishChild);
     });
     return child;
   }
@@ -362,20 +536,31 @@ export function startStack({
   async function stopAll() {
     stopping = true;
     probes.abort();
-    const running = children.filter((child) => child.exit === null);
-    if (running.length > 0) say(`Stopping ${running.map((child) => child.step.name).join(', ')}...`);
-    const all = Promise.all(children.map((child) => child.closed));
-    for (const child of running) killTree(child, 'SIGTERM');
+    const left = running();
+    if (left.length > 0) say(`Stopping ${left.map((child) => child.step.name).join(', ')}...`);
+    const all = Promise.all(everyone.map((child) => child.closed));
+    const processes = windows ? await listProcesses() : null;
+    for (const child of left) killTree(child, 'SIGTERM', processes);
     const timedOut = await Promise.race([all.then(() => false), sleep(stopGraceMs).then(() => true)]);
     if (timedOut || forced) {
-      const left = children.filter((child) => child.exit === null);
-      if (left.length > 0) say(`Killing ${left.map((child) => child.step.name).join(', ')}, which did not stop in time.`);
-      for (const child of left) killTree(child, 'SIGKILL');
+      const stuck = running();
+      if (stuck.length > 0) say(`Killing ${stuck.map((child) => child.step.name).join(', ')}, which did not stop in time.`);
+      const again = windows && stuck.length > 0 ? await listProcesses() : null;
+      for (const child of stuck) killTree(child, 'SIGKILL', again);
       await Promise.race([all, sleep(10_000)]);
     }
-    for (const child of children) {
-      if (child.exit === null) say(`${child.step.name} (pid ${child.process.pid}) may still be running.`);
-    }
+    for (const child of running()) say(`${child.step.name} (pid ${child.process.pid}) may still be running.`);
+  }
+
+  function stopThen(after = finish) {
+    stopAll()
+      .then(after)
+      .catch((error) => {
+        exitCode = 1;
+        say(`Could not stop everything: ${error?.stack ?? error}`);
+        killAllSync();
+        finish();
+      });
   }
 
   function fail(message, culprits) {
@@ -383,22 +568,29 @@ export function startStack({
     exitCode = 1;
     say(message);
     for (const child of culprits) printTail(child);
-    stopAll().then(finish);
+    stopThen();
   }
 
-  function finish() {
-    resolveDone(exitCode);
-  }
-
-  function stop() {
+  function stop(signal) {
+    const now = Date.now();
+    if (signal && exitCode === 0) exitCode = SIGNAL_EXIT_CODES[signal] ?? 1;
     if (stopping) {
+      // npm forwards the terminal's Ctrl+C, which the script also gets itself: one press, two signals.
+      if (signalledAt !== null && now - signalledAt < repeatSignalMs) return done;
+      if (signalledAt === null && signal) {
+        signalledAt = now; // the first signal during a stop the script began itself
+        return done;
+      }
       forced = true;
-      for (const child of children) if (child.exit === null) killTree(child, 'SIGKILL');
+      say('Killing everything now.');
+      const processes = windows ? listProcessesSync() : null;
+      for (const child of running()) killTree(child, 'SIGKILL', processes);
       return done;
     }
-    say('Stopping (Ctrl+C again to kill at once).');
+    signalledAt = now;
+    say('Stopping (press Ctrl+C again to kill everything at once).');
     stopping = true;
-    stopAll().then(finish);
+    stopThen();
     return done;
   }
 
@@ -407,13 +599,31 @@ export function startStack({
     let last = 'no answer yet';
     while (!stopping && child.exit === null) {
       if (Date.now() > deadline) return { ok: false, detail: last };
-      const result = await probe(ready, { signal: probes.signal, timeoutMs: Math.min(30_000, Math.max(1000, deadline - Date.now())) });
+      const remaining = Number.isFinite(deadline) ? deadline - Date.now() : 30_000;
+      const result = await probe(ready, { signal: probes.signal, timeoutMs: Math.min(30_000, Math.max(1000, remaining)) });
       if (result.ok) return result;
       last = result.detail;
+      child.lastProbe = last;
       await sleep(probeIntervalMs, probes.signal);
     }
     return { ok: false, detail: last };
   }
+
+  /** In smoke mode: nothing may survive the stop, and no app port may still answer. */
+  async function checkStopped() {
+    const left = running().map((child) => child.step.name);
+    const open = [];
+    await Promise.all(
+      apps.map(async (app) => {
+        if (app.port !== undefined && (await isPortInUse(app.port))) open.push(app);
+      }),
+    );
+    if (left.length > 0) say(`Still running after the stop: ${left.join(', ')}.`);
+    for (const app of open) say(`Port ${app.port} (${app.title}) still answers after the stop.`);
+    return left.length === 0 && open.length === 0;
+  }
+
+  const PRESS_CTRL_C = 'Press Ctrl+C to stop the apps. The local services keep running (npm run infra:down stops them).';
 
   async function main() {
     const busy = [];
@@ -432,10 +642,8 @@ export function startStack({
     if (!skipInfra) {
       say(`Starting the local services (${infra.npm ? `npm ${infra.npm.join(' ')}` : infra.title})...`);
       const step = launch(infra, apps.length);
-      children.push(step);
       await step.closed;
-      children.length = 0;
-      if (stopping) return finish();
+      if (stopping) return;
       if (step.exit.code !== 0) {
         exitCode = 1;
         say(`The local services did not start (${describeExit(step.exit)}). Is Docker running?`);
@@ -446,55 +654,100 @@ export function startStack({
 
     say(`Starting ${apps.map((app) => app.title).join(', ')}...`);
     apps.forEach((app, index) => children.push(launch(app, index)));
+    refreshTrees().catch(() => {});
     for (const child of children) {
-      child.closed.then(() => {
-        if (stopping) return;
-        const { code } = child.exit;
-        if (code !== 0) {
-          fail(`${child.step.title} stopped (${describeExit(child.exit)}): stopping everything.`, [child]);
-        } else if (smoke) {
-          fail(`${child.step.title} exited before the smoke test finished: stopping everything.`, [child]);
-        } else {
-          say(`${child.step.title} exited.`);
-          if (children.every((other) => other.exit !== null)) finish();
-        }
-      });
+      // React to the root's exit, not to its output closing: a grandchild can keep that open.
+      child.exited
+        .then(async () => {
+          if (stopping) return;
+          const { code } = child.exit;
+          if (code !== 0) {
+            fail(`${child.step.title} stopped (${describeExit(child.exit)}): stopping everything.`, [child]);
+          } else if (smoke) {
+            fail(`${child.step.title} exited before the smoke test finished: stopping everything.`, [child]);
+          } else {
+            say(`${child.step.title} exited.`);
+            await child.closed;
+            if (!stopping && children.every((other) => other.closedFlag)) finish();
+          }
+        })
+        .catch((error) => fail(`Unexpected error: ${error?.stack ?? error}`, []));
     }
 
-    const deadline = Date.now() + timeoutMs;
+    // Smoke mode gives up at the deadline. Otherwise the timeout only reports who has not
+    // answered yet; the probes go on, and an app that answers later is still reported.
+    const deadline = smoke ? Date.now() + timeoutMs : Infinity;
+    let summarised = false;
+    const timer = smoke
+      ? null
+      : setTimeout(() => {
+          if (stopping) return;
+          for (const child of children.filter((other) => !other.ready && other.exit === null)) {
+            say(`${child.step.title} has not answered at ${child.step.ready.url} after ${Math.round(timeoutMs / 1000)} s (last: ${child.lastProbe ?? 'no answer yet'}); still waiting.`);
+          }
+          say(PRESS_CTRL_C);
+        }, timeoutMs);
+    timer?.unref?.();
+
     const results = await Promise.all(
       children.map(async (child) => {
         const result = await waitUntilReady(child, deadline);
         if (result.ok) {
           child.ready = true;
-          say(`${child.step.title} is ready at ${child.step.url} (after ${seconds()} s).`);
-        } else if (!stopping && child.exit === null) {
+          say(`${child.step.title} is ready at ${child.step.url} (after ${seconds(child.startedAt)} s).`);
+          refreshTrees([child]).catch(() => {});
+          if (!smoke && !stopping && !summarised && children.every((other) => other.ready)) {
+            summarised = true;
+            clearTimeout(timer);
+            say(summary(apps));
+            say(PRESS_CTRL_C);
+          }
+        } else if (smoke && !stopping && child.exit === null) {
           say(`${child.step.title} did not answer at ${child.step.ready.url} within ${Math.round(timeoutMs / 1000)} s (last: ${result.detail}).`);
         }
         return result.ok;
       }),
     );
-    if (stopping) return;
+    if (stopping || !smoke) return;
 
     if (results.every(Boolean)) {
       say(summary(apps));
-      if (smoke) {
-        say(`Smoke test passed: every app answered after ${seconds()} s. Stopping everything.`);
-        stopping = true;
-        await stopAll();
-        say(`Stopped after ${seconds()} s.`);
+      say(`Smoke test passed: every app answered after ${seconds()} s. Stopping everything.`);
+      stopping = true;
+      stopThen(async () => {
+        if (!(await checkStopped())) {
+          exitCode = 1;
+          say('Smoke test failed: not everything stopped.');
+        } else {
+          say(`Stopped after ${seconds()} s.`);
+        }
         finish();
-      } else {
-        say('Press Ctrl+C to stop the apps. The local services keep running (npm run infra:down stops them).');
-      }
-    } else if (smoke) {
+      });
+    } else {
       const slow = children.filter((child) => !child.ready);
       fail(`Smoke test failed: ${slow.map((child) => child.step.title).join(', ')} did not answer in time.`, children);
     }
   }
 
-  main().catch((error) => fail(`Unexpected error: ${error?.stack ?? error}`, children));
-  return { done, stop };
+  if (logDir) {
+    try {
+      mkdirSync(logDir, { recursive: true });
+    } catch (error) {
+      exitCode = 1;
+      say(`Can't create the log folder ${logDir} (${error.code ?? error.message}).`);
+      finish();
+      return { done, stop: () => done, killAllSync };
+    }
+  }
+  main().catch((error) => {
+    if (stopping) {
+      killAllSync();
+      exitCode = 1;
+      return finish();
+    }
+    fail(`Unexpected error: ${error?.stack ?? error}`, children);
+  });
+  return { done, stop, killAllSync };
 }
 
 function describeExit({ code, signal }) {
@@ -512,7 +765,15 @@ function summary(apps) {
   ].join('\n');
 }
 
-function main(argv) {
+/**
+ * The command line: parses `argv`, starts the stack with `overrides` on top (the tests pass stub
+ * apps), and installs the signal, exit and crash handlers. Resolves with the exit code.
+ *
+ * The children run in their own process groups on Linux and macOS, so if this script dies they
+ * keep running. Its exit and crash handlers kill them first. Nothing can handle `kill -9` of the
+ * script itself: then stop the apps by hand.
+ */
+export function runCli(argv, overrides = {}) {
   let options;
   try {
     options = parseArgs(argv);
@@ -528,11 +789,23 @@ function main(argv) {
     console.log(describePlan(options));
     return Promise.resolve(0);
   }
-  const stack = startStack(options);
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stack.stop());
+  const stack = startStack({ ...options, ...overrides });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stack.stop(signal));
+  process.on('exit', () => stack.killAllSync());
+  const crash = (error) => {
+    try {
+      process.stderr.write(`dev: unexpected error, stopping everything: ${error?.stack ?? error}\n`);
+    } catch {
+      // nowhere to report it
+    }
+    stack.killAllSync();
+    process.exit(1);
+  };
+  process.on('uncaughtException', crash);
+  process.on('unhandledRejection', crash);
   return stack.done;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  main(process.argv.slice(2)).then((code) => process.exit(code));
+  runCli(process.argv.slice(2)).then((code) => process.exit(code));
 }
