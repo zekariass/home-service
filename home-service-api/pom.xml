@@ -99,11 +99,30 @@
 			<groupId>org.flywaydb</groupId>
 			<artifactId>flyway-database-postgresql</artifactId>
 		</dependency>
-		<!-- Only the annotations (@ApplicationModule, @NamedInterface, @Modulithic). The JPA event
-		     publication registry is added by P0.10. -->
+		<!-- The annotations (@ApplicationModule, @NamedInterface, @Modulithic). -->
 		<dependency>
 			<groupId>org.springframework.modulith</groupId>
 			<artifactId>spring-modulith-api</artifactId>
+		</dependency>
+		<!-- Transactional outbox (P0.10, Design §15.8): the event publication registry, stored with
+		     JDBC in PostgreSQL (schema owned by Flyway) and serialised with Jackson. The individual
+		     artifacts are used instead of spring-modulith-starter-jdbc because its starter-core
+		     dependency also brings in spring-modulith-moments, which this project does not use. -->
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-events-api</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-events-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-events-jdbc</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-events-jackson</artifactId>
 		</dependency>
 
 		<!-- S3 client and presigner for file storage. The synchronous Apache 5 HTTP client is the
