@@ -66,9 +66,11 @@ class ApiContractIntegrationTest {
 		expected.removeAll(planned);
 
 		assertThat(implemented).isNotEmpty();
-		assertThat(implemented)
+		// Not doesNotContainAnyElementsOf: AssertJ rejects an empty iterable, and a contract may have
+		// no planned operation.
+		assertThat(implemented.stream().filter(planned::contains).toList())
 			.as("Implemented operations that the contract marks x-implementation: planned; remove the marker")
-			.doesNotContainAnyElementsOf(planned);
+			.isEmpty();
 		assertThat(implemented).containsExactlyInAnyOrderElementsOf(expected);
 	}
 
