@@ -3,7 +3,17 @@ package com.homeservice.api.ledger.payrules;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.lang.classfile.ClassFile;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
@@ -40,24 +50,45 @@ class PayRulesDependencyTests {
 		NO_CUSTOMER_PRICING.check(production);
 	}
 
-	@Test
-	void theRuleCatchesADependency() {
-		// The pricing, promotions, billing, booking and customer modules have no classes yet, so
-		// the rule is shown to work with a module that has: a pay-rules class using markets.
-		JavaClasses leaky = new ClassFileImporter().importClasses(LeakyPayRule.class);
+	/**
+	 * The real rule refuses a dependency on each forbidden module. Those modules have no classes
+	 * yet, so a pay-rules class that uses one cannot be compiled: the test generates its bytecode
+	 * instead, a class with a field of a type in the forbidden package.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "pricing", "pricing.persistence", "promotions", "billing", "booking", "customer.web" })
+	void theRuleCatchesADependencyOnEachForbiddenModule(String forbidden, @TempDir Path classes) throws IOException {
+		String leakyName = "com.homeservice.api.ledger.payrules.GeneratedLeakyPayRule";
+		byte[] leaky = ClassFile.of()
+			.build(ClassDesc.of(leakyName),
+					leakyClass -> leakyClass.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL)
+						.withSuperclass(ConstantDescs.CD_Object)
+						.withField("leak", ClassDesc.of("com.homeservice.api." + forbidden + ".Leak"),
+								ClassFile.ACC_PRIVATE));
+		Path file = classes.resolve(leakyName.replace('.', '/') + ".class");
+		Files.createDirectories(file.getParent());
+		Files.write(file, leaky);
+		JavaClasses imported = new ClassFileImporter().importPath(classes);
 
-		assertThatThrownBy(() -> noDependencyOn("com.homeservice.api.markets..").check(leaky))
-			.isInstanceOf(AssertionError.class)
-			.hasMessageContaining("LeakyPayRule");
+		assertThatThrownBy(() -> NO_CUSTOMER_PRICING.check(imported)).isInstanceOf(AssertionError.class)
+			.hasMessageContaining("GeneratedLeakyPayRule")
+			.hasMessageContaining("com.homeservice.api." + forbidden + ".Leak");
 	}
 
-	/** A pay-rules class that reads another module: what the rule refuses. */
-	static final class LeakyPayRule {
+	@Test
+	void theRuleAllowsTheModulesThePayRulesMayUse(@TempDir Path classes) throws IOException {
+		String name = "com.homeservice.api.ledger.payrules.GeneratedPayRule";
+		byte[] allowed = ClassFile.of()
+			.build(ClassDesc.of(name),
+					payRule -> payRule.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL)
+						.withSuperclass(ConstantDescs.CD_Object)
+						.withField("calendar", ClassDesc.of("com.homeservice.api.markets.BusinessCalendarService"),
+								ClassFile.ACC_PRIVATE));
+		Path file = classes.resolve(name.replace('.', '/') + ".class");
+		Files.createDirectories(file.getParent());
+		Files.write(file, allowed);
 
-		Class<?> markets() {
-			return com.homeservice.api.markets.MarketService.class;
-		}
-
+		NO_CUSTOMER_PRICING.check(new ClassFileImporter().importPath(classes));
 	}
 
 }

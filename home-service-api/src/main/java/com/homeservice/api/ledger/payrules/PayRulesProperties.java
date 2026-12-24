@@ -6,7 +6,13 @@ import java.util.Objects;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Settings of the pay evaluation, {@code homeservice.pay-rules.*}.
+ * Settings of the pay evaluation, {@code homeservice.pay-rules.*}. They are not listed in
+ * {@code application.yaml}, like the other {@code homeservice.*} settings that have a code
+ * default:
+ * <ul>
+ * <li>{@code homeservice.pay-rules.max-work-period}: a positive duration, default {@code PT24H}
+ * (illustrative, see below). A zero or negative value fails start-up.
+ * </ul>
  */
 @ConfigurationProperties("homeservice.pay-rules")
 class PayRulesProperties {

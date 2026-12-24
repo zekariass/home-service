@@ -30,11 +30,11 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * <b>Versions.</b> New work takes the version in force with {@link #activeAt} and stores the
  * {@link PayBookVersion} (ref and content hash). Everything after that evaluates the stored
  * version with {@link #evaluate(PayBookVersion, PayFacts)}, so a later pay-book change never
- * changes which rules that work is paid by. Only a version that is or was in force can be
- * evaluated: a published one, or one archived after it took effect. A draft, a version awaiting
- * approval, a rejected or discarded one, and a scheduled one cancelled before it took effect are
- * refused with {@link PayBookVersionNotUsableException}. {@link #preview} is the exception, for
- * Admin.
+ * changes which rules that work is paid by. Only a version that is, was or will be in force can
+ * be evaluated: one that {@code activeAt} returns at its own effective time. A draft, a version
+ * awaiting approval, a rejected or discarded one, a scheduled one cancelled before it took effect,
+ * and one replaced by a later version published for the same effective time are refused with
+ * {@link PayBookVersionNotUsableException}. {@link #preview} is the exception, for Admin.
  * <p>
  * <b>What is fixed and what is not.</b> The rules come from the stored version and never change.
  * Whether the work is on a public holiday is <em>not</em> part of the version: it is looked up in
@@ -58,7 +58,10 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * <p>
  * <b>Market scope.</b> Works in the caller's {@link MarketScope} and never enters one. Every
  * method throws {@link com.homeservice.api.shared.market.MarketScopeRequiredException} without a
- * current market.
+ * current market. {@link #evaluate} and {@link #preview} also refuse, with
+ * {@link MarketCurrencyUnavailableException}, when the market's currency cannot be confirmed
+ * because the market is not active ({@link MarketCurrency}): pay is never evaluated without
+ * checking that the pay book pays in the market's currency.
  */
 @Service
 public class PayRuleService {
@@ -115,13 +118,13 @@ public class PayRuleService {
 	public PayResult evaluate(PayBookVersion payBook, PayFacts facts) {
 		Objects.requireNonNull(payBook, "payBook");
 		Objects.requireNonNull(facts, "facts");
-		MarketScope.require();
+		String currency = requireMarketCurrency();
 		ConfigVersion version = usable(payBook.ref());
 		if (!version.content().hash().equals(payBook.contentHash())) {
 			throw new InvalidPayBookException(payBook.ref().toString(),
 					List.of("its content hash is not the one stored with the work"));
 		}
-		return evaluate(version, facts, false);
+		return evaluate(version, currency, facts, false);
 	}
 
 	/**
@@ -131,7 +134,10 @@ public class PayRuleService {
 	 * @param payBook a {@code ledger.pay-book} version that is or was in force
 	 * @throws ConfigVersionNotFoundException if the version does not exist in the current market or
 	 * is not a pay book
-	 * @throws PayBookVersionNotUsableException if the version is not, and never was, in force
+	 * @throws PayBookVersionNotUsableException if the version is not, was not and will not be in
+	 * force
+	 * @throws MarketCurrencyUnavailableException if the current market is not active, so its
+	 * currency cannot be confirmed
 	 * @throws InvalidPayBookException if the version cannot be evaluated, for example because its
 	 * currency is not the market's
 	 * @throws IllegalArgumentException if the pay book pays a commission and the facts have no
@@ -147,8 +153,8 @@ public class PayRuleService {
 	public PayResult evaluate(ConfigVersionRef payBook, PayFacts facts) {
 		Objects.requireNonNull(payBook, "payBook");
 		Objects.requireNonNull(facts, "facts");
-		MarketScope.require();
-		return evaluate(usable(payBook), facts, false);
+		String currency = requireMarketCurrency();
+		return evaluate(usable(payBook), currency, facts, false);
 	}
 
 	/**
@@ -159,47 +165,66 @@ public class PayRuleService {
 	 * @param versionId the version's ID
 	 * @throws ConfigVersionNotFoundException if there is no pay-book version with this ID in the
 	 * current market
+	 * @throws MarketCurrencyUnavailableException if the current market is not active, so its
+	 * currency cannot be confirmed
 	 */
 	@Transactional(readOnly = true)
 	public PayResult preview(UUID versionId, PayFacts facts) {
 		Objects.requireNonNull(versionId, "versionId");
 		Objects.requireNonNull(facts, "facts");
-		MarketScope.require();
+		String currency = requireMarketCurrency();
 		ConfigVersion version = this.versions.find(this.payBookType, versionId)
 			.orElseThrow(() -> new ConfigVersionNotFoundException("No pay-book version " + versionId));
-		return evaluate(version, facts, true);
+		return evaluate(version, currency, facts, true);
 	}
 
-	/** The version a ref names, if it is or was in force. */
+	/**
+	 * The version a ref names, if it is, was or will be in force: published or archived, and the
+	 * version {@code activeAt} returns at its own effective time. That one rule refuses a scheduled
+	 * version cancelled before it took effect (its closing time is not after its effective time),
+	 * and one that a later version published for the same effective time replaced before it took
+	 * effect (on a tie the higher number is in force), while a version superseded after it was in
+	 * force still pays the work done under it.
+	 */
 	private ConfigVersion usable(ConfigVersionRef ref) {
 		ConfigVersion version = this.versions.get(this.payBookType, ref);
 		if (version.status() != Status.PUBLISHED && version.status() != Status.ARCHIVED) {
 			throw new PayBookVersionNotUsableException(
 					"Pay book " + ref + " is " + version.status() + ": only a published version can be evaluated");
 		}
-		if (version.status() == Status.ARCHIVED && neverInForce(version)) {
-			throw new PayBookVersionNotUsableException("Pay book " + ref + " was cancelled before it took effect");
+		Instant effectiveFrom = version.effectiveFrom();
+		boolean inForceAtItsEffectiveTime = effectiveFrom != null
+				&& this.versions.activeAt(this.payBookType, ref.key(), effectiveFrom)
+					.map(ConfigVersion::id)
+					.filter(version.id()::equals)
+					.isPresent();
+		if (!inForceAtItsEffectiveTime) {
+			throw new PayBookVersionNotUsableException(
+					"Pay book " + ref + " was never in force: it was cancelled or replaced before it took effect");
 		}
 		return version;
 	}
 
 	/**
-	 * Whether an archived version was archived before its effective time: P0.20 archives a
-	 * published version only when it is not active, so that means a scheduled version cancelled.
+	 * The current market's currency, checked before anything else so that nothing is evaluated
+	 * in a market whose currency cannot be confirmed.
 	 */
-	private static boolean neverInForce(ConfigVersion version) {
-		Instant effectiveFrom = version.effectiveFrom();
-		Instant closedAt = version.closedAt();
-		return effectiveFrom == null || (closedAt != null && closedAt.isBefore(effectiveFrom));
+	private String requireMarketCurrency() {
+		String currency = this.marketCurrency.current();
+		if (currency == null) {
+			throw new MarketCurrencyUnavailableException("The current market is not active, so its currency cannot "
+					+ "be confirmed and no pay is evaluated in it");
+		}
+		return currency;
 	}
 
-	private PayResult evaluate(ConfigVersion version, PayFacts facts, boolean preview) {
+	private PayResult evaluate(ConfigVersion version, String marketCurrencyCode, PayFacts facts, boolean preview) {
 		String label = version.ref().toString();
 		if (version.schemaVersion() != PayBookContent.SCHEMA_VERSION) {
 			throw new InvalidPayBookException(label,
 					List.of("schema version " + version.schemaVersion() + " is not supported"));
 		}
-		PayBook book = PayBookContent.read(version.content(), this.currencies, this.marketCurrency.current(), label);
+		PayBook book = PayBookContent.read(version.content(), this.currencies, marketCurrencyCode, label);
 		LocalDate localStart = facts.start().atZone(facts.zone()).toLocalDate();
 		// Only the year's holidays, not the whole business calendar (business hours are not needed).
 		boolean holiday = this.calendars.publicHolidaysIn(localStart.getYear()).containsKey(localStart);

@@ -3,6 +3,8 @@ package com.homeservice.api.ledger.payrules;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.homeservice.api.administration.versioning.ConfigContent;
 import com.homeservice.api.administration.versioning.ConfigVersionRef;
@@ -75,7 +77,18 @@ final class IllustrativePayBooks {
 			   {"id": "late-cancellation", "type": "LATE_CANCELLATION_SHARE", "percent": "50", "basis": "BASE_PAY"}]}
 			""";
 
+	private static final Pattern CURRENCY = Pattern.compile("\"currency\":\\s*\"([^\"]*)\"");
+
 	private IllustrativePayBooks() {
+	}
+
+	/**
+	 * The currency a test pay book names, which the tests take as its market's currency: the
+	 * market check itself is tested on its own ({@code PayBookContentTests}).
+	 */
+	static String currencyOf(String json) {
+		Matcher matcher = CURRENCY.matcher(json);
+		return matcher.find() ? matcher.group(1) : "ETB";
 	}
 
 	static ConfigContent content(String json) {
@@ -83,7 +96,7 @@ final class IllustrativePayBooks {
 	}
 
 	static PayBook book(String json) {
-		return PayBookContent.read(content(json), CURRENCIES, null, "test");
+		return PayBookContent.read(content(json), CURRENCIES, currencyOf(json), "test");
 	}
 
 	/** Evaluates a pay book directly, without a version store or calendar. */

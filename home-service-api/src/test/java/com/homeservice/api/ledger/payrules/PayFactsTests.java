@@ -44,6 +44,18 @@ class PayFactsTests {
 	}
 
 	@Test
+	void theOnlyTextComponentsAreCodes() {
+		// A String could hold an amount ("amountDue": "1062.50"), so the String components are
+		// listed by name: the job type, skill and certification level codes, nothing else.
+		List<String> text = Arrays.stream(PayFacts.class.getRecordComponents())
+			.filter(component -> component.getType() == String.class)
+			.map(RecordComponent::getName)
+			.toList();
+
+		assertThat(text).containsExactly("jobType", "skill", "certificationLevel");
+	}
+
+	@Test
 	void thePayFactsHaveNoCustomerPricingInput() {
 		List<String> names = Arrays.stream(PayFacts.class.getRecordComponents())
 			.map(component -> component.getName().toLowerCase(Locale.ROOT))

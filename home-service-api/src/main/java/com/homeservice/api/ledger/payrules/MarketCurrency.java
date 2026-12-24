@@ -13,10 +13,15 @@ import com.homeservice.api.shared.market.MarketScope;
  * The currency a pay book of the current market must pay in: the market's default currency.
  * <p>
  * The markets module publishes markets with their currency only for active markets
- * ({@link MarketService#findActiveMarkets()}). For a market still being prepared (for example
- * Uganda today) the currency is not known here, so a draft's currency is not checked against it;
- * {@link PayRuleService} checks it again at every evaluation, and no work is paid in an inactive
- * market. A follow-up asks the markets module to publish the current market's view, active or not.
+ * ({@link MarketService#findActiveMarkets()}), so for a market that is not active (still being
+ * prepared, like Uganda today, or closed) the currency cannot be confirmed here. Both users fail
+ * closed then: the pay-book validator refuses a draft with the problem "market currency not
+ * available (market not active)", and {@link PayRuleService} refuses to evaluate or preview with
+ * {@link MarketCurrencyUnavailableException}. A follow-up asks the markets module to publish the
+ * current market's view, active or not; then pay books can be prepared for a market being set up.
+ * <p>
+ * It reads the active markets on every call; the same follow-up replaces that with a lookup of
+ * one market.
  */
 @Component
 class MarketCurrency {

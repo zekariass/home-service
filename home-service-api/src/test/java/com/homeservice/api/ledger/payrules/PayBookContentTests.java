@@ -219,8 +219,19 @@ class PayBookContentTests {
 				.validate(IllustrativePayBooks.content(IllustrativePayBooks.UGX_HOURLY)));
 	}
 
+	@Test
+	void aPayBookIsRefusedWhenTheMarketsCurrencyCannotBeConfirmed() {
+		assertThat(PayBookContent.problems(IllustrativePayBooks.content(IllustrativePayBooks.ETB_HOURLY), CURRENCIES,
+				null))
+			.containsExactly("/currency: market currency not available (market not active)");
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> PayBookConfig.type(CURRENCIES, () -> null)
+				.validate(IllustrativePayBooks.content(IllustrativePayBooks.ETB_HOURLY)));
+	}
+
+	/** The problems of a pay book in a market whose currency is the pay book's own. */
 	static List<String> problems(String json) {
-		return PayBookContent.problems(ConfigContent.parse(json), CURRENCIES, null);
+		return PayBookContent.problems(ConfigContent.parse(json), CURRENCIES, IllustrativePayBooks.currencyOf(json));
 	}
 
 }
