@@ -1,0 +1,51 @@
+# Fixture for com.homeservice.api.OpenApiSurfaceTests: a contract whose responses and request refer
+# to an external JSON Schema (outside this openapi/ folder), as the catalogue contract refers to
+# contracts/forms/form-definition.schema.json. Not part of the real contract.
+openapi: 3.1.1
+info:
+  title: external schema fixture
+  version: 0.1.0
+paths:
+  /fixture/documents/{id}:
+    get:
+      operationId: getDocument
+      summary: Get a document
+      responses:
+        '200':
+          description: The document.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+    put:
+      operationId: replaceDocument
+      summary: Replace a document
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [definition]
+              properties:
+                definition:
+                  $ref: '../schemas/definition.schema.json#'
+      responses:
+        '204':
+          description: Replaced.
+components:
+  schemas:
+    Document:
+      type: object
+      required: [id, definition]
+      properties:
+        id:
+          type: string
+          format: uuid
+        definition:
+          description: Opaque to the comparison; checked against real responses by behaviour tests.
+          $ref: '../schemas/definition.schema.json#'
+        previous:
+          oneOf:
+            - $ref: '../schemas/definition.schema.json#'
+            - type: 'null'

@@ -11,7 +11,7 @@ info:
 paths:
   /api/v1/markets/{code}/catalogue/categories:
     parameters:
-      - $ref: '#/components/parameters/MarketCode'
+      - $ref: './markets.yaml#/components/parameters/MarketCode'
     get:
       operationId: listCatalogueCategories
       tags: [catalogue]
@@ -50,7 +50,7 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
   /api/v1/markets/{code}/catalogue/services:
     parameters:
-      - $ref: '#/components/parameters/MarketCode'
+      - $ref: './markets.yaml#/components/parameters/MarketCode'
     get:
       operationId: listCatalogueServices
       tags: [catalogue]
@@ -109,7 +109,7 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
   /api/v1/markets/{code}/catalogue/services/{serviceCode}:
     parameters:
-      - $ref: '#/components/parameters/MarketCode'
+      - $ref: './markets.yaml#/components/parameters/MarketCode'
       - $ref: '#/components/parameters/ServiceCode'
     get:
       operationId: getCatalogueService
@@ -179,7 +179,7 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
   /api/v1/markets/{code}/catalogue/services/{serviceCode}/form:
     parameters:
-      - $ref: '#/components/parameters/MarketCode'
+      - $ref: './markets.yaml#/components/parameters/MarketCode'
       - $ref: '#/components/parameters/ServiceCode'
     get:
       operationId: getCatalogueServiceForm
@@ -248,15 +248,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
 components:
   parameters:
-    MarketCode:
-      name: code
-      in: path
-      required: true
-      description: The market's ISO 3166-1 alpha-2 code.
-      schema:
-        type: string
-        pattern: '^[A-Z]{2}$'
-      example: ET
     ServiceCode:
       name: serviceCode
       in: path

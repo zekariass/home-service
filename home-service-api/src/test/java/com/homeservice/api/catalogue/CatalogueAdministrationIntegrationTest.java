@@ -3,6 +3,7 @@ package com.homeservice.api.catalogue;
 import static com.homeservice.api.catalogue.CatalogueSeed.BOLE_ZONE;
 import static com.homeservice.api.catalogue.CatalogueSeed.ETHIOPIA;
 import static com.homeservice.api.catalogue.CatalogueSeed.KIRKOS_ZONE;
+import static com.homeservice.api.catalogue.CatalogueSeed.UGANDA;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -183,6 +184,24 @@ class CatalogueAdministrationIntegrationTest {
 	}
 
 	@Test
+	void textsOfAMarketBeingSetUpMustBeInItsLanguagesToo() {
+		// Uganda is configured but not active, and offers only English (markets seed).
+		assertThatThrownBy(() -> inUganda(() -> administration.createCategory(new NewCategory(code("category"), 9,
+				true, List.of(new CatalogueText("en", "Test", "Fake test data.", false),
+						new CatalogueText("am", "የሙከራ", "የሙከራ መረጃ።", true))))))
+			.isInstanceOf(InvalidCatalogueEntryException.class)
+			.hasMessageContaining("Not a language of the market: am");
+		assertThatThrownBy(() -> inUganda(() -> administration.createCategory(new NewCategory(code("category"), 9,
+				true, List.of(new CatalogueText("en", "Test", "Fake test data.", false),
+						new CatalogueText("fr", "Test", "Fake test data.", false))))))
+			.isInstanceOf(InvalidCatalogueEntryException.class)
+			.hasMessageContaining("Not a language of the market: fr");
+		assertThat(inUganda(() -> administration.createCategory(new NewCategory(code("category"), 9, true,
+				List.of(new CatalogueText("en", "Test", "Fake test data.", false))))).code())
+			.isEqualTo(code("category"));
+	}
+
+	@Test
 	void theDatabaseKeepsAVariantsScopeItemOnItsOwnService() {
 		createService();
 		UUID serviceId = inEthiopia(() -> administration.getService(code("service"))).id();
@@ -213,6 +232,10 @@ class CatalogueAdministrationIntegrationTest {
 
 	private static <T> T inEthiopia(Supplier<T> operation) {
 		return MarketScope.call(ETHIOPIA, operation);
+	}
+
+	private static <T> T inUganda(Supplier<T> operation) {
+		return MarketScope.call(UGANDA, operation);
 	}
 
 }

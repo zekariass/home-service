@@ -1,5 +1,5 @@
 # CI for every pull request and every push to main (Plan P0.03).
-# The job names (api, website, mobile, migrations) are meant to become the required status
+# The job names (api, website, mobile, migrations, contract) are meant to become the required status
 # checks on main once the owner enables branch protection (task H.4). Renaming a job then
 # breaks branch protection, so change job names together with the repository settings.
 #
@@ -158,3 +158,69 @@ jobs:
             exit 0
           fi
           node scripts/check-migrations.mjs "$base"
+
+  # The OpenAPI contract (Plan §1.4, P0.06). Whether the implementation matches the contract is
+  # checked in the api job (ApiContractIntegrationTest); this job checks the contract itself:
+  # lint, no breaking change without a version bump, and a mock server that starts from it.
+  # The base for the breaking-change check is chosen as in the migrations job.
+  contract:
+    name: contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+      - name: Install
+        id: install
+        run: npm ci
+        working-directory: contracts
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
+        working-directory: contracts
+      - name: Test the checker
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --test scripts/check-contract.test.mjs scripts/contract-lint.test.mjs
+      - name: Check for breaking changes against the base
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base="origin/$BASE_BRANCH"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          elif git rev-parse --quiet --verify 'HEAD^1' >/dev/null; then
+            base='HEAD^1'
+          else
+            echo 'First commit of the repository: no earlier contract to compare with.'
+            exit 0
+          fi
+          node scripts/check-contract.mjs "$base"
+      # Frontend work builds against this mock (npm run contract:mock), so it must keep starting
+      # and answering from the contract's examples.
+      - name: Mock server answers from the contract
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: contracts
+        run: |
+          # Prism itself, not `npm run mock`, so that $! is the server process the step stops.
+          node_modules/.bin/prism mock openapi/openapi.yaml --port 4010 > prism.log 2>&1 &
+          mock=$!
+          for attempt in $(seq 1 30); do
+            if curl -sf -o /dev/null http://127.0.0.1:4010/api/v1/markets; then break; fi
+            sleep 1
+          done
+          status=0
+          curl -sf http://127.0.0.1:4010/api/v1/markets | grep -q '"items"' || status=1
+          kill "$mock" || true
+          if [ "$status" -ne 0 ]; then cat prism.log; exit 1; fi

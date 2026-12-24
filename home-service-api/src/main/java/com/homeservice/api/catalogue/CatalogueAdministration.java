@@ -45,8 +45,8 @@ import com.homeservice.api.shared.statemachine.Actor;
  * Codes never change, because forms (and, later, prices) are keyed by them; what customers read
  * is the translated text. Every text list needs English; other languages are optional here, and
  * AI-written ones are marked {@code needsReview}. A text's language is a language code of the
- * platform ({@code en}, {@code am}, no region subtag) and, when the market is active, one of the
- * market's languages.
+ * platform ({@code en}, {@code am}, no region subtag) and one of the market's languages, also
+ * while the market is being set up (inactive).
  * <p>
  * Creating a service, which assigns its risk tier, is appended to the audit log (Design §15.5):
  * the tier decides the provider vetting and safeguarding the service needs (Design §3.2, §12.4).
@@ -306,13 +306,13 @@ public class CatalogueAdministration {
 				throw new InvalidCatalogueEntryException("Not a language code (two or three lower-case letters, no "
 						+ "region): " + language);
 			});
-		UUID marketId = MarketScope.require();
-		markets.findActiveMarkets().stream().filter(market -> market.id().equals(marketId)).findFirst()
-			.map(market -> market.languages().stream().map(LanguageView::code).collect(Collectors.toSet()))
-			.ifPresent(offered -> languages.stream().filter(language -> !offered.contains(language)).findFirst()
-				.ifPresent(language -> {
-					throw new InvalidCatalogueEntryException("Not a language of the market: " + language);
-				}));
+		// Whether the market is active or still being set up: a launch catalogue is written before
+		// the market goes live, and its texts must already be in the market's languages.
+		Set<String> offered = markets.currentMarket().languages().stream().map(LanguageView::code)
+			.collect(Collectors.toSet());
+		languages.stream().filter(language -> !offered.contains(language)).findFirst().ifPresent(language -> {
+			throw new InvalidCatalogueEntryException("Not a language of the market: " + language);
+		});
 	}
 
 	private static void checkName(String name) {

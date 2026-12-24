@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -25,33 +26,66 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
  * Reads the hand-written OpenAPI contract in {@code contracts/openapi/} for tests, and checks
  * JSON values against its schemas.
  * <p>
- * A deliberately small stand-in until P0.06 adds the real contract pipeline: it resolves
- * {@code $ref}s across the contract's files and supports the schema keywords the contract uses
- * ({@code type}, {@code properties}, {@code required}, {@code additionalProperties: false},
- * {@code items}, {@code enum}, {@code pattern}, {@code minimum}, {@code maximum} and
- * {@code format: uuid}). Anything else in a schema is ignored, so keep schemas within that set or
- * extend this class.
+ * It resolves {@code $ref}s across the contract's files and supports the schema keywords the
+ * contract uses ({@code type}, {@code properties}, {@code required},
+ * {@code additionalProperties: false}, {@code items}, {@code enum}, {@code pattern},
+ * {@code minimum}, {@code maximum} and {@code format: uuid}). Anything else in a schema is ignored
+ * by {@link #violations}, so keep schemas within that set or extend this class.
+ * <p>
+ * {@link #of(Map)} reads any other OpenAPI document the same way, for example the one springdoc
+ * derives from the controllers, which {@link OpenApiSurface} compares with the contract.
  */
 public final class OpenApiContract {
 
 	/** Tests run with home-service-api/ as the working directory. */
 	static final Path ROOT = Path.of("..", "contracts", "openapi", "openapi.yaml").toAbsolutePath().normalize();
 
-	private static final Set<String> HTTP_METHODS = Set.of("get", "put", "post", "delete", "patch", "head", "options");
+	static final Set<String> HTTP_METHODS = Set.of("get", "put", "post", "delete", "patch", "head", "options");
+
+	/** Stands in for the file name of a document that was not read from a file. */
+	private static final Path IN_MEMORY = Path.of("in-memory-openapi.json").toAbsolutePath();
+
+	private final Path root;
 
 	private final Map<Path, Map<String, Object>> documents = new HashMap<>();
 
-	private OpenApiContract() {
+	private OpenApiContract(Path root) {
+		this.root = root;
 	}
 
+	/** The contract, from {@code contracts/openapi/openapi.yaml} and the module files it references. */
 	public static OpenApiContract load() {
-		return new OpenApiContract();
+		return new OpenApiContract(ROOT);
+	}
+
+	/** Another contract, from its root file and the files it references; for test fixtures. */
+	public static OpenApiContract load(Path root) {
+		return new OpenApiContract(root.toAbsolutePath().normalize());
+	}
+
+	/** A single-document OpenAPI description, for example parsed from JSON; its references must be local. */
+	public static OpenApiContract of(Map<String, Object> document) {
+		OpenApiContract contract = new OpenApiContract(IN_MEMORY);
+		contract.documents.put(IN_MEMORY, document);
+		return contract;
+	}
+
+	/** The root document's file, against which references such as {@code ./modules/shared.yaml#/...} resolve. */
+	public Path root() {
+		return root;
+	}
+
+	/** The path items of the root document, by path, with references resolved. */
+	public Map<String, Node> pathItems() {
+		Map<String, Node> items = new LinkedHashMap<>();
+		paths().forEach((path, item) -> items.put(path, resolve(item, root)));
+		return items;
 	}
 
 	/** Every operation in the contract, as {@code "GET /api/v1/markets"}. */
 	public Set<String> operations() {
 		Set<String> operations = new LinkedHashSet<>();
-		paths().forEach((path, item) -> resolve(item).node().keySet().stream()
+		paths().forEach((path, item) -> resolve(item, root).node().keySet().stream()
 			.filter(HTTP_METHODS::contains)
 			.forEach(method -> operations.add(method.toUpperCase(Locale.ROOT) + " " + path)));
 		return operations;
@@ -59,7 +93,7 @@ public final class OpenApiContract {
 
 	/** The response the contract documents for an operation and status, with its references resolved. */
 	public Response response(String method, String path, int status) {
-		Node item = resolve(child(paths(), path, "paths"), ROOT);
+		Node item = resolve(child(paths(), path, "paths"), root);
 		Node operation = item.child(method.toLowerCase(Locale.ROOT));
 		Node response = operation.child("responses").child(Integer.toString(status));
 		return new Response(this, response);
@@ -67,11 +101,11 @@ public final class OpenApiContract {
 
 	/** A schema or other node by reference relative to the root file, for example {@code ./modules/shared.yaml#/components/schemas/Problem}. */
 	public Node at(String ref) {
-		return resolve(Map.of("$ref", ref), ROOT);
+		return resolve(Map.of("$ref", ref), root);
 	}
 
 	private Map<String, Object> paths() {
-		return map(document(ROOT).get("paths"), "paths");
+		return map(document(root).get("paths"), "paths");
 	}
 
 	/** Checks a JSON value (maps, lists, strings, numbers, booleans) against a schema. */
@@ -170,10 +204,11 @@ public final class OpenApiContract {
 	}
 
 	Node resolve(Object node) {
-		return (node instanceof Node resolved) ? resolve(resolved) : resolve(node, ROOT);
+		return (node instanceof Node resolved) ? resolve(resolved) : resolve(node, root);
 	}
 
-	private Node resolve(Node node) {
+	/** Follows a node's {@code $ref}s, relative to the file it was read from. */
+	public Node resolve(Node node) {
 		return resolve(node.node(), node.file());
 	}
 
@@ -231,8 +266,16 @@ public final class OpenApiContract {
 	/** A contract node and the file it was read from, so relative references resolve correctly. */
 	public record Node(Map<String, Object> node, Path file) {
 
-		Node child(String key) {
+		public Node child(String key) {
 			return new Node(map(OpenApiContract.child(node, key, file + " " + key), key), file);
+		}
+
+		/** The elements of a list-valued keyword, such as {@code parameters} or {@code allOf}; empty if absent. */
+		public List<Node> children(String key) {
+			if (!(node.get(key) instanceof List<?> elements)) {
+				return List.of();
+			}
+			return elements.stream().map(element -> new Node(map(element, file + " " + key), file)).toList();
 		}
 
 	}

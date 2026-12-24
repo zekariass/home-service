@@ -1,0 +1,148 @@
+# Fixture for com.homeservice.contractcheck.ContractCheckTests: the contract that matches its
+# WidgetController. Not part of the real contract in contracts/openapi/. Where marked, the contract
+# is stricter on a request than the code, which the check allows.
+openapi: 3.1.1
+info:
+  title: contract check fixture
+  version: 0.1.0
+paths:
+  /fixture/widgets:
+    get:
+      operationId: listWidgets
+      summary: List widgets
+      parameters:
+        - $ref: '#/components/parameters/Kind'
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            # The code has no minimum (looser): allowed.
+            minLength: 1
+            maxLength: 20
+        - name: sort
+          in: query
+          required: false
+          schema:
+            # The code takes a plain string and validates it by hand (looser): allowed.
+            type: string
+            enum: [name, size]
+        - $ref: '#/components/parameters/Trace'
+      responses:
+        '200':
+          description: The widgets.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WidgetList'
+        '400':
+          description: Ignored by the check, like every error response.
+    post:
+      operationId: createWidget
+      summary: Create a widget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewWidget'
+      responses:
+        '201':
+          description: The new widget.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+  /fixture/widgets/{id}:
+    parameters:
+      - $ref: '#/components/parameters/WidgetId'
+    get:
+      operationId: getWidget
+      summary: Get a widget
+      responses:
+        '200':
+          description: The widget.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+    delete:
+      operationId: deleteWidget
+      summary: Delete a widget
+      responses:
+        '204':
+          description: Deleted.
+components:
+  parameters:
+    Kind:
+      name: kind
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/Kind'
+    Trace:
+      # Stands for a parameter that a filter handles; the test ignores it on both sides.
+      name: X-Trace
+      in: header
+      required: false
+      schema:
+        type: string
+    WidgetId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    Kind:
+      type: string
+      enum: [ROUND, SQUARE]
+    Widget:
+      type: object
+      required: [id, name, size, kind, labels]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          # Response limits are not compared.
+          minLength: 1
+        size:
+          type: integer
+        kind:
+          $ref: '#/components/schemas/Kind'
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        parent:
+          oneOf:
+            - $ref: '#/components/schemas/Widget'
+            - type: 'null'
+    WidgetList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Widget'
+    NewWidget:
+      type: object
+      # The code requires only name (@NotBlank); requiring size too is stricter: allowed.
+      required: [name, size]
+      properties:
+        name:
+          type: string
+          maxLength: 50
+        size:
+          type: integer
+          minimum: 1
+          maximum: 10
+        note:
+          type: [string, 'null']
+        code:
+          type: [string, 'null']
+          pattern: '^[A-Z]+$'

@@ -21,6 +21,14 @@ final class FormValues {
 	 */
 	static final Pattern ID = Pattern.compile("(?!constructor$)[a-z][a-z0-9_]{0,39}");
 
+	/**
+	 * Languages of label texts: a BCP 47-style tag, region and script subtags allowed, not checked
+	 * against the market's languages (catalogue texts, unlike labels, must be a two- or
+	 * three-letter code the market offers).
+	 * OPEN-QUESTION (P0.21, https://github.com/zekariass/home-service/pull/36, open question 1):
+	 * whether form label languages should be limited to the platform's code format, or to the
+	 * market's languages, is a localisation decision; this is the provisional behaviour.
+	 */
 	static final Pattern LANGUAGE_TAG = Pattern.compile("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*");
 
 	private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
