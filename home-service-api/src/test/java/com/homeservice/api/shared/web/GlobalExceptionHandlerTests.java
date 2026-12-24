@@ -18,6 +18,7 @@ import java.util.concurrent.Callable;
 import jakarta.persistence.OptimisticLockException;
 
 import org.hibernate.StaleObjectStateException;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -64,6 +65,12 @@ class GlobalExceptionHandlerTests {
 
 	private static final String SECRET_MESSAGE = "internal detail that must not leak";
 
+	private static final UUID RECORD_ID = UUID.fromString("01a2a257-0000-7000-8000-00000000c0fe");
+
+	/** Like the real ones: record type, ID and statuses only, which is safe to log. */
+	private static final String STATUS_HISTORY_MESSAGE = "Status history of test-record " + RECORD_ID
+			+ " is out of step: its last recorded status is OPEN, but this transition starts from CLOSED";
+
 	private static final String SQL_DETAIL = "Key (agreement_id, starts_at)=(fake-key) conflicts with existing key";
 
 	@Autowired
@@ -91,9 +98,11 @@ class GlobalExceptionHandlerTests {
 	@Test
 	void unexpectedExceptionIsLoggedWithItsStackTraceAndRoutePatternButNotThePath(CapturedOutput output)
 			throws Exception {
+		// The captured output includes earlier tests of this class; check only this request's.
+		int before = output.getAll().length();
 		mvc.perform(get("/test/unexpected/fake-segment-0000")).andExpect(status().isInternalServerError());
 
-		assertThat(output.getAll()).contains("ERROR")
+		assertThat(output.getAll().substring(before)).contains("ERROR")
 			.contains("Unexpected error handling GET /test/unexpected/{id}")
 			.contains("java.lang.RuntimeException: " + SECRET_MESSAGE)
 			.contains("FailingController.unexpected")
@@ -102,6 +111,7 @@ class GlobalExceptionHandlerTests {
 
 	@Test
 	void responseStatusAnnotatedExceptionKeepsItsStatus(CapturedOutput output) throws Exception {
+		int before = output.getAll().length();
 		String body = mvc.perform(get("/test/annotated-not-found"))
 			.andExpect(status().isNotFound())
 			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
@@ -113,7 +123,7 @@ class GlobalExceptionHandlerTests {
 			.getContentAsString();
 
 		assertThat(body).doesNotContain(SECRET_MESSAGE);
-		assertThat(output.getAll()).contains("WARN")
+		assertThat(output.getAll().substring(before)).contains("WARN")
 			.contains("GET /test/annotated-not-found answered 404")
 			.doesNotContain("Unexpected error handling")
 			.doesNotContain(SECRET_MESSAGE);
@@ -252,6 +262,50 @@ class GlobalExceptionHandlerTests {
 			.andExpect(jsonPath("$.detail").value("The slot is taken"));
 	}
 
+	@Test
+	void theLogLineNamesAMarkedConflictByItsSafeMessage(CapturedOutput output) throws Exception {
+		int before = output.getAll().length();
+		mvc.perform(get("/test/concurrent/status-history/1")).andExpect(status().isConflict());
+
+		assertThat(output.getAll().substring(before)).contains("WARN")
+			.contains("GET /test/concurrent/{kind}/{id} answered 409 for "
+					+ StatusHistoryConflictException.class.getName() + ": concurrent change ("
+					+ StatusHistoryConflictException.class.getName() + "): " + STATUS_HISTORY_MESSAGE);
+	}
+
+	@Test
+	void theLogLineNamesTheViolatedExclusionConstraintButNoValues(CapturedOutput output) throws Exception {
+		int before = output.getAll().length();
+		mvc.perform(get("/test/concurrent/exclusion-violation-translated/1")).andExpect(status().isConflict());
+
+		assertThat(output.getAll().substring(before)).contains("WARN")
+			.contains("GET /test/concurrent/{kind}/{id} answered 409 for "
+					+ DataIntegrityViolationException.class.getName() + ": concurrent change ("
+					+ SQLException.class.getName() + "): constraint occurrences_one_open_visit_per_start")
+			.doesNotContain(SECRET_MESSAGE)
+			.doesNotContain(SQL_DETAIL)
+			.doesNotContain("fake-key");
+	}
+
+	@Test
+	void aWrappedModuleExceptionWithItsOwnStatusStopsTheSearchForAConcurrentChange() throws Exception {
+		// Unannotated wrapper -> @ResponseStatus module exception -> optimistic-locking failure: the
+		// module decided how to answer the race, so it is not turned into a concurrent-change
+		// problem. (The handler reads @ResponseStatus on the thrown exception only, so the
+		// wrapper is the generic 500 it was before.)
+		mvc.perform(get("/test/concurrent/wrapped-module-handled/1"))
+			.andExpect(status().isInternalServerError())
+			.andExpect(jsonPath("$.type").doesNotExist())
+			.andExpect(jsonPath("$.detail").value(GlobalExceptionHandler.UNEXPECTED_ERROR_DETAIL));
+	}
+
+	@Test
+	void aCallerBugInTheStatusHistoryIsNotAConcurrentChange() throws Exception {
+		mvc.perform(get("/test/concurrent/status-history-without-history/1"))
+			.andExpect(status().isInternalServerError())
+			.andExpect(jsonPath("$.type").doesNotExist());
+	}
+
 	@RestController
 	static class FailingController {
 
@@ -261,8 +315,8 @@ class GlobalExceptionHandlerTests {
 				case "object-optimistic-lock" -> new ObjectOptimisticLockingFailureException(SECRET_MESSAGE, null);
 				case "jpa-optimistic-lock" -> new OptimisticLockException(SECRET_MESSAGE);
 				case "hibernate-stale-state" -> new StaleObjectStateException(SECRET_MESSAGE, UUID.randomUUID());
-				case "status-history" -> new StatusHistoryConflictException("test-record", UUID.randomUUID(),
-						SECRET_MESSAGE);
+				case "status-history" -> new StatusHistoryConflictException("test-record", RECORD_ID,
+						STATUS_HISTORY_MESSAGE);
 				case "exclusion-violation" -> new DataIntegrityViolationException(SECRET_MESSAGE,
 						new SQLException(SQL_DETAIL, "23P01"));
 				case "wrapped-optimistic-lock" ->
@@ -273,6 +327,13 @@ class GlobalExceptionHandlerTests {
 				case "pessimistic-lock" -> new PessimisticLockingFailureException(SECRET_MESSAGE,
 						new SQLException(SQL_DETAIL, "40P01"));
 				case "module-handled" -> new SlotTakenException(new OptimisticLockException(SQL_DETAIL));
+				case "wrapped-module-handled" -> new IllegalStateException(SECRET_MESSAGE,
+						new SlotTakenException(new OptimisticLockException(SQL_DETAIL)));
+				case "exclusion-violation-translated" -> new DataIntegrityViolationException(SECRET_MESSAGE,
+						new ConstraintViolationException(SQL_DETAIL, new SQLException(SQL_DETAIL, "23P01"),
+								"occurrences_one_open_visit_per_start"));
+				// What JdbcStatusHistory throws for a record without history: a caller bug.
+				case "status-history-without-history" -> new IllegalStateException(STATUS_HISTORY_MESSAGE);
 				default -> new IllegalArgumentException(kind);
 			};
 		}

@@ -6,9 +6,10 @@ import com.homeservice.api.shared.persistence.ConcurrentChangeConflict;
 
 /**
  * Thrown by {@link StatusHistory#recordTransition} when a transition does not continue the
- * record's history: it does not start from the record's last recorded status, a record without
- * history is given a previous status, or another transaction recorded a transition of the same
- * record first. The caller's transaction must roll back; the API answers it, like an
+ * record's history: it does not start from the record's last recorded status (usually a stale
+ * read that lost a race), or another transaction recorded a transition of the same record first.
+ * A record without history that is given a previous status is a caller bug, not a conflict, and
+ * gets an {@code IllegalStateException} instead. The caller's transaction must roll back; the API answers it, like an
  * optimistic-locking failure, with the 409 concurrent-change problem
  * ({@link ConcurrentChangeConflict}), unless the caller turns it into its own exception.
  * <p>

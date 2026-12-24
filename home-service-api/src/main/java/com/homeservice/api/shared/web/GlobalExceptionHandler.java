@@ -35,7 +35,9 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  * detail. An exception without that annotation that reports a lost race with another
  * transaction ({@link ConcurrentChanges}: an optimistic-locking failure, a status-history conflict,
  * a PostgreSQL exclusion-constraint violation) is answered with a 409 problem of type
- * {@value #CONCURRENT_CHANGE_TYPE}, telling the client to reload and retry. Anything else is
+ * {@value #CONCURRENT_CHANGE_TYPE}, telling the client to reload and retry; it is logged as a
+ * WARN with the exception classes and only what is safe to log (a marked conflict's message, the
+ * violated constraint's name), and with its stack trace at DEBUG. Anything else is
  * unexpected: it is logged with its stack trace and answered with a generic 500 problem. A
  * response never contains an exception's message or stack trace. Every
  * problem carries the request's {@code correlationId}, so support can find the log entry.
@@ -72,9 +74,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 				ResponseStatus.class);
 		Throwable conflict = (declared == null) ? ConcurrentChanges.find(exception) : null;
 		if (conflict != null) {
-			// Class names only: the messages of these exceptions can carry SQL, keys and values.
-			log.warn("{} answered 409 for {}: concurrent change ({})", route, exception.getClass().getName(),
-					conflict.getClass().getName());
+			// Class names, plus only what is safe to log (a marked conflict's message, a constraint
+			// name): the other messages can carry SQL, keys and values. They are in the DEBUG trace.
+			String diagnostic = ConcurrentChanges.diagnostic(exception, conflict);
+			log.warn("{} answered 409 for {}: concurrent change ({}){}", route, exception.getClass().getName(),
+					conflict.getClass().getName(), diagnostic.isEmpty() ? "" : ": " + diagnostic);
+			log.debug("Concurrent change handling {}", route, exception);
 			return problemResponse(concurrentChangeProblem(), request);
 		}
 		HttpStatus status = (declared != null) ? declared.code() : HttpStatus.INTERNAL_SERVER_ERROR;

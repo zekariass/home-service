@@ -214,7 +214,8 @@ class StatusHistoryIntegrationTest {
 	void theFirstEntryOfARecordMustBeItsInitialStatus() {
 		UUID doorId = UuidV7.next();
 
-		assertThatExceptionOfType(StatusHistoryConflictException.class)
+		// A caller bug, never a race: not a StatusHistoryConflictException, so the API answers 500.
+		assertThatExceptionOfType(IllegalStateException.class)
 			.isThrownBy(() -> inTransaction(
 					() -> this.history.recordTransition(change(doorId, State.CLOSED, State.OPEN, Event.OPEN_DOOR))))
 			.withMessage("Status history of sample.door %s is out of step: it has no recorded history, so its first "

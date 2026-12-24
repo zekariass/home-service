@@ -9,7 +9,10 @@ package com.homeservice.api.shared.persistence;
  * same 409 problem as an optimistic-locking failure, type
  * {@code urn:home-service:problem:concurrent-change}, unless the exception declares its own status
  * with {@code @ResponseStatus}. Use it only for such races, never for a business conflict that a
- * retry cannot resolve; those get their own exception and status.
+ * retry cannot resolve, nor for a caller's bug; those get their own exception and status.
+ * <p>
+ * The message of such an exception is logged with the 409 answer, so it must be safe to log: IDs,
+ * record types and statuses, never personal data or submitted values.
  */
 public interface ConcurrentChangeConflict {
 
