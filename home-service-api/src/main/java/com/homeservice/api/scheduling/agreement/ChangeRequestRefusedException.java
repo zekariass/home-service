@@ -48,11 +48,23 @@ public class ChangeRequestRefusedException extends RuntimeException {
 		/** The new time or schedule is not possible: in the past, or too soon to change. */
 		INVALID_TIME,
 
-		/** A pause longer than the maximum, or overlapping another pause. */
+		/**
+		 * A pause longer than the maximum (alone, or with the pauses it touches), overlapping another
+		 * pause, or already over.
+		 */
 		INVALID_PAUSE,
 
 		/** A scope change of a one-time order whose occurrence is locked: reschedule it instead. */
-		OCCURRENCE_LOCKED
+		OCCURRENCE_LOCKED,
+
+		/** The request's decision time ({@code expiresAt}) has passed: it expires, undecided. */
+		EXPIRED,
+
+		/** A price not in the agreement's currency, or finer than that currency allows. */
+		INVALID_PRICE,
+
+		/** A customer who is not the agreement's payer. */
+		NOT_A_PARTY
 
 	}
 

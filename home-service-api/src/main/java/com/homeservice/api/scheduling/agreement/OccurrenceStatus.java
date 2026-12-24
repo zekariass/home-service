@@ -1,5 +1,6 @@
 package com.homeservice.api.scheduling.agreement;
 
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -31,6 +32,11 @@ public enum OccurrenceStatus {
 
 	private static final Set<OccurrenceStatus> OPEN = EnumSet.of(SCHEDULED, PROVIDER_CONFIRMED, EN_ROUTE, ARRIVED,
 			IN_PROGRESS);
+
+	/** The open statuses (see {@link #isOpen()}). */
+	public static Set<OccurrenceStatus> openStatuses() {
+		return Collections.unmodifiableSet(OPEN);
+	}
 
 	/** Whether the occurrence may still happen or is happening: not finished, skipped or replaced. */
 	public boolean isOpen() {

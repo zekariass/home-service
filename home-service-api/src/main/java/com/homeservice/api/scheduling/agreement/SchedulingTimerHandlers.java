@@ -8,7 +8,6 @@ import org.springframework.context.annotation.Configuration;
 
 import com.homeservice.api.scheduling.persistence.AgreementEntity;
 import com.homeservice.api.scheduling.persistence.AgreementRepository;
-import com.homeservice.api.scheduling.persistence.ChangeRequestEntity;
 import com.homeservice.api.scheduling.persistence.ChangeRequestRepository;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.timers.Timer;
@@ -35,29 +34,19 @@ class SchedulingTimerHandlers {
 		});
 	}
 
-	/** A pause starts: the agreement pauses, if it is still active and the pause still applied. */
+	/** A pause starts: see {@link ChangeRequestService#startPause}. */
 	@Bean
-	TimerHandler pauseStartTimerHandler(ChangeRequestRepository requests, AgreementRepository agreements,
-			AgreementService service) {
-		return handler(ChangeRequestService.PAUSE_START_ACTION, timer -> appliedPause(requests, timer)
-			.flatMap(pause -> agreements.findById(pause.getAgreementId()))
-			.filter(agreement -> agreement.getStatus() == AgreementStatus.ACTIVE)
-			.ifPresent(agreement -> service.transition(agreement.id(), AgreementEvent.PAUSE,
-					Actor.system("agreement-pause"), "system", "pause-started")));
+	TimerHandler pauseStartTimerHandler(ChangeRequestService service) {
+		return handler(ChangeRequestService.PAUSE_START_ACTION, timer -> service.startPause(timer.target().id()));
 	}
 
 	/**
-	 * A pause ends: a paused agreement resumes. (Pausing for an unpaid cycle, Plan P1.R1, will need
-	 * to tell its own pause apart from this one.)
+	 * A pause ends: see {@link ChangeRequestService#endPause}. (Pausing for an unpaid cycle, Plan
+	 * P1.R1, will need to tell its own pause apart from this one.)
 	 */
 	@Bean
-	TimerHandler pauseEndTimerHandler(ChangeRequestRepository requests, AgreementRepository agreements,
-			AgreementService service) {
-		return handler(ChangeRequestService.PAUSE_END_ACTION, timer -> appliedPause(requests, timer)
-			.flatMap(pause -> agreements.findById(pause.getAgreementId()))
-			.filter(agreement -> agreement.getStatus() == AgreementStatus.PAUSED)
-			.ifPresent(agreement -> service.transition(agreement.id(), AgreementEvent.RESUME,
-					Actor.system("agreement-pause"), "system", "pause-ended")));
+	TimerHandler pauseEndTimerHandler(ChangeRequestService service) {
+		return handler(ChangeRequestService.PAUSE_END_ACTION, timer -> service.endPause(timer.target().id()));
 	}
 
 	/** A change request nobody decided in time expires. */
@@ -68,11 +57,6 @@ class SchedulingTimerHandlers {
 				service.expire(timer.target().id());
 			}
 		});
-	}
-
-	private static Optional<ChangeRequestEntity> appliedPause(ChangeRequestRepository requests, Timer timer) {
-		return requests.findById(timer.target().id())
-			.filter(request -> request.getStatus() == ChangeRequestStatus.APPLIED);
 	}
 
 	private static TimerHandler handler(String action, Consumer<Timer> work) {

@@ -7,9 +7,12 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
@@ -31,11 +34,23 @@ import org.jspecify.annotations.Nullable;
  * <b>Holidays and pauses</b> apply to weekly rules only (a one-time order's date was chosen; its
  * occurrence is only marked when it is a holiday). A slot whose date is paused is left out. A slot
  * on a public holiday follows the {@link HolidayRule}.
+ * <p>
+ * <b>Moves.</b> Under {@link HolidayRule#MOVE_TO_NEXT_FREE_DAY} the regular slots of every version
+ * are planned first, then the holiday slots are moved in slot order, each to the first later day
+ * (within the reach) that is not a holiday, not paused, not past its rule's end, has no slot of any
+ * version, was not taken by an earlier move of the same run, and holds no occurrence the caller
+ * keeps where it is. So no two visits of an agreement are moved onto the same day, nor onto a day
+ * with a visit. A holiday slot with no free day is dropped and returned in {@link Plan#dropped()}.
+ * <p>
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, owner question 2): how far a
+ * visit may move, onto which days (Sundays, outside business hours or the service window), and what
+ * happens when no day is free (dropped now, and reported) are business rules the design leaves
+ * open. The visit keeps its local start time, on any weekday.
  */
 final class OccurrencePlanner {
 
-	/** How far {@link HolidayRule#MOVE_TO_NEXT_FREE_DAY} looks ahead. */
-	static final int MAX_MOVE_DAYS = 6;
+	/** Takes no day: for a caller that keeps no occurrence out of the plan. */
+	static final BiPredicate<LocalDate, LocalDateTime> NOTHING_TAKEN = (date, slot) -> false;
 
 	private OccurrencePlanner() {
 	}
@@ -79,19 +94,60 @@ final class OccurrencePlanner {
 
 	}
 
-	/** The occurrences wanted in [{@code from}, {@code until}), by start. */
-	static List<Planned> plan(List<Span> spans, ZoneId zone, Instant from, Instant until,
-			Predicate<LocalDate> isHoliday, HolidayRule holidayRule, List<Pause> pauses) {
+	/**
+	 * What a schedule wants in a window.
+	 *
+	 * @param planned the occurrences wanted, by start
+	 * @param dropped holiday slots that {@link HolidayRule#MOVE_TO_NEXT_FREE_DAY} found no free day
+	 * for, by slot
+	 */
+	record Plan(List<Planned> planned, List<LocalDateTime> dropped) {
+
+		Plan {
+			planned = List.copyOf(planned);
+			dropped = List.copyOf(dropped);
+		}
+
+	}
+
+	/**
+	 * The occurrences wanted for slots in [{@code from}, {@code until}).
+	 * @param moveDays how many days after a holiday a slot may move to
+	 * @param takenByOther whether a local date holds an occurrence that stays where it is (a locked
+	 * or rescheduled one), other than the one of the given slot
+	 */
+	static Plan plan(List<Span> spans, ZoneId zone, Instant from, Instant until, Predicate<LocalDate> isHoliday,
+			HolidayRule holidayRule, List<Pause> pauses, int moveDays,
+			BiPredicate<LocalDate, LocalDateTime> takenByOther) {
 		List<Planned> planned = new ArrayList<>();
+		List<Move> moves = new ArrayList<>();
 		for (Span span : spans) {
 			switch (span.rule()) {
 				case ScheduleRule.OneTime oneTime -> planOneTime(span, oneTime, zone, from, isHoliday, planned);
 				case ScheduleRule.Weekly weekly -> planWeekly(span, weekly, zone, from, until, isHoliday, holidayRule,
-						pauses, planned);
+						pauses, planned, moves);
+			}
+		}
+		moves.sort(Comparator.comparing(Move::slot));
+		Set<LocalDate> movedTo = new HashSet<>();
+		List<LocalDateTime> dropped = new ArrayList<>();
+		for (Move move : moves) {
+			LocalDate to = nextFreeDay(spans, zone, move, isHoliday, pauses, moveDays, movedTo, takenByOther);
+			if (to == null) {
+				dropped.add(move.slot());
+			}
+			else {
+				movedTo.add(to);
+				planned.add(planned(move.span(), move.rule(), move.slot(), to, zone, false));
 			}
 		}
 		planned.sort(Comparator.comparing(Planned::startsAt).thenComparing(Planned::slot));
-		return List.copyOf(planned);
+		return new Plan(planned, dropped);
+	}
+
+	/** A holiday slot to move. */
+	private record Move(Span span, ScheduleRule.Weekly rule, LocalDateTime slot) {
+
 	}
 
 	/** The instant a local date and time starts at in the zone. */
@@ -107,11 +163,12 @@ final class OccurrencePlanner {
 	/**
 	 * Whether the latest version can still have slots starting at or after {@code after}: an
 	 * open-ended weekly rule always can, a bounded one until its last slot (moved up to
-	 * {@link #MAX_MOVE_DAYS} later under {@link HolidayRule#MOVE_TO_NEXT_FREE_DAY}), a one-time
-	 * rule never (its only slot is planned at once).
+	 * {@code moveDays} later under {@link HolidayRule#MOVE_TO_NEXT_FREE_DAY}), a one-time rule never
+	 * (its only slot is planned at once).
 	 */
-	static boolean hasSlotsAfter(List<Span> spans, ZoneId zone, Instant after, HolidayRule holidayRule) {
-		int slack = (holidayRule == HolidayRule.MOVE_TO_NEXT_FREE_DAY) ? MAX_MOVE_DAYS : 0;
+	static boolean hasSlotsAfter(List<Span> spans, ZoneId zone, Instant after, HolidayRule holidayRule,
+			int moveDays) {
+		int slack = (holidayRule == HolidayRule.MOVE_TO_NEXT_FREE_DAY) ? moveDays : 0;
 		return spans.stream().filter(span -> span.effectiveUntil() == null).anyMatch(span -> switch (span.rule()) {
 			case ScheduleRule.OneTime oneTime -> false;
 			case ScheduleRule.Weekly weekly -> {
@@ -140,7 +197,8 @@ final class OccurrencePlanner {
 	}
 
 	private static void planWeekly(Span span, ScheduleRule.Weekly rule, ZoneId zone, Instant from, Instant until,
-			Predicate<LocalDate> isHoliday, HolidayRule holidayRule, List<Pause> pauses, List<Planned> planned) {
+			Predicate<LocalDate> isHoliday, HolidayRule holidayRule, List<Pause> pauses, List<Planned> planned,
+			List<Move> moves) {
 		if (!until.isAfter(from)) {
 			return;
 		}
@@ -167,28 +225,37 @@ final class OccurrencePlanner {
 				case KEEP -> planned.add(planned(span, rule, slot, date, zone, true));
 				case SKIP -> {
 				}
-				case MOVE_TO_NEXT_FREE_DAY -> {
-					LocalDate moved = nextFreeDay(rule, date, isHoliday, pauses);
-					if (moved != null) {
-						planned.add(planned(span, rule, slot, moved, zone, false));
-					}
-				}
+				case MOVE_TO_NEXT_FREE_DAY -> moves.add(new Move(span, rule, slot));
 			}
 		}
 	}
 
-	private static @Nullable LocalDate nextFreeDay(ScheduleRule.Weekly rule, LocalDate holiday,
-			Predicate<LocalDate> isHoliday, List<Pause> pauses) {
-		for (int days = 1; days <= MAX_MOVE_DAYS; days++) {
+	private static @Nullable LocalDate nextFreeDay(List<Span> spans, ZoneId zone, Move move,
+			Predicate<LocalDate> isHoliday, List<Pause> pauses, int moveDays, Set<LocalDate> movedTo,
+			BiPredicate<LocalDate, LocalDateTime> takenByOther) {
+		LocalDate holiday = move.slot().toLocalDate();
+		LocalDate endsOn = move.rule().endsOn();
+		for (int days = 1; days <= moveDays; days++) {
 			LocalDate candidate = holiday.plusDays(days);
-			if (rule.endsOn() != null && candidate.isAfter(rule.endsOn())) {
+			if (endsOn != null && candidate.isAfter(endsOn)) {
 				return null;
 			}
-			if (!isHoliday.test(candidate) && !rule.occursOn(candidate) && !paused(candidate, pauses)) {
+			if (!isHoliday.test(candidate) && !paused(candidate, pauses) && !movedTo.contains(candidate)
+					&& !hasSlotOn(spans, zone, candidate) && !takenByOther.test(candidate, move.slot())) {
 				return candidate;
 			}
 		}
 		return null;
+	}
+
+	/** Whether any version has a slot on the date (holiday or not: a conservative choice). */
+	private static boolean hasSlotOn(List<Span> spans, ZoneId zone, LocalDate date) {
+		for (Span span : spans) {
+			if (span.rule().occursOn(date) && span.covers(at(date.atTime(span.rule().startTime()), zone))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static Planned planned(Span span, ScheduleRule rule, LocalDateTime slot, LocalDate on, ZoneId zone,

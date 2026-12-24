@@ -5,10 +5,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -38,6 +40,7 @@ import com.homeservice.api.scheduling.policy.PolicyVersion;
 import com.homeservice.api.scheduling.policy.ReplacementQuote;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.money.CurrencyDefinition;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
@@ -82,6 +85,9 @@ public class ChangeRequestService {
 	 * platform, on the approver's decision (see {@link ChangeRequestLifecycle}).
 	 */
 	static final Actor APPLIER = Actor.system("change-request");
+
+	/** Who pauses and resumes an agreement when a pause's timer fires. */
+	static final Actor PAUSE_TIMER = Actor.system("agreement-pause");
 
 	/** The expiry timer's action. */
 	static final String EXPIRE_ACTION = "scheduling.change-request.expire";
@@ -202,13 +208,16 @@ public class ChangeRequestService {
 	 * it as {@link #APPLIER}.
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the request is
 	 * not awaiting a decision, the actor may not decide it, or its target can no longer change
-	 * @throws ChangeRequestRefusedException if applying it is no longer possible (a scope change
-	 * of a one-time order whose visit has become locked)
+	 * @throws ChangeRequestRefusedException if its decision time has passed ({@code EXPIRED}), a
+	 * customer is not the agreement's payer ({@code NOT_A_PARTY}), or applying it is no longer
+	 * possible (a reschedule whose new start has passed, a pause that is already over, a scope
+	 * change of a one-time order whose visit has become locked)
 	 * @throws ChangeRequestNotFoundException if the current market has no such request
 	 */
 	@Transactional
 	public ChangeRequestView approve(UUID changeRequestId, Actor actor, String source, @Nullable String reason) {
 		ChangeRequestEntity request = entity(changeRequestId);
+		checkDecision(request, actor);
 		transition(request,
 				actor.type() == ActorType.CUSTOMER ? ChangeRequestEvent.CUSTOMER_APPROVE : ChangeRequestEvent.APPROVE,
 				actor, source, reason);
@@ -220,11 +229,14 @@ public class ChangeRequestService {
 	 * Declines a request: nothing changes.
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the request is
 	 * not awaiting a decision or the actor may not decide it
+	 * @throws ChangeRequestRefusedException if its decision time has passed ({@code EXPIRED}) or a
+	 * customer is not the agreement's payer ({@code NOT_A_PARTY})
 	 * @throws ChangeRequestNotFoundException if the current market has no such request
 	 */
 	@Transactional
 	public ChangeRequestView decline(UUID changeRequestId, Actor actor, String source, @Nullable String reason) {
 		ChangeRequestEntity request = entity(changeRequestId);
+		checkDecision(request, actor);
 		transition(request,
 				actor.type() == ActorType.CUSTOMER ? ChangeRequestEvent.CUSTOMER_DECLINE : ChangeRequestEvent.DECLINE,
 				actor, source, reason);
@@ -261,6 +273,56 @@ public class ChangeRequestService {
 		if (request.getStatus() == ChangeRequestStatus.REQUESTED) {
 			transition(request, ChangeRequestEvent.EXPIRE, Actor.system("change-request-expiry"), "system", null);
 		}
+	}
+
+	/**
+	 * A pause starts (its timer's work): the agreement pauses, if the pause is still applied and
+	 * the agreement still active. Already paused (an adjacent pause ran first) is fine.
+	 */
+	@Transactional
+	void startPause(UUID changeRequestId) {
+		Optional<ChangeRequestEntity> pause = appliedPause(changeRequestId);
+		if (pause.isEmpty()) {
+			return;
+		}
+		AgreementEntity agreement = this.agreements.agreement(pause.get().getAgreementId());
+		if (agreement.getStatus() == AgreementStatus.ACTIVE) {
+			this.agreements.apply(agreement, AgreementEvent.PAUSE, PAUSE_TIMER, "system", "pause-started");
+		}
+	}
+
+	/**
+	 * A pause ends (its timer's work): a paused agreement resumes, unless another applied pause
+	 * covers the day it would resume on. That holds in whichever order an adjacent pause's start
+	 * and this end run.
+	 */
+	@Transactional
+	void endPause(UUID changeRequestId) {
+		Optional<ChangeRequestEntity> pause = appliedPause(changeRequestId);
+		if (pause.isEmpty()) {
+			return;
+		}
+		AgreementEntity agreement = this.agreements.agreement(pause.get().getAgreementId());
+		if (agreement.getStatus() != AgreementStatus.PAUSED) {
+			return;
+		}
+		LocalDate resumesOn = Objects.requireNonNull(pause.get().getPauseEndsOn()).plusDays(1);
+		boolean coveredByAnother = this.requests
+			.findByAgreementIdAndKindAndStatus(agreement.id(), ChangeRequestKind.PAUSE, ChangeRequestStatus.APPLIED)
+			.stream()
+			.filter(other -> !other.id().equals(changeRequestId))
+			.map(OccurrenceGenerator::pause)
+			.anyMatch(other -> other.covers(resumesOn));
+		if (!coveredByAnother) {
+			this.agreements.apply(agreement, AgreementEvent.RESUME, PAUSE_TIMER, "system", "pause-ended");
+		}
+	}
+
+	private Optional<ChangeRequestEntity> appliedPause(UUID changeRequestId) {
+		MarketScope.require();
+		return this.requests.findById(changeRequestId)
+			.filter(request -> request.getKind() == ChangeRequestKind.PAUSE
+					&& request.getStatus() == ChangeRequestStatus.APPLIED);
 	}
 
 	/**
@@ -316,6 +378,7 @@ public class ChangeRequestService {
 			throw new ChangeRequestRefusedException(Reason.REQUESTER_NOT_ALLOWED,
 					requestedBy.type() + " may not request a " + kind);
 		}
+		requirePayer(agreement, requestedBy);
 		if (agreement.getStatus().isTerminal()
 				|| (kind == ChangeRequestKind.PAUSE && agreement.getStatus() != AgreementStatus.ACTIVE)) {
 			throw new ChangeRequestRefusedException(Reason.AGREEMENT_NOT_OPEN,
@@ -335,6 +398,48 @@ public class ChangeRequestService {
 	}
 
 	/**
+	 * Only the agreement's payer decides as a customer. Defence in depth until P0.12 ties actors to
+	 * signed-in users: a customer actor's ID is the customer's ID. Staff and the system are limited
+	 * by the transition table.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, owner question 4): whether
+	 * the recipient (the person served, when someone else pays) may request skips, pauses or
+	 * reschedules, or approve an extension. Until decided, only the payer may.
+	 */
+	private static void requirePayer(AgreementEntity agreement, Actor actor) {
+		if (actor.type() == ActorType.CUSTOMER && !actor.id().equals(agreement.getPayerCustomerId().toString())) {
+			throw new ChangeRequestRefusedException(Reason.NOT_A_PARTY,
+					"Customer " + actor.id() + " is not the payer of agreement " + agreement.id());
+		}
+	}
+
+	/** Before a decision: still within its decision time, and decided by a party. */
+	private void checkDecision(ChangeRequestEntity request, Actor actor) {
+		if (request.getStatus() == ChangeRequestStatus.REQUESTED
+				&& !this.clock.instant().isBefore(request.getExpiresAt())) {
+			// Left to the expiry timer, which may not have run yet.
+			throw new ChangeRequestRefusedException(Reason.EXPIRED,
+					"Change request " + request.id() + " expired at " + request.getExpiresAt());
+		}
+		requirePayer(this.agreements.agreement(request.getAgreementId()), actor);
+	}
+
+	/** A price for the agreement: in its currency, aligned to it, and not negative. */
+	private CurrencyDefinition requirePrice(Money price, AgreementEntity agreement) {
+		String currency = agreement.getAgreedPrice().currency();
+		if (!price.currency().equals(currency)) {
+			throw new ChangeRequestRefusedException(Reason.INVALID_PRICE,
+					"The price is in " + price.currency() + ", the agreement in " + currency);
+		}
+		CurrencyDefinition definition = this.currencies.require(currency);
+		if (!price.isAlignedTo(definition) || price.isNegative()) {
+			throw new ChangeRequestRefusedException(Reason.INVALID_PRICE,
+					"The price " + price + " is negative or finer than " + currency + " allows");
+		}
+		return definition;
+	}
+
+	/**
 	 * When a request expires: after the response window, but never after its occurrence starts
 	 * (an extension's occurrence usually has).
 	 */
@@ -349,6 +454,15 @@ public class ChangeRequestService {
 		return expiresAt;
 	}
 
+	/**
+	 * A reschedule moves one visit to a new time in the future, with the same length.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, owner question 3): which
+	 * other constraints the new time has (lead time or the lock window, business hours, not into a
+	 * pause, not past the plan's end, not overlapping another visit; a holiday is only marked), and
+	 * whether a rescheduled visit is protected from later plan changes (now it is: plan changes
+	 * leave it and report it).
+	 */
 	private ChangeRequestEntity reschedule(NewChangeRequest.Reschedule change, AgreementEntity agreement,
 			OccurrenceEntity occurrence, Actor requestedBy, Instant expiresAt, Instant now) {
 		Instant newStart = OccurrencePlanner.at(change.newLocalStart(), agreement.getTimeZone());
@@ -378,28 +492,63 @@ public class ChangeRequestService {
 		return withNoticeCharge(request, quote);
 	}
 
+	/**
+	 * A pause of whole local dates, from today on, at most the maximum long, not overlapping an
+	 * applied pause, and not making a continuous pause longer than the maximum together with the
+	 * applied pauses it touches (so back-to-back pauses cannot keep a plan paused for good).
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, owner question 1): whether a
+	 * pause costs what skipping its visits would (it is free now), whether it may skip visits that
+	 * are locked (assigned, notified, invoiced, inside the lock window; now it skips only unlocked
+	 * ones and reports the rest), and whether the maximum is per pause, per continuous pause (as
+	 * built) or cumulative per cycle or year, with a minimum gap between pauses.
+	 */
 	private ChangeRequestEntity pause(NewChangeRequest.Pause change, AgreementEntity agreement, Actor requestedBy,
 			Instant expiresAt, Instant now) {
 		LocalDate today = now.atZone(agreement.getTimeZone()).toLocalDate();
 		if (change.startsOn().isBefore(today)) {
 			throw new ChangeRequestRefusedException(Reason.INVALID_TIME, "A pause cannot start in the past");
 		}
-		long days = Duration.between(change.startsOn().atStartOfDay(), change.endsOn().plusDays(1).atStartOfDay())
-			.toDays();
-		if (days > this.properties.maximumPause().toDays()) {
-			throw new ChangeRequestRefusedException(Reason.INVALID_PAUSE, "A pause of " + days
-					+ " days is longer than the maximum of " + this.properties.maximumPause().toDays());
+		long maximum = this.properties.maximumPause().toDays();
+		long days = days(change.startsOn(), change.endsOn());
+		if (days > maximum) {
+			throw new ChangeRequestRefusedException(Reason.INVALID_PAUSE,
+					"A pause of " + days + " days is longer than the maximum of " + maximum);
 		}
 		OccurrencePlanner.Pause asked = new OccurrencePlanner.Pause(change.startsOn(), change.endsOn());
-		boolean overlaps = this.requests
+		List<OccurrencePlanner.Pause> applied = this.requests
 			.findByAgreementIdAndKindAndStatus(agreement.id(), ChangeRequestKind.PAUSE, ChangeRequestStatus.APPLIED)
 			.stream()
 			.map(OccurrenceGenerator::pause)
-			.anyMatch(other -> !other.endsOn().isBefore(asked.startsOn()) && !asked.endsOn().isBefore(other.startsOn()));
-		if (overlaps) {
+			.toList();
+		if (applied.stream()
+			.anyMatch(other -> !other.endsOn().isBefore(asked.startsOn()) && !asked.endsOn().isBefore(other.startsOn()))) {
 			throw new ChangeRequestRefusedException(Reason.INVALID_PAUSE, "The pause overlaps another pause");
 		}
+		LocalDate runStart = asked.startsOn();
+		LocalDate runEnd = asked.endsOn();
+		for (boolean grew = true; grew;) {
+			grew = false;
+			for (OccurrencePlanner.Pause other : applied) {
+				if (other.endsOn().plusDays(1).equals(runStart)) {
+					runStart = other.startsOn();
+					grew = true;
+				}
+				if (other.startsOn().equals(runEnd.plusDays(1))) {
+					runEnd = other.endsOn();
+					grew = true;
+				}
+			}
+		}
+		if (days(runStart, runEnd) > maximum) {
+			throw new ChangeRequestRefusedException(Reason.INVALID_PAUSE, "With the pauses it touches the plan would be paused for "
+					+ days(runStart, runEnd) + " days, longer than the maximum of " + maximum);
+		}
 		return ChangeRequestEntity.pause(agreement.id(), requestedBy, expiresAt, change.startsOn(), change.endsOn());
+	}
+
+	private static long days(LocalDate startsOn, LocalDate endsOn) {
+		return ChronoUnit.DAYS.between(startsOn, endsOn) + 1;
 	}
 
 	private ChangeRequestEntity extension(NewChangeRequest.Extension change, AgreementEntity agreement,
@@ -414,8 +563,7 @@ public class ChangeRequestService {
 				expiresAt, change.extra());
 		Money price = change.price();
 		request.recordEvaluation(decision.policy(), decision.evaluatedAt(),
-				price.isZero() ? ChargeOutcome.FREE : ChargeOutcome.FEE, price, this.currencies.require(price.currency()),
-				null);
+				price.isZero() ? ChargeOutcome.FREE : ChargeOutcome.FEE, price, requirePrice(price, agreement), null);
 		return request;
 	}
 
@@ -438,7 +586,7 @@ public class ChangeRequestService {
 		ScheduleEntity proposed = this.schedules.save(new ScheduleEntity(agreement.id(), number, change.schedule()));
 		Money newPrice = change.newAgreedPrice();
 		return ChangeRequestEntity.scopeChange(agreement.id(), requestedBy, expiresAt, proposed.id(), newPrice,
-				(newPrice != null) ? this.currencies.require(newPrice.currency()) : null);
+				(newPrice != null) ? requirePrice(newPrice, agreement) : null);
 	}
 
 	/**
@@ -469,6 +617,8 @@ public class ChangeRequestService {
 			.min(Comparator.comparingInt(ScheduleEntity::getNumber))
 			.orElseThrow();
 		ScheduleRule rule = first.rule();
+		// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, owner question 8): the
+		// trial is counted from the placement's first scheduled day, not from START_TRIAL (payment).
 		Instant placementStart = OccurrencePlanner.at(rule.startsOn().atTime(rule.startTime()), agreement.getTimeZone());
 		ReplacementQuote quote = this.policies.customerReplacement(policy(agreement, PolicyKind.REPLACEMENT),
 				placementStart, agreement.getTimeZone(), agreement.getAgreedPrice());
@@ -526,7 +676,7 @@ public class ChangeRequestService {
 	private void applyChange(ChangeRequestEntity request, AgreementEntity agreement, Actor actor, String source,
 			Instant now) {
 		switch (request.getKind()) {
-			case RESCHEDULE -> applyReschedule(request, agreement, actor, source);
+			case RESCHEDULE -> applyReschedule(request, agreement, actor, source, now);
 			case SKIP -> this.occurrenceTransitions.apply(
 					this.agreements.occurrenceEntity(Objects.requireNonNull(request.getOccurrenceId())),
 					OccurrenceEvent.SKIP, actor, source, "skip-requested", request.id());
@@ -539,40 +689,46 @@ public class ChangeRequestService {
 		}
 	}
 
-	private void applyReschedule(ChangeRequestEntity request, AgreementEntity agreement, Actor actor, String source) {
+	private void applyReschedule(ChangeRequestEntity request, AgreementEntity agreement, Actor actor, String source,
+			Instant now) {
+		Instant newStart = Objects.requireNonNull(request.getNewStartsAt());
+		// Approved late: never a visit in the past. (Whether it must also be after the lock window
+		// is owner question 3, see reschedule.)
+		if (!newStart.isAfter(now)) {
+			throw new ChangeRequestRefusedException(Reason.INVALID_TIME, "The new start " + newStart + " has passed");
+		}
 		OccurrenceEntity old = this.agreements.occurrenceEntity(Objects.requireNonNull(request.getOccurrenceId()));
 		this.occurrenceTransitions.apply(old, OccurrenceEvent.RESCHEDULE, actor, source, "rescheduled", request.id());
-		Instant newStart = Objects.requireNonNull(request.getNewStartsAt());
 		ZoneId zone = agreement.getTimeZone();
 		boolean holiday = this.calendar.calendar().isHoliday(newStart.atZone(zone).toLocalDate());
 		OccurrenceEntity replacement = this.occurrences.save(new OccurrenceEntity(agreement.id(), old.getScheduleId(),
 				null, newStart, Objects.requireNonNull(request.getNewEndsAt()), zone, holiday, old.id()));
+		// Its length includes the old visit's approved extensions, and so does its extension.
+		replacement.carryExtension(old.getExtension());
 		this.occurrenceTransitions.recordCreated(replacement, "RESCHEDULE", actor, source, "replaces " + old.id());
 		request.recordReplacementOccurrence(replacement.id());
 	}
 
 	/**
-	 * Skips the plan's open occurrences in the pause, pauses the agreement now if the pause has
-	 * started, and schedules timers to pause it at the start (if later) and resume it at the end.
-	 * Generation leaves the paused dates out from now on.
+	 * Applies a pause from now on, never to the past: generation skips the plan's unlocked
+	 * occurrences in the pause that have not started (a locked one stays, and is reported in
+	 * {@link OccurrencesGenerated#keptLocked()}), and leaves the paused dates out from then on. The
+	 * agreement pauses now if the pause has started, else by timer, and resumes by timer when it
+	 * ends. A pause that is already over when approved is refused.
 	 */
 	private void applyPause(ChangeRequestEntity request, AgreementEntity agreement, Actor actor, String source,
 			Instant now) {
 		ZoneId zone = agreement.getTimeZone();
 		LocalDate startsOn = Objects.requireNonNull(request.getPauseStartsOn());
 		LocalDate endsOn = Objects.requireNonNull(request.getPauseEndsOn());
+		if (endsOn.isBefore(now.atZone(zone).toLocalDate())) {
+			throw new ChangeRequestRefusedException(Reason.INVALID_PAUSE, "The pause ended on " + endsOn);
+		}
 		Instant from = OccurrencePlanner.startOf(startsOn, zone);
 		Instant until = OccurrencePlanner.startOf(endsOn.plusDays(1), zone);
-		for (OccurrenceEntity occurrence : this.occurrences
-			.findByAgreementIdAndStatusInAndStartsAtGreaterThanEqualOrderByStartsAtAscIdAsc(agreement.id(),
-					List.of(OccurrenceStatus.SCHEDULED, OccurrenceStatus.PROVIDER_CONFIRMED), from)) {
-			if (occurrence.getStartsAt().isBefore(until)) {
-				this.occurrenceTransitions.apply(occurrence, OccurrenceEvent.SKIP, actor, source, "paused",
-						request.id());
-			}
-		}
+		this.generator.generate(agreement, actor, source, request.id());
 		if (!from.isAfter(now)) {
-			this.agreements.transition(agreement.id(), AgreementEvent.PAUSE, actor, source, "pause-started");
+			this.agreements.apply(agreement, AgreementEvent.PAUSE, actor, source, "pause-started");
 		}
 		else {
 			this.timers.schedule(new TimerRequest(target(request), PAUSE_START_ACTION, from, Map.of(),
@@ -615,7 +771,10 @@ public class ChangeRequestService {
 		proposed.takeEffect(effectiveFrom);
 		Money newPrice = request.getNewAgreedPrice();
 		if (newPrice != null) {
-			agreement.reprice(newPrice, this.currencies.require(newPrice.currency()));
+			// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/31, owner question 7): the
+			// new price applies from approval, although the new schedule starts after the lock window,
+			// so requests in between are evaluated against it; and a scope change is never charged.
+			agreement.reprice(newPrice, requirePrice(newPrice, agreement));
 		}
 		this.schedules.flush();
 		this.generator.generate(agreement, actor, source, request.id());

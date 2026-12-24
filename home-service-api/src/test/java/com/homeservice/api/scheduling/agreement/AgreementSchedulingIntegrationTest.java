@@ -6,6 +6,7 @@ import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.STAFF;
 import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.dates;
 import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.inEthiopia;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
@@ -17,6 +18,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +31,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistoryEntry;
@@ -37,6 +42,7 @@ import com.homeservice.api.administration.versioning.ConfigType;
 import com.homeservice.api.administration.versioning.ConfigVersions;
 import com.homeservice.api.scheduling.policy.PolicyKind;
 import com.homeservice.api.scheduling.policy.PolicyService;
+import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.timers.Timer;
 import com.homeservice.api.shared.timers.TimerStatus;
 import com.homeservice.api.shared.timers.TimerTarget;
@@ -54,6 +60,7 @@ import com.homeservice.api.shared.time.TestClock;
  * 17) on Wednesday 27 September, both seeded by the markets module.
  */
 @IntegrationTest
+@RecordApplicationEvents
 class AgreementSchedulingIntegrationTest {
 
 	static final LocalDate PLAN_START = LocalDate.of(2028, 9, 4);
@@ -92,6 +99,9 @@ class AgreementSchedulingIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	ApplicationEvents events;
 
 	SchedulingFixtures fixtures;
 
@@ -199,6 +209,12 @@ class AgreementSchedulingIntegrationTest {
 		AgreementView again = inEthiopia(() -> this.agreements.createFromAcceptedOffer(request, CUSTOMER, "customer-app"));
 
 		assertThat(again.id()).isEqualTo(first.id());
+		NewAgreement otherVersion = new NewAgreement(request.offerId(), 2, request.kind(), request.payerCustomerId(),
+				request.recipientCustomerId(), null, request.policyKey(), request.serviceTimeZone(), request.schedule(),
+				request.agreedPrice(), request.holidayRule());
+		assertThatExceptionOfType(OfferAlreadyAgreedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.agreements.createFromAcceptedOffer(otherVersion, CUSTOMER, "customer-app")))
+			.satisfies(refused -> assertThat(refused.agreementId()).isEqualTo(first.id()));
 		assertThat(occurrences(first.id())).hasSize(occurrences(first.id()).size());
 		assertThat(this.jdbc.sql("SELECT count(*) FROM agreements WHERE offer_id = :offer")
 			.param("offer", request.offerId())
@@ -285,8 +301,17 @@ class AgreementSchedulingIntegrationTest {
 				EnumSet.of(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY), LocalTime.of(10, 0), Duration.ofHours(3), 1);
 		ChangeRequestView scopeChange = inEthiopia(() -> this.changeRequests.request(
 				new NewChangeRequest.ScopeChange(plan.id(), tuesdaysAndThursdays, null), CUSTOMER, "customer-app", null));
+		this.events.clear();
 		inEthiopia(() -> this.changeRequests.approve(scopeChange.id(), STAFF, "admin-console", null));
 
+		// The assigned Wednesday the new plan no longer has is kept, and reported for operations.
+		assertThat(this.events.stream(OccurrencesGenerated.class)).singleElement()
+			.satisfies(report -> assertThat(report.keptLocked()).containsExactly(assigned));
+		this.fixtures.assertNoTwoOpenVisitsAtOnce(plan.id());
+		// The view shows the version in effect now and the one that takes over.
+		AgreementView changed = inEthiopia(() -> this.agreements.get(plan.id()));
+		assertThat(changed.schedule().number()).isEqualTo(1);
+		assertThat(changed.nextSchedule()).isNotNull().satisfies(next -> assertThat(next.number()).isEqualTo(2));
 		List<OccurrenceView> after = occurrences(plan.id());
 		Map<UUID, OccurrenceView> byId = after.stream()
 			.collect(Collectors.toMap(OccurrenceView::id, Function.identity()));
@@ -357,6 +382,116 @@ class AgreementSchedulingIntegrationTest {
 		});
 	}
 
+	@Test
+	void aPlanChangeReportsEveryOpenOccurrenceItLeavesAlone() {
+		AgreementView plan = create(SchedulingFixtures.fourWeekPlan(this.policyKey, PLAN_START, HolidayRule.KEEP));
+		generateThrough(plan.id(), PLAN_END);
+		Map<LocalDate, OccurrenceView> before = byDate(occurrences(plan.id()));
+		// Friday 15 is confirmed by its provider (P1.C1's status), and Monday 18 was rescheduled.
+		UUID confirmed = before.get(day(15)).id();
+		this.fixtures.forceOccurrenceStatus(confirmed, OccurrenceStatus.PROVIDER_CONFIRMED);
+		ChangeRequestView reschedule = inEthiopia(() -> this.changeRequests.request(
+				new NewChangeRequest.Reschedule(before.get(day(18)).id(), LocalDateTime.of(2028, 9, 19, 14, 0)), CUSTOMER,
+				"customer-app", null));
+		UUID replacement = inEthiopia(() -> this.changeRequests.approve(reschedule.id(), STAFF, "admin-console", null))
+			.replacementOccurrenceId();
+
+		this.clock.fixAt(Instant.parse("2028-09-10T06:00:00Z"));
+		ScheduleRule.Weekly tuesdaysAndThursdays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 10, 1),
+				EnumSet.of(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY), LocalTime.of(10, 0), Duration.ofHours(3), 1);
+		ChangeRequestView scopeChange = inEthiopia(() -> this.changeRequests.request(
+				new NewChangeRequest.ScopeChange(plan.id(), tuesdaysAndThursdays, null), CUSTOMER, "customer-app", null));
+		this.events.clear();
+		inEthiopia(() -> this.changeRequests.approve(scopeChange.id(), STAFF, "admin-console", null));
+
+		assertThat(this.events.stream(OccurrencesGenerated.class)).singleElement()
+			.satisfies(report -> assertThat(report.keptLocked()).containsExactlyInAnyOrder(confirmed, replacement));
+		assertThat(occurrence(confirmed).status()).isEqualTo(OccurrenceStatus.PROVIDER_CONFIRMED);
+		assertThat(occurrence(replacement).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+		this.fixtures.assertNoTwoOpenVisitsAtOnce(plan.id());
+	}
+
+	@Test
+	void aVisitMovedOffAHolidayWhoseSlotIsPastIsStillFollowedByAPlanChange() {
+		// Monday to Thursday; Enkutatash's visit cannot go to Tuesday to Thursday, so it is on Friday 15.
+		ScheduleRule.Weekly mondayToThursday = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 10, 1),
+				EnumSet.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY),
+				LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		AgreementView plan = create(SchedulingFixtures.plan(this.policyKey, mondayToThursday, ADDIS_ABABA,
+				HolidayRule.MOVE_TO_NEXT_FREE_DAY));
+		OccurrenceView moved = occurrences(plan.id()).stream()
+			.filter(visit -> visit.slot() != null && visit.slot().toLocalDate().equals(ENKUTATASH))
+			.findFirst()
+			.orElseThrow();
+		assertThat(moved.localStart().toLocalDate()).isEqualTo(day(15));
+
+		// Monday 11, 10:00: the holiday slot is past, the moved visit more than 48 hours ahead.
+		this.clock.fixAt(Instant.parse("2028-09-11T07:00:00Z"));
+		ScheduleRule.Weekly withFridays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 10, 1),
+				EnumSet.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY,
+						DayOfWeek.FRIDAY),
+				LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		ChangeRequestView scopeChange = inEthiopia(() -> this.changeRequests
+			.request(new NewChangeRequest.ScopeChange(plan.id(), withFridays, null), CUSTOMER, "customer-app", null));
+		inEthiopia(() -> this.changeRequests.approve(scopeChange.id(), STAFF, "admin-console", null));
+
+		// Friday now has its own visit, so the moved one moves on to Saturday.
+		assertThat(occurrence(moved.id())).satisfies(visit -> {
+			assertThat(visit.status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+			assertThat(visit.localStart()).isEqualTo(ZonedDateTime.of(2028, 9, 16, 9, 0, 0, 0, ADDIS_ABABA));
+		});
+		this.fixtures.assertNoTwoOpenVisitsAtOnce(plan.id());
+	}
+
+	@Test
+	void aHolidayMoveNeverLandsOnTheFirstSlotOfTheNextScheduleVersion() {
+		ScheduleRule.Weekly mondays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 10, 1),
+				EnumSet.of(DayOfWeek.MONDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		AgreementView plan = create(
+				SchedulingFixtures.plan(this.policyKey, mondays, ADDIS_ABABA, HolidayRule.MOVE_TO_NEXT_FREE_DAY));
+		UUID enkutatash = byDate(occurrences(plan.id())).get(day(12)).id();
+
+		// Sunday 10, 00:00: the new version (Tuesdays at 09:00) takes over on Tuesday 12 at 00:00.
+		this.clock.fixAt(Instant.parse("2028-09-09T21:00:00Z"));
+		ScheduleRule.Weekly tuesdays = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 10, 1),
+				EnumSet.of(DayOfWeek.TUESDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		ChangeRequestView scopeChange = inEthiopia(() -> this.changeRequests
+			.request(new NewChangeRequest.ScopeChange(plan.id(), tuesdays, null), CUSTOMER, "customer-app", null));
+		inEthiopia(() -> this.changeRequests.approve(scopeChange.id(), STAFF, "admin-console", null));
+
+		Map<LocalDate, OccurrenceView> after = byDate(occurrences(plan.id()));
+		assertThat(after.get(day(12)).slot()).isEqualTo(LocalDateTime.of(2028, 9, 12, 9, 0));
+		assertThat(after.get(day(13)).id()).as("Enkutatash's visit moved on").isEqualTo(enkutatash);
+		this.fixtures.assertNoTwoOpenVisitsAtOnce(plan.id());
+	}
+
+	@Test
+	void theDatabaseRefusesTwoOpenVisitsOfAnAgreementAtOneInstant() {
+		AgreementView plan = create(SchedulingFixtures.fourWeekPlan(this.policyKey, PLAN_START, HolidayRule.KEEP));
+		OccurrenceView first = occurrences(plan.id()).getFirst();
+
+		assertThatExceptionOfType(DataIntegrityViolationException.class).isThrownBy(() -> this.jdbc.sql("""
+				INSERT INTO occurrences (id, market_id, agreement_id, schedule_id, status, slot_local_start, starts_at,
+				  ends_at, time_zone, on_public_holiday, extended_minutes, version, created_at, updated_at)
+				SELECT :id, market_id, agreement_id, schedule_id, 'SCHEDULED', NULL, starts_at, ends_at, time_zone,
+				  on_public_holiday, 0, 0, created_at, updated_at
+				FROM occurrences WHERE id = :first
+				""").param("id", UuidV7.next()).param("first", first.id()).update());
+	}
+
+	@Test
+	void aHolidaySlotWithNoFreeDayIsDroppedAndReported() {
+		ScheduleRule.Weekly everyDay = new ScheduleRule.Weekly(PLAN_START, LocalDate.of(2028, 9, 17),
+				EnumSet.allOf(DayOfWeek.class), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+
+		AgreementView plan = create(
+				SchedulingFixtures.plan(this.policyKey, everyDay, ADDIS_ABABA, HolidayRule.MOVE_TO_NEXT_FREE_DAY));
+
+		assertThat(dates(occurrences(plan.id()))).doesNotContain(ENKUTATASH).hasSize(13);
+		assertThat(this.events.stream(OccurrencesGenerated.class)).singleElement()
+			.satisfies(report -> assertThat(report.dropped()).containsExactly(Instant.parse("2028-09-11T06:00:00Z")));
+	}
+
 	// --- Locks and the agreement lifecycle ---
 
 	@Test
@@ -394,6 +529,47 @@ class AgreementSchedulingIntegrationTest {
 		assertThat(occurrences(plan.id())).hasSize(count);
 		assertThat(inEthiopia(() -> this.agreements.history(plan.id()))).extracting(StatusHistoryEntry::newStatus)
 			.containsExactly("AWAITING_PAYMENT", "TRIAL", "CANCELLED");
+	}
+
+	@Test
+	void completingAnAgreementCancelsItsUnlockedFutureOccurrencesAndKeepsTheLockedOnes() {
+		AgreementView plan = create(SchedulingFixtures.fourWeekPlan(this.policyKey, PLAN_START, HolidayRule.KEEP));
+		inEthiopia(() -> this.agreements.transition(plan.id(), AgreementEvent.CONFIRM_PAYMENT, STAFF, "admin-console",
+				null));
+		Map<LocalDate, OccurrenceView> visits = byDate(occurrences(plan.id()));
+		UUID assigned = visits.get(day(13)).id();
+		inEthiopia(() -> this.agreements.lock(assigned, LockReason.ASSIGNED));
+		// Saturday 2 September: Monday 4 is inside the lock window.
+		this.clock.fixAt(Instant.parse("2028-09-02T06:00:00Z"));
+		this.events.clear();
+
+		inEthiopia(() -> this.agreements.transition(plan.id(), AgreementEvent.COMPLETE, STAFF, "admin-console", null));
+
+		UUID insideWindow = visits.get(day(4)).id();
+		Map<UUID, OccurrenceStatus> statuses = occurrences(plan.id()).stream()
+			.collect(Collectors.toMap(OccurrenceView::id, OccurrenceView::status));
+		assertThat(statuses).containsEntry(assigned, OccurrenceStatus.SCHEDULED)
+			.containsEntry(insideWindow, OccurrenceStatus.SCHEDULED);
+		assertThat(statuses.entrySet()).filteredOn(entry -> !Set.of(assigned, insideWindow).contains(entry.getKey()))
+			.isNotEmpty()
+			.allSatisfy(entry -> assertThat(entry.getValue()).isEqualTo(OccurrenceStatus.CANCELLED));
+		assertThat(this.events.stream(OccurrencesGenerated.class)).singleElement()
+			.satisfies(report -> assertThat(report.keptLocked()).containsExactlyInAnyOrder(insideWindow, assigned));
+	}
+
+	@Test
+	void staffCanCancelAPlacementInItsNoticePeriod() {
+		AgreementView placement = create(SchedulingFixtures.placement(this.policyKey, PLAN_START));
+		for (AgreementEvent event : List.of(AgreementEvent.START_TRIAL, AgreementEvent.END_TRIAL)) {
+			inEthiopia(() -> this.agreements.transition(placement.id(), event, STAFF, "admin-console", null));
+		}
+		inEthiopia(() -> this.agreements.transition(placement.id(), AgreementEvent.GIVE_NOTICE, CUSTOMER,
+				"customer-app", null));
+
+		AgreementView cancelled = inEthiopia(() -> this.agreements.transition(placement.id(), AgreementEvent.CANCEL,
+				STAFF, "admin-console", "test"));
+
+		assertThat(cancelled.status()).isEqualTo(AgreementStatus.CANCELLED);
 	}
 
 	// --- Helpers ---

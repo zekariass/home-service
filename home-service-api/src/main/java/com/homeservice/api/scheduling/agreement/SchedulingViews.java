@@ -19,17 +19,27 @@ final class SchedulingViews {
 	private SchedulingViews() {
 	}
 
-	/** @param schedules every version of the agreement's schedule */
-	static AgreementView agreement(AgreementEntity agreement, List<ScheduleEntity> schedules) {
+	/**
+	 * @param schedules every version of the agreement's schedule
+	 * @param now what "in effect now" is measured against
+	 */
+	static AgreementView agreement(AgreementEntity agreement, List<ScheduleEntity> schedules, Instant now) {
 		ScheduleEntity current = schedules.stream()
-			.filter(schedule -> schedule.isEffective() && schedule.getEffectiveUntil() == null)
+			.filter(schedule -> schedule.isEffective() && !Objects.requireNonNull(schedule.getEffectiveFrom()).isAfter(now)
+					&& (schedule.getEffectiveUntil() == null || Objects.requireNonNull(schedule.getEffectiveUntil()).isAfter(now)))
 			.findFirst()
 			.orElseGet(() -> schedules.stream().min(Comparator.comparingInt(ScheduleEntity::getNumber)).orElseThrow());
+		ScheduleEntity next = schedules.stream()
+			.filter(schedule -> schedule.isEffective() && Objects.requireNonNull(schedule.getEffectiveFrom()).isAfter(now)
+					&& schedule.getNumber() > current.getNumber())
+			.min(Comparator.comparingInt(ScheduleEntity::getNumber))
+			.orElse(null);
 		return new AgreementView(agreement.id(), agreement.getReference(), agreement.getKind(), agreement.getStatus(),
 				agreement.getOfferId(), agreement.getOfferVersion(), agreement.getPayerCustomerId(),
 				agreement.getRecipientCustomerId(), agreement.getBusinessAccountId(), agreement.getPolicyKey(),
 				agreement.getTimeZone(), agreement.getHolidayRule(), agreement.getAgreedPrice(), agreement.policies(),
-				schedule(current), agreement.getGeneratedUntil(), agreement.getVersion());
+				schedule(current), (next != null) ? schedule(next) : null, agreement.getGeneratedUntil(),
+				agreement.getVersion());
 	}
 
 	static ScheduleView schedule(ScheduleEntity schedule) {

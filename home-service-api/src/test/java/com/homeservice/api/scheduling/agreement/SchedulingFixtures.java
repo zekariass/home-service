@@ -47,7 +47,14 @@ final class SchedulingFixtures {
 
 	static final ZoneId ADDIS_ABABA = ZoneId.of("Africa/Addis_Ababa");
 
-	static final Actor CUSTOMER = Actor.customer("customer-test-1");
+	/** The payer of every agreement the fixtures make (a fake ID). */
+	static final UUID PAYER = UUID.fromString("01a2a257-0000-7000-8000-00000000c0de");
+
+	/** The payer, as an actor: a customer actor's ID is the customer's ID. */
+	static final Actor CUSTOMER = Actor.customer(PAYER.toString());
+
+	/** Another customer of the market, party to none of the fixtures' agreements. */
+	static final Actor OTHER_CUSTOMER = Actor.customer("01a2a257-0000-7000-8000-00000000beef");
 
 	static final Actor STAFF = Actor.staff("staff-test-ops");
 
@@ -163,18 +170,18 @@ final class SchedulingFixtures {
 
 	static NewAgreement plan(String policyKey, ScheduleRule.Weekly schedule, ZoneId zone,
 			@Nullable HolidayRule holidayRule) {
-		return new NewAgreement(UuidV7.next(), 1, AgreementKind.RECURRING_PLAN, UuidV7.next(), UuidV7.next(), null,
+		return new NewAgreement(UuidV7.next(), 1, AgreementKind.RECURRING_PLAN, PAYER, UuidV7.next(), null,
 				policyKey, zone, schedule, VISIT_PRICE, holidayRule);
 	}
 
 	static NewAgreement oneTimeOrder(String policyKey, LocalDate date, LocalTime start) {
-		return new NewAgreement(UuidV7.next(), 1, AgreementKind.ONE_TIME_ORDER, UuidV7.next(), UuidV7.next(), null,
+		return new NewAgreement(UuidV7.next(), 1, AgreementKind.ONE_TIME_ORDER, PAYER, UuidV7.next(), null,
 				policyKey, ADDIS_ABABA, new ScheduleRule.OneTime(date, start, Duration.ofHours(4)), VISIT_PRICE, null);
 	}
 
 	/** A live-out placement, Monday to Saturday 08:00 to 17:00, open-ended (Design §4). */
 	static NewAgreement placement(String policyKey, LocalDate startsOn) {
-		return new NewAgreement(UuidV7.next(), 1, AgreementKind.PLACEMENT, UuidV7.next(), UuidV7.next(), null, policyKey,
+		return new NewAgreement(UuidV7.next(), 1, AgreementKind.PLACEMENT, PAYER, UuidV7.next(), null, policyKey,
 				ADDIS_ABABA,
 				new ScheduleRule.Weekly(startsOn, null,
 						EnumSet.complementOf(EnumSet.of(DayOfWeek.SUNDAY)), LocalTime.of(8, 0), Duration.ofHours(9), 1),
@@ -202,6 +209,27 @@ final class SchedulingFixtures {
 			this.jdbc.sql("DELETE FROM agreements WHERE id = :agreement").params(ids).update();
 		}
 		this.agreementIds.clear();
+	}
+
+	/** Design §4.3 and review M1: no two open occurrences of an agreement start at the same instant. */
+	void assertNoTwoOpenVisitsAtOnce(UUID agreementId) {
+		assertThat(this.jdbc.sql("""
+				SELECT count(*) FROM (
+				  SELECT starts_at FROM occurrences
+				  WHERE agreement_id = :agreement
+				    AND status IN ('SCHEDULED', 'PROVIDER_CONFIRMED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS')
+				  GROUP BY starts_at HAVING count(*) > 1) duplicates
+				""").param("agreement", agreementId).query(Long.class).single())
+			.as("open occurrences sharing a start")
+			.isZero();
+	}
+
+	/** Puts an occurrence in another status, as a later module's transition would (test setup only). */
+	void forceOccurrenceStatus(UUID occurrenceId, OccurrenceStatus status) {
+		this.jdbc.sql("UPDATE occurrences SET status = :status WHERE id = :id")
+			.param("status", status.name())
+			.param("id", occurrenceId)
+			.update();
 	}
 
 	static Set<LocalDate> dates(List<OccurrenceView> occurrences) {

@@ -1,11 +1,13 @@
 package com.homeservice.api.scheduling.agreement;
 
 import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.CUSTOMER;
+import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.OTHER_CUSTOMER;
 import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.PROVIDER;
 import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.STAFF;
 import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.inEthiopia;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 
@@ -14,6 +16,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,6 +28,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistoryEntry;
@@ -50,6 +57,7 @@ import com.homeservice.api.shared.time.TestClock;
  * visible in the history".
  */
 @IntegrationTest
+@RecordApplicationEvents
 class ChangeRequestIntegrationTest {
 
 	static final LocalDate PLAN_START = LocalDate.of(2028, 9, 4);
@@ -79,6 +87,12 @@ class ChangeRequestIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	ApplicationEvents events;
+
+	@Autowired
+	PlatformTransactionManager transactionManager;
 
 	SchedulingFixtures fixtures;
 
@@ -460,7 +474,272 @@ class ChangeRequestIntegrationTest {
 		assertThat(occurrences(order)).singleElement()
 			.satisfies(visit -> assertThat(visit.endsAt()).isEqualTo(Instant.parse("2028-09-09T12:00:00Z")));
 		assertThat(agreement(order).agreedPrice()).isEqualTo(Money.of("1800.00", "ETB"));
-		assertThat(agreement(order).schedule().number()).isEqualTo(2);
+		assertThat(agreement(order).nextSchedule()).isNotNull()
+			.satisfies(next -> assertThat(next.number()).isEqualTo(2));
+	}
+
+	// --- One-time order: one visit (review M2) ---
+
+	@Test
+	void aRescheduleThenAScopeChangeLeavesAOneTimeOrderWithExactlyOneOpenVisit() {
+		AgreementView order = oneTimeOrder();
+		ChangeRequestView reschedule = request(
+				new NewChangeRequest.Reschedule(occurrences(order).getFirst().id(), LocalDateTime.of(2028, 9, 10, 14, 0)),
+				CUSTOMER);
+		UUID replacement = inEthiopia(() -> this.changeRequests.approve(reschedule.id(), STAFF, "admin-console", null))
+			.replacementOccurrenceId();
+
+		ChangeRequestView scopeChange = request(new NewChangeRequest.ScopeChange(order.id(),
+				new ScheduleRule.OneTime(LocalDate.of(2028, 9, 12), LocalTime.of(9, 0), Duration.ofHours(4)), null),
+				CUSTOMER);
+		inEthiopia(() -> this.changeRequests.approve(scopeChange.id(), STAFF, "admin-console", null));
+
+		List<OccurrenceView> open = occurrences(order).stream().filter(visit -> visit.status().isOpen()).toList();
+		assertThat(open).singleElement()
+			.satisfies(visit -> assertThat(visit.startsAt()).isEqualTo(Instant.parse("2028-09-12T06:00:00Z")));
+		assertThat(occurrence(replacement).status()).isEqualTo(OccurrenceStatus.CANCELLED);
+		this.fixtures.assertNoTwoOpenVisitsAtOnce(order.id());
+	}
+
+	@Test
+	void aScopeChangeOfAOneTimeOrderWhoseRescheduledVisitIsLockedIsRefused() {
+		AgreementView order = oneTimeOrder();
+		ChangeRequestView reschedule = request(
+				new NewChangeRequest.Reschedule(occurrences(order).getFirst().id(), LocalDateTime.of(2028, 9, 10, 14, 0)),
+				CUSTOMER);
+		UUID replacement = inEthiopia(() -> this.changeRequests.approve(reschedule.id(), STAFF, "admin-console", null))
+			.replacementOccurrenceId();
+		inEthiopia(() -> this.agreements.lock(replacement, LockReason.ASSIGNED));
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(new NewChangeRequest.ScopeChange(order.id(),
+					new ScheduleRule.OneTime(LocalDate.of(2028, 9, 12), LocalTime.of(9, 0), Duration.ofHours(4)), null),
+					CUSTOMER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.OCCURRENCE_LOCKED));
+	}
+
+	@Test
+	void aRescheduledVisitKeepsTheExtensionsItsLengthIncludes() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+		ChangeRequestView extension = request(
+				new NewChangeRequest.Extension(monday.id(), Duration.ofHours(1), Money.of("300.00", "ETB")), PROVIDER);
+		inEthiopia(() -> this.changeRequests.approve(extension.id(), CUSTOMER, "customer-app", null));
+
+		ChangeRequestView reschedule = request(
+				new NewChangeRequest.Reschedule(monday.id(), LocalDateTime.of(2028, 9, 5, 9, 0)), CUSTOMER);
+		OccurrenceView replacement = occurrence(
+				inEthiopia(() -> this.changeRequests.approve(reschedule.id(), STAFF, "admin-console", null))
+					.replacementOccurrenceId());
+
+		assertThat(Duration.between(replacement.startsAt(), replacement.endsAt())).isEqualTo(Duration.ofHours(5));
+		assertThat(replacement.extension()).isEqualTo(Duration.ofHours(1));
+	}
+
+	// --- Late decisions (review S1) ---
+
+	@Test
+	void aRequestPastItsDecisionTimeCannotBeApprovedOrDeclined() {
+		AgreementView plan = plan();
+		ChangeRequestView requested = request(new NewChangeRequest.Skip(visitOn(plan, 8).id()), CUSTOMER);
+		// The expiry timer has not run yet (cancelled here, so it cannot race the test).
+		inEthiopia(() -> this.timers.cancel(expiryTimer(requested.id()).id()));
+		this.clock.fixAt(requested.expiresAt());
+
+		for (Runnable decision : List.<Runnable>of(
+				() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null),
+				() -> this.changeRequests.decline(requested.id(), STAFF, "admin-console", null))) {
+			assertThatExceptionOfType(ChangeRequestRefusedException.class).isThrownBy(() -> inEthiopia(decision))
+				.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.EXPIRED));
+		}
+		assertThat(get(requested.id()).status()).isEqualTo(ChangeRequestStatus.REQUESTED);
+		assertThat(occurrence(visitOn(plan, 8).id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+	}
+
+	@Test
+	void aRescheduleApprovedAfterItsNewStartIsRefused() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+		// Friday 1 September, 09:00: to 15:00 the same day.
+		ChangeRequestView requested = request(
+				new NewChangeRequest.Reschedule(monday.id(), LocalDateTime.of(2028, 9, 1, 15, 0)), CUSTOMER);
+		this.clock.fixAt(Instant.parse("2028-09-01T13:00:00Z"));
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null)))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.INVALID_TIME));
+		assertThat(occurrence(monday.id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+		assertThat(get(requested.id()).status()).isEqualTo(ChangeRequestStatus.REQUESTED);
+	}
+
+	@Test
+	void aPauseApprovedLateNeverSkipsStartedVisitsAndLeavesLockedOnes() {
+		AgreementView plan = activePlan();
+		inEthiopia(() -> this.agreements.lock(visitOn(plan, 11).id(), LockReason.ASSIGNED));
+		// Monday 4 September, 07:00: a pause from today to Friday 15.
+		this.clock.fixAt(Instant.parse("2028-09-04T04:00:00Z"));
+		ChangeRequestView requested = request(
+				new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, 4), LocalDate.of(2028, 9, 15)), CUSTOMER);
+		// Approved at 20:00: Monday's visit has happened, Wednesday's is inside the lock window.
+		this.clock.fixAt(Instant.parse("2028-09-04T17:00:00Z"));
+		this.events.clear();
+
+		inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null));
+
+		Map<Integer, OccurrenceStatus> statuses = new HashMap<>();
+		for (int day : List.of(4, 6, 8, 11, 13, 15, 18)) {
+			statuses.put(day, occurrence(visitOn(plan, day).id()).status());
+		}
+		assertThat(statuses).containsEntry(4, OccurrenceStatus.SCHEDULED)
+			.containsEntry(6, OccurrenceStatus.SCHEDULED)
+			.containsEntry(8, OccurrenceStatus.SKIPPED)
+			.containsEntry(11, OccurrenceStatus.SCHEDULED)
+			.containsEntry(13, OccurrenceStatus.SKIPPED)
+			.containsEntry(15, OccurrenceStatus.SKIPPED)
+			.containsEntry(18, OccurrenceStatus.SCHEDULED);
+		assertThat(this.events.stream(OccurrencesGenerated.class)).singleElement().satisfies(report -> {
+			assertThat(report.keptLocked()).containsExactlyInAnyOrder(visitOn(plan, 6).id(), visitOn(plan, 11).id());
+			assertThat(report.cancelled()).containsExactlyInAnyOrder(visitOn(plan, 8).id(), visitOn(plan, 13).id(),
+					visitOn(plan, 15).id());
+		});
+		assertThat(agreement(plan).status()).isEqualTo(AgreementStatus.PAUSED);
+	}
+
+	@Test
+	void aPauseThatIsOverWhenApprovedIsRefused() {
+		AgreementView plan = activePlan();
+		this.clock.fixAt(Instant.parse("2028-09-04T04:00:00Z"));
+		ChangeRequestView requested = request(
+				new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, 4), LocalDate.of(2028, 9, 4)), CUSTOMER);
+		this.clock.fixAt(Instant.parse("2028-09-05T03:00:00Z"));
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null)))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.INVALID_PAUSE));
+		assertThat(agreement(plan).status()).isEqualTo(AgreementStatus.ACTIVE);
+	}
+
+	// --- Adjacent pauses (review S2, S3) ---
+
+	@Test
+	void adjacentPausesKeepTheAgreementPausedWhenTheFirstEndsBeforeTheSecondStarts() {
+		AgreementView plan = activePlan();
+		UUID first = appliedPause(plan, 11, 13);
+		UUID second = appliedPause(plan, 14, 16);
+
+		inEthiopia(() -> this.changeRequests.startPause(first));
+		inEthiopia(() -> this.changeRequests.endPause(first));
+		assertThat(agreement(plan).status()).isEqualTo(AgreementStatus.PAUSED);
+		inEthiopia(() -> this.changeRequests.startPause(second));
+		assertThat(agreement(plan).status()).isEqualTo(AgreementStatus.PAUSED);
+		inEthiopia(() -> this.changeRequests.endPause(second));
+		assertThat(agreement(plan).status()).isEqualTo(AgreementStatus.ACTIVE);
+	}
+
+	@Test
+	void adjacentPausesKeepTheAgreementPausedWhenTheSecondStartsBeforeTheFirstEnds() {
+		AgreementView plan = activePlan();
+		UUID first = appliedPause(plan, 11, 13);
+		UUID second = appliedPause(plan, 14, 16);
+
+		inEthiopia(() -> this.changeRequests.startPause(first));
+		inEthiopia(() -> this.changeRequests.startPause(second));
+		inEthiopia(() -> this.changeRequests.endPause(first));
+		assertThat(agreement(plan).status()).isEqualTo(AgreementStatus.PAUSED);
+		inEthiopia(() -> this.changeRequests.endPause(second));
+		assertThat(agreement(plan).status()).isEqualTo(AgreementStatus.ACTIVE);
+		assertThat(inEthiopia(() -> this.agreements.history(plan.id()))).extracting(StatusHistoryEntry::newStatus)
+			.containsExactly("AWAITING_PAYMENT", "ACTIVE", "PAUSED", "ACTIVE");
+	}
+
+	@Test
+	void backToBackPausesLongerThanTheMaximumTogetherAreRefused() {
+		AgreementView plan = activePlan();
+		ChangeRequestView first = request(
+				new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, 11), LocalDate.of(2028, 9, 30)), CUSTOMER);
+		inEthiopia(() -> this.changeRequests.approve(first.id(), STAFF, "admin-console", null));
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(
+					new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 10, 1), LocalDate.of(2028, 10, 10)), CUSTOMER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.INVALID_PAUSE));
+	}
+
+	// --- Prices and parties (review S6, S8) ---
+
+	@Test
+	void aPriceNotInTheAgreementsCurrencyOrFinerThanItAllowsIsRefused() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+		ScheduleRule.Weekly sameRule = (ScheduleRule.Weekly) plan.schedule().rule();
+
+		for (NewChangeRequest change : List.of(
+				new NewChangeRequest.ScopeChange(plan.id(), sameRule, Money.of("90.00", "USD")),
+				new NewChangeRequest.ScopeChange(plan.id(), sameRule, Money.of("1300.005", "ETB")))) {
+			assertThatExceptionOfType(ChangeRequestRefusedException.class).isThrownBy(() -> request(change, CUSTOMER))
+				.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.INVALID_PRICE));
+		}
+		for (Money price : List.of(Money.of("20.00", "USD"), Money.of("300.001", "ETB"))) {
+			assertThatExceptionOfType(ChangeRequestRefusedException.class)
+				.isThrownBy(() -> request(new NewChangeRequest.Extension(monday.id(), Duration.ofHours(1), price),
+						PROVIDER))
+				.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.INVALID_PRICE));
+		}
+		assertThat(agreement(plan).agreedPrice()).isEqualTo(SchedulingFixtures.VISIT_PRICE);
+	}
+
+	@Test
+	void onlyThePayerDecidesOrRequestsAsACustomer() {
+		AgreementView plan = plan();
+		OccurrenceView monday = visitOn(plan, 4);
+
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> request(new NewChangeRequest.Skip(visitOn(plan, 6).id()), OTHER_CUSTOMER))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.NOT_A_PARTY));
+		ChangeRequestView extension = request(
+				new NewChangeRequest.Extension(monday.id(), Duration.ofHours(1), Money.of("300.00", "ETB")), PROVIDER);
+		assertThatExceptionOfType(ChangeRequestRefusedException.class)
+			.isThrownBy(() -> inEthiopia(
+					() -> this.changeRequests.approve(extension.id(), OTHER_CUSTOMER, "customer-app", null)))
+			.satisfies(refused -> assertThat(refused.reason()).isEqualTo(Reason.NOT_A_PARTY));
+		assertThat(get(extension.id()).status()).isEqualTo(ChangeRequestStatus.REQUESTED);
+	}
+
+	// --- Concurrency ---
+
+	@Test
+	void twoApprovalsOfOneRequestRacingApplyItOnce() throws Exception {
+		AgreementView plan = plan();
+		OccurrenceView wednesday = visitOn(plan, 6);
+		ChangeRequestView requested = request(new NewChangeRequest.Skip(wednesday.id()), CUSTOMER);
+		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
+
+		// The first approver reads the request; the second approves it and commits meanwhile.
+		Throwable loser = catchThrowable(() -> inEthiopia(() -> transaction.executeWithoutResult(status -> {
+			var request = this.changeRequests.entity(requested.id());
+			Thread other = Thread.ofPlatform().start(() -> inEthiopia(
+					() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", "second approver")));
+			try {
+				other.join();
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException(ex);
+			}
+			this.changeRequests.transition(request, ChangeRequestEvent.APPROVE, STAFF, "admin-console",
+					"first approver");
+			this.changeRequests.transition(request, ChangeRequestEvent.APPLY, ChangeRequestService.APPLIER,
+					"admin-console", null);
+		})));
+
+		assertThat(loser).as("the approval that lost the race").isNotNull();
+		assertThat(get(requested.id()).status()).isEqualTo(ChangeRequestStatus.APPLIED);
+		assertThat(inEthiopia(() -> this.changeRequests.history(requested.id())))
+			.extracting(StatusHistoryEntry::event, StatusHistoryEntry::reason)
+			.containsExactly(tuple("REQUEST", null), tuple("APPROVE", "second approver"), tuple("APPLY", null));
+		assertThat(inEthiopia(() -> this.agreements.occurrenceHistory(wednesday.id())))
+			.extracting(StatusHistoryEntry::newStatus)
+			.containsExactly("SCHEDULED", "SKIPPED");
 	}
 
 	// --- Helpers ---
@@ -468,6 +747,26 @@ class ChangeRequestIntegrationTest {
 	private AgreementView plan() {
 		return this.fixtures.track(inEthiopia(() -> this.agreements.createFromAcceptedOffer(
 				SchedulingFixtures.fourWeekPlan(this.policyKey, PLAN_START, HolidayRule.KEEP), CUSTOMER, "customer-app")));
+	}
+
+	private AgreementView oneTimeOrder() {
+		return this.fixtures.track(inEthiopia(() -> this.agreements.createFromAcceptedOffer(
+				SchedulingFixtures.oneTimeOrder(this.policyKey, LocalDate.of(2028, 9, 9), LocalTime.of(9, 0)), CUSTOMER,
+				"customer-app")));
+	}
+
+	private AgreementView activePlan() {
+		AgreementView plan = plan();
+		inEthiopia(() -> this.agreements.transition(plan.id(), AgreementEvent.CONFIRM_PAYMENT, STAFF, "admin-console",
+				null));
+		return plan;
+	}
+
+	/** Requests and approves a pause of September days; its timers are not yet due. */
+	private UUID appliedPause(AgreementView plan, int fromDay, int toDay) {
+		ChangeRequestView pause = request(new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, fromDay),
+				LocalDate.of(2028, 9, toDay)), CUSTOMER);
+		return inEthiopia(() -> this.changeRequests.approve(pause.id(), STAFF, "admin-console", null)).id();
 	}
 
 	private ChangeRequestView request(NewChangeRequest change, Actor actor) {

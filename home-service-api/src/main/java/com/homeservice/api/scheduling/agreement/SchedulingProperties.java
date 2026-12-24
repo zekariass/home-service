@@ -21,6 +21,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param lockWindow occurrences starting within this time of now are locked: a plan change leaves
  * them alone, and takes effect only for slots after it
  * @param defaultHolidayRule the holiday rule of an agreement created without one
+ * @param holidayMoveReach how many days after a holiday {@link HolidayRule#MOVE_TO_NEXT_FREE_DAY}
+ * looks for a free day, in whole days (OPEN-QUESTION https://github.com/zekariass/home-service/pull/31,
+ * owner question 2)
  * @param maximumPause the longest pause of a plan, in whole days
  * @param responseWindow how long a change request waits for a decision (never past its
  * occurrence's start)
@@ -28,7 +31,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  */
 @ConfigurationProperties("home-service.scheduling")
 record SchedulingProperties(Duration horizon, Duration horizonRefreshInterval, Duration lockWindow,
-		HolidayRule defaultHolidayRule, Duration maximumPause, Duration responseWindow,
+		HolidayRule defaultHolidayRule, Duration holidayMoveReach, Duration maximumPause, Duration responseWindow,
 		Duration extensionResponseWindow) {
 
 	SchedulingProperties {
@@ -43,12 +46,25 @@ record SchedulingProperties(Duration horizon, Duration horizonRefreshInterval, D
 					"home-service.scheduling.lock-window must be shorter than the horizon, or a plan change could never take effect");
 		}
 		Objects.requireNonNull(defaultHolidayRule, "home-service.scheduling.default-holiday-rule");
-		positive(maximumPause, "maximum-pause");
-		if (maximumPause.toDays() < 1 || !maximumPause.equals(Duration.ofDays(maximumPause.toDays()))) {
-			throw new IllegalArgumentException("home-service.scheduling.maximum-pause must be whole days");
-		}
+		wholeDays(holidayMoveReach, "holiday-move-reach");
+		wholeDays(maximumPause, "maximum-pause");
 		positive(responseWindow, "response-window");
 		positive(extensionResponseWindow, "extension-response-window");
+	}
+
+	/** {@link #holidayMoveReach} in days. */
+	int holidayMoveDays() {
+		return Math.toIntExact(this.holidayMoveReach.toDays());
+	}
+
+	private static void wholeDays(Duration value, String name) {
+		positive(value, name);
+		if (value.toDays() < 1 || !value.equals(Duration.ofDays(value.toDays()))) {
+			throw new IllegalArgumentException("home-service.scheduling." + name + " must be whole days");
+		}
+		if (value.toDays() > 366) {
+			throw new IllegalArgumentException("home-service.scheduling." + name + " must be at most 366 days");
+		}
 	}
 
 	private static void positive(Duration value, String name) {

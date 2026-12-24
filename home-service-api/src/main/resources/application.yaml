@@ -239,7 +239,7 @@ home-service:
     # Staging and production set no adapters and no recipient directory, so they refuse to start
     # until the real providers (P1.G2 for SMS) and contact-detail owners exist.
   # Agreements and scheduling (scheduling.agreement, Design §4.3, §15.7). Every value here is required.
-  # OPEN-QUESTION (P0.25, https://github.com/zekariass/home-service/pull/31, open questions 1 and 3 to 6):
+  # OPEN-QUESTION (P0.25, https://github.com/zekariass/home-service/pull/31, open questions 1 and 3 to 6, owner questions 1 and 2):
   # all of them are illustrative except horizon-refresh-interval, an engineering setting. The design
   # gives the horizon only as "for example 4 to 8 weeks" (§15.7), and leaves the lock window, the
   # holiday rule, the maximum pause (§4.1 "a configurable maximum pause") and the response windows open.
@@ -252,6 +252,8 @@ home-service:
     lock-window: 48h
     # The holiday rule of an agreement created without one: KEEP, SKIP or MOVE_TO_NEXT_FREE_DAY.
     default-holiday-rule: KEEP
+    # How many days after a holiday MOVE_TO_NEXT_FREE_DAY looks for a free day, in whole days.
+    holiday-move-reach: 6d
     # The longest pause of a plan, in whole days.
     maximum-pause: 28d
     # How long a change request waits for a decision (never past its occurrence's start).

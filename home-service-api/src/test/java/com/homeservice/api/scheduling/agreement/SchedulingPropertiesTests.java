@@ -15,21 +15,27 @@ class SchedulingPropertiesTests {
 	@Test
 	void everySettingIsRequired() {
 		assertThatNullPointerException().isThrownBy(
-				() -> new SchedulingProperties(null, DAY, DAY, HolidayRule.KEEP, DAY, DAY, DAY));
+				() -> new SchedulingProperties(null, DAY, DAY, HolidayRule.KEEP, DAY, DAY, DAY, DAY));
 		assertThatNullPointerException().isThrownBy(
-				() -> new SchedulingProperties(Duration.ofDays(28), DAY, DAY, null, DAY, DAY, DAY));
+				() -> new SchedulingProperties(Duration.ofDays(28), DAY, DAY, null, DAY, DAY, DAY, DAY));
 	}
 
 	@Test
 	void aLockWindowAsLongAsTheHorizonIsRefused() {
 		assertThatIllegalArgumentException().isThrownBy(() -> new SchedulingProperties(Duration.ofDays(2), DAY,
-				Duration.ofDays(2), HolidayRule.KEEP, DAY, DAY, DAY));
+				Duration.ofDays(2), HolidayRule.KEEP, DAY, DAY, DAY, DAY));
+	}
+
+	@Test
+	void aHolidayMoveReachOfPartDaysIsRefused() {
+		assertThatIllegalArgumentException().isThrownBy(() -> new SchedulingProperties(Duration.ofDays(28), DAY, DAY,
+				HolidayRule.KEEP, Duration.ofHours(12), DAY, DAY, DAY));
 	}
 
 	@Test
 	void aMaximumPauseOfPartDaysIsRefused() {
 		assertThatIllegalArgumentException().isThrownBy(() -> new SchedulingProperties(Duration.ofDays(28), DAY, DAY,
-				HolidayRule.KEEP, Duration.ofHours(36), DAY, DAY));
+				HolidayRule.KEEP, DAY, Duration.ofHours(36), DAY, DAY));
 	}
 
 }

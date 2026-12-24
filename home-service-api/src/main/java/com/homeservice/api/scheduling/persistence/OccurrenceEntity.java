@@ -188,7 +188,21 @@ public class OccurrenceEntity extends MarketScopedEntity {
 	}
 
 	/** Adds a lock; returns whether it was not there yet. */
-	public boolean lock(LockReason reason) {
+	/**
+	 * Records extensions this occurrence's times already include: a rescheduled visit's
+	 * replacement keeps the old visit's length and so its extensions.
+	 */
+	public void carryExtension(Duration extension) {
+		if (extension.isNegative()) {
+			throw new IllegalArgumentException("An extension cannot be negative: " + extension);
+		}
+		if (extension.compareTo(Duration.between(this.startsAt, this.endsAt)) >= 0) {
+			throw new IllegalArgumentException("An extension must be shorter than the occurrence: " + extension);
+		}
+		this.extendedMinutes = Math.toIntExact(extension.toMinutes());
+	}
+
+		public boolean lock(LockReason reason) {
 		return this.locks.add(Objects.requireNonNull(reason, "reason"));
 	}
 

@@ -146,7 +146,14 @@ CREATE TABLE occurrences (
     FOREIGN KEY (agreement_id, market_id) REFERENCES agreements (id, market_id),
     FOREIGN KEY (schedule_id, agreement_id) REFERENCES schedules (id, agreement_id),
     FOREIGN KEY (replaces_occurrence_id, agreement_id) REFERENCES occurrences (id, agreement_id),
-    CHECK (ends_at > starts_at)
+    CHECK (ends_at > starts_at),
+    -- The last guard against two open visits of one agreement at the same time (for example two
+    -- holiday slots moved onto one day). Deferred to commit, so one transaction may move a visit
+    -- off an instant and put another there in any statement order.
+    CONSTRAINT occurrences_one_open_visit_per_start
+        EXCLUDE USING gist (agreement_id WITH =, starts_at WITH =)
+        WHERE (status IN ('SCHEDULED', 'PROVIDER_CONFIRMED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS'))
+        DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX occurrences_market_agreement_start ON occurrences (market_id, agreement_id, starts_at);
 CREATE INDEX occurrences_market_time_range ON occurrences USING gist (market_id, time_range);

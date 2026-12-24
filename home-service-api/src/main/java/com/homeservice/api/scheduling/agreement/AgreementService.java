@@ -2,9 +2,11 @@ package com.homeservice.api.scheduling.agreement;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -116,11 +118,14 @@ public class AgreementService {
 	 * @param source the channel, for example {@code customer-app}
 	 * @throws IllegalArgumentException if the agreed price is finer than its currency allows, or a
 	 * one-time order's visit does not start in the future
+	 * @throws OfferAlreadyAgreedException if the offer already has an agreement with other terms
+	 * (two concurrent first calls for one offer fail one of them on the unique offer key instead)
 	 */
 	@Transactional
 	public AgreementView createFromAcceptedOffer(NewAgreement agreement, Actor acceptedBy, String source) {
 		Optional<AgreementEntity> existing = this.agreements.findByOfferId(agreement.offerId());
 		if (existing.isPresent()) {
+			requireSameTerms(existing.get(), agreement);
 			return view(existing.get());
 		}
 		Instant now = this.clock.instant();
@@ -153,6 +158,40 @@ public class AgreementService {
 				new AgreementCreated(UuidV7.next(), marketId, entity.id(), entity.getOfferId(), entity.getKind()));
 		this.generator.generate(entity, acceptedBy, source, null);
 		return view(entity);
+	}
+
+	private void requireSameTerms(AgreementEntity existing, NewAgreement asked) {
+		ScheduleEntity first = this.schedules.findByAgreementIdOrderByNumber(existing.id()).getFirst();
+		String difference = null;
+		if (existing.getOfferVersion() != asked.offerVersion()) {
+			difference = "offer version";
+		}
+		else if (existing.getKind() != asked.kind()) {
+			difference = "kind";
+		}
+		else if (!existing.getPayerCustomerId().equals(asked.payerCustomerId())
+				|| !existing.getRecipientCustomerId().equals(asked.recipientCustomerId())
+				|| !Objects.equals(existing.getBusinessAccountId(), asked.businessAccountId())) {
+			difference = "party";
+		}
+		else if (!existing.getPolicyKey().equals(asked.policyKey())) {
+			difference = "policy key";
+		}
+		else if (!existing.getTimeZone().equals(asked.serviceTimeZone())) {
+			difference = "time zone";
+		}
+		else if (!existing.getAgreedPrice().equals(asked.agreedPrice())) {
+			difference = "agreed price";
+		}
+		else if (asked.holidayRule() != null && existing.getHolidayRule() != asked.holidayRule()) {
+			difference = "holiday rule";
+		}
+		else if (first.getNumber() != 1 || !first.rule().equals(asked.schedule())) {
+			difference = "schedule";
+		}
+		if (difference != null) {
+			throw new OfferAlreadyAgreedException(asked.offerId(), existing.id(), difference);
+		}
 	}
 
 	/**
@@ -234,13 +273,8 @@ public class AgreementService {
 		Instant now = this.clock.instant();
 		this.history.recordTransition(SchedulingRecords.AGREEMENT, agreementId, marketId, result, source, reason, now);
 		for (SideEffect sideEffect : result.sideEffects()) {
-			if (sideEffect.equals(AgreementLifecycle.CANCEL_OPEN_OCCURRENCES)) {
-				for (OccurrenceEntity occurrence : this.occurrences
-					.findByAgreementIdAndStatusInAndStartsAtGreaterThanEqualOrderByStartsAtAscIdAsc(agreementId,
-							List.of(OccurrenceStatus.SCHEDULED, OccurrenceStatus.PROVIDER_CONFIRMED), now)) {
-					this.occurrenceTransitions.apply(occurrence, OccurrenceEvent.CANCEL, actor, source,
-							"agreement-cancelled", null);
-				}
+			if (sideEffect.equals(AgreementLifecycle.CANCEL_UNLOCKED_OCCURRENCES)) {
+				endOccurrences(agreement, event, actor, source, now);
 			}
 			else if (sideEffect.equals(AgreementLifecycle.STOP_GENERATION)) {
 				agreement.stopGeneration();
@@ -252,6 +286,32 @@ public class AgreementService {
 		this.events.publishEvent(
 				new AgreementStatusChanged(UuidV7.next(), marketId, agreementId, result.from(), result.to(), event));
 		return result;
+	}
+
+	/**
+	 * Cancels the agreement's open future occurrences that are unlocked, and reports the locked
+	 * ones it keeps (see {@link AgreementLifecycle}, owner question 5).
+	 */
+	private void endOccurrences(AgreementEntity agreement, AgreementEvent event, Actor actor, String source,
+			Instant now) {
+		String reason = (event == AgreementEvent.COMPLETE) ? "agreement-completed" : "agreement-cancelled";
+		List<UUID> cancelled = new ArrayList<>();
+		List<UUID> keptLocked = new ArrayList<>();
+		for (OccurrenceEntity occurrence : this.occurrences
+			.findByAgreementIdAndStatusInAndStartsAtGreaterThanEqualOrderByStartsAtAscIdAsc(agreement.id(),
+					List.copyOf(OccurrenceStatus.openStatuses()), now)) {
+			if (occurrence.isLockedAt(now, this.properties.lockWindow())) {
+				keptLocked.add(occurrence.id());
+			}
+			else {
+				this.occurrenceTransitions.apply(occurrence, OccurrenceEvent.CANCEL, actor, source, reason, null);
+				cancelled.add(occurrence.id());
+			}
+		}
+		if (!cancelled.isEmpty() || !keptLocked.isEmpty()) {
+			this.events.publishEvent(new OccurrencesGenerated(UuidV7.next(), MarketScope.require(), agreement.id(),
+					List.of(), List.of(), cancelled, keptLocked, List.of()));
+		}
 	}
 
 	/**
@@ -309,7 +369,8 @@ public class AgreementService {
 	}
 
 	AgreementView view(AgreementEntity agreement) {
-		return SchedulingViews.agreement(agreement, this.schedules.findByAgreementIdOrderByNumber(agreement.id()));
+		return SchedulingViews.agreement(agreement, this.schedules.findByAgreementIdOrderByNumber(agreement.id()),
+				this.clock.instant());
 	}
 
 }
