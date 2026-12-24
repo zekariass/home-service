@@ -237,6 +237,115 @@ class PaymentCoreIntegrationTest {
 		}
 	}
 
+	@Test
+	void concurrentReplacementsOfAnExpiredIntentRaiseOneAndRefuseTheOthersAsOpen() throws Exception {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		PaymentIntentView expired = this.fixtures.intent(invoice.id());
+		this.clock.advance(Duration.ofHours(25));
+		int threads = 4;
+		CountDownLatch start = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(threads);
+		try {
+			List<Future<UUID>> results = new ArrayList<>();
+			for (int i = 0; i < threads; i++) {
+				results.add(executor.submit(() -> {
+					start.await();
+					try {
+						UUID id = inEthiopia(() -> this.payments.createIntent(List.of(invoice.id()), STAFF, "test")).id();
+						synchronized (this.fixtures) {
+							this.fixtures.track(id);
+						}
+						return id;
+					}
+					catch (PaymentRefusedException refused) {
+						// Not a generic concurrency error: the loser is told to pay the open intent.
+						assertThat(refused.reason()).isEqualTo(PaymentRefusedException.Reason.INVOICE_HAS_OPEN_INTENT);
+						return null;
+					}
+				}));
+			}
+			start.countDown();
+			List<UUID> created = new ArrayList<>();
+			for (Future<UUID> result : results) {
+				UUID id = result.get(30, TimeUnit.SECONDS);
+				if (id != null) {
+					created.add(id);
+				}
+			}
+			assertThat(created).hasSize(1);
+			assertThat(this.fixtures.intentNow(expired.id()).status()).isEqualTo(PaymentIntentStatus.EXPIRED);
+			assertThat(inEthiopia(() -> this.payments.openIntentFor(invoice.id()))).map(PaymentIntentView::id)
+				.contains(created.getFirst());
+		}
+		finally {
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
+	void nothingMoreIsChargedForAnInvoiceWhileItsCapturedPaymentWaitsForAllocation() throws Exception {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		PaymentIntentView paid = this.fixtures.intent(invoice.id());
+		PaymentAttemptView attempt = this.fixtures.start(paid.id(), WALLET, "captured");
+		this.fake.complete(attempt.id());
+
+		try (InvoiceLock held = InvoiceLock.hold(this.transactionManager, this.jdbc, invoice.id())) {
+			// The payment is captured and the intent PAID; its allocation waits for the invoice.
+			inEthiopia(() -> this.payments.verify(attempt.id()));
+			assertThat(this.fixtures.intentNow(paid.id()).status()).isEqualTo(PaymentIntentStatus.PAID);
+			assertThat(this.fixtures.invoiceNow(invoice.id()).status()).isEqualTo(InvoiceStatus.ISSUED);
+
+			assertRefused(() -> this.payments.createIntent(List.of(invoice.id()), STAFF, "test"),
+					PaymentRefusedException.Reason.PAYMENT_BEING_ALLOCATED);
+		}
+		this.fixtures.awaitQuiet();
+
+		assertThat(this.fixtures.intentNow(paid.id()).status()).isEqualTo(PaymentIntentStatus.ALLOCATED);
+		// Allocated: the invoice owes nothing, so still nothing more can be charged for it.
+		assertRefused(() -> this.payments.createIntent(List.of(invoice.id()), STAFF, "test"),
+				PaymentRefusedException.Reason.INVOICE_NOT_PAYABLE);
+	}
+
+	@Test
+	void aReplacementIntentTakesNoAttemptWhileTheLateSuccessOfTheExpiredOneIsAllocated() throws Exception {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		PaymentIntentView first = this.fixtures.intent(invoice.id());
+		PaymentAttemptView late = this.fixtures.start(first.id(), WALLET, "late");
+		this.clock.advance(Duration.ofHours(25));
+		PaymentIntentView replacement = this.fixtures.intent(invoice.id());
+		this.fake.complete(late.id());
+
+		try (InvoiceLock held = InvoiceLock.hold(this.transactionManager, this.jdbc, invoice.id())) {
+			// The first intent's money arrives late: EXPIRED -> PAID, and its allocation waits.
+			inEthiopia(() -> this.payments.verify(late.id()));
+			assertThat(this.fixtures.intentNow(first.id()).status()).isEqualTo(PaymentIntentStatus.PAID);
+
+			assertRefused(() -> this.payments.startAttempt(replacement.id(), CARD, "second", STAFF, "test"),
+					PaymentRefusedException.Reason.PAYMENT_BEING_ALLOCATED);
+			// The replacement still holds the invoice's slot, so no third intent either.
+			assertRefused(() -> this.payments.createIntent(List.of(invoice.id()), STAFF, "test"),
+					PaymentRefusedException.Reason.INVOICE_HAS_OPEN_INTENT);
+		}
+		this.fixtures.awaitQuiet();
+
+		assertThat(this.fixtures.intentNow(first.id()).status()).isEqualTo(PaymentIntentStatus.ALLOCATED);
+		assertThat(inEthiopia(() -> this.payments.attempts(replacement.id()))).isEmpty();
+		assertRefused(() -> this.payments.startAttempt(replacement.id(), CARD, "after", STAFF, "test"),
+				PaymentRefusedException.Reason.INVOICE_NOT_PAYABLE);
+	}
+
+	@Test
+	void theDatabaseRefusesAnInvoiceSlotHeldByAnIntentThatIsNotOpen() {
+		PaymentIntentView intent = intentOf("1250.00");
+
+		assertThatThrownBy(() -> this.jdbc
+			.sql("UPDATE payment_intents SET status = 'EXPIRED' WHERE id = :id AND market_id = :market")
+			.param("id", intent.id())
+			.param("market", ETHIOPIA)
+			.update()).hasMessageContaining("still holds an open invoice slot");
+		assertThat(this.fixtures.intentNow(intent.id()).status()).isEqualTo(PaymentIntentStatus.OPEN);
+	}
+
 	// --- Attempts ---
 
 	@Test
@@ -581,6 +690,9 @@ class PaymentCoreIntegrationTest {
 			assertThat(event.paymentId()).isEqualTo(attempt.id());
 			assertThat(event.reason()).isEqualTo(BillingRefusedException.Reason.SHARE_EXCEEDS_BALANCE.name());
 		});
+		// Refused, the payment no longer waits for allocation, and the invoice still owes the rest.
+		PaymentIntentView rest = this.fixtures.intent(invoice.id());
+		assertThat(rest.amount()).isEqualTo(Money.of("1000.00", "ETB"));
 	}
 
 	@Test
@@ -600,6 +712,54 @@ class PaymentCoreIntegrationTest {
 	}
 
 	// --- Helpers ---
+
+	/**
+	 * Holds the invoice's row lock in another transaction until closed, so billing's allocation of
+	 * a payment to it waits: a captured payment stays PAID, not yet allocated.
+	 */
+	private static final class InvoiceLock implements AutoCloseable {
+
+		private final CountDownLatch release = new CountDownLatch(1);
+
+		private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+		private final Future<?> holder;
+
+		private InvoiceLock(PlatformTransactionManager transactions, JdbcClient jdbc, UUID invoiceId)
+				throws Exception {
+			CountDownLatch locked = new CountDownLatch(1);
+			this.holder = this.executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+				jdbc.sql("SELECT id FROM invoices WHERE id = :id FOR UPDATE").param("id", invoiceId).query(UUID.class).single();
+				locked.countDown();
+				try {
+					this.release.await(60, TimeUnit.SECONDS);
+				}
+				catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+				}
+			}));
+			if (!locked.await(30, TimeUnit.SECONDS)) {
+				throw new IllegalStateException("The invoice lock was not taken");
+			}
+		}
+
+		static InvoiceLock hold(PlatformTransactionManager transactions, JdbcClient jdbc, UUID invoiceId)
+				throws Exception {
+			return new InvoiceLock(transactions, jdbc, invoiceId);
+		}
+
+		@Override
+		public void close() throws Exception {
+			this.release.countDown();
+			try {
+				this.holder.get(30, TimeUnit.SECONDS);
+			}
+			finally {
+				this.executor.shutdownNow();
+			}
+		}
+
+	}
 
 	private void apply(UUID attemptId, GatewayVerification answer) {
 		inEthiopia(() -> new TransactionTemplate(this.transactionManager).executeWithoutResult(

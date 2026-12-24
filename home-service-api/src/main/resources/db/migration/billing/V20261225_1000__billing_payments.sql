@@ -47,7 +47,8 @@ CREATE INDEX payment_intents_market_status ON payment_intents (market_id, status
 -- open_invoice_id is the invoice while the intent is OPEN, and NULL once it is paid or expired: the
 -- unique constraint lets an invoice have at most one open intent, so two checkouts for one invoice
 -- cannot both be paid (a second concurrent intent fails here). The application clears it with the
--- intent's transition out of OPEN.
+-- intent's transition out of OPEN, and the constraint triggers below refuse to commit any other
+-- state: an open slot belongs to an OPEN intent.
 CREATE TABLE payment_intent_invoices (
     id               uuid          PRIMARY KEY,
     market_id        uuid          NOT NULL REFERENCES markets (id),
@@ -65,6 +66,51 @@ CREATE TABLE payment_intent_invoices (
     FOREIGN KEY (invoice_id, market_id) REFERENCES invoices (id, market_id)
 );
 CREATE INDEX payment_intent_invoices_market_invoice ON payment_intent_invoices (market_id, invoice_id);
+
+-- "open_invoice_id is set only while the intent is OPEN" spans two tables, so no CHECK can say it.
+-- Two constraint triggers check it instead, deferred to commit so the intent's status and its shares
+-- can change in either order within the transaction: an intent leaving OPEN with a share still
+-- holding a slot, or a share taking a slot for an intent that is not OPEN, fails the commit.
+CREATE FUNCTION payment_intent_open_slot_check() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+DECLARE
+    checked uuid;
+    violating uuid;
+BEGIN
+    -- NEW has the columns of the table that fired; read only the ones it has.
+    IF TG_TABLE_NAME = 'payment_intents' THEN
+        checked := NEW.id;
+    ELSE
+        checked := NEW.intent_id;
+    END IF;
+    -- The rows as they are at commit, not as the event left them: a later change in the same
+    -- transaction may have put them right.
+    SELECT i.id INTO violating
+    FROM payment_intents i
+    JOIN payment_intent_invoices s ON s.intent_id = i.id AND s.market_id = i.market_id
+    WHERE i.id = checked
+      AND i.market_id = NEW.market_id
+      AND i.status <> 'OPEN'
+      AND s.open_invoice_id IS NOT NULL
+    LIMIT 1;
+    IF violating IS NOT NULL THEN
+        RAISE EXCEPTION 'payment intent % is not OPEN but still holds an open invoice slot', violating
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'payment_intent_invoices_open_slot';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER payment_intents_open_slot
+    AFTER INSERT OR UPDATE OF status ON payment_intents
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION payment_intent_open_slot_check();
+
+CREATE CONSTRAINT TRIGGER payment_intent_invoices_open_slot
+    AFTER INSERT OR UPDATE OF open_invoice_id ON payment_intent_invoices
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION payment_intent_open_slot_check();
 
 -- One try at paying an intent, through one gateway. The attempt row is committed (status CREATED)
 -- before the gateway is called, so a retry with the same idempotency key finds it and never starts a

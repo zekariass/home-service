@@ -238,6 +238,12 @@ class PaymentLifecycleIntegrationTest {
 		UUID attemptId = createdAttempt(intent.id());
 		if (status != PaymentIntentStatus.OPEN) {
 			boolean paid = status.isPaid();
+			// Out of OPEN, the intent holds no invoice slot (the database checks it at commit).
+			this.jdbc.sql("UPDATE payment_intent_invoices SET open_invoice_id = NULL WHERE intent_id = :id "
+					+ "AND market_id = :market")
+				.param("id", intent.id())
+				.param("market", ETHIOPIA)
+				.update();
 			this.jdbc.sql("UPDATE payment_intents SET status = :status, paid_attempt_id = :attempt, paid_at = :paidAt, "
 					+ "allocation_refusal = :refusal WHERE id = :id AND market_id = :market")
 				.param("status", status.name())

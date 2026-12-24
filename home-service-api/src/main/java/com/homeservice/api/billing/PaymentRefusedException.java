@@ -42,6 +42,13 @@ public class PaymentRefusedException extends RuntimeException {
 		 */
 		INVOICE_HAS_OPEN_INTENT,
 
+		/**
+		 * A payment for an invoice was captured (its intent is {@code PAID}) and is not allocated yet:
+		 * nothing else may be charged for the invoice until it is. Once allocated the invoice owes
+		 * nothing; if billing refuses the allocation, the invoice can be paid again.
+		 */
+		PAYMENT_BEING_ALLOCATED,
+
 		/** The invoices have different payers or currencies. */
 		INVOICES_DIFFER,
 

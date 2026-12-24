@@ -22,6 +22,10 @@ import tools.jackson.databind.node.ObjectNode;
  * {@code 1.2345678901234568E16}, so the audit copy would show another amount than the gateway sent.
  * This mapper reads every number as {@code BigDecimal} or {@code BigInteger}, keeps trailing zeros
  * and writes decimals in plain notation. Every adapter redacts through {@link #redact}.
+ * <p>
+ * Redaction is value-preserving, not byte-preserving: every value means the same after it, but the
+ * text is written anew, so whitespace, string escapes and exponent notation ({@code 1.5e2} becomes
+ * {@code 150}) are normalised. The raw body's SHA-256 is what proves the bytes received.
  */
 public final class WebhookPayloads {
 
@@ -40,7 +44,7 @@ public final class WebhookPayloads {
 
 	/**
 	 * The payload with {@code redaction} applied to its top-level object, and every value it does not
-	 * change written back as it was (numbers included). A payload that is not a JSON object is stored
+	 * change written back with the same value (numbers exactly, in plain notation). A payload that is not a JSON object is stored
 	 * as {@link #UNREADABLE}.
 	 * @param redaction masks the sensitive fields, in place
 	 */

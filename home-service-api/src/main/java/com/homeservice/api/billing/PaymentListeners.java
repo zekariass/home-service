@@ -22,7 +22,7 @@ import com.homeservice.api.billing.payment.PaymentVerificationRequested;
  * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 10): a verify
  * that the outbox abandons after its last resubmission (the gateway down for long) leaves a payment
  * the gateway captured {@code PENDING}, and nothing polls it yet: money at risk until reconciliation
- * (P1.D2) exists.
+ * (P1.D4) exists.
  */
 @Component
 class PaymentListeners {

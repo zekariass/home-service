@@ -12,6 +12,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.core.env.Profiles;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.util.unit.DataSize;
 
@@ -72,6 +74,40 @@ class PaymentPropertiesTests {
 		assertThatIllegalStateException().isThrownBy(
 				() -> router(Map.of("ET", new PaymentProperties.MarketPayments(Map.of("telebirr", "chapa"))), "test"))
 			.withMessageContaining("has no adapter");
+	}
+
+	@Test
+	void inStagingAndProductionThereIsNoFakeAndNothingRoutesToIt() {
+		// The fake's beans exist only with local or test (@Profile), so a deployed router gets no
+		// adapter, and the base configuration routes no market.
+		for (String profile : List.of("staging", "prod")) {
+			PaymentGatewayRouter router = new PaymentGatewayRouter(List.of(), properties(Map.of()),
+					code -> code.equals("ET") ? Optional.of(ETHIOPIA) : Optional.empty(), environment(profile));
+			assertThat(router.route("ET", "fake-wallet")).isEmpty();
+			assertThat(router.enabledGateway("ET", FakePaymentGateway.ID)).isEmpty();
+			assertThat(router.gateway(FakePaymentGateway.ID)).isEmpty();
+			// A deployment that routed a method to the fake would not start.
+			assertThatIllegalStateException()
+				.isThrownBy(() -> new PaymentGatewayRouter(List.of(), properties(Map.of("ET", wallet())),
+						code -> Optional.of(ETHIOPIA), environment(profile)))
+				.withMessageContaining("has no adapter");
+		}
+		assertThat(new StandardEnvironment().acceptsProfiles(
+				Profiles.of(FakePaymentGateway.PROFILES))).isFalse();
+		assertThat(environment("staging").acceptsProfiles(
+				Profiles.of(FakePaymentGateway.PROFILES))).isFalse();
+		assertThat(environment("prod").acceptsProfiles(
+				Profiles.of(FakePaymentGateway.PROFILES))).isFalse();
+		assertThat(environment("test", "prod").acceptsProfiles(
+				Profiles.of(FakePaymentGateway.PROFILES))).isFalse();
+		assertThat(environment("test").acceptsProfiles(
+				Profiles.of(FakePaymentGateway.PROFILES))).isTrue();
+	}
+
+	private static MockEnvironment environment(String... profiles) {
+		MockEnvironment environment = new MockEnvironment();
+		environment.setActiveProfiles(profiles);
+		return environment;
 	}
 
 	private static PaymentProperties.MarketPayments wallet() {

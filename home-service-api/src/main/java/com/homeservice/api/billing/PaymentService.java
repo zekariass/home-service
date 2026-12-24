@@ -173,14 +173,19 @@ public class PaymentService {
 	 * <p>
 	 * An invoice has at most one open intent (the database enforces it). An open intent past its
 	 * expiry is expired here, so a new one can be raised at once; an open intent that is still valid
-	 * is kept and the request refused: pay that one ({@link #openIntentFor}).
+	 * is kept and the request refused: pay that one ({@link #openIntentFor}). An intent frees its
+	 * invoices' slot when it leaves OPEN, also when it is paid, but the invoice shows the payment only
+	 * once its allocation commits, after that: until then (an intent for the invoice is {@code PAID})
+	 * no intent is raised and no attempt started for the invoice ({@code PAYMENT_BEING_ALLOCATED}).
+	 * Checked after the older intents' locks, so a payment that committed while this request waited
+	 * is seen.
 	 * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 9): whether a new checkout should instead
 	 * replace the open intent (and what then happens to its pending attempts) is not decided.
 	 * @param actor the payer, staff or the system
 	 * @throws InvoiceNotFoundException if the market has no such invoice
 	 * @throws PaymentRefusedException without invoices, for an invoice that takes no payment or owes
-	 * nothing, for invoices of different payers or currencies, for another customer, or for an
-	 * invoice that already has an open intent
+	 * nothing, for invoices of different payers or currencies, for another customer, for an
+	 * invoice that already has an open intent, or for one whose captured payment is not allocated yet
 	 */
 	@Transactional
 	public PaymentIntentView createIntent(List<UUID> invoiceIds, Actor actor, String source) {
@@ -209,6 +214,8 @@ public class PaymentService {
 		// In ID order, so two requests for overlapping invoices lock the older intents in one order.
 		invoiceIds.stream().sorted().forEach(this::releaseExpiredOpenIntent);
 		this.intentInvoices.flush();
+		// After those locks: an intent that was being paid meanwhile is seen PAID here.
+		invoiceIds.forEach(this::requireNoPaymentBeingAllocated);
 		CurrencyDefinition currency = this.currencies.require(payable.getFirst().currency());
 		Money amount = payable.stream().map(InvoiceView::balance).reduce(Money::plus).orElseThrow();
 		Instant now = now();
@@ -246,15 +253,22 @@ public class PaymentService {
 			.map(this::intentView);
 	}
 
-	/** Expires the invoice's open intent if it is past its expiry; refuses if it is still valid. */
+	/**
+	 * Expires the invoice's open intent if it is past its expiry; refuses if it is still valid. Only
+	 * the holder's ID is read before its lock, and its shares after it, so a request that waited for
+	 * a concurrent replacement or payment sees their result, not a stale copy.
+	 */
 	private void releaseExpiredOpenIntent(UUID invoiceId) {
-		Optional<PaymentIntentInvoiceEntity> open = this.intentInvoices.findByOpenInvoiceId(invoiceId);
-		if (open.isEmpty()) {
+		Optional<UUID> holder = this.intentInvoices.findOpenIntentIdByInvoiceId(invoiceId);
+		if (holder.isEmpty()) {
 			return;
 		}
-		PaymentIntentEntity other = lockedIntent(open.get().getIntentId());
+		PaymentIntentEntity other = lockedIntent(holder.get());
 		if (other.getStatus() != PaymentIntentStatus.OPEN) {
+			// It left OPEN while this request waited for its lock (and so released the slot). A
+			// concurrent request may have raised a new intent for the invoice since: look again.
 			closeShares(other.id());
+			releaseExpiredOpenIntent(invoiceId);
 		}
 		else if (now().isBefore(other.getExpiresAt())) {
 			throw new PaymentRefusedException(PaymentRefusedException.Reason.INVOICE_HAS_OPEN_INTENT,
@@ -262,6 +276,18 @@ public class PaymentService {
 		}
 		else {
 			applyIntent(other, PaymentIntentEvent.EXPIRE, PAYMENTS, "expired when a new intent was raised");
+		}
+	}
+
+	/**
+	 * No payment for the invoice is captured and waiting for its allocation: its intent left OPEN (and
+	 * freed the invoice's slot) when it was paid, but the invoice shows the payment only once the
+	 * allocation commits, after it.
+	 */
+	private void requireNoPaymentBeingAllocated(UUID invoiceId) {
+		if (this.intentInvoices.countIntentsIn(invoiceId, List.of(PaymentIntentStatus.PAID)) > 0) {
+			throw new PaymentRefusedException(PaymentRefusedException.Reason.PAYMENT_BEING_ALLOCATED,
+					"A payment for invoice " + invoiceId + " is captured and not allocated yet");
 		}
 	}
 
@@ -374,6 +400,7 @@ public class PaymentService {
 	 */
 	private void requireStillOwed(PaymentIntentEntity intent) {
 		for (PaymentIntentInvoiceEntity share : this.intentInvoices.findByIntentIdOrderByInvoiceId(intent.id())) {
+			requireNoPaymentBeingAllocated(share.getInvoiceId());
 			InvoiceView invoice = this.invoices.get(share.getInvoiceId());
 			if (!invoice.status().acceptsPayment() || !invoice.balance().equals(share.getAmount())) {
 				throw new PaymentRefusedException(PaymentRefusedException.Reason.INVOICE_NOT_PAYABLE,

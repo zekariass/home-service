@@ -18,6 +18,20 @@ public interface PaymentIntentInvoiceRepository extends JpaRepository<PaymentInt
 	Optional<PaymentIntentInvoiceEntity> findByOpenInvoiceId(UUID invoiceId);
 
 	/**
+	 * Only the ID of the intent that holds this invoice's open slot, if any: read before that intent
+	 * is locked, so no copy of its shares is held while waiting for the lock.
+	 */
+	@Query("select s.intentId from PaymentIntentInvoiceEntity s where s.openInvoiceId = :invoiceId")
+	Optional<UUID> findOpenIntentIdByInvoiceId(UUID invoiceId);
+
+	/** How many intents that pay this invoice are in one of the {@code statuses}. */
+	@Query("""
+			select count(s) from PaymentIntentInvoiceEntity s, PaymentIntentEntity i
+			where s.intentId = i.id and s.invoiceId = :invoiceId and i.status in :statuses
+			""")
+	long countIntentsIn(UUID invoiceId, List<PaymentIntentStatus> statuses);
+
+	/**
 	 * How many intents other than {@code intentId} that pay this invoice are in one of the
 	 * {@code paid} statuses (their payment captured, allocated or not).
 	 */
