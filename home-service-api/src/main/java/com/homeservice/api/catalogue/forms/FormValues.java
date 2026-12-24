@@ -1,0 +1,90 @@
+package com.homeservice.api.catalogue.forms;
+
+import java.math.BigDecimal;
+import java.util.regex.Pattern;
+
+import org.jspecify.annotations.Nullable;
+
+import tools.jackson.databind.JsonNode;
+
+/**
+ * Value rules shared by the definition reader and the answer validator, written out by hand (no
+ * {@code java.time} parsing, no locale or time-zone dependent code) so the TypeScript validator
+ * can implement exactly the same ones.
+ */
+final class FormValues {
+
+	/** Question ids, section ids, option codes, units and dimension keys. */
+	static final Pattern ID = Pattern.compile("[a-z][a-z0-9_]{0,39}");
+
+	static final Pattern LANGUAGE_TAG = Pattern.compile("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*");
+
+	private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+
+	private static final Pattern TIME = Pattern.compile("([01][0-9]|2[0-3]):[0-5][0-9]");
+
+	/** Spaces, tabs, carriage returns and line feeds only: nothing else counts as blank. */
+	private static final Pattern BLANK = Pattern.compile("[ \t\r\n]*");
+
+	private FormValues() {
+	}
+
+	static boolean isId(JsonNode node) {
+		return node.isString() && ID.matcher(node.stringValue()).matches();
+	}
+
+	/** {@code YYYY-MM-DD} naming a real date of the proleptic Gregorian calendar. */
+	static boolean isDate(String value) {
+		if (!DATE.matcher(value).matches()) {
+			return false;
+		}
+		int year = Integer.parseInt(value.substring(0, 4));
+		int month = Integer.parseInt(value.substring(5, 7));
+		int day = Integer.parseInt(value.substring(8, 10));
+		return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
+	}
+
+	/** {@code HH:mm} from 00:00 to 23:59. */
+	static boolean isTime(String value) {
+		return TIME.matcher(value).matches();
+	}
+
+	/** Whether a text answer counts as unanswered. */
+	static boolean isBlank(String value) {
+		return BLANK.matcher(value).matches();
+	}
+
+	static int codePoints(String value) {
+		return value.codePointCount(0, value.length());
+	}
+
+	/**
+	 * The integer a definition's JSON number holds, or {@code null} if it is not a number with an
+	 * integral value that fits a {@code long}. {@code 2} and {@code 2.0} are both 2, as in
+	 * JavaScript.
+	 */
+	static @Nullable Long integer(JsonNode node) {
+		if (!node.isNumber()) {
+			return null;
+		}
+		try {
+			BigDecimal value = node.decimalValue();
+			if (value.signum() != 0 && value.stripTrailingZeros().scale() > 0) {
+				return null;
+			}
+			return value.longValueExact();
+		}
+		catch (ArithmeticException | NumberFormatException ex) {
+			return null;
+		}
+	}
+
+	private static int daysInMonth(int year, int month) {
+		return switch (month) {
+			case 2 -> ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) ? 29 : 28;
+			case 4, 6, 9, 11 -> 30;
+			default -> 31;
+		};
+	}
+
+}
