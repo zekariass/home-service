@@ -34,8 +34,9 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>
  * <b>Unicode.</b> Strings are kept exactly as given, not normalised: send text in Unicode
  * normalisation form C (NFC), as browsers and the apps produce it, or two visually identical
- * Amharic labels can hash differently. The hash is over UTF-8; the database must be UTF8 (the
- * migration checks it).
+ * Amharic labels can hash differently. Unpaired UTF-16 surrogates are refused (RFC 8785): they
+ * have no UTF-8 form, so two different strings would otherwise hash the same. The hash is over
+ * UTF-8; the database must be UTF8 (the migration checks it).
  * <p>
  * <b>Numbers.</b> Exact only: integers and decimals of at most {@value #MAX_INTEGER_DIGITS}
  * integer digits and {@value #MAX_FRACTION_DIGITS} fraction digits. Floating-point values
@@ -75,13 +76,36 @@ public final class ConfigContent {
 	}
 
 	/**
-	 * Content exactly as it was stored, for the version store only: the text is kept as is and
-	 * not canonicalised again, so a stored version always reads back with its stored hash, whatever
-	 * library versions run later. The database guarantees that the stored hash is the hash of this
-	 * text. Everything else creates content with {@link #parse}, {@link #of} or {@link #from}.
+	 * Content exactly as it was stored, for the version store's reads only: the text is kept as is
+	 * and not canonicalised again, so a stored version always reads back with its stored hash,
+	 * whatever library versions run later. The database guarantees that the stored hash is the hash
+	 * of this text.
+	 * <p>
+	 * It is public only because the version store is another package, and it checks nothing. That
+	 * is harmless: every service that writes content ({@link ConfigVersions#createDraft},
+	 * {@link ConfigVersions#updateDraft}, {@link ConfigPromotion#importForApproval}) first calls
+	 * {@link #requireCanonical()}, so content built here that breaks a rule is refused there.
+	 * Everything else creates content with {@link #parse}, {@link #of} or {@link #from}.
 	 */
 	public static ConfigContent ofStored(String storedJson) {
 		return new ConfigContent(Objects.requireNonNull(storedJson, "storedJson"));
+	}
+
+	/**
+	 * This content, if it is exactly what {@link #parse} makes of its own text: one JSON object in
+	 * the canonical form, with no duplicate property, floating-point value, out-of-bound number or
+	 * unpaired surrogate. Always true for content from {@link #parse}, {@link #of} and
+	 * {@link #from}; checked by every service that writes content, because {@link #ofStored} and a
+	 * hand-built {@link ConfigBundle} skip those rules.
+	 * @return this content
+	 * @throws InvalidConfigContentException if it is not
+	 */
+	public ConfigContent requireCanonical() {
+		if (!parse(this.json).json.equals(this.json)) {
+			throw new InvalidConfigContentException(List.of("content is not in canonical form: create it with "
+					+ "ConfigContent.parse, of or from"));
+		}
+		return this;
 	}
 
 	/**
@@ -173,10 +197,6 @@ public final class ConfigContent {
 		return MAPPER.readTree(json);
 	}
 
-	static JsonMapper mapper() {
-		return MAPPER;
-	}
-
 	private static void write(JsonNode node, StringBuilder out) {
 		switch (node.getNodeType()) {
 			case OBJECT -> {
@@ -238,11 +258,23 @@ public final class ConfigContent {
 				+ " integer digits and " + MAX_FRACTION_DIGITS + " fraction digits"));
 	}
 
-	/** RFC 8785 string escaping, independent of any JSON library's choices. */
+	/**
+	 * RFC 8785 string escaping, independent of any JSON library's choices. Refuses an unpaired
+	 * surrogate, which {@code getBytes(UTF_8)} would silently turn into {@code ?}.
+	 */
 	private static void quote(String value, StringBuilder out) {
 		out.append('"');
 		for (int i = 0; i < value.length(); i++) {
 			char c = value.charAt(i);
+			if (Character.isSurrogate(c)) {
+				if (!Character.isHighSurrogate(c) || i + 1 == value.length()
+						|| !Character.isLowSurrogate(value.charAt(i + 1))) {
+					throw new InvalidConfigContentException(List.of("content text holds an unpaired UTF-16 surrogate "
+							+ "(U+" + HexFormat.of().withUpperCase().toHexDigits(c) + ") at position " + i));
+				}
+				out.append(c).append(value.charAt(++i));
+				continue;
+			}
 			switch (c) {
 				case '"' -> out.append("\\\"");
 				case '\\' -> out.append("\\\\");
@@ -253,7 +285,9 @@ public final class ConfigContent {
 				case '\t' -> out.append("\\t");
 				default -> {
 					if (c < 0x20) {
-						out.append("\\u00").append(Character.forDigit(c >> 4, 16)).append(Character.forDigit(c & 0xF, 16));
+						out.append("\\u00")
+							.append(Character.forDigit(c >> 4, 16))
+							.append(Character.forDigit(c & 0xF, 16));
 					}
 					else {
 						out.append(c);

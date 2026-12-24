@@ -3,6 +3,7 @@ package com.homeservice.api.administration.versioning;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -50,7 +51,7 @@ class ConfigVersionLifecycleIntegrationTest {
 	ConfigVersions versions;
 
 	@Autowired
-	ConfigVersionPublishedRecorder publishedEvents;
+	ConfigVersionEventRecorder events;
 
 	@Autowired
 	Clock clock;
@@ -71,7 +72,8 @@ class ConfigVersionLifecycleIntegrationTest {
 			boolean actorMakes = context.actorIsMaker() && actor.type() == ActorType.STAFF;
 			ConfigAction maker = actorMakes ? ConfigAction.by(actor, "test-set-up") : SET_UP;
 			ConfigVersion version = inState(from, type, maker, context.currentlyActive());
-			int eventsBefore = this.publishedEvents.eventsFor(version.id()).size();
+			int publishedBefore = this.events.publishedFor(version.id()).size();
+			int archivedBefore = this.events.archivedFor(version.id()).size();
 
 			ConfigAction action = ConfigAction.by(actor, "test-suite").because("Generated test");
 			ConfigVersion after = switch (event) {
@@ -86,8 +88,13 @@ class ConfigVersionLifecycleIntegrationTest {
 			List<StatusHistoryEntry> timeline = this.versions.timeline(type, after.id());
 			StatusHistoryEntry last = timeline.get(timeline.size() - 1);
 			// Only the events this transition published, not those of the set-up.
-			List<SideEffect> sideEffects = (this.publishedEvents.eventsFor(after.id()).size() > eventsBefore)
-					? List.of(ConfigVersionLifecycle.VERSION_PUBLISHED) : List.of();
+			List<SideEffect> sideEffects = new ArrayList<>();
+			if (this.events.publishedFor(after.id()).size() > publishedBefore) {
+				sideEffects.add(ConfigVersionLifecycle.VERSION_PUBLISHED);
+			}
+			if (this.events.archivedFor(after.id()).size() > archivedBefore) {
+				sideEffects.add(ConfigVersionLifecycle.VERSION_ARCHIVED);
+			}
 			return new TransitionResult<>(ConfigVersionLifecycle.TABLE.name(),
 					Status.valueOf(Objects.requireNonNull(last.previousStatus())), Event.valueOf(last.event()),
 					Status.valueOf(last.newStatus()), last.actor(), sideEffects);
@@ -107,9 +114,9 @@ class ConfigVersionLifecycleIntegrationTest {
 			case DISCARDED -> this.versions.discard(type, draft.id(), maker);
 			case REJECTED -> this.versions.reject(type,
 					this.versions.submitForApproval(type, draft.id(), null, maker).id(), maker.because("Set-up"));
-			case PUBLISHED -> published(type, draft, maker, active ? null : this.clock.instant().plus(Duration.ofDays(30)));
-			case ARCHIVED -> this.versions.archive(type,
-					published(type, draft, maker, this.clock.instant().plus(Duration.ofDays(30))).id(), maker.because("Set-up"));
+			case PUBLISHED -> published(type, draft, maker, active ? null : inThirtyDays());
+			case ARCHIVED -> this.versions.archive(type, published(type, draft, maker, inThirtyDays()).id(),
+					maker.because("Set-up"));
 		};
 	}
 
@@ -120,6 +127,10 @@ class ConfigVersionLifecycleIntegrationTest {
 			return this.versions.approve(type, draft.id(), SET_UP_CHECKER);
 		}
 		return this.versions.publish(type, draft.id(), effectiveFrom, maker);
+	}
+
+	private Instant inThirtyDays() {
+		return this.clock.instant().plus(Duration.ofDays(30));
 	}
 
 	private static ConfigContent content() {

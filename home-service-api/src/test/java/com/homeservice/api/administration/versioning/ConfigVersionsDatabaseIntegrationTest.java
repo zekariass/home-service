@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.sql.SQLException;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -18,6 +20,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.administration.versioning.ConfigVersion.SourceMakers;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
@@ -47,6 +50,9 @@ class ConfigVersionsDatabaseIntegrationTest {
 
 	@Autowired
 	ConfigVersions versions;
+
+	@Autowired
+	ConfigPromotion promotion;
 
 	@Autowired
 	JdbcClient jdbc;
@@ -166,9 +172,9 @@ class ConfigVersionsDatabaseIntegrationTest {
 				  approval_required, schema_version, content, content_hash, revision, created_by_type, created_by_id,
 				  created_at, updated_by_type, updated_by_id, updated_at, effective_from, published_by_type,
 				  published_by_id, published_at)
-				values (:id, :market, 'administration.test-policy', :key, 1, :status, false, 1, :content, :hash, :revision,
-				  'STAFF', 'staff-sql', now(), 'STAFF', 'staff-sql', now(), :effective, :publishedType, :publishedId,
-				  :publishedAt)""";
+				values (:id, :market, 'administration.test-policy', :key, 1, :status, false, 1, :content, :hash,
+				  :revision, 'STAFF', 'staff-sql', now(), 'STAFF', 'staff-sql', now(), :effective, :publishedType,
+				  :publishedId, :publishedAt)""";
 		Map<String, @Nullable Object> published = new java.util.HashMap<>(Map.of("id", UuidV7.next(), "market",
 				ETHIOPIA, "key", this.key, "status", "PUBLISHED", "content", content.json(), "hash", content.hash(),
 				"revision", 0, "publishedType", "STAFF", "publishedId", "staff-sql"));
@@ -197,6 +203,34 @@ class ConfigVersionsDatabaseIntegrationTest {
 
 		assertRestricted("update config_version_edits set actor_id = 'someone-else' where version_id = :id", id);
 		assertRestricted("delete from config_version_edits where version_id = :id", id);
+		// Only the config_versions trigger writes edits, so nobody can forge a revision's maker.
+		assertRestricted("""
+				insert into config_version_edits (version_id, market_id, revision, actor_type, actor_id,
+				  content_hash, edited_at)
+				select id, market_id, 99, 'STAFF', 'staff-forged', content_hash, now()
+				from config_versions where id = :id""", id);
+	}
+
+	@Test
+	void theSourceCreatorAndEditorsOfAnImportCannotApproveIt() {
+		ConfigContent content = content("Imported");
+		ConfigBundle bundle = new ConfigBundle("staging", Instant.parse("2026-12-01T00:00:00Z"), ETHIOPIA,
+				TestConfigTypes.POLICY.name(), this.key, UuidV7.next(), 4, 1, Instant.parse("2026-12-01T00:00:00Z"),
+				null, new SourceMakers(Actor.staff("staff-source-creator"),
+						List.of(Actor.staff("staff-source-creator"), Actor.staff("staff-source-editor")),
+						Actor.staff("staff-source-publisher")),
+				content);
+		ConfigVersion imported = inEthiopia(() -> this.promotion.importForApproval(TestConfigTypes.POLICY, bundle,
+				null, ConfigAction.by(Actor.staff("staff-importer"), "admin-console")));
+		String approveAs = """
+				update config_versions set status = 'PUBLISHED', effective_from = now(), published_at = now(),
+				  published_by_type = 'STAFF', published_by_id = :approver, updated_at = now() where id = :id""";
+
+		assertRestricted(approveAs, Map.of("approver", "staff-importer", "id", imported.id()));
+		assertRestricted(approveAs, Map.of("approver", "staff-source-creator", "id", imported.id()));
+		assertRestricted(approveAs, Map.of("approver", "staff-source-editor", "id", imported.id()));
+		assertThat(this.jdbc.sql(approveAs).params(Map.of("approver", "staff-checker", "id", imported.id())).update())
+			.isEqualTo(1);
 	}
 
 	@Test

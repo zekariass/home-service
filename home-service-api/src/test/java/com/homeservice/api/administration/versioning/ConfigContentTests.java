@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
@@ -49,7 +50,8 @@ class ConfigContentTests {
 
 		ConfigContent content = ConfigContent.from(sample);
 
-		assertThat(content.json()).isEqualTo("{\"addOns\":[\"windows\",\"balcony\"],\"code\":\"cleaning.deep\",\"hours\":2.50}");
+		assertThat(content.json())
+			.isEqualTo("{\"addOns\":[\"windows\",\"balcony\"],\"code\":\"cleaning.deep\",\"hours\":2.50}");
 		assertThat(content.read(Sample.class)).isEqualTo(sample);
 	}
 
@@ -98,6 +100,49 @@ class ConfigContentTests {
 
 		assertThat(ConfigContent.ofStored(stored).json()).isEqualTo(stored);
 		assertThat(ConfigContent.ofStored(stored).hash()).isNotEqualTo(ConfigContent.parse(stored).hash());
+	}
+
+	@Test
+	void onlyContentThatFollowsEveryRuleIsCanonical() {
+		ConfigContent parsed = ConfigContent.parse("{\"b\": 1, \"a\": \"2.50\"}");
+
+		assertThat(parsed.requireCanonical()).isSameAs(parsed);
+		assertThat(ConfigContent.ofStored(parsed.json()).requireCanonical()).isEqualTo(parsed);
+		for (String skipped : List.of("{\"b\":1,\"a\":2}", "{\"a\": 1}", "{\"a\":1,\"a\":2}", "{\"a\":1e999}",
+				"{\"a\":\"\\ud800\"}", "[1]")) {
+			assertThatExceptionOfType(InvalidConfigContentException.class).as(skipped)
+				.isThrownBy(() -> ConfigContent.ofStored(skipped).requireCanonical());
+		}
+	}
+
+	@Test
+	void unpairedSurrogatesAreRefused() {
+		// Each would otherwise reach the hash with "?" in place of the surrogate, like {"a":"?"}.
+		for (String json : List.of("{\"a\": \"\\ud800\"}", "{\"a\": \"\\udc00x\"}",
+				"{\"a\": \"x\\ud800\\ud800\"}")) {
+			assertThatExceptionOfType(InvalidConfigContentException.class).as(json)
+				.isThrownBy(() -> ConfigContent.parse(json))
+				.satisfies(ex -> assertThat(ex.problems().get(0)).contains("unpaired UTF-16 surrogate"));
+		}
+		// In a property name, the JSON parser already refuses it.
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> ConfigContent.parse("{\"\\ud800\": 1}"))
+			.satisfies(ex -> assertThat(ex.problems().get(0)).contains("surrogate"));
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> ConfigContent.from(Map.of("\uDC00", 1)))
+			.satisfies(ex -> assertThat(ex.problems().get(0)).contains("unpaired UTF-16 surrogate"));
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> ConfigContent.from(new Sample("\uD83D", BigDecimal.ONE, List.of())));
+		assertThat(ConfigContent.parse("{\"a\": \"?\"}").hash())
+			.isNotEqualTo(ConfigContent.parse("{\"a\": \"\\ud83d\\ude00\"}").hash());
+	}
+
+	@Test
+	void surrogatePairsAreKeptAsTheCharacterTheyEncode() {
+		ConfigContent content = ConfigContent.parse("{\"a\": \"\\ud83d\\ude00\"}");
+
+		assertThat(content.json()).isEqualTo("{\"a\":\"\uD83D\uDE00\"}");
+		assertThat(content).isEqualTo(ConfigContent.parse("{\"a\": \"\uD83D\uDE00\"}"));
 	}
 
 	record Floating(String name, double value) {

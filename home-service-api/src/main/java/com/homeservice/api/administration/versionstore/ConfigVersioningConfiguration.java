@@ -1,5 +1,6 @@
 package com.homeservice.api.administration.versionstore;
 
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,6 +12,12 @@ import com.homeservice.api.administration.versioning.ConfigApprovalAuthority;
  */
 @Configuration(proxyBeanMethods = false)
 class ConfigVersioningConfiguration {
+
+	/** Every registered {@code ConfigType}, checked at start-up. */
+	@Bean
+	ConfigTypeRegistry configTypeRegistry(ConfigurableListableBeanFactory beanFactory) {
+		return ConfigTypeRegistry.of(beanFactory);
+	}
 
 	/**
 	 * PROVISIONAL approval rule until P0.12 (identity and access) registers its own

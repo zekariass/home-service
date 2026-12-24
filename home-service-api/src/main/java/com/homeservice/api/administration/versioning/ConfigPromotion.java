@@ -39,10 +39,11 @@ public interface ConfigPromotion {
 	 * approval
 	 * @throws InvalidConfigBundleException if the bundle does not match {@code type}, its schema
 	 * version or the current market
-	 * @throws InvalidConfigContentException if the type's validator rejects the content
+	 * @throws InvalidConfigContentException if the content is not canonical (a bundle built in code
+	 * with {@link ConfigContent#ofStored}) or the type's validator rejects it
 	 * @throws ConfigVersionConflictException if the key already has an open version here, the
-	 * bundle's content is already in effect here, or the same source version was already imported
-	 * here (and not rejected): a bundle is imported once
+	 * bundle's content is already in effect or scheduled here, or the same source version was
+	 * already imported here (and not rejected): a bundle is imported once
 	 * @throws IllegalArgumentException if the actor is not staff or the system
 	 * @throws IllegalArgumentException if {@code effectiveFrom} is in the past
 	 */

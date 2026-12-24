@@ -113,7 +113,9 @@ class ConfigPromotionService implements ConfigPromotion {
 		ConfigType type = this.types.resolve(argument);
 		ConfigVersionService.requireStaffOrSystem(action, "import configuration");
 		UUID marketId = checkBundle(type, bundle);
-		type.validate(bundle.content());
+		// A bundle built in code, rather than read with ConfigBundle.fromJson, may hold content that
+		// skipped ConfigContent's rules.
+		type.validate(bundle.content().requireCanonical());
 		Instant now = now();
 		Instant requested = (effectiveFrom != null) ? ConfigVersionService.notInThePast(effectiveFrom, now) : null;
 		this.repository.lockKey(marketId, type.name(), bundle.key());
@@ -125,9 +127,17 @@ class ConfigPromotionService implements ConfigPromotion {
 		}
 		ConfigVersion active = this.repository.activeAt(marketId, type.name(), bundle.key(), now).orElse(null);
 		if (active != null && active.content().hash().equals(bundle.contentHash())) {
-			throw new ConfigVersionConflictException("Config %s/%s already has this content in effect here (version %d)"
-				.formatted(type.name(), bundle.key(), active.number()));
+			throw new ConfigVersionConflictException(("Config %s/%s already has this content in effect here "
+					+ "(version %d)").formatted(type.name(), bundle.key(), active.number()));
 		}
+		// The latest published version is the scheduled one, if there is one.
+		this.repository.latestPublished(marketId, type.name(), bundle.key())
+			.filter(latest -> latest.content().hash().equals(bundle.contentHash()))
+			.ifPresent(scheduled -> {
+				throw new ConfigVersionConflictException(("Config %s/%s already has this content published here "
+						+ "(version %d, effective %s)").formatted(type.name(), bundle.key(), scheduled.number(),
+								scheduled.effectiveFrom()));
+			});
 		UUID id = UuidV7.next();
 		this.repository.insert(new NewVersion(id, marketId, type.name(), bundle.key(),
 				this.repository.nextNumber(marketId, type.name(), bundle.key()), Status.PENDING_APPROVAL,

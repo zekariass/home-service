@@ -1,18 +1,18 @@
 package com.homeservice.api.administration.versionstore;
 
-import java.util.UUID;
-
 import com.homeservice.api.administration.versioning.ConfigApprovalAuthority;
 import com.homeservice.api.administration.versioning.ConfigApprovalDeniedException;
 import com.homeservice.api.administration.versioning.ConfigVersion;
-import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
 
 /**
- * PROVISIONAL: any staff member who is not one of the version's makers may approve it, in the
- * version's own market. The lifecycle table and the database already refuse non-staff approvers
- * and makers; this adds the market check and nothing else.
+ * PROVISIONAL: any staff member other than the version's makers may approve it. There is no
+ * market membership check yet, because staff are not yet assigned to markets (P0.12): the version
+ * is always loaded in the caller's market scope, so the approver acts in the version's market,
+ * but nothing checks that the approver belongs to that market. The lifecycle table and the
+ * database already refuse non-staff approvers and makers; this repeats the staff check and adds
+ * nothing else.
  * <p>
  * OPEN-QUESTION: which staff may approve which configuration type in which market
  * (https://github.com/zekariass/home-service/issues/22). P0.12 replaces this bean with its own
@@ -25,12 +25,6 @@ final class ProvisionalConfigApprovalAuthority implements ConfigApprovalAuthorit
 	public void checkMayApprove(Actor approver, ConfigVersion version) {
 		if (approver.type() != ActorType.STAFF) {
 			throw new ConfigApprovalDeniedException("Only staff may approve configuration");
-		}
-		UUID current = MarketScope.require();
-		if (!current.equals(version.marketId())) {
-			throw new ConfigApprovalDeniedException(
-					"Config version %s belongs to market %s, not the current market %s".formatted(version.id(),
-							version.marketId(), current));
 		}
 	}
 

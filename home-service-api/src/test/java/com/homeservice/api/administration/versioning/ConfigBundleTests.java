@@ -21,7 +21,8 @@ class ConfigBundleTests {
 			1, Instant.parse("2027-01-01T00:00:00Z"), "Illustrative rate change",
 			new SourceMakers(Actor.staff("staff-a"), List.of(Actor.staff("staff-a"), Actor.staff("staff-b")),
 					Actor.staff("staff-c")),
-			ConfigContent.parse("{\"rules\": [{\"type\": \"per-unit\", \"rate\": \"120.00\"}], \"currency\": \"ETB\"}"));
+			ConfigContent.parse("""
+					{"rules": [{"type": "per-unit", "rate": "120.00"}], "currency": "ETB"}"""));
 
 	@Test
 	void roundTripsThroughItsJson() {
@@ -74,7 +75,8 @@ class ConfigBundleTests {
 			.withMessageContaining("Unknown config bundle format");
 		assertThatExceptionOfType(InvalidConfigBundleException.class).isThrownBy(() -> ConfigBundle.fromJson("{"));
 		assertThatExceptionOfType(InvalidConfigBundleException.class)
-			.isThrownBy(() -> ConfigBundle.fromJson(BUNDLE.toJson().replace("\"sourceVersionNumber\" : 3", "\"sourceVersionNumber\" : \"3\"")));
+			.isThrownBy(() -> ConfigBundle.fromJson(BUNDLE.toJson()
+				.replace("\"sourceVersionNumber\" : 3", "\"sourceVersionNumber\" : \"3\"")));
 	}
 
 }

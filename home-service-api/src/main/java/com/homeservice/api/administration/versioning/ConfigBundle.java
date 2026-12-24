@@ -42,6 +42,12 @@ import tools.jackson.databind.node.ObjectNode;
  * from: anyone who can write a bundle can write a matching hash. That is why an import is never
  * published without a second staff member reviewing its diff and approving it in the target
  * environment, and why its source makers are shown to, and cannot be, that approver.
+ * <p>
+ * <b>Source makers are advisory.</b> The content hash covers only the content, so the source
+ * creator, editors and publisher can be changed in the bundle without detection, and staff IDs
+ * only match across environments that share one identity provider. They help the approver and
+ * stop a source maker who is recognised in the target from approving; they do not prove who made
+ * the change. The importer is always a maker in the target.
  *
  * @param sourceEnvironment the environment it was exported from
  * @param exportedAt when
@@ -54,7 +60,8 @@ import tools.jackson.databind.node.ObjectNode;
  * @param sourceEffectiveFrom from when it is active in the source environment (for information;
  * the importer chooses the effective time in the target)
  * @param changeSummary the maker's description of the change, if any
- * @param sourceMakers who created, edited and published it in the source environment
+ * @param sourceMakers who created, edited and published it in the source environment (advisory,
+ * not covered by the content hash)
  * @param content the content
  */
 public record ConfigBundle(String sourceEnvironment, Instant exportedAt, UUID marketId, String type, String key,

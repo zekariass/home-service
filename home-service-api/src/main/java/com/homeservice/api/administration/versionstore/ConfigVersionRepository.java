@@ -93,7 +93,8 @@ class ConfigVersionRepository {
 	Optional<ConfigVersion> findByNumber(UUID marketId, String type, String key, int number) {
 		return this.jdbc.sql("select " + COLUMNS + """
 				 from config_versions
-				where market_id = :marketId and config_type = :type and config_key = :key and version_number = :number""")
+				where market_id = :marketId and config_type = :type and config_key = :key
+				  and version_number = :number""")
 			.param("marketId", marketId)
 			.param("type", type)
 			.param("key", key)
@@ -181,12 +182,14 @@ class ConfigVersionRepository {
 			this.jdbc.sql("insert into config_versions (" + """
 					id, market_id, config_type, config_key, version_number, status, approval_required, schema_version,
 					content, content_hash, based_on_number, change_summary, revision, source_environment,
-					source_version_id, source_version_number, source_makers, created_by_type, created_by_id, created_at, updated_by_type, updated_by_id,
-					updated_at, requested_effective_from, submitted_by_type, submitted_by_id, submitted_at)
+					source_version_id, source_version_number, source_makers, created_by_type, created_by_id,
+					created_at, updated_by_type, updated_by_id, updated_at, requested_effective_from,
+					submitted_by_type, submitted_by_id, submitted_at)
 					values (:id, :marketId, :type, :key, :number, :status, :approvalRequired, :schemaVersion,
 					:content, :contentHash, :basedOnNumber, :changeSummary, 0, :sourceEnvironment,
-					:sourceVersionId, :sourceVersionNumber, cast(:sourceMakers as jsonb), :actorType, :actorId, :at, :actorType, :actorId,
-					:at, :requestedEffectiveFrom, :submittedByType, :submittedById, :submittedAt)""")
+					:sourceVersionId, :sourceVersionNumber, cast(:sourceMakers as jsonb), :actorType, :actorId,
+					:at, :actorType, :actorId, :at, :requestedEffectiveFrom,
+					:submittedByType, :submittedById, :submittedAt)""")
 				.param("id", version.id())
 				.param("marketId", version.marketId())
 				.param("type", version.type())
@@ -199,7 +202,8 @@ class ConfigVersionRepository {
 				.param("contentHash", version.content().hash())
 				.param("basedOnNumber", version.basedOnNumber())
 				.param("changeSummary", version.changeSummary())
-				.param("sourceEnvironment", (version.imported() != null) ? version.imported().sourceEnvironment() : null)
+				.param("sourceEnvironment",
+						(version.imported() != null) ? version.imported().sourceEnvironment() : null)
 				.param("sourceVersionId", (version.imported() != null) ? version.imported().sourceVersionId() : null)
 				.param("sourceVersionNumber",
 						(version.imported() != null) ? version.imported().sourceVersionNumber() : null)
@@ -215,8 +219,8 @@ class ConfigVersionRepository {
 				.update();
 		}
 		catch (DuplicateKeyException ex) {
-			throw new ConfigVersionConflictException("Config %s/%s already has an open version (a draft or one awaiting "
-				.formatted(version.type(), version.key()) + "approval): finish or discard it first", ex);
+			throw new ConfigVersionConflictException(("Config %s/%s already has an open version (a draft or one "
+					+ "awaiting approval): finish or discard it first").formatted(version.type(), version.key()), ex);
 		}
 	}
 
@@ -319,7 +323,8 @@ class ConfigVersionRepository {
 				: null;
 		return new ConfigVersion(id, rs.getObject("market_id", UUID.class), rs.getString("config_type"),
 				rs.getString("config_key"), rs.getInt("version_number"), Status.valueOf(rs.getString("status")),
-				rs.getBoolean("approval_required"), rs.getInt("schema_version"), content, rs.getObject("based_on_number", Integer.class),
+				rs.getBoolean("approval_required"), rs.getInt("schema_version"), content,
+				rs.getObject("based_on_number", Integer.class),
 				rs.getString("change_summary"), rs.getLong("revision"),
 				Objects.requireNonNull(actor(rs, "created_by")), instant(rs, "created_at"),
 				Objects.requireNonNull(actor(rs, "updated_by")), instant(rs, "updated_at"),

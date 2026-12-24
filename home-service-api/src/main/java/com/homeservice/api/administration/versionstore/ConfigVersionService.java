@@ -30,6 +30,7 @@ import com.homeservice.api.administration.versioning.ConfigDiff;
 import com.homeservice.api.administration.versioning.ConfigType;
 import com.homeservice.api.administration.versioning.ConfigType.PublishApproval;
 import com.homeservice.api.administration.versioning.ConfigVersion;
+import com.homeservice.api.administration.versioning.ConfigVersionArchived;
 import com.homeservice.api.administration.versioning.ConfigVersionConflictException;
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle;
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Context;
@@ -99,7 +100,7 @@ class ConfigVersionService implements ConfigVersions {
 		Objects.requireNonNull(content, "content");
 		requireStaffOrSystem(action, "create a config draft");
 		UUID marketId = MarketScope.require();
-		type.validate(content);
+		type.validate(content.requireCanonical());
 		Instant now = now();
 		this.repository.lockKey(marketId, type.name(), key);
 		requireNoOpenVersion(this.repository, marketId, type.name(), key);
@@ -130,7 +131,7 @@ class ConfigVersionService implements ConfigVersions {
 					"Draft %s was changed by someone else since it was read (revision %d, not %d): reload it"
 						.formatted(versionId, version.revision(), expectedRevision));
 		}
-		type.validate(content);
+		type.validate(content.requireCanonical());
 		// The database records the editor of the new revision in config_version_edits.
 		if (!this.repository.updateDraft(marketId, versionId, expectedRevision, content, changeSummary,
 				action.actor(), now())) {
@@ -314,13 +315,23 @@ class ConfigVersionService implements ConfigVersions {
 					versionId.toString(), marketId, auditDetails(version, result, action)));
 		}
 		for (SideEffect sideEffect : result.sideEffects()) {
-			if (!sideEffect.equals(ConfigVersionLifecycle.VERSION_PUBLISHED)) {
-				throw new IllegalStateException("No handler for side effect " + sideEffect + " of " + result);
-			}
-			this.events.publishEvent(new ConfigVersionPublished(UuidV7.next(), marketId, versionId, version.type(),
-					version.key(), version.number(), Objects.requireNonNull(version.effectiveFrom())));
+			this.events.publishEvent(event(sideEffect, version, result));
 		}
 		return version;
+	}
+
+	/** The event a side effect of the lifecycle table publishes. */
+	private static Object event(SideEffect sideEffect, ConfigVersion version, TransitionResult<Status, Event> result) {
+		Instant effectiveFrom = Objects.requireNonNull(version.effectiveFrom());
+		if (sideEffect.equals(ConfigVersionLifecycle.VERSION_PUBLISHED)) {
+			return new ConfigVersionPublished(UuidV7.next(), version.marketId(), version.id(), version.type(),
+					version.key(), version.number(), effectiveFrom);
+		}
+		if (sideEffect.equals(ConfigVersionLifecycle.VERSION_ARCHIVED)) {
+			return new ConfigVersionArchived(UuidV7.next(), version.marketId(), version.id(), version.type(),
+					version.key(), version.number(), effectiveFrom, Objects.requireNonNull(version.closedAt()));
+		}
+		throw new IllegalStateException("No handler for side effect " + sideEffect + " of " + result);
 	}
 
 	static Map<String, Object> auditDetails(ConfigVersion version, TransitionResult<?, ?> result,
@@ -402,9 +413,9 @@ class ConfigVersionService implements ConfigVersions {
 		this.repository.latestPublished(marketId, version.type(), version.key())
 			.filter(latest -> latest.effectiveFrom() != null && latest.effectiveFrom().isAfter(effective))
 			.ifPresent(latest -> {
-				throw new ConfigVersionConflictException(("Config version %s would take effect at %s, before version %d "
-						+ "(effective %s): archive version %d first to publish earlier").formatted(version.ref(),
-								effective, latest.number(), latest.effectiveFrom(), latest.number()));
+				throw new ConfigVersionConflictException(("Config version %s would take effect at %s, before "
+						+ "version %d (effective %s): archive version %d first to publish earlier").formatted(
+								version.ref(), effective, latest.number(), latest.effectiveFrom(), latest.number()));
 			});
 	}
 

@@ -43,14 +43,19 @@ import com.homeservice.api.shared.statemachine.Actor;
  * fixed order (by type name, then key), or two such transactions can deadlock.
  * <p>
  * <b>Events.</b> Publication, directly or by approval, publishes {@link ConfigVersionPublished}
- * in the same transaction.
+ * in the same transaction, and archiving publishes {@link ConfigVersionArchived}.
+ * <p>
+ * <b>Content.</b> Content written by {@link #createDraft} and {@link #updateDraft} must be
+ * canonical ({@link ConfigContent#requireCanonical()}); content from
+ * {@link ConfigContent#parse}, {@link ConfigContent#of} or {@link ConfigContent#from} always is.
  */
 public interface ConfigVersions {
 
 	/**
 	 * Creates the next version of {@code key} as a draft. A key has at most one open version (a
 	 * draft or one awaiting approval) at a time.
-	 * @throws InvalidConfigContentException if the type's validator rejects the content
+	 * @throws InvalidConfigContentException if the content is not canonical or the type's
+	 * validator rejects it
 	 * @throws ConfigVersionConflictException if the key already has an open version
 	 */
 	ConfigVersion createDraft(ConfigType type, String key, ConfigContent content, @Nullable String changeSummary,
@@ -61,7 +66,8 @@ public interface ConfigVersions {
 	 * @param expectedRevision the {@link ConfigVersion#revision()} the editor read
 	 * @throws ConfigVersionNotEditableException if the version is no longer a draft
 	 * @throws ConfigVersionConflictException if the draft changed since it was read
-	 * @throws InvalidConfigContentException if the type's validator rejects the content
+	 * @throws InvalidConfigContentException if the content is not canonical or the type's
+	 * validator rejects it
 	 */
 	ConfigVersion updateDraft(ConfigType type, UUID versionId, long expectedRevision, ConfigContent content,
 			@Nullable String changeSummary, ConfigAction action);
@@ -103,7 +109,8 @@ public interface ConfigVersions {
 
 	/**
 	 * Archives a published version that is not active right now: one already superseded, or one
-	 * still scheduled, which cancels it. The action's reason is required.
+	 * still scheduled, which cancels it. The action's reason is required. Publishes
+	 * {@link ConfigVersionArchived}.
 	 */
 	ConfigVersion archive(ConfigType type, UUID versionId, ConfigAction action);
 

@@ -21,12 +21,22 @@ import java.util.regex.Pattern;
  * }
  * }</pre>
  *
- * <b>The registered bean is what counts.</b> At start-up the application refuses two types with
- * the same name, and a name whose first part is not an application module. Every call looks the
- * type up by name and uses the registered instance's approval rule and validator; passing a
- * different instance with a registered name (for example one built ad hoc as
+ * <b>The registered bean is what counts.</b> At start-up the application refuses:
+ * <ul>
+ * <li>two types with the same name;</li>
+ * <li>a name whose first part is not an application module;</li>
+ * <li>a type whose {@code @Bean} method is not declared in that module's package, so
+ * {@code catalogue} cannot register a {@code pricing.} type.</li>
+ * </ul>
+ * Every call looks the type up by name and uses the registered instance's approval rule and
+ * validator. Passing a different instance with a registered name (for example one built ad hoc as
  * {@link PublishApproval#OPTIONAL}) fails with {@link UnknownConfigTypeException}. A call on a
  * version of another type fails with {@link ConfigVersionNotFoundException}.
+ * <p>
+ * <b>What is not enforced.</b> A module that has another module's registered constant can pass
+ * it, and so act on that module's versions; Java cannot prevent it. Keep the constant out of the
+ * module's published API, so the module boundary test refuses such a use, and offer other modules
+ * the configuration through the owning module's own API.
  *
  * @param name the type's name, lower case with dots and hyphens and starting with the owning
  * module's name, for example {@code pricing.rule-set} or {@code catalogue.form}

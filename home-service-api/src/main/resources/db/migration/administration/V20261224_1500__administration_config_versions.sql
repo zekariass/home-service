@@ -15,10 +15,15 @@
 -- Immutability (config_versions_guard): a new row must be a fresh DRAFT or import; every change
 -- is one of the lifecycle's, filling in only its own columns; a draft edit always increases the
 -- revision by one, and config_versions_record_edit then writes it to config_version_edits; an
--- approval by any maker (creator, editor, submitter) is refused; rows are never deleted, and
--- neither table can be truncated, for every role including the table owner. As with
--- status_history, a reviewed retention or erasure job would have to run as the table owner with
--- DISABLE TRIGGER.
+-- approval by any maker (creator, editor, submitter, and for an import the source creator and
+-- editors) is refused; rows are never deleted, and neither table can be truncated, for every role
+-- including the table owner. As with status_history, a reviewed retention or erasure job would
+-- have to run as the table owner with DISABLE TRIGGER.
+--
+-- What the database cannot check: it does not know the config types, so on a raw INSERT it
+-- trusts approval_required (and schema_version) as given. Only the application's ConfigTypeRegistry
+-- knows whether a type requires approval; once a row exists, the trigger keeps its flag fixed and
+-- enforces it.
 
 DO $$
 BEGIN
@@ -52,7 +57,9 @@ CREATE TABLE config_versions (
     revision                 bigint      NOT NULL CHECK (revision >= 0),
     -- Set when the version was imported from another environment. source_makers is the source's
     -- creator, editors and publisher, as JSON ({"createdBy": "STAFF:id", "editors": [...],
-    -- "publishedBy": "STAFF:id"}), shown to the approver and refused as approvers.
+    -- "publishedBy": "STAFF:id"}), shown to the approver; the creator and editors are refused as
+    -- approvers. It is advisory: the bundle's content hash does not cover it, and staff IDs only
+    -- match across environments that share one identity provider.
     source_environment       text,
     source_version_id        uuid,
     source_version_number    integer,
@@ -171,8 +178,7 @@ BEGIN
                 OR (NEW.status = 'PENDING_APPROVAL' AND NEW.source_environment IS NOT NULL
                     AND NEW.submitted_by_type = NEW.created_by_type AND NEW.submitted_by_id = NEW.created_by_id
                     AND NEW.submitted_at = NEW.created_at))) THEN
-            RAISE EXCEPTION 'config_versions: a new version must be a fresh DRAFT or a fresh import awaiting approval (got %)',
-                NEW.status
+            RAISE EXCEPTION 'config_versions: a new version must be a fresh DRAFT or import (got %)', NEW.status
                 USING ERRCODE = 'restrict_violation';
         END IF;
         RETURN NEW;
@@ -212,14 +218,18 @@ BEGIN
     ELSIF OLD.status = 'DRAFT' AND NEW.status = 'DISCARDED' THEN
         changing := ARRAY['status', 'updated_at', 'closed_by_type', 'closed_by_id', 'closed_at', 'closed_reason'];
     ELSIF OLD.status = 'PENDING_APPROVAL' AND NEW.status = 'PUBLISHED' THEN
-        -- Maker-checker: the approver made no part of the version.
+        -- Maker-checker: the approver made no part of the version, here or (for an import) in the
+        -- source environment.
         IF (NEW.published_by_type, NEW.published_by_id) IN (
                 (OLD.created_by_type, OLD.created_by_id),
                 (OLD.updated_by_type, OLD.updated_by_id),
                 (OLD.submitted_by_type, OLD.submitted_by_id))
             OR EXISTS (SELECT 1 FROM config_version_edits e
                         WHERE e.version_id = OLD.id
-                          AND e.actor_type = NEW.published_by_type AND e.actor_id = NEW.published_by_id) THEN
+                          AND e.actor_type = NEW.published_by_type AND e.actor_id = NEW.published_by_id)
+            OR OLD.source_makers ->> 'createdBy' = NEW.published_by_type || ':' || NEW.published_by_id
+            OR OLD.source_makers -> 'editors' @> jsonb_build_array(NEW.published_by_type || ':' || NEW.published_by_id)
+            THEN
             RAISE EXCEPTION 'config_versions: version % cannot be approved by one of its makers', OLD.id
                 USING ERRCODE = 'restrict_violation';
         END IF;
@@ -255,7 +265,8 @@ CREATE FUNCTION config_versions_record_edit() RETURNS trigger
 AS $$
 BEGIN
     IF TG_OP = 'INSERT' OR NEW.revision IS DISTINCT FROM OLD.revision THEN
-        INSERT INTO config_version_edits (version_id, market_id, revision, actor_type, actor_id, content_hash, edited_at)
+        INSERT INTO config_version_edits
+            (version_id, market_id, revision, actor_type, actor_id, content_hash, edited_at)
         VALUES (NEW.id, NEW.market_id, NEW.revision, NEW.updated_by_type, NEW.updated_by_id, NEW.content_hash,
                 NEW.updated_at);
     END IF;
@@ -271,6 +282,23 @@ CREATE TRIGGER config_versions_edits
 CREATE TRIGGER config_versions_no_truncate
     BEFORE TRUNCATE ON config_versions
     FOR EACH STATEMENT EXECUTE FUNCTION administration_reject_change();
+
+-- Edits are written only by config_versions_record_edit (trigger depth 2), never directly.
+CREATE FUNCTION config_version_edits_guard() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF pg_trigger_depth() < 2 THEN
+        RAISE EXCEPTION 'config_version_edits: rows are written only by the config_versions trigger'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER config_version_edits_written_by_trigger
+    BEFORE INSERT ON config_version_edits
+    FOR EACH ROW EXECUTE FUNCTION config_version_edits_guard();
 
 CREATE TRIGGER config_version_edits_append_only
     BEFORE UPDATE OR DELETE ON config_version_edits

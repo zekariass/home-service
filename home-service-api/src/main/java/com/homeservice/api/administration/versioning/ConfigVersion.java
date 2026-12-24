@@ -45,7 +45,8 @@ import com.homeservice.api.shared.statemachine.Actor;
  * @param imported where it came from, if it was imported from another environment
  */
 public record ConfigVersion(UUID id, UUID marketId, String type, String key, int number, Status status,
-		boolean approvalRequired, int schemaVersion, ConfigContent content, @Nullable Integer basedOnNumber, @Nullable String changeSummary,
+		boolean approvalRequired, int schemaVersion, ConfigContent content, @Nullable Integer basedOnNumber,
+		@Nullable String changeSummary,
 		long revision, Actor createdBy, Instant createdAt, Actor updatedBy, Instant updatedAt,
 		@Nullable Instant requestedEffectiveFrom, @Nullable Actor submittedBy, @Nullable Instant submittedAt,
 		@Nullable Instant effectiveFrom, @Nullable Actor publishedBy, @Nullable Instant publishedAt,

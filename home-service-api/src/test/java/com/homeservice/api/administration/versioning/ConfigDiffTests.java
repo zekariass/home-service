@@ -13,7 +13,8 @@ class ConfigDiffTests {
 			{"name": "Deep cleaning", "hours": {"min": 4}, "addOns": ["windows", "balcony"], "pets": true}""");
 
 	private static final ConfigContent V2 = ConfigContent.parse("""
-			{"name": "Deep cleaning", "hours": {"min": 5, "max": 8}, "addOns": ["windows"], "materials": "provider"}""");
+			{"name": "Deep cleaning", "hours": {"min": 5, "max": 8}, "addOns": ["windows"],
+			 "materials": "provider"}""");
 
 	@Test
 	void listsEveryAddedRemovedAndChangedValueInPathOrder() {
@@ -44,7 +45,8 @@ class ConfigDiffTests {
 	@Test
 	void withoutAnEarlierVersionEveryTopLevelPropertyIsAdded() {
 		assertThat(ConfigDiff.between(null, ConfigContent.parse("{\"b\": [1], \"a\": {\"x\": 1}}")).changes())
-			.containsExactly(new Change("/a", Kind.ADDED, null, "{\"x\":1}"), new Change("/b", Kind.ADDED, null, "[1]"));
+			.containsExactly(new Change("/a", Kind.ADDED, null, "{\"x\":1}"),
+					new Change("/b", Kind.ADDED, null, "[1]"));
 	}
 
 	@Test

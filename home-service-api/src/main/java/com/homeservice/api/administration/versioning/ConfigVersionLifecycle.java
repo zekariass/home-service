@@ -107,6 +107,12 @@ public final class ConfigVersionLifecycle {
 	/** Side effect of every publication: owning modules may react to it (for example caches). */
 	public static final SideEffect VERSION_PUBLISHED = SideEffect.named("config-version-published");
 
+	/**
+	 * Side effect of archiving: listeners learn that a superseded version was retired, or that a
+	 * scheduled one was cancelled before it took effect.
+	 */
+	public static final SideEffect VERSION_ARCHIVED = SideEffect.named("config-version-archived");
+
 	public static final TransitionTable<Status, Event, Context> TABLE = TransitionTable
 		.builder(RECORD_TYPE, Status.class, Event.class, Context.class)
 		.transition(Status.DRAFT, Event.PUBLISH, Status.PUBLISHED)
@@ -131,6 +137,7 @@ public final class ConfigVersionLifecycle {
 		.transition(Status.PUBLISHED, Event.ARCHIVE, Status.ARCHIVED)
 		.guard(NOT_CURRENTLY_ACTIVE)
 		.allowedActors(ActorType.STAFF)
+		.sideEffects(VERSION_ARCHIVED)
 		.add()
 		.build();
 

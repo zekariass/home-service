@@ -14,6 +14,7 @@ import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Even
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
 import com.homeservice.api.shared.statemachine.Transition;
 import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
+import com.homeservice.api.shared.statemachine.TransitionTableTestFactory.Fixtures;
 
 /**
  * Tests generated from the configuration-version lifecycle table (Design §8.5): every row, guard,
@@ -25,8 +26,11 @@ class ConfigVersionLifecycleTests {
 	/** All facts false: every guard of the table holds. */
 	private static final Context PASSING = new Context(false, false, false);
 
-	/** Also used by {@code ConfigVersionLifecycleIntegrationTest}, which runs the same cases through the service. */
-	static final TransitionTableTestFactory.Fixtures<Status, Event, Context> FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+	/**
+	 * Also used by {@code ConfigVersionLifecycleIntegrationTest}, which runs the same cases through
+	 * the service.
+	 */
+	static final Fixtures<Status, Event, Context> FIXTURES = new Fixtures<>() {
 
 		@Override
 		public Context passingContext(Transition<Status, Event, Context> row) {
@@ -70,8 +74,11 @@ class ConfigVersionLifecycleTests {
 	void publishingAndApprovingAskForThePublishedSideEffect() {
 		assertThat(ConfigVersionLifecycle.TABLE.find(Status.DRAFT, Event.PUBLISH).orElseThrow().sideEffects())
 			.containsExactly(ConfigVersionLifecycle.VERSION_PUBLISHED);
-		assertThat(ConfigVersionLifecycle.TABLE.find(Status.PENDING_APPROVAL, Event.APPROVE).orElseThrow().sideEffects())
-			.containsExactly(ConfigVersionLifecycle.VERSION_PUBLISHED);
+		assertThat(ConfigVersionLifecycle.TABLE.find(Status.PENDING_APPROVAL, Event.APPROVE)
+			.orElseThrow()
+			.sideEffects()).containsExactly(ConfigVersionLifecycle.VERSION_PUBLISHED);
+		assertThat(ConfigVersionLifecycle.TABLE.find(Status.PUBLISHED, Event.ARCHIVE).orElseThrow().sideEffects())
+			.containsExactly(ConfigVersionLifecycle.VERSION_ARCHIVED);
 	}
 
 }
