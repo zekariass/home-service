@@ -372,12 +372,17 @@ const graceful = (port, delayMs) =>
       `require('http').createServer((q, s) => s.end('ok')).listen(${port}, '127.0.0.1', () => console.log('listening'));`,
   );
 
+// A process that has exited but is not reaped yet (a zombie on Linux) counts as gone.
 const isAlive = (pid) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return error.code === 'EPERM';
+  }
+  try {
+    return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    return process.platform !== 'linux';
   }
 };
 async function eventually(condition, ms = 5000) {
@@ -431,7 +436,7 @@ describe('stopping reliably', { timeout: 120_000 }, () => {
 
     assert.equal(code, 0, text());
     assert.equal(await isPortInUse(app.port), false, 'the grandchild was stopped');
-    for (const pid of grandchildPids(text())) assert.equal(isAlive(pid), false, `grandchild ${pid}`);
+    for (const pid of grandchildPids(text())) assert.ok(await eventually(() => !isAlive(pid)), `grandchild ${pid}`);
   });
 
   test('stop() stops the grandchild too, even without the Windows process list', async () => {
