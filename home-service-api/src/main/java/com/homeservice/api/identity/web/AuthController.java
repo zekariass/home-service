@@ -6,7 +6,10 @@ import java.util.Objects;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,6 +31,10 @@ import com.homeservice.api.shared.market.MarketScope;
  * act in the market of the {@code X-Market} header; the others act in the signed-in user's market.
  * A success status other than 200 is declared with {@code @ResponseStatus}, so the OpenAPI document
  * derived from the code states it as the contract does.
+ * <p>
+ * Every answer that carries a token is sent with {@code Cache-Control: no-store} and
+ * {@code Pragma: no-cache} (RFC 6749 §5.1), so no browser, proxy or HTTP cache keeps it. Set here,
+ * they replace Spring Security's default cache headers for these answers.
  */
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -55,17 +62,17 @@ class AuthController {
 	}
 
 	@PostMapping("/otp/verifications")
-	AuthResponses.SessionTokens verifySignInChallenge(@Valid @RequestBody AuthRequests.SignInVerification body,
-			HttpServletRequest request) {
+	ResponseEntity<AuthResponses.SessionTokens> verifySignInChallenge(
+			@Valid @RequestBody AuthRequests.SignInVerification body, HttpServletRequest request) {
 		requireMarket();
-		return AuthResponses.SessionTokens.from(
-				signIn.verifySignIn(body.challengeId(), body.code(), body.deviceId(), request.getRemoteAddr()));
+		return withToken(AuthResponses.SessionTokens.from(
+				signIn.verifySignIn(body.challengeId(), body.code(), body.deviceId(), request.getRemoteAddr())));
 	}
 
 	@PostMapping("/tokens/refresh")
-	AuthResponses.SessionTokens refreshTokens(@Valid @RequestBody AuthRequests.Refresh body) {
+	ResponseEntity<AuthResponses.SessionTokens> refreshTokens(@Valid @RequestBody AuthRequests.Refresh body) {
 		requireMarket();
-		return AuthResponses.SessionTokens.from(sessions.refresh(body.refreshToken(), body.deviceId()));
+		return withToken(AuthResponses.SessionTokens.from(sessions.refresh(body.refreshToken(), body.deviceId())));
 	}
 
 	@DeleteMapping("/sessions/current")
@@ -91,11 +98,16 @@ class AuthController {
 	}
 
 	@PostMapping("/step-up/verifications")
-	AuthResponses.AccessToken verifyStepUpChallenge(@Valid @RequestBody AuthRequests.StepUpVerification body,
-			HttpServletRequest request) {
+	ResponseEntity<AuthResponses.AccessToken> verifyStepUpChallenge(
+			@Valid @RequestBody AuthRequests.StepUpVerification body, HttpServletRequest request) {
 		AuthenticatedUser user = CurrentUser.requireAccountHolder();
-		return AuthResponses.AccessToken.from(
-				signIn.verifyStepUp(user, body.challengeId(), body.code(), request.getRemoteAddr()));
+		return withToken(AuthResponses.AccessToken.from(
+				signIn.verifyStepUp(user, body.challengeId(), body.code(), request.getRemoteAddr())));
+	}
+
+	/** A 200 answer carrying a token: never stored by a cache (RFC 6749 §5.1). */
+	private static <T> ResponseEntity<T> withToken(T body) {
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache").body(body);
 	}
 
 	private static void requireMarket() {

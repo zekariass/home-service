@@ -97,6 +97,10 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+            Pragma:
+              $ref: '#/components/headers/PragmaNoCache'
           content:
             application/json:
               schema:
@@ -150,6 +154,10 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+            Pragma:
+              $ref: '#/components/headers/PragmaNoCache'
           content:
             application/json:
               schema:
@@ -295,6 +303,10 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+            Pragma:
+              $ref: '#/components/headers/PragmaNoCache'
           content:
             application/json:
               schema:
@@ -432,6 +444,21 @@ components:
         type: string
         format: uuid
   headers:
+    CacheControlNoStore:
+      description: >-
+        Always `no-store`: an answer that carries a token is never kept by a browser, proxy or other
+        HTTP cache (RFC 6749 section 5.1).
+      schema:
+        type: string
+        enum: [no-store]
+      example: no-store
+    PragmaNoCache:
+      description: >-
+        Always `no-cache`, for HTTP/1.0 caches that ignore `Cache-Control` (RFC 6749 section 5.1).
+      schema:
+        type: string
+        enum: [no-cache]
+      example: no-cache
     RetryAfter:
       description: Seconds until the request may be tried again.
       schema:

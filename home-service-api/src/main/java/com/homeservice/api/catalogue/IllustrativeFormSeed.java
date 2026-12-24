@@ -125,7 +125,16 @@ class IllustrativeFormSeed {
 			});
 		}
 		catch (ConfigVersionConflictException | DataIntegrityViolationException ex) {
-			if (!hasFormVersion(serviceCode)) {
+			boolean publishedByAnother;
+			try {
+				publishedByAnother = hasFormVersion(serviceCode);
+			}
+			catch (RuntimeException checkFailed) {
+				// The refusal stays the failure to report; the failed check travels with it.
+				ex.addSuppressed(checkFailed);
+				throw ex;
+			}
+			if (!publishedByAnother) {
 				// Nobody else published it: the refusal is the seed's own failure, not a race.
 				throw ex;
 			}

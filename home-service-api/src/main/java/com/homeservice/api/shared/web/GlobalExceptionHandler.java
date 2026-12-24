@@ -76,7 +76,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		if (conflict != null) {
 			// Class names, plus only what is safe to log (a marked conflict's message, a constraint
 			// name): the other messages can carry SQL, keys and values. They are in the DEBUG trace.
-			String diagnostic = ConcurrentChanges.diagnostic(exception, conflict);
+			String diagnostic = ConcurrentChanges.diagnostic(conflict);
 			log.warn("{} answered 409 for {}: concurrent change ({}){}", route, exception.getClass().getName(),
 					conflict.getClass().getName(), diagnostic.isEmpty() ? "" : ": " + diagnostic);
 			log.debug("Concurrent change handling {}", route, exception);

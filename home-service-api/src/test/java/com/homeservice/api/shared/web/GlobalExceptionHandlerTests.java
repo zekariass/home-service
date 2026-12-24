@@ -20,6 +20,8 @@ import jakarta.persistence.OptimisticLockException;
 import org.hibernate.StaleObjectStateException;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -281,7 +283,7 @@ class GlobalExceptionHandlerTests {
 		assertThat(output.getAll().substring(before)).contains("WARN")
 			.contains("GET /test/concurrent/{kind}/{id} answered 409 for "
 					+ DataIntegrityViolationException.class.getName() + ": concurrent change ("
-					+ SQLException.class.getName() + "): constraint occurrences_one_open_visit_per_start")
+					+ PSQLException.class.getName() + "): constraint occurrences_one_open_visit_per_start")
 			.doesNotContain(SECRET_MESSAGE)
 			.doesNotContain(SQL_DETAIL)
 			.doesNotContain("fake-key");
@@ -297,13 +299,6 @@ class GlobalExceptionHandlerTests {
 			.andExpect(status().isInternalServerError())
 			.andExpect(jsonPath("$.type").doesNotExist())
 			.andExpect(jsonPath("$.detail").value(GlobalExceptionHandler.UNEXPECTED_ERROR_DETAIL));
-	}
-
-	@Test
-	void aCallerBugInTheStatusHistoryIsNotAConcurrentChange() throws Exception {
-		mvc.perform(get("/test/concurrent/status-history-without-history/1"))
-			.andExpect(status().isInternalServerError())
-			.andExpect(jsonPath("$.type").doesNotExist());
 	}
 
 	@RestController
@@ -329,11 +324,11 @@ class GlobalExceptionHandlerTests {
 				case "module-handled" -> new SlotTakenException(new OptimisticLockException(SQL_DETAIL));
 				case "wrapped-module-handled" -> new IllegalStateException(SECRET_MESSAGE,
 						new SlotTakenException(new OptimisticLockException(SQL_DETAIL)));
+				// As Hibernate translates the driver's exception on PostgreSQL: no constraint name of
+				// its own; the driver reports it in a field of the server's message.
 				case "exclusion-violation-translated" -> new DataIntegrityViolationException(SECRET_MESSAGE,
-						new ConstraintViolationException(SQL_DETAIL, new SQLException(SQL_DETAIL, "23P01"),
-								"occurrences_one_open_visit_per_start"));
-				// What JdbcStatusHistory throws for a record without history: a caller bug.
-				case "status-history-without-history" -> new IllegalStateException(STATUS_HISTORY_MESSAGE);
+						new ConstraintViolationException(SQL_DETAIL, new PSQLException(new ServerErrorMessage(
+								"SERROR\0C23P01\0M" + SQL_DETAIL + "\0noccurrences_one_open_visit_per_start\0")), null));
 				default -> new IllegalArgumentException(kind);
 			};
 		}

@@ -1,5 +1,6 @@
 package com.homeservice.api.catalogue;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
@@ -75,6 +76,19 @@ class IllustrativeFormSeedTests {
 		assertThatExceptionOfType(DataIntegrityViolationException.class)
 			.isThrownBy(() -> seed.publish("ET", SERVICE, DEFINITION))
 			.isSameAs(broken);
+	}
+
+	@Test
+	void aCheckThatFailsWhileARefusalIsHandledIsKeptWithTheRefusal() {
+		IllegalStateException checkFailed = new IllegalStateException("database unavailable");
+		given(forms.history(SERVICE)).willReturn(List.of()).willThrow(checkFailed);
+		DataIntegrityViolationException broken = new DataIntegrityViolationException("foreign key");
+		given(forms.createDraft(eq(SERVICE), any(), anyString(), any())).willThrow(broken);
+
+		assertThatExceptionOfType(DataIntegrityViolationException.class)
+			.isThrownBy(() -> seed.publish("ET", SERVICE, DEFINITION))
+			.isSameAs(broken)
+			.satisfies(thrown -> assertThat(thrown.getSuppressed()).containsExactly(checkFailed));
 	}
 
 	/** Runs the template's callbacks without a database. */

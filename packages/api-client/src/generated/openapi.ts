@@ -6418,6 +6418,16 @@ export interface components {
          * @example 60
          */
         RetryAfter: number;
+        /**
+         * @description Always `no-store`: an answer that carries a token is never kept by a browser, proxy or other HTTP cache (RFC 6749 section 5.1).
+         * @example no-store
+         */
+        CacheControlNoStore: "no-store";
+        /**
+         * @description Always `no-cache`, for HTTP/1.0 caches that ignore `Cache-Control` (RFC 6749 section 5.1).
+         * @example no-cache
+         */
+        PragmaNoCache: "no-cache";
         /** @description `no-store`: the response holds a signed URL or exact coordinates, which no browser, proxy or app cache may keep. */
         NoStore: "no-store";
     };
@@ -6977,6 +6987,8 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["CacheControlNoStore"];
+                    Pragma: components["headers"]["PragmaNoCache"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7030,6 +7042,8 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["CacheControlNoStore"];
+                    Pragma: components["headers"]["PragmaNoCache"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7185,6 +7199,8 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["CacheControlNoStore"];
+                    Pragma: components["headers"]["PragmaNoCache"];
                     [name: string]: unknown;
                 };
                 content: {
