@@ -47,7 +47,11 @@ public class OtpChallengeEntity extends MarketScopedEntity {
 	@Column(name = "account_id", updatable = false)
 	private @Nullable UUID accountId;
 
-	@Column(name = "code_hash", nullable = false)
+	/** A random value the code hash covers, so equal codes of different challenges hash differently. */
+	@Column(name = "code_nonce", nullable = false, updatable = false)
+	private UUID codeNonce;
+
+	@Column(name = "code_hash", nullable = false, updatable = false)
 	private String codeHash;
 
 	@Column(name = "code_length", nullable = false, updatable = false)
@@ -74,17 +78,18 @@ public class OtpChallengeEntity extends MarketScopedEntity {
 		this.phoneNumber = "";
 		this.purpose = Purpose.SIGN_IN;
 		this.accountType = AccountType.CUSTOMER;
+		this.codeNonce = new UUID(0, 0);
 		this.codeHash = "";
 		this.status = Status.PENDING;
 		this.expiresAt = Instant.EPOCH;
 	}
 
 	/**
-	 * A pending challenge. The code hash is assigned with {@link #assignCodeHash} once the entity
-	 * has its ID, because the hash covers the ID.
+	 * A pending challenge whose code is known only as {@code codeHash}, the keyed hash of the code
+	 * and {@code codeNonce}.
 	 */
 	public OtpChallengeEntity(String phoneNumber, Purpose purpose, AccountType accountType, @Nullable UUID accountId,
-			int codeLength, @Nullable String language, Instant expiresAt) {
+			UUID codeNonce, String codeHash, int codeLength, @Nullable String language, Instant expiresAt) {
 		this.phoneNumber = Objects.requireNonNull(phoneNumber, "phoneNumber");
 		this.purpose = Objects.requireNonNull(purpose, "purpose");
 		this.accountType = Objects.requireNonNull(accountType, "accountType");
@@ -95,16 +100,9 @@ public class OtpChallengeEntity extends MarketScopedEntity {
 		this.codeLength = codeLength;
 		this.language = language;
 		this.expiresAt = Objects.requireNonNull(expiresAt, "expiresAt");
-		this.codeHash = "";
-		this.status = Status.PENDING;
-	}
-
-	/** Sets the code's hash, once. */
-	public void assignCodeHash(String codeHash) {
-		if (!this.codeHash.isEmpty()) {
-			throw new IllegalStateException("The code hash is already set");
-		}
+		this.codeNonce = Objects.requireNonNull(codeNonce, "codeNonce");
 		this.codeHash = Objects.requireNonNull(codeHash, "codeHash");
+		this.status = Status.PENDING;
 	}
 
 	/** Whether a code may still be checked against this challenge at {@code now}. */
@@ -153,6 +151,10 @@ public class OtpChallengeEntity extends MarketScopedEntity {
 
 	public Optional<UUID> getAccountId() {
 		return Optional.ofNullable(accountId);
+	}
+
+	public UUID getCodeNonce() {
+		return codeNonce;
 	}
 
 	public String getCodeHash() {

@@ -28,6 +28,7 @@ CREATE TABLE otp_challenges (
     purpose         varchar(16) NOT NULL CHECK (purpose IN ('SIGN_IN', 'STEP_UP')),
     account_type    varchar(16) NOT NULL CHECK (account_type IN ('CUSTOMER', 'PROVIDER')),
     account_id      uuid        REFERENCES user_accounts (id),
+    code_nonce      uuid        NOT NULL UNIQUE,
     code_hash       varchar(64) NOT NULL CHECK (code_hash ~ '^[0-9a-f]{64}$'),
     code_length     integer     NOT NULL CHECK (code_length BETWEEN 4 AND 10),
     language        varchar(3),

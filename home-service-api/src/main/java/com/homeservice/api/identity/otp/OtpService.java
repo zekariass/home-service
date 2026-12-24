@@ -94,10 +94,10 @@ public class OtpService {
 			.forEach(OtpChallengeEntity::supersede);
 
 		String code = hashing.generateCode(settings.codeLength());
+		UUID nonce = UUID.randomUUID();
 		OtpChallengeEntity challenge = challenges.save(new OtpChallengeEntity(phoneNumber, purpose, accountType, accountId,
-				settings.codeLength(), language, now.plus(settings.codeValidity())));
+				nonce, hashing.codeHash(nonce, code), settings.codeLength(), language, now.plus(settings.codeValidity())));
 		UUID challengeId = Objects.requireNonNull(challenge.getId());
-		challenge.assignCodeHash(hashing.codeHash(challengeId, code));
 		sender.send(new OtpMessage(challengeId, marketId, phoneNumber, code, purpose, language, challenge.getExpiresAt()));
 		log.info("OTP challenge {} issued for {}", challengeId, purpose);
 		return new IssuedChallenge(challengeId, challenge.getExpiresAt(), now.plus(settings.resendInterval()),
@@ -131,7 +131,7 @@ public class OtpService {
 				|| !Objects.equals(challenge.getAccountId().orElse(null), accountId)) {
 			throw new OtpVerificationFailedException();
 		}
-		if (!hashing.matches(challengeId, code, challenge.getCodeHash())) {
+		if (!hashing.matches(challenge.getCodeNonce(), code, challenge.getCodeHash())) {
 			challenge.recordFailedAttempt(settings.maxAttemptsPerChallenge());
 			boolean locked = guard.recordFailedAttempt(now, settings.maxFailedAttemptsPerPhone(),
 					settings.failedAttemptsWindow(), settings.lockoutDuration());

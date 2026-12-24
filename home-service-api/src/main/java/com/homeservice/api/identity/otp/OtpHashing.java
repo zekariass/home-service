@@ -15,10 +15,10 @@ import org.springframework.stereotype.Component;
 import com.homeservice.api.identity.config.IdentitySecrets;
 
 /**
- * Generates codes and keeps them only as an HMAC-SHA256 under a server-side key, bound to the
- * challenge ID. A stolen database therefore does not reveal codes: a 6-digit code has only a
- * million values, so a plain hash would be reversed at once, but the HMAC needs the key, which
- * lives in the secrets manager. Comparison runs in constant time.
+ * Generates codes and keeps them only as an HMAC-SHA256 under a server-side key, bound to a
+ * random nonce of the challenge. A stolen database therefore does not reveal codes: a 6-digit
+ * code has only a million values, so a plain hash would be reversed at once, but the HMAC needs
+ * the key, which lives in the secrets manager. Comparison runs in constant time.
  */
 @Component
 public class OtpHashing {
@@ -43,15 +43,15 @@ public class OtpHashing {
 		return "0".repeat(length - digits.length()) + digits;
 	}
 
-	/** The stored form of a challenge's code: hex HMAC of the challenge ID and the code. */
-	public String codeHash(UUID challengeId, String code) {
-		return HexFormat.of().formatHex(mac(challengeId + ":" + code));
+	/** The stored form of a challenge's code: hex HMAC of the challenge's nonce and the code. */
+	public String codeHash(UUID nonce, String code) {
+		return HexFormat.of().formatHex(mac(nonce + ":" + code));
 	}
 
 	/** Whether {@code code} is the challenge's code, compared in constant time. */
-	public boolean matches(UUID challengeId, String code, String storedHash) {
+	public boolean matches(UUID nonce, String code, String storedHash) {
 		byte[] expected = HexFormat.of().parseHex(storedHash);
-		return MessageDigest.isEqual(expected, mac(challengeId + ":" + code));
+		return MessageDigest.isEqual(expected, mac(nonce + ":" + code));
 	}
 
 	/** A keyed pseudonym of a client address for rate-limit keys, so Redis never holds the address. */
