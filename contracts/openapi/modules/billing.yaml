@@ -221,7 +221,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GatewayWebhookEvent'
+              $ref: '../../billing/gateway-webhook-event.schema.json#'
             example:
               id: evt_01941f6e-7000-7a00-8b00-0c0d0e0f7077
               type: payment.succeeded
@@ -485,26 +485,3 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AdminInvoiceSummary'
-    GatewayWebhookEvent:
-      type: object
-      description: >-
-        A gateway's event, in the gateway's own format; only `id` (the gateway's event ID, the same on
-        every redelivery) is required to store it. This is the fake gateway's format: `data.reference`
-        is the payment attempt's ID, and `data.payer` is personal data, masked before the event is
-        stored. Other gateways' adapters read their own formats.
-      required: [id]
-      additionalProperties: true
-      properties:
-        id:
-          type: string
-          minLength: 1
-          maxLength: 200
-        type:
-          type: string
-          description: The event type, for example `payment.succeeded`, `payment.failed` or `payment.pending`.
-        created:
-          type: string
-          format: date-time
-        data:
-          type: object
-          additionalProperties: true

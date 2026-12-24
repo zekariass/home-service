@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGatewayAccess;
@@ -48,8 +49,11 @@ class PaymentPropertiesTests {
 	}
 
 	@Test
-	void theFakeGatewayIsRefusedOutsideLocalDevelopmentAndTests() {
+	void theFakeGatewayIsRefusedWithoutTheLocalOrTestProfile() {
 		assertThat(router(Map.of("ET", wallet()), "local")).isNotNull();
+		// The profile decides, not home-service.environment (a promotion target names itself freely).
+		assertThat(router(Map.of("ET", wallet()), "test", "promotion-target")).isNotNull();
+		assertThatIllegalStateException().isThrownBy(() -> router(Map.of("ET", wallet())));
 		assertThatIllegalStateException().isThrownBy(() -> router(Map.of("ET", wallet()), "staging"))
 			.withMessageContaining("local development and tests only");
 		assertThatIllegalStateException().isThrownBy(() -> router(Map.of("ET", wallet()), "prod"));
@@ -69,7 +73,9 @@ class PaymentPropertiesTests {
 	}
 
 	private static PaymentGatewayRouter router(Map<String, PaymentProperties.MarketPayments> markets,
-			String environment) {
+			String... profiles) {
+		MockEnvironment environment = new MockEnvironment();
+		environment.setActiveProfiles(profiles);
 		return new PaymentGatewayRouter(List.of(FakePaymentGatewayAccess.create(Clock.systemUTC())),
 				properties(markets), code -> code.equals("ET") ? Optional.of(ETHIOPIA) : Optional.empty(), environment);
 	}

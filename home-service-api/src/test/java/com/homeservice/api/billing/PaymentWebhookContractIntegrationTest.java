@@ -147,7 +147,7 @@ class PaymentWebhookContractIntegrationTest {
 		OpenApiContract.Node body = this.contract.at(
 				"./modules/billing.yaml#/paths/~1api~1v1~1payments~1webhooks~1%7Bgateway%7D~1%7BmarketCode%7D/post/requestBody/content/application~1json");
 		assertThat(this.contract.violations(body.node().get("example"),
-				this.contract.at("./modules/billing.yaml#/components/schemas/GatewayWebhookEvent")))
+				this.contract.at("../billing/gateway-webhook-event.schema.json#")))
 			.isEmpty();
 	}
 

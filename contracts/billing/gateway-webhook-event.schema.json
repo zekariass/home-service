@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "home-service payment gateway webhook event",
+  "description": "The body of a payment gateway's webhook (Plan P0.28, Design §10.2), in the gateway's own format. The API verifies the signature over the exact bytes received and handles the body as opaque bytes, so springdoc cannot derive its shape and the runtime contract check compares only whether it is there (ApiContractIntegrationTest); PaymentWebhookContractIntegrationTest checks the documented example against this schema. Only `id`, the gateway's event ID (the same on every redelivery), is required to store the event. The properties below are the fake gateway's format: `data.reference` is the payment attempt's ID, and `data.payer` is personal data, masked before the event is stored. Each real gateway's adapter reads its own format.",
+  "type": "object",
+  "required": ["id"],
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "type": {
+      "type": "string",
+      "description": "The event type, for example `payment.succeeded`, `payment.failed` or `payment.pending`."
+    },
+    "created": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  }
+}

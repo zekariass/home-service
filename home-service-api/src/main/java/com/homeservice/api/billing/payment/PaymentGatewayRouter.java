@@ -4,10 +4,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 
 import com.homeservice.api.billing.payment.gateway.PaymentGateway;
@@ -16,8 +16,10 @@ import com.homeservice.api.shared.market.MarketLookup;
 /**
  * Selects the gateway for a market and payment method from configuration
  * ({@code home-service.payments.markets}, Design §10.2). Refuses to start when a market names a
- * gateway that has no adapter, or routes to a development-only adapter (the fake) outside the
- * {@code local} and {@code test} environments.
+ * gateway that has no adapter, or routes to a development-only adapter (the fake) unless the
+ * {@code local} or {@code test} profile is active. The check uses the profiles, as
+ * {@code IdentityConfiguration} does, not {@code home-service.environment}: that is a free-form name
+ * written on configuration bundles (P0.20), which a promotion target may set to anything.
  * <p>
  * Routing and failover between gateways (Design §10.2: "if gateway A is down ... offer the same
  * method through gateway B") is not built: each method has one gateway (follow-up, Phase 1b).
@@ -25,7 +27,7 @@ import com.homeservice.api.shared.market.MarketLookup;
 @Component
 public class PaymentGatewayRouter {
 
-	private static final Set<String> DEVELOPMENT_ENVIRONMENTS = Set.of("local", "test");
+	private static final Profiles DEVELOPMENT_PROFILES = Profiles.of("local | test");
 
 	private final Map<String, PaymentGateway> gateways = new HashMap<>();
 
@@ -34,7 +36,7 @@ public class PaymentGatewayRouter {
 	private final MarketLookup markets;
 
 	PaymentGatewayRouter(List<PaymentGateway> adapters, PaymentProperties properties, MarketLookup markets,
-			@Value("${home-service.environment}") String environment) {
+			Environment environment) {
 		for (PaymentGateway adapter : adapters) {
 			if (this.gateways.put(adapter.id(), adapter) != null) {
 				throw new IllegalStateException("Two payment gateway adapters have the ID " + adapter.id());
@@ -42,15 +44,16 @@ public class PaymentGatewayRouter {
 		}
 		this.properties = properties;
 		this.markets = markets;
+		boolean development = environment.acceptsProfiles(DEVELOPMENT_PROFILES);
 		properties.markets().forEach((code, market) -> market.methods().forEach((method, gatewayId) -> {
 			PaymentGateway gateway = this.gateways.get(gatewayId);
 			if (gateway == null) {
 				throw new IllegalStateException("home-service.payments.markets." + code + ".methods." + method
 						+ " names gateway " + gatewayId + ", which has no adapter");
 			}
-			if (gateway.developmentOnly() && !DEVELOPMENT_ENVIRONMENTS.contains(environment)) {
+			if (gateway.developmentOnly() && !development) {
 				throw new IllegalStateException("Gateway " + gatewayId + " is for local development and tests only, "
-						+ "but market " + code + " routes to it in environment " + environment);
+						+ "but market " + code + " routes to it without the local or test profile");
 			}
 		}));
 	}
