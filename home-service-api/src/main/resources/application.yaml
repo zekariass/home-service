@@ -47,6 +47,66 @@ management:
       probes:
         enabled: true
 
+home-service:
+  # Private file storage (shared.storage, Design §15.5, §16): an S3-compatible bucket that is
+  # never public. Objects are reached only through short-lived presigned URLs.
+  storage:
+    # Empty for AWS S3 itself; set for another S3-compatible service.
+    endpoint: ${STORAGE_ENDPOINT:}
+    # The address written into presigned URLs, when clients reach the store by a different
+    # address than the API. Defaults to endpoint.
+    presign-endpoint: ${STORAGE_PRESIGN_ENDPOINT:}
+    region: ${STORAGE_REGION}
+    bucket: ${STORAGE_BUCKET}
+    path-style-access: ${STORAGE_PATH_STYLE_ACCESS:false}
+    # Static credentials are for local development and tests. When empty, the AWS SDK's default
+    # chain is used (environment, workload identity or instance role), which is what staging and
+    # production use. Never put real credentials in configuration files.
+    access-key: ${STORAGE_ACCESS_KEY:}
+    secret-key: ${STORAGE_SECRET_KEY:}
+    # Server-side encryption asked for on every upload: aws-kms (SSE-KMS), aes256 (SSE-S3) or none.
+    # Staging and production use aws-kms with a dedicated key (STORAGE_KMS_KEY_ID, empty for the
+    # bucket's default key), and the bucket also has default encryption and blocks all public
+    # access, so encryption doesn't depend on this request header alone. Encryption is required
+    # in every profile: local development and tests use SSE-S3 in RustFS.
+    server-side-encryption: ${STORAGE_SERVER_SIDE_ENCRYPTION:aws-kms}
+    kms-key-id: ${STORAGE_KMS_KEY_ID:}
+    require-server-side-encryption: true
+    # Signed URLs are short-lived (Design §16). At most 1h; the API refuses to start otherwise.
+    download-url-expiry: 5m
+    upload-url-expiry: 5m
+    # A presigned upload never completed is purged after this.
+    abandoned-upload-after: 1h
+    # OPEN-QUESTION (P0.16, https://github.com/zekariass/home-service/pull/15): illustrative retention periods, counted from upload. The real
+    # periods are per market under its data-protection law (Design §13.1, §15.5, §16), to be
+    # confirmed by counsel, and may need to run from an event (for example a provider leaving).
+    retention:
+      normal: 1095d
+      sensitive: 730d
+      child-or-elderly: 365d
+    # Upload rules per purpose. Content types are detected from the bytes.
+    # OPEN-QUESTION (P0.16, https://github.com/zekariass/home-service/pull/15): sizes and accepted formats are illustrative.
+    purposes:
+      provider-identity-document:
+        allowed-content-types: jpeg, png, pdf
+        max-size: 10MB
+        minimum-classification: sensitive
+      police-clearance:
+        allowed-content-types: jpeg, png, pdf
+        max-size: 10MB
+        minimum-classification: sensitive
+      health-certificate:
+        allowed-content-types: jpeg, png, pdf
+        max-size: 10MB
+        minimum-classification: sensitive
+      # OPEN-QUESTION (P0.16, https://github.com/zekariass/home-service/pull/15): completion photos may show children or elderly people; the calling
+      # module must then classify them child-or-elderly. Whether this should be enforced from the
+      # service's safeguarding tier is not settled.
+      completion-photo:
+        allowed-content-types: jpeg, png
+        max-size: 8MB
+        minimum-classification: normal
+
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by
   # CorrelationIdFilter. Staging and prod log JSON instead (below), with correlationId as a field.
@@ -70,6 +130,17 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:56379}
   # Mail settings (Mailpit on port 51025) are added with the email adapter in P0.14.
+
+home-service:
+  # RustFS from docker-compose.yml, with the bucket created by its init step.
+  storage:
+    endpoint: ${STORAGE_ENDPOINT:http://localhost:59000}
+    region: ${STORAGE_REGION:us-east-1}
+    bucket: ${STORAGE_BUCKET:home-service-files}
+    path-style-access: true
+    access-key: ${STORAGE_ACCESS_KEY:homeservice}
+    secret-key: ${STORAGE_SECRET_KEY:homeservice-local-secret}
+    server-side-encryption: aes256
 
 management:
   endpoint:
@@ -95,6 +166,17 @@ spring:
   data:
     redis:
       host: localhost
+
+home-service:
+  # Tests get RustFS from Testcontainers, which overrides endpoint and credentials.
+  storage:
+    endpoint: http://placeholder
+    region: us-east-1
+    bucket: home-service-files-test
+    path-style-access: true
+    access-key: test
+    secret-key: test-secret
+    server-side-encryption: aes256
 
 management:
   endpoint:
