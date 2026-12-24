@@ -1,0 +1,567 @@
+{
+  "questions": [
+    {
+      "id": "property_type",
+      "type": "single_choice",
+      "required": true,
+      "options": [
+        {
+          "code": "apartment"
+        },
+        {
+          "code": "condominium"
+        },
+        {
+          "code": "villa"
+        },
+        {
+          "code": "g_plus_1"
+        },
+        {
+          "code": "g_plus_2"
+        },
+        {
+          "code": "g_plus_3"
+        }
+      ],
+      "dimension": "property_type"
+    },
+    {
+      "id": "bedrooms",
+      "type": "number",
+      "required": true,
+      "min": 0,
+      "max": 10,
+      "unit": "room",
+      "dimension": "bedrooms"
+    },
+    {
+      "id": "bathrooms",
+      "type": "number",
+      "required": true,
+      "min": 1,
+      "max": 10,
+      "unit": "room",
+      "dimension": "bathrooms"
+    },
+    {
+      "id": "household_size",
+      "type": "number",
+      "required": false,
+      "min": 1,
+      "max": 20,
+      "unit": "person",
+      "dimension": "people"
+    },
+    {
+      "id": "has_pets",
+      "type": "boolean",
+      "required": true,
+      "dimension": "has_pets"
+    },
+    {
+      "id": "pet_details",
+      "type": "text",
+      "required": false,
+      "maxLength": 200,
+      "showIf": {
+        "question": "has_pets",
+        "equals": true
+      }
+    },
+    {
+      "id": "duration",
+      "type": "single_choice",
+      "required": true,
+      "options": [
+        {
+          "code": "half_day"
+        },
+        {
+          "code": "full_day"
+        },
+        {
+          "code": "hours"
+        }
+      ],
+      "dimension": "duration"
+    },
+    {
+      "id": "hours",
+      "type": "number",
+      "required": true,
+      "min": 2,
+      "max": 10,
+      "unit": "hour",
+      "showIf": {
+        "question": "duration",
+        "equals": "hours"
+      },
+      "dimension": "hours"
+    },
+    {
+      "id": "extras",
+      "type": "multi_choice",
+      "required": false,
+      "options": [
+        {
+          "code": "laundry"
+        },
+        {
+          "code": "ironing"
+        },
+        {
+          "code": "dishwashing"
+        },
+        {
+          "code": "home_organisation"
+        },
+        {
+          "code": "windows"
+        },
+        {
+          "code": "balcony"
+        }
+      ],
+      "dimension": "extras"
+    },
+    {
+      "id": "materials",
+      "type": "single_choice",
+      "required": true,
+      "options": [
+        {
+          "code": "customer"
+        },
+        {
+          "code": "provider"
+        }
+      ],
+      "dimension": "materials_supplied_by"
+    },
+    {
+      "id": "access_notes",
+      "type": "text",
+      "required": false,
+      "maxLength": 500,
+      "sensitivity": "sensitive"
+    }
+  ],
+  "ui": {
+    "sections": [
+      {
+        "id": "home",
+        "title": {
+          "en": {
+            "text": "Your home"
+          },
+          "am": {
+            "text": "ቤትዎ",
+            "needsReview": true
+          }
+        },
+        "questions": [
+          "property_type",
+          "bedrooms",
+          "bathrooms",
+          "household_size",
+          "has_pets",
+          "pet_details"
+        ]
+      },
+      {
+        "id": "visit",
+        "title": {
+          "en": {
+            "text": "The visit"
+          },
+          "am": {
+            "text": "ጉብኝቱ",
+            "needsReview": true
+          }
+        },
+        "questions": [
+          "duration",
+          "hours",
+          "extras",
+          "materials",
+          "access_notes"
+        ]
+      }
+    ],
+    "questions": {
+      "property_type": {
+        "label": {
+          "en": {
+            "text": "Property type"
+          },
+          "am": {
+            "text": "የቤት ዓይነት",
+            "needsReview": true
+          }
+        },
+        "widget": "radio",
+        "options": {
+          "apartment": {
+            "label": {
+              "en": {
+                "text": "Apartment"
+              },
+              "am": {
+                "text": "አፓርትመንት",
+                "needsReview": true
+              }
+            }
+          },
+          "condominium": {
+            "label": {
+              "en": {
+                "text": "Condominium"
+              },
+              "am": {
+                "text": "ኮንዶሚኒየም",
+                "needsReview": true
+              }
+            }
+          },
+          "villa": {
+            "label": {
+              "en": {
+                "text": "Villa"
+              },
+              "am": {
+                "text": "ቪላ",
+                "needsReview": true
+              }
+            }
+          },
+          "g_plus_1": {
+            "label": {
+              "en": {
+                "text": "G+1 building"
+              },
+              "am": {
+                "text": "ባለ G+1 ሕንፃ",
+                "needsReview": true
+              }
+            }
+          },
+          "g_plus_2": {
+            "label": {
+              "en": {
+                "text": "G+2 building"
+              },
+              "am": {
+                "text": "ባለ G+2 ሕንፃ",
+                "needsReview": true
+              }
+            }
+          },
+          "g_plus_3": {
+            "label": {
+              "en": {
+                "text": "G+3 building"
+              },
+              "am": {
+                "text": "ባለ G+3 ሕንፃ",
+                "needsReview": true
+              }
+            }
+          }
+        }
+      },
+      "bedrooms": {
+        "label": {
+          "en": {
+            "text": "Bedrooms"
+          },
+          "am": {
+            "text": "መኝታ ክፍሎች",
+            "needsReview": true
+          }
+        },
+        "unitLabel": {
+          "en": {
+            "text": "bedrooms"
+          },
+          "am": {
+            "text": "መኝታ ክፍሎች",
+            "needsReview": true
+          }
+        },
+        "widget": "stepper"
+      },
+      "bathrooms": {
+        "label": {
+          "en": {
+            "text": "Bathrooms"
+          },
+          "am": {
+            "text": "መታጠቢያ ቤቶች",
+            "needsReview": true
+          }
+        },
+        "unitLabel": {
+          "en": {
+            "text": "bathrooms"
+          },
+          "am": {
+            "text": "መታጠቢያ ቤቶች",
+            "needsReview": true
+          }
+        },
+        "widget": "stepper"
+      },
+      "household_size": {
+        "label": {
+          "en": {
+            "text": "People in the household"
+          },
+          "am": {
+            "text": "በቤቱ የሚኖሩ ሰዎች",
+            "needsReview": true
+          }
+        },
+        "unitLabel": {
+          "en": {
+            "text": "people"
+          },
+          "am": {
+            "text": "ሰዎች",
+            "needsReview": true
+          }
+        },
+        "widget": "stepper"
+      },
+      "has_pets": {
+        "label": {
+          "en": {
+            "text": "Do you have pets?"
+          },
+          "am": {
+            "text": "የቤት እንስሳት አሉዎት?",
+            "needsReview": true
+          }
+        },
+        "widget": "radio"
+      },
+      "pet_details": {
+        "label": {
+          "en": {
+            "text": "About your pets"
+          },
+          "am": {
+            "text": "ስለ የቤት እንስሳትዎ",
+            "needsReview": true
+          }
+        },
+        "widget": "input"
+      },
+      "duration": {
+        "label": {
+          "en": {
+            "text": "How long should the visit be?"
+          },
+          "am": {
+            "text": "ጉብኝቱ ምን ያህል ጊዜ ይቆይ?",
+            "needsReview": true
+          }
+        },
+        "widget": "radio",
+        "options": {
+          "half_day": {
+            "label": {
+              "en": {
+                "text": "Half day"
+              },
+              "am": {
+                "text": "ግማሽ ቀን",
+                "needsReview": true
+              }
+            }
+          },
+          "full_day": {
+            "label": {
+              "en": {
+                "text": "Full day"
+              },
+              "am": {
+                "text": "ሙሉ ቀን",
+                "needsReview": true
+              }
+            }
+          },
+          "hours": {
+            "label": {
+              "en": {
+                "text": "A set number of hours"
+              },
+              "am": {
+                "text": "የተወሰኑ ሰዓታት",
+                "needsReview": true
+              }
+            }
+          }
+        }
+      },
+      "hours": {
+        "label": {
+          "en": {
+            "text": "Hours"
+          },
+          "am": {
+            "text": "ሰዓታት",
+            "needsReview": true
+          }
+        },
+        "unitLabel": {
+          "en": {
+            "text": "hours"
+          },
+          "am": {
+            "text": "ሰዓታት",
+            "needsReview": true
+          }
+        },
+        "widget": "stepper"
+      },
+      "extras": {
+        "label": {
+          "en": {
+            "text": "Extras"
+          },
+          "am": {
+            "text": "ተጨማሪ አገልግሎቶች",
+            "needsReview": true
+          }
+        },
+        "widget": "checkboxes",
+        "options": {
+          "laundry": {
+            "label": {
+              "en": {
+                "text": "Laundry"
+              },
+              "am": {
+                "text": "ልብስ ማጠብ",
+                "needsReview": true
+              }
+            }
+          },
+          "ironing": {
+            "label": {
+              "en": {
+                "text": "Ironing"
+              },
+              "am": {
+                "text": "ልብስ መተኮስ",
+                "needsReview": true
+              }
+            }
+          },
+          "dishwashing": {
+            "label": {
+              "en": {
+                "text": "Dishwashing"
+              },
+              "am": {
+                "text": "ዕቃ ማጠብ",
+                "needsReview": true
+              }
+            }
+          },
+          "home_organisation": {
+            "label": {
+              "en": {
+                "text": "Home organisation"
+              },
+              "am": {
+                "text": "ቤት ማደራጀት",
+                "needsReview": true
+              }
+            }
+          },
+          "windows": {
+            "label": {
+              "en": {
+                "text": "Windows"
+              },
+              "am": {
+                "text": "መስኮቶች",
+                "needsReview": true
+              }
+            }
+          },
+          "balcony": {
+            "label": {
+              "en": {
+                "text": "Balcony"
+              },
+              "am": {
+                "text": "በረንዳ",
+                "needsReview": true
+              }
+            }
+          }
+        }
+      },
+      "materials": {
+        "label": {
+          "en": {
+            "text": "Who supplies the cleaning materials?"
+          },
+          "am": {
+            "text": "የጽዳት ዕቃዎችን የሚያቀርበው ማን ነው?",
+            "needsReview": true
+          }
+        },
+        "widget": "radio",
+        "options": {
+          "customer": {
+            "label": {
+              "en": {
+                "text": "I do"
+              },
+              "am": {
+                "text": "እኔ",
+                "needsReview": true
+              }
+            }
+          },
+          "provider": {
+            "label": {
+              "en": {
+                "text": "The provider"
+              },
+              "am": {
+                "text": "አገልግሎት ሰጪው",
+                "needsReview": true
+              }
+            }
+          }
+        }
+      },
+      "access_notes": {
+        "label": {
+          "en": {
+            "text": "Access notes"
+          },
+          "am": {
+            "text": "የመግቢያ ማስታወሻ",
+            "needsReview": true
+          }
+        },
+        "help": {
+          "en": {
+            "text": "Gate, guard, key handover, floor and lift"
+          },
+          "am": {
+            "text": "በር፣ ጥበቃ፣ ቁልፍ ርክክብ፣ ፎቅና ሊፍት",
+            "needsReview": true
+          }
+        },
+        "widget": "textarea"
+      }
+    }
+  }
+}

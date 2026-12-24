@@ -27,6 +27,8 @@ tags:
     description: Market configuration reference data (markets module)
   - name: identity
     description: Sign-in, sessions, step-up verification and maker-checker approvals (identity module)
+  - name: catalogue
+    description: Service catalogue and service forms (catalogue module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -62,6 +64,14 @@ paths:
     $ref: './modules/identity.yaml#/paths/~1api~1v1~1approvals'
   /api/v1/approvals/{approvalId}/decision:
     $ref: './modules/identity.yaml#/paths/~1api~1v1~1approvals~1%7BapprovalId%7D~1decision'
+  /api/v1/markets/{code}/catalogue/categories:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1catalogue~1categories'
+  /api/v1/markets/{code}/catalogue/services:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1catalogue~1services'
+  /api/v1/markets/{code}/catalogue/services/{serviceCode}:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1catalogue~1services~1%7BserviceCode%7D'
+  /api/v1/markets/{code}/catalogue/services/{serviceCode}/form:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1catalogue~1services~1%7BserviceCode%7D~1form'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:

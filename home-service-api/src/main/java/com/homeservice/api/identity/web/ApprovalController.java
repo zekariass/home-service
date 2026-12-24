@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.homeservice.api.identity.ApprovalDecision;
 import com.homeservice.api.identity.ApprovalService;
+import com.homeservice.api.identity.ApprovalStatus;
 import com.homeservice.api.identity.ApprovalView;
 import com.homeservice.api.identity.CurrentUser;
 import com.homeservice.api.shared.market.MarketScope;
@@ -64,15 +65,19 @@ class ApprovalController {
 
 	}
 
-	/** Contract schema {@code Approval}. Checker fields are left out while pending. */
+	/**
+	 * Contract schema {@code Approval}. Checker fields are left out while pending. {@code status} is
+	 * the enum itself, so its JSON value is the constant's name and the derived OpenAPI document lists
+	 * the contract's enum values.
+	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record ApprovalResponse(UUID id, String action, String subjectType, UUID subjectId, String summary,
-			String requiredPermission, String status, UUID makerId, Instant requestedAt, @Nullable UUID checkerId,
+			String requiredPermission, ApprovalStatus status, UUID makerId, Instant requestedAt, @Nullable UUID checkerId,
 			@Nullable Instant decidedAt, @Nullable String decisionReason) {
 
 		static ApprovalResponse from(ApprovalView view) {
 			return new ApprovalResponse(view.id(), view.action(), view.subjectType(), view.subjectId(), view.summary(),
-					view.requiredPermission().code(), view.status().name(), view.makerId(), view.requestedAt(),
+					view.requiredPermission().code(), view.status(), view.makerId(), view.requestedAt(),
 					view.checkerId(), view.decidedAt(), view.decisionReason());
 		}
 
