@@ -29,12 +29,16 @@ class AgreementModuleTests {
 		assertThat(SCHEDULING.isExposed(NewAgreement.class)).isTrue();
 		assertThat(SCHEDULING.isExposed(OccurrenceView.class)).isTrue();
 		assertThat(SCHEDULING.isExposed(OccurrencesGenerated.class)).isTrue();
+		assertThat(SCHEDULING.isExposed(NewServiceLocation.class)).isTrue();
+		assertThat(SCHEDULING.isExposed(ServiceLocationView.class)).isTrue();
+		assertThat(SCHEDULING.isExposed(InvalidServiceLocationException.class)).isTrue();
 	}
 
 	@Test
 	void itsPersistenceIsInternal() throws ClassNotFoundException {
 		for (String name : new String[] { "com.homeservice.api.scheduling.persistence.AgreementEntity",
-				"com.homeservice.api.scheduling.persistence.OccurrenceRepository" }) {
+				"com.homeservice.api.scheduling.persistence.OccurrenceRepository",
+				"com.homeservice.api.scheduling.persistence.ServiceLocationSnapshot" }) {
 			Class<?> type = Class.forName(name);
 			assertThat(SCHEDULING.contains(type)).as(name).isTrue();
 			assertThat(SCHEDULING.isExposed(type)).as(name).isFalse();

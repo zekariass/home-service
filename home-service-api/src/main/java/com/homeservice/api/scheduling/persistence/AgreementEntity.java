@@ -84,6 +84,10 @@ public class AgreementEntity extends MarketScopedEntity {
 	@AttributeOverride(name = "currency", column = @Column(name = "agreed_price_currency", nullable = false, length = 3))
 	private Money agreedPrice;
 
+	/** Where the service is; null for an agreement made without one (before Plan P1.SL). */
+	@Embedded
+	private @Nullable ServiceLocationSnapshot serviceLocation;
+
 	@Column(name = "generated_until")
 	private @Nullable Instant generatedUntil;
 
@@ -117,11 +121,12 @@ public class AgreementEntity extends MarketScopedEntity {
 	 * A new agreement, awaiting payment.
 	 * @param agreedPrice aligned to {@code currency}, which must be its currency
 	 * @param policies the policy version of each kind in force now
+	 * @param serviceLocation where the service is, taken now; never changes afterwards
 	 */
 	public AgreementEntity(String reference, AgreementKind kind, UUID offerId, int offerVersion, UUID payerCustomerId,
 			UUID recipientCustomerId, @Nullable UUID businessAccountId, String policyKey, ZoneId timeZone,
 			HolidayRule holidayRule, Money agreedPrice, CurrencyDefinition currency,
-			Map<PolicyKind, PolicyVersion> policies) {
+			Map<PolicyKind, PolicyVersion> policies, @Nullable ServiceLocationSnapshot serviceLocation) {
 		this.reference = Objects.requireNonNull(reference, "reference");
 		this.kind = Objects.requireNonNull(kind, "kind");
 		this.status = AgreementStatus.AWAITING_PAYMENT;
@@ -135,6 +140,7 @@ public class AgreementEntity extends MarketScopedEntity {
 		this.holidayRule = Objects.requireNonNull(holidayRule, "holidayRule");
 		this.agreedPrice = agreedPrice.requireAligned(currency);
 		policies.forEach((policyKind, version) -> this.policies.put(policyKind, new StoredPolicyVersion(version)));
+		this.serviceLocation = serviceLocation;
 	}
 
 	public UUID id() {
@@ -187,6 +193,11 @@ public class AgreementEntity extends MarketScopedEntity {
 
 	public Money getAgreedPrice() {
 		return this.agreedPrice;
+	}
+
+	/** Where the service is, as taken when the agreement was made; empty if it was made without one. */
+	public Optional<ServiceLocationSnapshot> serviceLocation() {
+		return Optional.ofNullable(this.serviceLocation);
 	}
 
 	public @Nullable Instant getGeneratedUntil() {

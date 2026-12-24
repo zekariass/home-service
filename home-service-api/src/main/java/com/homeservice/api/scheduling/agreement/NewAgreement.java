@@ -29,10 +29,32 @@ import com.homeservice.api.shared.money.Money;
  * snapshots exist (P0.23) this amount is what policies are evaluated against.
  * @param holidayRule what to do with a recurring slot on a public holiday, or {@code null} for
  * the illustrative default ({@link HolidayRule})
+ * @param serviceLocation where the service is, from the accepted offer's request: the agreement's
+ * service-location snapshot, which never changes afterwards (Plan P1.SL). Booking always passes
+ * one (P1.A1). {@code null} makes an agreement whose service location is unknown, like those made
+ * before the snapshot existed: assignment can then neither search candidates for its occurrences
+ * nor show job details.
  */
 public record NewAgreement(UUID offerId, int offerVersion, AgreementKind kind, UUID payerCustomerId,
 		UUID recipientCustomerId, @Nullable UUID businessAccountId, String policyKey, ZoneId serviceTimeZone,
-		ScheduleRule schedule, Money agreedPrice, @Nullable HolidayRule holidayRule) {
+		ScheduleRule schedule, Money agreedPrice, @Nullable HolidayRule holidayRule,
+		@Nullable NewServiceLocation serviceLocation) {
+
+	/**
+	 * An agreement without a service-location snapshot. <b>Test-only</b>: it keeps the fixtures
+	 * written before the snapshot existed (scheduling's, billing's and the Phase 0 exit-criteria
+	 * tests) compiling until they move to a fake location, and production code must never call
+	 * it ({@code NewAgreementConstructorTests} fails the build if it does). Booking passes a
+	 * snapshot with the canonical constructor.
+	 * @deprecated use the canonical constructor with a {@link NewServiceLocation}
+	 */
+	@Deprecated(forRemoval = true)
+	public NewAgreement(UUID offerId, int offerVersion, AgreementKind kind, UUID payerCustomerId,
+			UUID recipientCustomerId, @Nullable UUID businessAccountId, String policyKey, ZoneId serviceTimeZone,
+			ScheduleRule schedule, Money agreedPrice, @Nullable HolidayRule holidayRule) {
+		this(offerId, offerVersion, kind, payerCustomerId, recipientCustomerId, businessAccountId, policyKey,
+				serviceTimeZone, schedule, agreedPrice, holidayRule, null);
+	}
 
 	public NewAgreement {
 		Objects.requireNonNull(offerId, "offerId");
