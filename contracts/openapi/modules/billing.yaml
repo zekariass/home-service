@@ -1,0 +1,390 @@
+# Contract of the billing module (billing and payments, Design §10, §15.2). Owned by the billing module.
+# Implemented by com.homeservice.api.billing.web.InvoiceController.
+#
+# Invoices and credit notes (P0.26, Design §10.11). Staff read an agreement's invoices and one invoice
+# with its lines, credit notes and payments, in the market named by X-Market, with the
+# billing.view-invoices permission. Invoices are issued, credited and paid through the module's Java
+# API (billing schedules, the payment module); there are no write endpoints yet. Customers reading
+# their own invoices come with the customer app and website.
+#
+# Money is a MoneyAmount (shared.yaml): a decimal string with the currency's exact decimals.
+openapi: 3.1.1
+info:
+  title: home-service billing module
+  version: 0.1.0
+paths:
+  /api/v1/invoices:
+    get:
+      operationId: listInvoices
+      tags: [billing]
+      summary: List an agreement's invoices
+      description: >-
+        The invoices of one agreement in the market named by `X-Market`, oldest first, without their
+        lines, credit notes and payments (read one invoice for those). An agreement with no invoices,
+        or none in this market, gives an empty list. Staff only, with the `billing.view-invoices`
+        permission in the market (403 otherwise; customers and providers are answered with 403). A
+        missing `X-Market` header or an `agreementId` that is not a UUID is answered with 400.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: agreementId
+          in: query
+          required: true
+          description: ID of the agreement (scheduling module).
+          schema:
+            type: string
+            format: uuid
+          example: 01941f6e-1000-7a00-8b00-0c0d0e0f1011
+      responses:
+        '200':
+          description: The agreement's invoices.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceList'
+              example:
+                items:
+                  - id: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                    agreementId: 01941f6e-1000-7a00-8b00-0c0d0e0f1011
+                    kind: PERIOD
+                    status: ISSUED
+                    number: INV-000042
+                    payerCustomerId: 01941f6e-3000-7a00-8b00-0c0d0e0f3033
+                    billingScheduleId: 01941f6e-4000-7a00-8b00-0c0d0e0f4044
+                    periodNumber: 0
+                    periodStartsOn: '2028-09-04'
+                    periodEndsOn: '2028-10-02'
+                    issuedAt: '2028-09-01T06:00:00Z'
+                    dueAt: '2028-09-04T06:00:00Z'
+                    overdueAt: '2028-09-06T06:00:00Z'
+                    total:
+                      amount: '15000.00'
+                      currency: ETB
+                    credited:
+                      amount: '0.00'
+                      currency: ETB
+                    paid:
+                      amount: '0.00'
+                      currency: ETB
+                    balance:
+                      amount: '15000.00'
+                      currency: ETB
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/invoices/{invoiceId}:
+    parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+    get:
+      operationId: getInvoice
+      tags: [billing]
+      summary: Read an invoice with its lines, credit notes and payments
+      description: >-
+        One invoice of the market named by `X-Market`: its lines, the credit notes against it and the
+        payments allocated to it. An invoice is never edited after it is issued: corrections are
+        credit notes, and `balance` is the total less credit notes less payments. Staff only, with the
+        `billing.view-invoices` permission in the market (403 otherwise; customers and providers are
+        answered with 403). An ID that is not a UUID, or a missing `X-Market` header, is answered with
+        400; an ID of no invoice in the market with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The invoice.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+              example:
+                id: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                agreementId: 01941f6e-1000-7a00-8b00-0c0d0e0f1011
+                kind: PERIOD
+                status: PARTLY_PAID
+                number: INV-000042
+                payerCustomerId: 01941f6e-3000-7a00-8b00-0c0d0e0f3033
+                billingScheduleId: 01941f6e-4000-7a00-8b00-0c0d0e0f4044
+                periodNumber: 0
+                periodStartsOn: '2028-09-04'
+                periodEndsOn: '2028-10-02'
+                issuedAt: '2028-09-01T06:00:00Z'
+                dueAt: '2028-09-04T06:00:00Z'
+                overdueAt: '2028-09-06T06:00:00Z'
+                total:
+                  amount: '15000.00'
+                  currency: ETB
+                credited:
+                  amount: '1250.00'
+                  currency: ETB
+                paid:
+                  amount: '5000.00'
+                  currency: ETB
+                balance:
+                  amount: '8750.00'
+                  currency: ETB
+                lines:
+                  - lineNumber: 1
+                    item: VISIT
+                    quantity: 12
+                    unitAmount:
+                      amount: '1250.00'
+                      currency: ETB
+                    amount:
+                      amount: '15000.00'
+                      currency: ETB
+                creditNotes:
+                  - id: 01941f6e-5000-7a00-8b00-0c0d0e0f5055
+                    number: CN-000007
+                    reason: GOODWILL
+                    amount:
+                      amount: '1250.00'
+                      currency: ETB
+                    issuedAt: '2028-09-02T07:30:00Z'
+                payments:
+                  - paymentId: 01941f6e-6000-7a00-8b00-0c0d0e0f6066
+                    amount:
+                      amount: '5000.00'
+                      currency: ETB
+                    allocatedAt: '2028-09-02T08:00:00Z'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+components:
+  parameters:
+    InvoiceId:
+      name: invoiceId
+      in: path
+      required: true
+      description: ID of the invoice.
+      schema:
+        type: string
+        format: uuid
+      example: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+  schemas:
+    InvoiceKind:
+      type: string
+      description: >-
+        `PERIOD`: one period of the agreement's billing schedule (the one-time order, a plan's cycle,
+        a placement's month). `ADDITIONAL`: an extra charge (overtime, a late-cancellation fee, ...).
+      enum: [PERIOD, ADDITIONAL]
+    InvoiceStatus:
+      type: string
+      description: >-
+        Design §8.5. `DRAFT` has no number yet. `ISSUED` is owed but not yet due; `DUE` is past its due
+        date, within the grace period; `OVERDUE` is still unpaid after it. `VOID` is a discarded draft,
+        or an invoice credited in full before anything was paid.
+      enum: [DRAFT, ISSUED, DUE, OVERDUE, PARTLY_PAID, PAID, VOID, WRITTEN_OFF]
+    InvoiceItem:
+      type: string
+      description: What a line charges for. Clients show it in the customer's language.
+      enum: [VISIT, MONTHLY_FEE, OVERTIME, EXTENSION, LATE_CANCELLATION_FEE, DAMAGE_RECOVERY]
+    CreditNoteReason:
+      type: string
+      enum: [PARTIAL_REFUND, GOODWILL, PLACEMENT_GAP, CORRECTION]
+    InvoiceSummary:
+      type: object
+      description: >-
+        An invoice without its lines, credit notes and payments. `number`, `issuedAt`, `dueAt` and
+        `overdueAt` are absent while it is a draft (and on a discarded draft); the billing schedule and
+        period fields are absent on an additional invoice.
+      required: [id, agreementId, kind, status, payerCustomerId, total, credited, paid, balance]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/InvoiceKind'
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        number:
+          type: string
+          description: Its number in the market's invoice series, given when it is issued, with no gaps.
+          maxLength: 32
+        payerCustomerId:
+          type: string
+          format: uuid
+        billingScheduleId:
+          type: string
+          format: uuid
+        periodNumber:
+          type: integer
+          minimum: 0
+        periodStartsOn:
+          type: string
+          format: date
+          description: The period's first local date.
+        periodEndsOn:
+          type: string
+          format: date
+          description: The first local date after the period.
+        issuedAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+        overdueAt:
+          type: string
+          format: date-time
+          description: When the grace period after the due date ends.
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        credited:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        paid:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        balance:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    Invoice:
+      type: object
+      description: An invoice with its lines, the credit notes against it and the payments allocated to it.
+      required: [id, agreementId, kind, status, payerCustomerId, total, credited, paid, balance, lines, creditNotes,
+                 payments]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/InvoiceKind'
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        number:
+          type: string
+          maxLength: 32
+        payerCustomerId:
+          type: string
+          format: uuid
+        billingScheduleId:
+          type: string
+          format: uuid
+        periodNumber:
+          type: integer
+          minimum: 0
+        periodStartsOn:
+          type: string
+          format: date
+        periodEndsOn:
+          type: string
+          format: date
+        issuedAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+        overdueAt:
+          type: string
+          format: date-time
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        credited:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        paid:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        balance:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceLine'
+        creditNotes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreditNote'
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoicePayment'
+    InvoiceLine:
+      type: object
+      required: [lineNumber, item, quantity, unitAmount, amount]
+      additionalProperties: false
+      properties:
+        lineNumber:
+          type: integer
+          minimum: 1
+        item:
+          $ref: '#/components/schemas/InvoiceItem'
+        quantity:
+          type: integer
+          minimum: 1
+        unitAmount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        occurrenceId:
+          type: string
+          format: uuid
+          description: The occurrence (visit or shift) the line charges, when it is for one.
+        priceSnapshotId:
+          type: string
+          format: uuid
+          description: The price snapshot the amount comes from, when there is one.
+    CreditNote:
+      type: object
+      required: [id, number, reason, amount, issuedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          description: Its number in the market's credit-note series.
+          maxLength: 32
+        reason:
+          $ref: '#/components/schemas/CreditNoteReason'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        issuedAt:
+          type: string
+          format: date-time
+    InvoicePayment:
+      type: object
+      description: The part of one payment allocated to the invoice.
+      required: [paymentId, amount, allocatedAt]
+      additionalProperties: false
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        allocatedAt:
+          type: string
+          format: date-time
+    InvoiceList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceSummary'

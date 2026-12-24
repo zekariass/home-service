@@ -37,6 +37,8 @@ tags:
     description: Service catalogue and service forms (catalogue module)
   - name: booking
     description: Service requests and offers, from submission to acceptance (booking module)
+  - name: billing
+    description: Invoices and credit notes (billing module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -126,6 +128,10 @@ paths:
     $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D~1sending'
   /api/v1/admin/offers/{offerId}/withdrawal:
     $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D~1withdrawal'
+  /api/v1/invoices:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1invoices'
+  /api/v1/invoices/{invoiceId}:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1invoices~1%7BinvoiceId%7D'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:

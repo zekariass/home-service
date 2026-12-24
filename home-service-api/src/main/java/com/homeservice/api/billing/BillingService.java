@@ -1,0 +1,338 @@
+package com.homeservice.api.billing;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.homeservice.api.billing.persistence.BillingScheduleEntity;
+import com.homeservice.api.billing.persistence.BillingScheduleRepository;
+import com.homeservice.api.billing.persistence.InvoiceEntity;
+import com.homeservice.api.billing.persistence.InvoiceRepository;
+import com.homeservice.api.markets.BusinessCalendarService;
+import com.homeservice.api.markets.MarketService;
+import com.homeservice.api.scheduling.agreement.AgreementEvent;
+import com.homeservice.api.scheduling.agreement.AgreementKind;
+import com.homeservice.api.scheduling.agreement.AgreementNotFoundException;
+import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.AgreementStatus;
+import com.homeservice.api.scheduling.agreement.AgreementView;
+import com.homeservice.api.scheduling.agreement.HolidayRule;
+import com.homeservice.api.scheduling.agreement.LockReason;
+import com.homeservice.api.scheduling.agreement.OccurrenceView;
+import com.homeservice.api.scheduling.agreement.ScheduleRule;
+import com.homeservice.api.scheduling.agreement.ScheduleView;
+import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
+import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.timers.TimerRequest;
+import com.homeservice.api.shared.timers.TimerTarget;
+import com.homeservice.api.shared.timers.Timers;
+
+/**
+ * The billing module's published API for billing schedules (Design §4.3, §15.7): an agreement's
+ * billing schedule generates its invoices, one per period.
+ * <p>
+ * <b>Starting billing</b> is the booking module's step after creating the agreement
+ * ({@link #startBilling}, Plan P1.A1: "acceptance that creates the agreement and its first
+ * invoice"), in the same transaction, so the agreement and its first invoice commit together. It
+ * opens the schedule and issues period 0 at once: the one-time order, a plan's first cycle, a
+ * placement's first month (Design §10.1: the customer pays when accepting).
+ * <ul>
+ * <li>One-time order: one invoice with one line for its occurrence at the agreed price, due before
+ * the visit; the occurrence is locked as invoiced ({@link LockReason#INVOICED}).</li>
+ * <li>Recurring plan: one invoice per cycle of {@code home-service.billing.plan-cycle}, charging the
+ * schedule's visits in the cycle at the agreed price per visit ({@code BillingPeriods}), due before
+ * the cycle's first visit.</li>
+ * <li>Placement: one invoice per month from its start, of the agreed monthly fee, due before the
+ * month's first shift.</li>
+ * </ul>
+ * Each later period is issued by a timer {@code home-service.billing.issue-lead-time} before it
+ * starts, until the schedule has no more periods or the agreement ended.
+ * <p>
+ * When the agreement's first invoice is paid, billing confirms the first payment on the agreement
+ * (its {@code CONFIRM_PAYMENT}, or {@code START_TRIAL} for a placement), as the agreement's
+ * transition table expects ({@code AgreementActivation}).
+ * <p>
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open question 3): changes after a
+ * period is invoiced (a skipped or rescheduled visit, a pause, a scope change, a placement ending
+ * mid-month) are not reflected in issued invoices; credit notes or additional invoices correct them
+ * by the policies (P1.R1). Whether a placement's last month is pro-rated is not decided (built: a
+ * whole month).
+ * <p>
+ * <b>Market scope.</b> Every method works in the caller's {@link MarketScope} and never enters one.
+ */
+@Service
+public class BillingService {
+
+	/** Timer action: issue the next period of a billing schedule. */
+	static final String ISSUE_PERIOD_ACTION = "billing.schedule.issue";
+
+	/** Timer payload key: the period to issue. */
+	static final String PERIOD = "period";
+
+	private static final Actor BILLING = Actor.system("billing-schedule");
+
+	private final BillingScheduleRepository schedules;
+
+	private final InvoiceRepository invoices;
+
+	private final InvoiceService invoiceService;
+
+	private final AgreementService agreements;
+
+	private final MarketService markets;
+
+	private final BusinessCalendarService calendar;
+
+	private final CurrencyDefinitions currencies;
+
+	private final Timers timers;
+
+	private final BillingProperties properties;
+
+	private final Clock clock;
+
+	BillingService(BillingScheduleRepository schedules, InvoiceRepository invoices, InvoiceService invoiceService,
+			AgreementService agreements, MarketService markets, BusinessCalendarService calendar,
+			CurrencyDefinitions currencies, Timers timers, BillingProperties properties, Clock clock) {
+		this.schedules = schedules;
+		this.invoices = invoices;
+		this.invoiceService = invoiceService;
+		this.agreements = agreements;
+		this.markets = markets;
+		this.calendar = calendar;
+		this.currencies = currencies;
+		this.timers = timers;
+		this.properties = properties;
+		this.clock = clock;
+	}
+
+	/**
+	 * Opens the agreement's billing schedule and issues its first invoice. Idempotent per
+	 * agreement: for an agreement already billed, its schedule is returned unchanged.
+	 * @param source the channel the agreement came from, for example {@code customer-app}
+	 * @throws AgreementNotFoundException if the market has no such agreement
+	 * @throws BillingRefusedException if the agreement has ended, or its price is not in the
+	 * market's currency
+	 * @throws InvoiceNumberingNotConfiguredException if the market has no invoice number series
+	 */
+	@Transactional
+	public BillingScheduleView startBilling(UUID agreementId, String source) {
+		MarketScope.require();
+		Optional<BillingScheduleEntity> existing = this.schedules.findByAgreementId(agreementId);
+		if (existing.isPresent()) {
+			return BillingViews.schedule(existing.get());
+		}
+		AgreementView agreement = this.agreements.get(agreementId);
+		if (agreement.status().isTerminal()) {
+			throw new BillingRefusedException(BillingRefusedException.Reason.AGREEMENT_ENDED,
+					"Agreement " + agreementId + " has ended");
+		}
+		String currency = agreement.agreedPrice().currency();
+		if (!currency.equals(this.markets.currentMarket().defaultCurrency().code())) {
+			throw new BillingRefusedException(BillingRefusedException.Reason.CURRENCY_NOT_MARKET_CURRENCY,
+					"The agreement's price is not in the market's currency");
+		}
+		BillingCadence cadence = BillingCadence.of(agreement.kind());
+		BillingScheduleEntity schedule = this.schedules.save(new BillingScheduleEntity(agreement.id(),
+				agreement.kind(), agreement.payerCustomerId(), cadence,
+				(cadence == BillingCadence.CYCLE) ? this.properties.planCycleDays() : null,
+				agreement.schedule().rule().startsOn(), agreement.timeZone(), agreement.agreedPrice(),
+				this.currencies.require(currency)));
+		issueDuePeriods(schedule, agreement, source);
+		return BillingViews.schedule(schedule);
+	}
+
+	/** An agreement's billing schedule, if billing has started. */
+	@Transactional(readOnly = true)
+	public Optional<BillingScheduleView> findSchedule(UUID agreementId) {
+		MarketScope.require();
+		return this.schedules.findByAgreementId(agreementId).map(BillingViews::schedule);
+	}
+
+	/**
+	 * The issue timer of a period fired: issues it, and any later one already due, unless the timer
+	 * is stale (the schedule moved on or ended).
+	 */
+	@Transactional
+	void issuePeriod(UUID scheduleId, int period) {
+		Optional<BillingScheduleEntity> found = this.schedules.lockById(scheduleId);
+		if (found.isEmpty() || found.get().getEndedAt() != null || found.get().getNextPeriod() != period) {
+			return;
+		}
+		BillingScheduleEntity schedule = found.get();
+		AgreementView agreement;
+		try {
+			agreement = this.agreements.get(schedule.getAgreementId());
+		}
+		catch (AgreementNotFoundException gone) {
+			schedule.end(period, now());
+			return;
+		}
+		issueDuePeriods(schedule, agreement, "system");
+	}
+
+	/**
+	 * Confirms the agreement's first payment when its first invoice (period 0) is paid. Does nothing
+	 * for any other invoice, or for an agreement that is no longer awaiting payment.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open question 10): built on
+	 * the first invoice paid in full; whether a part payment, or a later invoice, may confirm it is
+	 * not decided.
+	 */
+	@Transactional
+	void confirmFirstPayment(UUID invoiceId) {
+		Optional<InvoiceEntity> invoice = this.invoices.findById(invoiceId);
+		if (invoice.isEmpty() || invoice.get().getKind() != InvoiceKind.PERIOD
+				|| !Integer.valueOf(0).equals(invoice.get().getPeriodNumber())
+				|| invoice.get().getStatus() != InvoiceStatus.PAID) {
+			return;
+		}
+		AgreementView agreement;
+		try {
+			agreement = this.agreements.get(invoice.get().getAgreementId());
+		}
+		catch (AgreementNotFoundException gone) {
+			return;
+		}
+		if (agreement.status() != AgreementStatus.AWAITING_PAYMENT) {
+			return;
+		}
+		AgreementEvent event = (agreement.kind() == AgreementKind.PLACEMENT) ? AgreementEvent.START_TRIAL
+				: AgreementEvent.CONFIRM_PAYMENT;
+		this.agreements.transition(agreement.id(), event, Actor.system("billing"), "system",
+				"invoice " + invoice.get().getNumber() + " paid");
+	}
+
+	/**
+	 * Issues the schedule's next period if its time has come (period 0 always has), and so on until
+	 * one lies ahead, which gets an issue timer. Ends the schedule when the agreement has ended or
+	 * the schedule rule has no more periods.
+	 */
+	private void issueDuePeriods(BillingScheduleEntity schedule, AgreementView agreement, String source) {
+		Instant now = now();
+		ZoneId zone = schedule.getTimeZone();
+		while (true) {
+			int number = schedule.getNextPeriod();
+			if (agreement.status().isTerminal() || (schedule.getCadence() == BillingCadence.SINGLE && number > 0)) {
+				schedule.end(number, now);
+				return;
+			}
+			BillingPeriods.Period period = BillingPeriods.period(schedule.getCadence(), schedule.getAnchorDate(),
+					schedule.getCycleDays(), number);
+			ScheduleRule rule = ruleFor(agreement, BillingPeriods.startOf(period, zone));
+			if (BillingPeriods.afterSchedule(rule, period)) {
+				schedule.end(number, now);
+				return;
+			}
+			if (number > 0) {
+				Instant issueAt = BillingPeriods.issueAt(period, zone, this.properties.issueLeadTime());
+				if (issueAt.isAfter(now)) {
+					waitFor(schedule, number, issueAt);
+					return;
+				}
+			}
+			issue(schedule, agreement, period, rule, source);
+			schedule.waitForPeriod(number + 1, now);
+		}
+	}
+
+	/** The next period lies ahead: remember when, and schedule its timer from that stored time. */
+	private void waitFor(BillingScheduleEntity schedule, int number, Instant issueAt) {
+		schedule.waitForPeriod(number, issueAt);
+		this.timers.schedule(TimerRequest
+			.of(TimerTarget.of(BillingRecords.BILLING_SCHEDULE, schedule.id()), ISSUE_PERIOD_ACTION, issueAt)
+			.withPayload(Map.of(PERIOD, Integer.toString(number)))
+			.withIdempotencyKey(ISSUE_PERIOD_ACTION + ":" + schedule.id() + ":" + number));
+	}
+
+	/** Issues one period's invoice, unless it already has one or charges nothing. */
+	private void issue(BillingScheduleEntity schedule, AgreementView agreement, BillingPeriods.Period period,
+			ScheduleRule rule, String source) {
+		if (this.invoices.findByBillingScheduleIdAndPeriodNumber(schedule.id(), period.number()).isPresent()) {
+			return;
+		}
+		ZoneId zone = schedule.getTimeZone();
+		InvoiceEntity.SchedulePeriod invoicedPeriod = new InvoiceEntity.SchedulePeriod(schedule.id(), period.number(),
+				period.startsOn(), period.endsOn());
+		NewInvoiceLine line;
+		Instant serviceStart;
+		UUID occurrenceToLock = null;
+		switch (schedule.getCadence()) {
+			case SINGLE -> {
+				OccurrenceView occurrence = onlyOccurrence(agreement);
+				line = new NewInvoiceLine(InvoiceItem.VISIT, 1, schedule.getUnitPrice(), occurrence.id(), null);
+				serviceStart = occurrence.startsAt();
+				occurrenceToLock = occurrence.id();
+			}
+			case CYCLE -> {
+				List<LocalDate> visits = BillingPeriods.slotDates(rule, period, skippedHolidays(agreement, period));
+				if (visits.isEmpty()) {
+					return;
+				}
+				line = new NewInvoiceLine(InvoiceItem.VISIT, visits.size(), schedule.getUnitPrice(), null, null);
+				serviceStart = BillingPeriods.slotStart(visits.getFirst(), rule.startTime(), zone);
+			}
+			case MONTH -> {
+				List<LocalDate> shifts = BillingPeriods.slotDates(rule, period, Set.of());
+				line = new NewInvoiceLine(InvoiceItem.MONTHLY_FEE, 1, schedule.getUnitPrice(), null, null);
+				serviceStart = shifts.isEmpty() ? BillingPeriods.startOf(period, zone)
+						: BillingPeriods.slotStart(shifts.getFirst(), rule.startTime(), zone);
+			}
+			default -> throw new IllegalStateException("Unknown cadence " + schedule.getCadence());
+		}
+		InvoiceEntity draft = this.invoiceService.draft(agreement.id(), schedule.getPayerCustomerId(), invoicedPeriod,
+				List.of(line), BILLING, source);
+		this.invoiceService.issueDraft(draft, serviceStart, BILLING, source);
+		if (occurrenceToLock != null) {
+			this.agreements.lock(occurrenceToLock, LockReason.INVOICED);
+		}
+	}
+
+	/** The schedule version in effect when the period starts. */
+	private static ScheduleRule ruleFor(AgreementView agreement, Instant periodStart) {
+		ScheduleView next = agreement.nextSchedule();
+		if (next != null && next.effectiveFrom() != null && !periodStart.isBefore(next.effectiveFrom())) {
+			return next.rule();
+		}
+		return agreement.schedule().rule();
+	}
+
+	/** The one-time order's occurrence: the open one, or the first if none is open. */
+	private OccurrenceView onlyOccurrence(AgreementView agreement) {
+		List<OccurrenceView> occurrences = this.agreements.occurrences(agreement.id());
+		return occurrences.stream()
+			.filter(occurrence -> occurrence.status().isOpen())
+			.findFirst()
+			.orElseGet(() -> occurrences.stream()
+				.findFirst()
+				.orElseThrow(() -> new IllegalStateException("A one-time order has an occurrence")));
+	}
+
+	/** The public holidays in the period, for an agreement that skips them; otherwise none. */
+	private Set<LocalDate> skippedHolidays(AgreementView agreement, BillingPeriods.Period period) {
+		if (agreement.holidayRule() != HolidayRule.SKIP) {
+			return Set.of();
+		}
+		Set<LocalDate> holidays = new HashSet<>();
+		for (int year = period.startsOn().getYear(); year <= period.endsOn().getYear(); year++) {
+			holidays.addAll(this.calendar.publicHolidaysIn(year).keySet());
+		}
+		return holidays;
+	}
+
+	private Instant now() {
+		return BillingPeriods.micros(this.clock.instant());
+	}
+
+}
