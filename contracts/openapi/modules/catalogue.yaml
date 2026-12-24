@@ -1,9 +1,26 @@
 # Contract of the catalogue module (service catalogue and forms). Owned by the catalogue module.
 # Implemented by com.homeservice.api.catalogue.web.CatalogueController.
 #
-# Public, read-only: clients need the catalogue before anyone signs in. The path names the
-# market, like the markets module's reference data. Admin write endpoints come with identity and
-# access (P0.12); until then the catalogue is changed through the module's Java API.
+# Two audiences, separated by path and by schema:
+# - /api/v1/markets/{code}/catalogue/...: public, read-only. Clients need the catalogue before
+#   anyone signs in. The path names the market, like the markets module's reference data.
+# - /api/v1/admin/catalogue/... (P0.29b, Admin's cleaning service and price screen, P0.29c): STAFF
+#   in Admin, with the Admin* schemas, in the market named by `X-Market` (required: a missing header
+#   is answered with 400), with the permissions each operation names (403 without them; customers
+#   and providers are answered with 403). A permission to change never implies the permission to
+#   read: each operation lists every permission it needs. Staff read every service, active or not,
+#   and edit and publish its versioned customer form (Design §5.5, §5.6, P0.20, P0.21); the price
+#   book is the pricing module's (pricing.yaml). Not implemented yet: these operations are
+#   `x-implementation: planned` until the backend task implements them and removes the marker.
+#   OPEN-QUESTION (P0.29b, Q1): which roles hold the permissions is open (identity seeds no roles);
+#   the codes `catalogue.view-services`, `catalogue.manage-forms` and `catalogue.publish-forms`
+#   are proposed here.
+#   Changes to a form version carry its `lockVersion` (a stale one is a 409 `concurrent-change`),
+#   creating, publishing and discarding carry a required `Idempotency-Key` (fulfilment.yaml's
+#   IdempotencyKey: a retry with the same key, path and body gets the first answer again), and
+#   every status change is
+#   recorded in the status history, publication also in the AuditLog. The service records
+#   themselves (texts, variants, scope, zones) are still changed through the module's Java API.
 openapi: 3.1.1
 info:
   title: home-service catalogue module
@@ -246,6 +263,686 @@ paths:
           $ref: './shared.yaml#/components/responses/BadRequest'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/catalogue/services:
+    get:
+      operationId: listAdminCatalogueServices
+      tags: [catalogue]
+      summary: List the services of the market, for staff
+      description: >-
+        Staff: every service of the market named by `X-Market`, active or not, in display order
+        (category, then service), with its texts as edited (including the `needsReview` flag) and
+        the form version in effect. `category` keeps the services of one category; an unknown
+        category gives an empty list. Staff only, with `catalogue.view-services` in the market (403
+        otherwise; customers and providers are answered with 403). A missing `X-Market` header is
+        answered with 400.
+        OPEN-QUESTION (P0.29b, Q1): the permission codes are proposed here, and which roles hold
+        them is open (identity seeds no roles).
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: category
+          in: query
+          required: false
+          description: Code of a category.
+          schema:
+            $ref: '#/components/schemas/Code'
+          example: cleaning
+      responses:
+        '200':
+          description: The market's services.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCatalogueServiceList'
+              example:
+                items:
+                  - code: house-cleaning
+                    categoryCode: cleaning
+                    riskTier: standard
+                    models: [ONE_TIME_VISIT, RECURRING_PLAN]
+                    illustrative: true
+                    active: true
+                    texts:
+                      - language: am
+                        name: የቤት ጽዳት
+                        description: ለማሳያ የቀረበ አገልግሎት፦ የቤት መደበኛ እና ጥልቅ ጽዳት።
+                        needsReview: true
+                      - language: en
+                        name: House cleaning
+                        description: 'Illustrative sample service: regular and deep cleaning of a home.'
+                        needsReview: false
+                    formInEffect:
+                      serviceCode: house-cleaning
+                      version: 1
+                      versionId: 01a2a96c-a780-7101-8000-000000000001
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/catalogue/services/{serviceCode}:
+    parameters:
+      - $ref: '#/components/parameters/ServiceCode'
+    get:
+      operationId: getAdminCatalogueService
+      tags: [catalogue]
+      summary: Read a service with its variants and form versions, for staff
+      description: >-
+        Staff: one service of the market named by `X-Market`, active or not, with every variant
+        (active or not), the coverage zones it is available in, the form version in effect and the
+        form version being prepared (a draft or one awaiting publication), if any. The service record
+        itself is not versioned: its form (here) and its price book (pricing module) are (Design
+        §5.6). Staff only, with `catalogue.view-services` in the market (403 otherwise). A service the
+        market does not have is answered with 404, and a missing `X-Market` header with 400.
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The service.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCatalogueService'
+              example:
+                code: house-cleaning
+                categoryCode: cleaning
+                riskTier: standard
+                models: [ONE_TIME_VISIT, RECURRING_PLAN]
+                illustrative: true
+                active: true
+                texts:
+                  - language: en
+                    name: House cleaning
+                    description: 'Illustrative sample service: regular and deep cleaning of a home.'
+                    needsReview: false
+                variants:
+                  - code: regular
+                    sortOrder: 1
+                    active: true
+                    texts:
+                      - language: en
+                        name: Regular cleaning
+                        description: A standard clean of the home.
+                        needsReview: false
+                  - code: deep
+                    sortOrder: 2
+                    active: true
+                    texts:
+                      - language: en
+                        name: Deep cleaning
+                        description: A thorough clean, including inside cupboards and appliances.
+                        needsReview: false
+                zoneIds:
+                  - 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+                formInEffect:
+                  serviceCode: house-cleaning
+                  version: 1
+                  versionId: 01a2a96c-a780-7101-8000-000000000001
+                formInPreparation:
+                  serviceCode: house-cleaning
+                  version: 2
+                  versionId: 01a2a96c-a780-7101-8000-000000000002
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/catalogue/services/{serviceCode}/form-versions:
+    parameters:
+      - $ref: '#/components/parameters/ServiceCode'
+    get:
+      operationId: listAdminServiceFormVersions
+      tags: [catalogue]
+      summary: List every version of a service's form
+      description: >-
+        Staff: every version of the service's customer form (Design §5.5, §5.6), oldest first, in
+        every status, without their definitions (read one version for its definition). Old versions
+        stay readable for good. Staff only, with `catalogue.view-services` in the market named by
+        `X-Market` (403 otherwise). A service the market does not have is answered with 404.
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The form's versions.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceFormVersionList'
+              example:
+                items:
+                  - serviceCode: house-cleaning
+                    version: 1
+                    versionId: 01a2a96c-a780-7101-8000-000000000001
+                    status: PUBLISHED
+                    lockVersion: 0
+                    inEffect: true
+                    effectiveFrom: '2026-12-24T19:00:00Z'
+                    changeSummary: Illustrative form
+                    contentHash: 4f0c1e8e9b1d2a3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbc
+                    createdAt: '2026-12-24T19:00:00Z'
+                    updatedAt: '2026-12-24T19:00:00Z'
+                  - serviceCode: house-cleaning
+                    version: 2
+                    versionId: 01a2a96c-a780-7101-8000-000000000002
+                    status: DRAFT
+                    lockVersion: 3
+                    inEffect: false
+                    changeSummary: Adds a question about balconies
+                    contentHash: 9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9
+                    createdAt: '2027-01-05T08:00:00Z'
+                    updatedAt: '2027-01-05T09:30:00Z'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    post:
+      operationId: createAdminServiceFormDraft
+      tags: [catalogue]
+      summary: Start the next version of a service's form as a draft
+      description: >-
+        Staff: starts the next version of the service's form as a DRAFT, with a whole definition in
+        the format of `contracts/forms/form-definition.schema.json` (usually the version in effect,
+        edited). The backend checks the definition (422 with every problem, each with its JSON
+        pointer). A form has at most one open version (a draft): another one is answered with 409
+        `config-version-conflict`. Staff only, with `catalogue.manage-forms` and
+        `catalogue.view-services` in the market named by `X-Market` (403 otherwise). The
+        `Idempotency-Key` makes a retry return the first answer instead of a 409.
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminServiceFormDraftInput'
+            example:
+              changeSummary: Adds a question about pets
+              definition:
+                questions:
+                  - id: bedrooms
+                    type: number
+                    required: true
+                    min: 0
+                    max: 10
+                    unit: room
+                    dimension: bedrooms
+                  - id: has_pets
+                    type: boolean
+                    required: true
+                    dimension: has_pets
+                ui:
+                  sections:
+                    - id: home
+                      title:
+                        en:
+                          text: Your home
+                        am:
+                          text: ቤትዎ
+                          needsReview: true
+                      questions: [bedrooms, has_pets]
+                  questions:
+                    bedrooms:
+                      label:
+                        en:
+                          text: Bedrooms
+                      widget: stepper
+                    has_pets:
+                      label:
+                        en:
+                          text: Do you have pets?
+      responses:
+        '201':
+          description: The new draft.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceFormVersion'
+              example:
+                serviceCode: house-cleaning
+                version: 2
+                versionId: 01a2a96c-a780-7101-8000-000000000002
+                status: DRAFT
+                lockVersion: 0
+                inEffect: false
+                changeSummary: Adds a question about pets
+                contentHash: 9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9
+                createdAt: '2027-01-05T08:00:00Z'
+                updatedAt: '2027-01-05T08:00:00Z'
+                definition:
+                  questions:
+                    - id: bedrooms
+                      type: number
+                      required: true
+                      min: 0
+                      max: 10
+                      unit: room
+                      dimension: bedrooms
+                  ui:
+                    sections:
+                      - id: home
+                        title:
+                          en:
+                            text: Your home
+                        questions: [bedrooms]
+                    questions:
+                      bedrooms:
+                        label:
+                          en:
+                            text: Bedrooms
+                        widget: stepper
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CatalogueAdminConflict'
+        '422':
+          $ref: '#/components/responses/CatalogueAdminInvalidInput'
+  /api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}:
+    parameters:
+      - $ref: '#/components/parameters/ServiceCode'
+      - $ref: '#/components/parameters/FormVersionId'
+    get:
+      operationId: getAdminServiceFormVersion
+      tags: [catalogue]
+      summary: Read one version of a service's form
+      description: >-
+        Staff: one version of the service's form, in any status, with its whole definition as
+        edited (texts keep their `needsReview` flag). Staff only, with `catalogue.view-services` in
+        the market named by `X-Market` (403 otherwise). A version that is not one of this service's
+        form versions in the market is answered with 404.
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The form version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceFormVersion'
+              example:
+                serviceCode: house-cleaning
+                version: 1
+                versionId: 01a2a96c-a780-7101-8000-000000000001
+                status: PUBLISHED
+                lockVersion: 0
+                inEffect: true
+                effectiveFrom: '2026-12-24T19:00:00Z'
+                changeSummary: Illustrative form
+                contentHash: 4f0c1e8e9b1d2a3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbc
+                createdAt: '2026-12-24T19:00:00Z'
+                updatedAt: '2026-12-24T19:00:00Z'
+                definition:
+                  questions:
+                    - id: bedrooms
+                      type: number
+                      required: true
+                      min: 0
+                      max: 10
+                      unit: room
+                      dimension: bedrooms
+                  ui:
+                    sections:
+                      - id: home
+                        title:
+                          en:
+                            text: Your home
+                        questions: [bedrooms]
+                    questions:
+                      bedrooms:
+                        label:
+                          en:
+                            text: Bedrooms
+                        widget: stepper
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    put:
+      operationId: updateAdminServiceFormDraft
+      tags: [catalogue]
+      summary: Replace a draft form version's definition
+      description: >-
+        Staff: replaces the whole definition (and the change summary) of a DRAFT version, with the
+        `lockVersion` the editor read: a stale one is answered with 409 `concurrent-change`, so two
+        editors never overwrite each other. A version that is not a draft is answered with 409
+        `config-version-state-conflict`, and an invalid definition with 422. Staff only, with
+        `catalogue.manage-forms` and `catalogue.view-services` in the market named by `X-Market`
+        (403 otherwise).
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminServiceFormDraftUpdate'
+            example:
+              lockVersion: 3
+              changeSummary: Adds a question about pets
+              definition:
+                questions:
+                  - id: bedrooms
+                    type: number
+                    required: true
+                    min: 0
+                    max: 10
+                    unit: room
+                    dimension: bedrooms
+                ui:
+                  sections:
+                    - id: home
+                      title:
+                        en:
+                          text: Your home
+                      questions: [bedrooms]
+                  questions:
+                    bedrooms:
+                      label:
+                        en:
+                          text: Bedrooms
+                      widget: stepper
+      responses:
+        '200':
+          description: The draft, with its new lockVersion.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceFormVersion'
+              example:
+                serviceCode: house-cleaning
+                version: 2
+                versionId: 01a2a96c-a780-7101-8000-000000000002
+                status: DRAFT
+                lockVersion: 4
+                inEffect: false
+                changeSummary: Adds a question about pets
+                contentHash: 0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9
+                createdAt: '2027-01-05T08:00:00Z'
+                updatedAt: '2027-01-05T10:00:00Z'
+                definition:
+                  questions:
+                    - id: bedrooms
+                      type: number
+                      required: true
+                      min: 0
+                      max: 10
+                      unit: room
+                      dimension: bedrooms
+                  ui:
+                    sections:
+                      - id: home
+                        title:
+                          en:
+                            text: Your home
+                        questions: [bedrooms]
+                    questions:
+                      bedrooms:
+                        label:
+                          en:
+                            text: Bedrooms
+                        widget: stepper
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CatalogueAdminConflict'
+        '422':
+          $ref: '#/components/responses/CatalogueAdminInvalidInput'
+  /api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}/publication:
+    parameters:
+      - $ref: '#/components/parameters/ServiceCode'
+      - $ref: '#/components/parameters/FormVersionId'
+    post:
+      operationId: publishAdminServiceFormVersion
+      tags: [catalogue]
+      summary: Publish a draft form version
+      description: >-
+        Staff: publishes a DRAFT version, with the `lockVersion` the publisher read, in effect from
+        `effectiveFrom` (in the future) or from now if it is left out. A published version is never
+        changed again; the version it supersedes stays readable, and requests answered with it keep
+        it. Publication is recorded in the status history and the AuditLog
+        (`config.version.published`). A stale `lockVersion` is answered with 409
+        `concurrent-change`, a version that is not a draft with 409 `config-version-state-conflict`,
+        and an `effectiveFrom` in the past with 422. A form that no longer gives the pricing
+        dimensions of a price book version in effect or scheduled at or after its effective time,
+        with the same kind and codes and from a question that is not marked sensitive, is refused
+        with 422, with each problem's pointer into the definition (code
+        `dimension_used_by_price_book`): change the price book first. The catalogue cannot depend on
+        pricing, so it asks through a check it publishes and pricing implements (an SPI; a backend
+        follow-up). Staff only, with `catalogue.publish-forms` and `catalogue.view-services` in the
+        market named by `X-Market` (403 otherwise).
+        OPEN-QUESTION (P0.29b, Q6): Design §9.2 makes pricing changes maker-checker actions but does
+        not name form changes, and P0.21 publishes a form directly. Placeholder: a direct
+        publication by a holder of `catalogue.publish-forms`. Caveat for the owner: a form change can
+        change prices already in effect without any price approval, because a price book reads the
+        form's pricing dimensions: the new form can set a dimension from another question, or drop a
+        code of a CODES dimension (for example `laundry`, so its charge never applies again). The
+        price test cases are written in dimensions, so they do not show it. The refusal above only
+        stops a form that no longer gives a book's dimensions; it does not stop a change in how the
+        form sets them. Whether form publication needs maker-checker approval too is the owner's
+        to decide.
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminServiceFormPublication'
+            example:
+              lockVersion: 4
+              effectiveFrom: '2027-01-10T21:00:00Z'
+      responses:
+        '200':
+          description: The published version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceFormVersion'
+              example:
+                serviceCode: house-cleaning
+                version: 2
+                versionId: 01a2a96c-a780-7101-8000-000000000002
+                status: PUBLISHED
+                lockVersion: 4
+                inEffect: false
+                effectiveFrom: '2027-01-10T21:00:00Z'
+                changeSummary: Adds a question about pets
+                contentHash: 0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9
+                createdAt: '2027-01-05T08:00:00Z'
+                updatedAt: '2027-01-05T11:00:00Z'
+                definition:
+                  questions:
+                    - id: bedrooms
+                      type: number
+                      required: true
+                      min: 0
+                      max: 10
+                      unit: room
+                      dimension: bedrooms
+                  ui:
+                    sections:
+                      - id: home
+                        title:
+                          en:
+                            text: Your home
+                        questions: [bedrooms]
+                    questions:
+                      bedrooms:
+                        label:
+                          en:
+                            text: Bedrooms
+                        widget: stepper
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CatalogueAdminConflict'
+        '422':
+          $ref: '#/components/responses/CatalogueAdminInvalidInput'
+  /api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}/discard:
+    parameters:
+      - $ref: '#/components/parameters/ServiceCode'
+      - $ref: '#/components/parameters/FormVersionId'
+    post:
+      operationId: discardAdminServiceFormDraft
+      tags: [catalogue]
+      summary: Abandon a draft form version
+      description: >-
+        Staff: abandons a DRAFT form version, with the `lockVersion` they read; it stays readable
+        as DISCARDED, and a new draft can be started (a form has at most one open version). The
+        discard is recorded in the status history. A stale `lockVersion` is answered with 409
+        `concurrent-change`, and a version that is not a draft with 409
+        `config-version-state-conflict`. Staff only, with `catalogue.manage-forms` and
+        `catalogue.view-services` in the market named by `X-Market` (403 otherwise).
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminServiceFormDiscard'
+            example:
+              lockVersion: 4
+              reason: Started from the wrong version.
+      responses:
+        '200':
+          description: The discarded version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceFormVersion'
+              example:
+                serviceCode: house-cleaning
+                version: 2
+                versionId: 01a2a96c-a780-7101-8000-000000000002
+                status: DISCARDED
+                lockVersion: 5
+                inEffect: false
+                changeSummary: Adds a question about pets
+                contentHash: 0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9
+                createdAt: '2027-01-05T08:00:00Z'
+                updatedAt: '2027-01-05T12:00:00Z'
+                definition:
+                  questions:
+                    - id: bedrooms
+                      type: number
+                      required: true
+                      min: 0
+                      max: 10
+                      unit: room
+                      dimension: bedrooms
+                  ui:
+                    sections:
+                      - id: home
+                        title:
+                          en:
+                            text: Your home
+                        questions: [bedrooms]
+                    questions:
+                      bedrooms:
+                        label:
+                          en:
+                            text: Bedrooms
+                        widget: stepper
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CatalogueAdminConflict'
+        '422':
+          $ref: '#/components/responses/CatalogueAdminInvalidInput'
 components:
   parameters:
     ServiceCode:
@@ -256,6 +953,15 @@ components:
       schema:
         $ref: '#/components/schemas/Code'
       example: house-cleaning
+    FormVersionId:
+      name: versionId
+      in: path
+      required: true
+      description: The ID of one version of the service's form.
+      schema:
+        type: string
+        format: uuid
+      example: 01a2a96c-a780-7101-8000-000000000002
   schemas:
     Code:
       type: string
@@ -474,3 +1180,372 @@ components:
             needsReview flag: that is an editorial marker, left out of the public API as for every
             catalogue text. The dimension keys and sensitivities are part of it.
           $ref: '../../forms/form-definition.schema.json#'
+    AdminConfigVersionStatus:
+      type: string
+      description: >-
+        The status of a configuration version (P0.20's ConfigVersionLifecycle, Design §5.6). DRAFT:
+        being edited, the only status whose content can change. PENDING_APPROVAL: sent for
+        maker-checker approval, frozen. PUBLISHED: never changed again; in effect from its
+        `effectiveFrom` until a later published version takes over (see `inEffect`). ARCHIVED:
+        withdrawn after it was superseded, or cancelled before it took effect. REJECTED: refused by
+        the checker. DISCARDED: a draft abandoned before publication. Every version stays readable
+        for good.
+      enum: [DRAFT, PENDING_APPROVAL, PUBLISHED, ARCHIVED, REJECTED, DISCARDED]
+    AdminCatalogueText:
+      type: object
+      description: >-
+        A catalogue text as staff edit it: CatalogueText with its editorial flag. `needsReview` is
+        true for an AI-written or unchecked translation until a native speaker has checked it
+        (AGENTS.md); it never reaches customers.
+      required: [language, name, description, needsReview]
+      additionalProperties: false
+      properties:
+        language:
+          type: string
+          description: BCP 47 language tag.
+          example: en
+        name:
+          type: string
+        description:
+          type: string
+        needsReview:
+          type: boolean
+    AdminFormVersionRef:
+      type: object
+      description: >-
+        One version of a service's form (P0.21): the reference a request, a price book version or a
+        snapshot keeps, to read that version again.
+      required: [serviceCode, version, versionId]
+      additionalProperties: false
+      properties:
+        serviceCode:
+          $ref: '#/components/schemas/Code'
+        version:
+          type: integer
+          minimum: 1
+        versionId:
+          type: string
+          format: uuid
+    AdminCatalogueServiceSummary:
+      type: object
+      required: [code, categoryCode, riskTier, models, illustrative, active, texts]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/Code'
+        categoryCode:
+          $ref: '#/components/schemas/Code'
+        riskTier:
+          $ref: '#/components/schemas/Code'
+        models:
+          type: array
+          description: The models the service allows, in the order of `ServiceModel`.
+          items:
+            $ref: '#/components/schemas/ServiceModel'
+        illustrative:
+          type: boolean
+          description: Whether it is sample data rather than a real offer.
+        active:
+          type: boolean
+          description: Whether customers see it (in an active category).
+        texts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCatalogueText'
+        formInEffect:
+          description: The form version in effect now. Absent when the service has no published form in effect.
+          $ref: '#/components/schemas/AdminFormVersionRef'
+    AdminCatalogueServiceList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCatalogueServiceSummary'
+    AdminCatalogueVariant:
+      type: object
+      required: [code, sortOrder, active, texts]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/Code'
+        sortOrder:
+          type: integer
+          minimum: 1
+        active:
+          type: boolean
+        texts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCatalogueText'
+    AdminCatalogueService:
+      type: object
+      required: [code, categoryCode, riskTier, models, illustrative, active, texts, variants, zoneIds]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/Code'
+        categoryCode:
+          $ref: '#/components/schemas/Code'
+        riskTier:
+          $ref: '#/components/schemas/Code'
+        models:
+          type: array
+          description: The models the service allows, in the order of `ServiceModel`.
+          items:
+            $ref: '#/components/schemas/ServiceModel'
+        illustrative:
+          type: boolean
+          description: Whether it is sample data rather than a real offer.
+        active:
+          type: boolean
+          description: Whether customers see it (in an active category).
+        texts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCatalogueText'
+        variants:
+          type: array
+          description: Every variant, active or not, in display order. A price book prices the active ones.
+          items:
+            $ref: '#/components/schemas/AdminCatalogueVariant'
+        zoneIds:
+          type: array
+          description: The coverage zones the service is available in, ordered by ID.
+          items:
+            type: string
+            format: uuid
+        formInEffect:
+          description: The form version in effect now. Absent when there is none.
+          $ref: '#/components/schemas/AdminFormVersionRef'
+        formInPreparation:
+          description: >-
+            The form version being prepared: a draft, or a version published to take effect later.
+            Absent when there is none.
+          $ref: '#/components/schemas/AdminFormVersionRef'
+    AdminServiceFormVersionSummary:
+      type: object
+      description: >-
+        One version of a service's form, without its definition. `lockVersion` changes with every
+        edit of a draft; send it with the next change.
+      required: [serviceCode, version, versionId, status, lockVersion, inEffect, contentHash, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        serviceCode:
+          $ref: '#/components/schemas/Code'
+        version:
+          type: integer
+          minimum: 1
+        versionId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/AdminConfigVersionStatus'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        inEffect:
+          type: boolean
+          description: Whether this is the version in effect now.
+        effectiveFrom:
+          type: string
+          format: date-time
+          description: When a published version takes, or took, effect (UTC). Absent before publication.
+        changeSummary:
+          type: string
+          maxLength: 500
+          description: The maker's note on what changed. Never personal data.
+        contentHash:
+          type: string
+          description: SHA-256 of the canonical definition, which snapshots and audit entries record.
+          pattern: '^[0-9a-f]{64}$'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AdminServiceFormVersionList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminServiceFormVersionSummary'
+    AdminServiceFormVersion:
+      type: object
+      description: One version of a service's form (AdminServiceFormVersionSummary) with its whole definition, as edited.
+      required: [serviceCode, version, versionId, status, lockVersion, inEffect, contentHash, createdAt, updatedAt, definition]
+      additionalProperties: false
+      properties:
+        serviceCode:
+          $ref: '#/components/schemas/Code'
+        version:
+          type: integer
+          minimum: 1
+        versionId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/AdminConfigVersionStatus'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        inEffect:
+          type: boolean
+          description: Whether this is the version in effect now.
+        effectiveFrom:
+          type: string
+          format: date-time
+          description: When a published version takes, or took, effect (UTC). Absent before publication.
+        changeSummary:
+          type: string
+          maxLength: 500
+          description: The maker's note on what changed. Never personal data.
+        contentHash:
+          type: string
+          description: SHA-256 of the canonical definition, which snapshots and audit entries record.
+          pattern: '^[0-9a-f]{64}$'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        definition:
+          description: >-
+            The definition, both layers, in the format of
+            `contracts/forms/form-definition.schema.json`, with the `needsReview` flags of its
+            translated texts.
+          $ref: '../../forms/form-definition.schema.json#'
+    AdminServiceFormDraftInput:
+      type: object
+      required: [definition]
+      additionalProperties: false
+      properties:
+        definition:
+          description: The whole definition, in the format of `contracts/forms/form-definition.schema.json`.
+          $ref: '../../forms/form-definition.schema.json#'
+        changeSummary:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: What changes, for the version's history. Never personal data.
+    AdminServiceFormDraftUpdate:
+      type: object
+      required: [lockVersion, definition]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        definition:
+          description: The whole definition, replacing the draft's.
+          $ref: '../../forms/form-definition.schema.json#'
+        changeSummary:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: What changes, for the version's history. Never personal data.
+    AdminServiceFormPublication:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        effectiveFrom:
+          type: string
+          format: date-time
+          description: When the version takes effect (UTC), in the future. Left out, it takes effect now.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, for the status history and the AuditLog. Never personal data.
+    AdminServiceFormDiscard:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, for the status history. Never personal data.
+  responses:
+    CatalogueAdminConflict:
+      description: >-
+        409, with one of four problem types. `urn:home-service:problem:concurrent-change` (the shared
+        ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the
+        version at the same time; reload and retry. `urn:home-service:problem:config-version-state-conflict`:
+        the version's status does not allow this, for example editing a published version; retrying
+        does not help. `urn:home-service:problem:config-version-conflict`: the form already has an
+        open version. `urn:home-service:problem:idempotency-request-in-progress`: a request with
+        the same Idempotency-Key is still being handled; retry shortly.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/ConfigVersionStateConflictProblem'
+            openVersion:
+              $ref: '#/components/examples/ConfigVersionConflictProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+    CatalogueAdminInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors`): for example a form definition the backend
+        refuses (each problem with its JSON pointer into the definition), a definition that no
+        longer gives the dimensions of a price book version in effect or scheduled
+        (`dimension_used_by_price_book`), or an `effectiveFrom` in the past. Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without
+        `errors`): this Idempotency-Key was used with another path or body.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            invalidInput:
+              summary: Not acceptable, with what is wrong
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The form definition is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /definition/questions/1/showIf/question
+                    code: unknown_question
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+  examples:
+    ConfigVersionStateConflictProblem:
+      summary: The version's status does not allow this; retrying does not help
+      value:
+        type: urn:home-service:problem:config-version-state-conflict
+        title: Not allowed in the current status
+        status: 409
+        detail: Only a draft version can be changed.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    ConfigVersionConflictProblem:
+      summary: There is already an open version
+      value:
+        type: urn:home-service:problem:config-version-conflict
+        title: Another version is open
+        status: 409
+        detail: This configuration already has an open version. Finish or discard it first.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
