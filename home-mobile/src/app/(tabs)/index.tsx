@@ -19,7 +19,7 @@ import { Screen } from '@/ui/screen';
 
 /**
  * The tile icon of a category, by its code. Categories are data, so an unknown code gets the
- * generic tile. The catalogue has no icon field yet (follow-up in the P1.M0 pull request).
+ * generic tile. The catalogue has no icon field yet (follow-up in https://github.com/zekariass/home-service/pull/65).
  */
 const CATEGORY_ICONS: Readonly<Record<string, IconName>> = { cleaning: 'sparkles' };
 

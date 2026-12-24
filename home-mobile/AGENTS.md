@@ -1,4 +1,4 @@
-This is the customer app: an Expo/React Native app for home-service customers, who book and pay for cleaning, childcare and other help at home (Design §7.1, §16). Many use mid-range and low-end Android phones on slow, unstable networks. Prioritise a small download, offline readability, Amharic and English with equal care, and clear, calm UI. Read the repository's root `AGENTS.md` first; this file adds what is specific to this app.
+This is the customer app: an Expo/React Native app for home-service customers, who book and pay for cleaning, childcare and other help at home (Design §2.1, §6, §16). Many use mid-range and low-end Android phones on slow, unstable networks. Prioritise a small download, offline readability, Amharic and English with equal care, and clear, calm UI. Read the repository's root `AGENTS.md` first; this file adds what is specific to this app.
 
 ## Expo has changed — do not trust your training data
 

@@ -1,6 +1,6 @@
 # home-mobile
 
-The customer app of home-service (Design §7.1): an Expo SDK 58 app for customers to find services, book and pay for help at home, and follow their bookings. Amharic and English, built for Android phones on slow networks, and for iOS.
+The customer app of home-service (Design §2.1, §6): an Expo SDK 58 app for customers to find services, book and pay for help at home, and follow their bookings. Amharic and English, built for Android phones on slow networks, and for iOS.
 
 This is the foundation from task P1.M0: the navigation shell, welcome with language and city, Home with the catalogue's categories from the API, Amharic and English with the Ethiopic font, the API client, the encrypted offline cache, the secure session layer and a sign-in placeholder. Sign-in, services, checkout, bookings and notifications come with P1.M1 to P1.M5. How it is put together, and the rules for changing it, are in [AGENTS.md](AGENTS.md).
 

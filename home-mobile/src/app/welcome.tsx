@@ -35,7 +35,7 @@ export default function WelcomeScreen() {
           }}>
           <Icon name="homeLarge" tint={color.icon.brand} />
         </View>
-        {/* OPEN-QUESTION (D3, Plan §3): the brand name. A placeholder from i18n until it is decided. */}
+        {/* OPEN-QUESTION (D3, Plan §3; https://github.com/zekariass/home-service/pull/65): the brand name. A placeholder from i18n until it is decided. */}
         <AppText variant="titleL" color={color.text.brand}>
           {t('brand.placeholderName')}
         </AppText>
