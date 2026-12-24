@@ -35,6 +35,8 @@ tags:
     description: Sign-in, sessions, step-up verification and maker-checker approvals (identity module)
   - name: catalogue
     description: Service catalogue and service forms (catalogue module)
+  - name: booking
+    description: Service requests and offers, from submission to acceptance (booking module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -78,6 +80,50 @@ paths:
     $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1catalogue~1services~1%7BserviceCode%7D'
   /api/v1/markets/{code}/catalogue/services/{serviceCode}/form:
     $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1catalogue~1services~1%7BserviceCode%7D~1form'
+  /api/v1/requests:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests'
+  /api/v1/requests/{requestId}:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests~1%7BrequestId%7D'
+  /api/v1/requests/{requestId}/submission:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests~1%7BrequestId%7D~1submission'
+  /api/v1/requests/{requestId}/clarification-response:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests~1%7BrequestId%7D~1clarification-response'
+  /api/v1/requests/{requestId}/withdrawal:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests~1%7BrequestId%7D~1withdrawal'
+  /api/v1/requests/{requestId}/offers:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests~1%7BrequestId%7D~1offers'
+  /api/v1/offers/{offerId}:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1offers~1%7BofferId%7D'
+  /api/v1/offers/{offerId}/acceptance:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1offers~1%7BofferId%7D~1acceptance'
+  /api/v1/offers/{offerId}/rejection:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1offers~1%7BofferId%7D~1rejection'
+  /api/v1/admin/requests:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests'
+  /api/v1/admin/requests/{requestId}:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D'
+  /api/v1/admin/requests/{requestId}/submission:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1submission'
+  /api/v1/admin/requests/{requestId}/review:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1review'
+  /api/v1/admin/requests/{requestId}/clarification-request:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1clarification-request'
+  /api/v1/admin/requests/{requestId}/decline:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1decline'
+  /api/v1/admin/requests/{requestId}/withdrawal:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1withdrawal'
+  /api/v1/admin/requests/{requestId}/offers:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1offers'
+  /api/v1/admin/offers/{offerId}:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D'
+  /api/v1/admin/offers/{offerId}/draft:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D~1draft'
+  /api/v1/admin/offers/{offerId}/revisions:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D~1revisions'
+  /api/v1/admin/offers/{offerId}/sending:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D~1sending'
+  /api/v1/admin/offers/{offerId}/withdrawal:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D~1withdrawal'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:
