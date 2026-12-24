@@ -187,7 +187,7 @@ jobs:
         working-directory: contracts
       - name: Test the checker
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: node --test scripts/check-contract.test.mjs
+        run: node --test scripts/check-contract.test.mjs scripts/contract-lint.test.mjs
       - name: Check for breaking changes against the base
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
