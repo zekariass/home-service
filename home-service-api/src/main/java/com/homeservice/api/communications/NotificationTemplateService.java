@@ -1,11 +1,14 @@
 package com.homeservice.api.communications;
 
+import java.sql.SQLException;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import org.hibernate.exception.ConstraintViolationException;
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +31,9 @@ import com.homeservice.api.shared.market.MarketScope;
 public class NotificationTemplateService {
 
 	private static final Pattern TYPE = Pattern.compile("[a-z][a-z0-9]*([-.][a-z0-9]+)*");
+
+	/** The foreign key from a template's market and language to the market's languages. */
+	private static final String LANGUAGE_OFFERED = "notification_templates_language_offered";
 
 	private final NotificationTemplateRepository templates;
 
@@ -72,9 +78,20 @@ public class NotificationTemplateService {
 		int next = templates
 			.findLatestVersion(template.notificationType(), template.channel(), language)
 			.orElse(0) + 1;
-		NotificationTemplateEntity saved = templates.saveAndFlush(new NotificationTemplateEntity(
-				template.notificationType(), template.channel(), language, next, subject, template.body(),
-				template.needsReview(), template.effectiveFrom()));
+		NotificationTemplateEntity saved;
+		try {
+			saved = templates.saveAndFlush(new NotificationTemplateEntity(template.notificationType(),
+					template.channel(), language, next, subject, template.body(), template.needsReview(),
+					template.effectiveFrom()));
+		}
+		catch (DataIntegrityViolationException violation) {
+			// A market that is not active is not checked above; its foreign key still is.
+			if (violates(violation, LANGUAGE_OFFERED)) {
+				throw new InvalidNotificationTemplateException("The market does not offer the language " + language,
+						violation);
+			}
+			throw violation;
+		}
 		return NotificationViews.of(saved);
 	}
 
@@ -109,6 +126,20 @@ public class NotificationTemplateService {
 			throw new InvalidNotificationTemplateException("The market does not offer the language " + language);
 		}
 		return language;
+	}
+
+	/** Whether the violation is of this constraint, by name. */
+	private static boolean violates(DataIntegrityViolationException violation, String constraint) {
+		for (Throwable cause = violation; cause != null; cause = cause.getCause()) {
+			if (cause instanceof ConstraintViolationException hibernate && hibernate.getConstraintName() != null
+					&& hibernate.getConstraintName().equalsIgnoreCase(constraint)) {
+				return true;
+			}
+			if (cause instanceof SQLException sql && sql.getMessage() != null && sql.getMessage().contains(constraint)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static void requireValid(String part, @Nullable String pattern) {

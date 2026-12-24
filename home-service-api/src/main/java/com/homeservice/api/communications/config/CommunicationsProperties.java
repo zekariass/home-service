@@ -79,8 +79,9 @@ public class CommunicationsProperties {
 		private Set<String> criticalNotificationTypes = new LinkedHashSet<>();
 
 		/**
-		 * The channels a critical notice is always sent on, whatever the customer has turned off,
-		 * provided the type has a template on them.
+		 * The channels a critical notice is always sent on, whatever the customer has turned off. A
+		 * critical type must have a template on every minimum channel, in the recipient's language or
+		 * the fallback language, or it cannot be dispatched.
 		 * <p>
 		 * OPEN-QUESTION (https://github.com/zekariass/home-service/issues/24): the minimum channel
 		 * policy is "defined" in the design but its content is not. Illustrative: SMS (reliable on

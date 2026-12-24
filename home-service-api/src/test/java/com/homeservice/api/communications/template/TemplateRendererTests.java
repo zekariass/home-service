@@ -81,7 +81,7 @@ class TemplateRendererTests {
 
 	@ParameterizedTest(name = "{0}")
 	@ValueSource(strings = { "On {day, date, long}", "At {at, time, short}", "{count, choice, 0#none|1#one}",
-			"Hello {0}" })
+			"On {d, Date, long}", "At {t, TIME}", "{count, Choice, 0#none|1#one}", "Hello {0}" })
 	void typedDatesTimesChoicesAndNumberedArgumentsAreRejected(String pattern) {
 		assertThatIllegalArgumentException().isThrownBy(() -> TemplateRenderer.argumentNames(pattern));
 	}

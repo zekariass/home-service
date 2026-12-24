@@ -450,6 +450,11 @@ class NotificationDispatchIntegrationTest {
 		assertThatExceptionOfType(InvalidNotificationTemplateException.class)
 			.as("a language Ethiopia does not offer")
 			.isThrownBy(() -> publish(type, SMS, "sw", "Illustrative notice for {name}."));
+		assertThatExceptionOfType(InvalidNotificationTemplateException.class)
+			.as("a language Uganda, not active yet, does not offer: refused by the database")
+			.isThrownBy(() -> MarketScope.call(UGANDA, () -> templates.publish(new NewNotificationTemplate(type, SMS,
+					"am", null, "የናሙና {name}", true, clock.instant()))))
+			.withMessageContaining("does not offer the language am");
 		assertThatExceptionOfType(InvalidNotificationTemplateException.class).isThrownBy(() -> MarketScope.call(ETHIOPIA,
 				() -> templates.publish(new NewNotificationTemplate(type, NotificationChannel.EMAIL, "en", null,
 						"No subject", false, clock.instant()))));

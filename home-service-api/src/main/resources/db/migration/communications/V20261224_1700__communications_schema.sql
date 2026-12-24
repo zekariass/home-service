@@ -26,7 +26,8 @@ CREATE TABLE notification_templates (
     UNIQUE (market_id, notification_type, channel, language_code, template_version),
     -- For the deliveries' same-market foreign key.
     UNIQUE (id, market_id),
-    FOREIGN KEY (market_id, language_code) REFERENCES market_languages (market_id, language_code),
+    CONSTRAINT notification_templates_language_offered
+        FOREIGN KEY (market_id, language_code) REFERENCES market_languages (market_id, language_code),
     -- An email needs a subject line.
     CHECK (channel <> 'EMAIL' OR subject IS NOT NULL)
 );

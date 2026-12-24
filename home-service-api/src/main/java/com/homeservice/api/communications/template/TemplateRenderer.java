@@ -1,6 +1,7 @@
 package com.homeservice.api.communications.template;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -56,7 +57,8 @@ public final class TemplateRenderer {
 					}
 				}
 				case ARG_TYPE -> {
-					String type = parsed.getSubstring(part);
+					// ICU matches argument types case-insensitively ({d, Date, long} is a date).
+					String type = parsed.getSubstring(part).toLowerCase(Locale.ROOT);
 					if (REJECTED_SIMPLE_TYPES.contains(type)) {
 						throw new IllegalArgumentException("Templates do not use " + type
 								+ " arguments: pass a TemplateArgument.date or .time, which is formatted for the market");
