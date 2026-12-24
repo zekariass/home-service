@@ -188,6 +188,8 @@ CREATE TABLE provider_documents (
     created_at            timestamptz  NOT NULL,
     updated_at            timestamptz  NOT NULL,
     CONSTRAINT provider_documents_id_market_id_key UNIQUE (id, market_id),
+    -- The key a stage record points at: a document of the same provider, in the same market.
+    CONSTRAINT provider_documents_id_provider_market_key UNIQUE (id, provider_id, market_id),
     CONSTRAINT provider_documents_provider_fkey FOREIGN KEY (provider_id, market_id) REFERENCES providers (id, market_id),
     CONSTRAINT provider_documents_id_type_for_identity
         CHECK ((kind = 'IDENTITY_DOCUMENT') = (id_type_code IS NOT NULL)),
@@ -200,6 +202,11 @@ CREATE UNIQUE INDEX provider_documents_one_verified ON provider_documents (provi
     WHERE status = 'VERIFIED';
 CREATE INDEX provider_documents_queue ON provider_documents (market_id, status, submitted_at);
 CREATE INDEX provider_documents_provider ON provider_documents (provider_id, id);
+
+-- A stage outcome names only a document of its own provider in its own market.
+ALTER TABLE provider_stage_records
+    ADD CONSTRAINT provider_stage_records_document_fkey FOREIGN KEY (document_id, provider_id, market_id)
+        REFERENCES provider_documents (id, provider_id, market_id);
 
 -- The files of a document, kept in P0.16's private file storage (stored_file_id).
 CREATE TABLE provider_document_files (

@@ -68,8 +68,8 @@
 #   POLICE_CLEARANCE and HEALTH_CHECK stage records (outcome, note, who, when) are left out of
 #   `pipeline.stages`; those two checks are left out of `checks` and of eligibility reasons (a
 #   CHECK_NOT_SATISFIED reason they cause carries no `stage`), and eligibility's `eligibleUntil`
-#   is left out when they apply; `currentStage` is left out when it is one of them, and the
-#   `stage` filter refuses them (403); documents of kinds POLICE_CLEARANCE and HEALTH_CERTIFICATE
+#   is left out when they apply; `currentStage` is left out when it is one of them or a later
+#   stage (TRAINING, ACTIVATION), and the `stage` filter refuses those four (403); documents of kinds POLICE_CLEARANCE and HEALTH_CERTIFICATE
 #   are left out of every list and answered as if they did not exist (404) when named. Without
 #   `provider.view-identity-documents` (IDENTITY_DOCUMENT_NUMBERS), `documentNumber` is left out
 #   of identity documents. A response that leaves something out lists it in `withheld`, which
@@ -80,9 +80,13 @@
 #   settled; Design §12.2 and §12.4 cover household data only, and a change from SATISFIED to
 #   NOT_SATISFIED before `validUntil` reveals a failed check, which for HEALTH_CHECK is health
 #   data (§16). Placeholder: only staff with `provider.view-vetting-details` see it, as above;
-#   other staff see only that a requirement is not met. For an APPLICANT, a missing
-#   `currentStage` therefore tells such a caller that a vetting stage is current, which is no
-#   more than the placeholder discloses (a requirement is not met), never its outcome.
+#   other staff see only that a requirement is not met. The `currentStage` rule is the simplest
+#   one that discloses no vetting outcome: a `currentStage` before POLICE_CLEARANCE is the
+#   earliest stage still needed, which no vetting outcome can change, and every later value is
+#   withheld (and refused as a filter) whether or not the provider needs a vetting check, since
+#   whether TRAINING or ACTIVATION is current depends on whether the vetting stages passed. For
+#   an APPLICANT, a missing `currentStage` therefore tells such a caller only that the earlier
+#   stages are passed, never a vetting outcome.
 # - Home location (§7.2: used for distance, never shown to customers). Records show only
 #   `homeZoneId`, the coverage zone the location falls in. The coordinates are read on their own
 #   with `getProviderHomeLocation` (needs `provider.view-home-location`), so seeing them is a
@@ -98,7 +102,8 @@
 #   document's files; for a photo, a photo upload of that provider record. Any other `fileId`,
 #   including a file of another document or the record's own document files on a photo path, is
 #   answered with 404. Signed URLs are secrets: clients never log, cache or share them, and
-#   responses carrying them or exact coordinates are sent with `Cache-Control: no-store`.
+#   responses carrying them, exact coordinates or document numbers are sent with
+#   `Cache-Control: no-store`.
 #   Document files are classified SENSITIVE (P0.16), whose retention applies (Q15).
 # - Audit (AuditLog, Design §15.5): every response that includes vetting details, document
 #   numbers or home coordinates is recorded as an access (who, which record, which section, when;
@@ -113,7 +118,9 @@
 #   (Design §16 "consent records", §19.8 "which checks are available and legally permitted").
 #   Placeholder: this contract captures no consent; P1.B1 must not accept POLICE_CLEARANCE or
 #   HEALTH_CERTIFICATE documents, or record the POLICE_CLEARANCE or HEALTH_CHECK stages, in
-#   production until the owner resolves it.
+#   production until the owner resolves it. While processing is off (the default), starting,
+#   uploading to, completing, submitting or verifying such a document, and recording either stage,
+#   is answered with 422 `vetting_processing_disabled`.
 #
 # Status domains. Design §8.5 lists no provider status domain, and §7.3 lists the pipeline
 # stages. Proposed transitions, the input to P1.B1's transition tables (event and actor in
@@ -1678,7 +1685,8 @@ paths:
         provider lock (422 `document_not_verified`); its `expiresOn` is stored as the stage's
         `validUntil`. Recording the stage again on a newer document moves the check onto it. A
         FAILED outcome rests on no document (a `documentId` sent with it is kept only as a
-        reference) and has no `validUntil`. The timers of the document an earlier PASSED outcome
+        reference) and has no `validUntil`. A `documentId`, with either outcome, must name a
+        document of this provider (422 `unknown_document` otherwise). The timers of the document an earlier PASSED outcome
         rested on are cancelled once no PASSED stage rests on it (file header, "Document expiry").
         Allowed while the provider is APPLICANT, ACTIVE or SUSPENDED (409 otherwise). A FAILED check
         of an ACTIVE provider makes them ineligible for the services that need it, without changing
@@ -2216,6 +2224,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -2260,6 +2270,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -2306,6 +2318,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -2341,6 +2355,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -2436,6 +2452,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -2535,6 +2553,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -2599,6 +2619,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -2652,6 +2674,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -2703,6 +2727,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -2764,6 +2790,8 @@ paths:
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -3349,8 +3377,9 @@ components:
       required: false
       description: >-
         Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline
-        board (P1.B2). POLICE_CLEARANCE and HEALTH_CHECK need `provider.view-vetting-details` (403
-        without it, the same body as every refusal; Q25).
+        board (P1.B2). POLICE_CLEARANCE and every later stage (HEALTH_CHECK, TRAINING, ACTIVATION)
+        need `provider.view-vetting-details` (403 without it, the same body as every refusal;
+        Q25), as their `currentStage` is withheld without it.
       schema:
         $ref: '#/components/schemas/PipelineStage'
     ActivatedCategoryFilter:
@@ -3458,8 +3487,8 @@ components:
   headers:
     NoStore:
       description: >-
-        `no-store`: the response holds a signed URL or exact coordinates, which no browser,
-        proxy or app cache may keep.
+        `no-store`: the response holds a signed URL, exact coordinates or a document number, which
+        no browser, proxy or app cache may keep.
       schema:
         type: string
         enum: [no-store]
@@ -3729,8 +3758,9 @@ components:
           description: >-
             The earliest stage the applicant still needs that is not PASSED (Q3); absent once the
             provider is activated, and for closed applications. Left out when it is
-            POLICE_CLEARANCE or HEALTH_CHECK and the caller lacks `provider.view-vetting-details`
-            (Q25).
+            POLICE_CLEARANCE or a later stage (HEALTH_CHECK, TRAINING, ACTIVATION) and the caller
+            lacks `provider.view-vetting-details`: a later stage would show that the vetting stages
+            passed (Q25, file header).
         stages:
           type: array
           description: >-
@@ -3792,7 +3822,7 @@ components:
       description: >-
         A section left out of the response because the caller lacks its permission.
         VETTING_DETAILS (`provider.view-vetting-details`): the POLICE_CLEARANCE and HEALTH_CHECK
-        stage records and checks, a `currentStage` that is one of them, their `stage` in
+        stage records and checks, a `currentStage` that is one of them or a later stage, their `stage` in
         eligibility reasons and an `eligibleUntil` that depends on them, and documents of kinds
         POLICE_CLEARANCE and HEALTH_CERTIFICATE (Q25).
         IDENTITY_DOCUMENT_NUMBERS (`provider.view-identity-documents`): `documentNumber` of
@@ -4185,7 +4215,8 @@ components:
             Required to pass IDENTITY_AND_DOCUMENT_VERIFICATION, POLICE_CLEARANCE and HEALTH_CHECK:
             the provider's VERIFIED document of kind IDENTITY_DOCUMENT, POLICE_CLEARANCE or
             HEALTH_CERTIFICATE, checked under the provider lock (422 `document_not_verified` at
-            `/documentId` otherwise). Not allowed for the other stages.
+            `/documentId` otherwise). Not allowed for the other stages. With either outcome, a
+            document of this provider (422 `unknown_document` at `/documentId` otherwise).
         note:
           type: string
           maxLength: 1000

@@ -55,10 +55,15 @@ class DocumentExpiryHandlers {
 					.filter(document -> isStillTimed(document, transitions))
 					.ifPresent(document -> {
 						if (document.getStatus() == ProviderDocumentStatus.VERIFIED) {
+							// Its effect publishes ProviderEligibilityChanged.
 							transitions.apply(document, Event.EXPIRE, Actor.system(ProviderRecords.SYSTEM_NAME),
 									DocumentLifecycle.Context.READY, ProviderRecords.SYSTEM_SOURCE, null);
 						}
-						records.findOptional(document.getProviderId()).ifPresent(records::publishEligibilityChanged);
+						else {
+							// A superseded document a PASSED stage still rests on: the stage's
+							// validUntil has passed, which changes eligibility without a transition.
+							records.findOptional(document.getProviderId()).ifPresent(records::publishEligibilityChanged);
+						}
 					});
 			}
 

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +21,7 @@ import com.homeservice.api.provider.persistence.ProviderQueries.SettingsRow;
 import com.homeservice.api.provider.persistence.ProviderSkillEntity;
 import com.homeservice.api.provider.persistence.ProviderSkillRepository;
 import com.homeservice.api.provider.persistence.StageRecordEntity;
+import com.homeservice.api.shared.statemachine.Actor;
 
 /**
  * Whether a provider record meets a service's requirements (Design §8.1, §3.2; provider.yaml,
@@ -50,19 +52,27 @@ public class ProviderEligibilityService {
 	 */
 	@Transactional(readOnly = true)
 	public ProviderEligibilityView check(UUID providerId, String serviceCode) {
-		return check(providerId, serviceCode, ProviderAccess.BACKEND);
+		return check(providerId, serviceCode, ProviderAccess.BACKEND, null);
 	}
 
 	/**
 	 * Eligibility as the caller may see it: without {@code provider.view-vetting-details}, a
 	 * vetting check's reason carries no stage, and {@code eligibleUntil} is left out when the
-	 * service needs a vetting check (Q25).
+	 * service needs a vetting check (Q25). With that permission, a result for a service that needs
+	 * a vetting check includes vetting details, and is recorded in the AuditLog as an access by
+	 * {@code viewer} (provider.yaml, "Audit"; none for backend callers, whose viewer is null).
+	 * <p>
+	 * Fail-closed: a risk tier without a requirement set in the market makes nobody eligible for
+	 * its services, and is refused with {@code requirements_not_configured} rather than answered
+	 * as "not eligible" (OPEN-QUESTION Q4). Backend callers (assignment) get the same exception and
+	 * treat it as "no candidate".
 	 * @throws ProviderNotFoundException if there is no such provider in the market
 	 * @throws ProviderInvalidInputException {@code unknown_service} for a service not active in the
 	 * market, {@code requirements_not_configured} for a risk tier without a requirement set
 	 */
-	@Transactional(readOnly = true)
-	public ProviderEligibilityView check(UUID providerId, String serviceCode, ProviderAccess access) {
+	@Transactional
+	public ProviderEligibilityView check(UUID providerId, String serviceCode, ProviderAccess access,
+			@Nullable Actor viewer) {
 		ProviderEntity provider = this.records.find(providerId);
 		ServiceView service;
 		try {
@@ -110,6 +120,11 @@ public class ProviderEligibilityService {
 			}
 		}
 		boolean eligible = reasons.isEmpty();
+		if (viewer != null && access.viewVettingDetails()
+				&& set.requiredStages().stream().anyMatch(PipelineStage::isVetting)) {
+			this.records.recordAccess(viewer, "provider.vetting-details.read", ProviderLifecycle.RECORD_TYPE, providerId,
+					Map.of("section", WithheldSection.VETTING_DETAILS.name(), "serviceCode", service.code()));
+		}
 		return new ProviderEligibilityView(providerId, service.code(), service.categoryCode(),
 				service.riskTier().code(), eligible, reasons,
 				(eligible && !dependsOnWithheld) ? eligibleUntil : null, this.records.now(),

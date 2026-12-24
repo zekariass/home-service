@@ -237,7 +237,7 @@ final class ProviderFixtures {
 		this.jdbc.sql("delete from shared_timer where target_type = :type")
 			.param("type", DocumentExpiryTimers.TARGET_TYPE)
 			.update();
-		for (String table : List.of("provider_document_files", "provider_documents", "provider_stage_records",
+		for (String table : List.of("provider_document_files", "provider_stage_records", "provider_documents",
 				"provider_skills", "provider_category_activations", "provider_zones", "providers")) {
 			this.jdbc.sql("delete from " + table).update();
 		}

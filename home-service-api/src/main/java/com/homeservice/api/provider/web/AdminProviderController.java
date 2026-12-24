@@ -243,7 +243,8 @@ class AdminProviderController {
 	ProviderEligibilityResponse getProviderEligibility(@PathVariable UUID providerId,
 			@RequestParam String serviceCode) {
 		Caller caller = this.staff.require(StaffAccess.VIEW_PROVIDERS);
-		return ProviderEligibilityResponse.from(this.eligibility.check(providerId, serviceCode, caller.access()));
+		return ProviderEligibilityResponse
+			.from(this.eligibility.check(providerId, serviceCode, caller.access(), caller.actor()));
 	}
 
 	@GetMapping("/provider-requirements")
@@ -253,10 +254,11 @@ class AdminProviderController {
 	}
 
 	@GetMapping("/providers/{providerId}/documents")
-	AdminProviderDocumentListResponse listProviderDocuments(@PathVariable UUID providerId) {
+	AdminProviderDocumentListResponse listProviderDocuments(@PathVariable UUID providerId,
+			HttpServletResponse response) {
 		Caller caller = this.staff.require(StaffAccess.VIEW_PROVIDERS);
-		return AdminProviderDocumentListResponse
-			.from(this.documents.listForProvider(providerId, caller.access(), caller.actor()));
+		return noStore(response, AdminProviderDocumentListResponse
+			.from(this.documents.listForProvider(providerId, caller.access(), caller.actor())));
 	}
 
 	@PostMapping("/providers/{providerId}/documents")

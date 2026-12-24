@@ -34,7 +34,6 @@ import com.homeservice.api.provider.persistence.StageRecordRepository;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
-import com.homeservice.api.shared.statemachine.TransitionResult;
 
 /**
  * The recruitment pipeline of a provider record (Design §7.3): stage outcomes with who and when,
@@ -56,32 +55,35 @@ public class ProviderPipelineService {
 
 	private final DocumentTransitions documentTransitions;
 
-	private final ProviderService providerService;
+	private final ProviderTransitions transitions;
 
-	private final ProviderProperties properties;
+	private final VettingProcessing vettingProcessing;
 
 	ProviderPipelineService(StageRecordRepository stages, ProviderSkillRepository skills,
 			CategoryActivationRepository activations, ProviderDocumentRepository documents, ProviderRecords records,
-			DocumentTransitions documentTransitions, ProviderService providerService, ProviderProperties properties) {
+			DocumentTransitions documentTransitions, ProviderTransitions transitions, VettingProcessing vettingProcessing) {
 		this.stages = stages;
 		this.skills = skills;
 		this.activations = activations;
 		this.documents = documents;
 		this.records = records;
 		this.documentTransitions = documentTransitions;
-		this.providerService = providerService;
-		this.properties = properties;
+		this.transitions = transitions;
+		this.vettingProcessing = vettingProcessing;
 	}
 
 	/**
 	 * Records PASSED or FAILED for a stage (provider.yaml recordProviderStageOutcome). The document
 	 * stages pass only on the provider's VERIFIED document of their kind, whose {@code expiresOn}
-	 * becomes the stage's {@code validUntil}. The body rules (a note for FAILED, a document for
-	 * passing a document stage, none for other stages) are the caller's, checked before.
-	 * @throws ProviderStateConflictException unless the provider is APPLICANT, ACTIVE or SUSPENDED
+	 * becomes the stage's {@code validUntil}. A {@code documentId}, with either outcome, must name a
+	 * document of this provider (422 {@code unknown_document}). The body rules (a note for FAILED,
+	 * a document for passing a document stage, none for other stages) are the caller's, checked
+	 * before.
+	 * @throws ProviderStateConflictException unless the provider is APPLICANT, ACTIVE or SUSPENDED,
+	 * or the stage outcome table has no row for the change
 	 * @throws ProviderActionForbiddenException for a stage the access does not cover
-	 * @throws ProviderInvalidInputException {@code note_required}, {@code document_not_verified} or
-	 * {@code vetting_processing_disabled}
+	 * @throws ProviderInvalidInputException {@code note_required}, {@code unknown_document},
+	 * {@code document_not_verified} or {@code vetting_processing_disabled}
 	 */
 	@Transactional
 	public ProviderView recordStageOutcome(UUID providerId, long lockVersion, PipelineStage stage,
@@ -95,52 +97,51 @@ public class ProviderPipelineService {
 					stage.isVetting() ? "provider.manage-vetting" : "provider.manage-pipeline");
 		}
 		ProviderEntity provider = this.records.lockForChange(providerId, lockVersion);
-		if (!provider.getStatus().isInPipelineOrActive()) {
+		boolean recordOpen = provider.getStatus().isInPipelineOrActive();
+		if (!recordOpen) {
 			throw new ProviderStateConflictException("Stages are not recorded for a " + provider.getStatus() + " record");
 		}
 		Optional<StageRecordEntity> existing = this.stages.findByProviderIdAndStage(providerId, stage);
 		State from = existing.map(record -> State.of(record.getOutcome())).orElse(State.NOT_RECORDED);
-		TransitionResult<State, StageOutcomeLifecycle.Event> result = ProviderRecords.apply(StageOutcomeLifecycle.TABLE,
-				from, StageOutcomeLifecycle.Event.of(outcome), actor, StageOutcomeLifecycle.Context.NONE);
+		// The row and the actor first: a change the table has no row for is 409 before the body rules.
+		ProviderRecords.apply(StageOutcomeLifecycle.TABLE, from, StageOutcomeLifecycle.Event.of(outcome), actor,
+				StageOutcomeLifecycle.Context.READY);
 		List<InputError> errors = new ArrayList<>();
-		if (stage.isVetting() && !this.properties.vettingProcessingEnabled()) {
+		boolean processingAllowed = !stage.isVetting() || this.vettingProcessing.enabled();
+		if (!processingAllowed) {
 			errors.add(new InputError("/stage", "vetting_processing_disabled"));
 		}
 		if (existing.isPresent() && (note == null || note.isBlank())) {
 			errors.add(new InputError("/note", "note_required"));
 		}
+		ProviderDocumentEntity document = (documentId == null) ? null
+				: this.documents.findById(documentId)
+					.filter(candidate -> candidate.getProviderId().equals(providerId))
+					.orElse(null);
+		if (documentId != null && document == null) {
+			errors.add(new InputError("/documentId", "unknown_document"));
+		}
+		boolean documentVerified = true;
 		LocalDate validUntil = null;
 		if (outcome == StageOutcome.PASSED && stage.documentKind().isPresent()) {
-			ProviderDocumentEntity document = (documentId == null) ? null
-					: this.documents.findById(documentId).orElse(null);
-			if (document == null || !document.getProviderId().equals(providerId)
-					|| document.getKind() != stage.documentKind().get()
-					|| document.getStatus() != ProviderDocumentStatus.VERIFIED) {
-				errors.add(new InputError("/documentId", "document_not_verified"));
-			}
-			else {
+			documentVerified = document != null && document.getKind() == stage.documentKind().get()
+					&& document.getStatus() == ProviderDocumentStatus.VERIFIED;
+			if (documentVerified) {
 				validUntil = document.getExpiresOn();
+			}
+			else if (documentId == null || document != null) {
+				errors.add(new InputError("/documentId", "document_not_verified"));
 			}
 		}
 		ProviderService.throwIfAny(errors);
 		UUID previousDocument = existing.filter(record -> record.getOutcome() == StageOutcome.PASSED)
 			.map(StageRecordEntity::getDocumentId)
 			.orElse(null);
-		ProviderActor recorder = ProviderActor.of(actor);
-		StageRecordEntity record;
-		if (existing.isPresent()) {
-			record = existing.get();
-			record.record(outcome, recorder, this.records.now(), documentId, validUntil, note);
-			this.records.recordTransition(StageOutcomeLifecycle.RECORD_TYPE, record.id(), result,
-					ProviderRecords.STAFF_SOURCE, null);
-		}
-		else {
-			record = this.stages.save(new StageRecordEntity(providerId, stage, outcome, recorder, this.records.now(),
-					documentId, validUntil, note));
-			this.records.recordCreated(StageOutcomeLifecycle.RECORD_TYPE, record.id(), result.to(),
-					result.event().name().toLowerCase(java.util.Locale.ROOT), actor, ProviderRecords.STAFF_SOURCE, null);
-		}
-		this.stages.flush();
+		// Its effect publishes ProviderEligibilityChanged.
+		this.transitions.recordStage(provider, stage, outcome, actor,
+				new StageOutcomeLifecycle.Context(recordOpen, access.mayRecord(stage) && processingAllowed,
+						documentVerified),
+				documentId, validUntil, note, ProviderRecords.STAFF_SOURCE);
 		if (previousDocument != null
 				&& (outcome != StageOutcome.PASSED || !previousDocument.equals(documentId))) {
 			this.documentTransitions.releaseTimersIfUnused(previousDocument);
@@ -151,7 +152,6 @@ public class ProviderPipelineService {
 					providerId, Map.of("stage", stage.name()));
 		}
 		this.records.refreshCurrentStage(provider);
-		this.records.publishEligibilityChanged(provider);
 		this.records.flush();
 		return this.records.view(provider, access, actor);
 	}
@@ -234,11 +234,12 @@ public class ProviderPipelineService {
 			throw new ProviderActionForbiddenException("provider.manage-pipeline");
 		}
 		ProviderEntity provider = this.records.lockForChange(providerId, lockVersion);
-		TransitionResult<ProviderStatus, ProviderLifecycle.Event> transition = null;
-		if (provider.getStatus() != ProviderStatus.ACTIVE) {
-			// APPLICANT activates; every other status is refused by the table (409).
-			transition = ProviderRecords.apply(ProviderLifecycle.TABLE, provider.getStatus(),
-					ProviderLifecycle.Event.ACTIVATE, actor, ProviderLifecycle.Context.NONE);
+		boolean activates = provider.getStatus() != ProviderStatus.ACTIVE;
+		if (activates) {
+			// APPLICANT activates; every other status, or another actor, is refused by the table
+			// (409) before the requirements are checked (422).
+			ProviderRecords.apply(ProviderLifecycle.TABLE, provider.getStatus(), ProviderLifecycle.Event.ACTIVATE, actor,
+					ProviderLifecycle.Context.READY);
 		}
 		Map<String, RequirementSetRow> sets = this.records.requirementSets();
 		Map<PipelineStage, StageRecordEntity> recorded = this.records.stagesOf(providerId);
@@ -278,7 +279,8 @@ public class ProviderPipelineService {
 		if (needsVettingApproval && !access.manageVetting()) {
 			throw new ProviderActionForbiddenException("provider.manage-vetting");
 		}
-		ProviderService.throwIfAny(errors.stream().distinct().toList());
+		List<InputError> missing = errors.stream().distinct().toList();
+		ProviderService.throwIfAny(missing);
 		ProviderActor activator = ProviderActor.of(actor);
 		Set<String> alreadyActive = new HashSet<>(this.records.activeCategoryCodes(providerId));
 		List<String> added = new ArrayList<>();
@@ -289,12 +291,11 @@ public class ProviderPipelineService {
 				added.add(categoryCode);
 			}
 		}
-		if (transition != null) {
-			provider.changeStatus(transition.to(), null, this.records.now());
-			this.records.recordTransition(ProviderLifecycle.RECORD_TYPE, providerId, transition,
-					ProviderRecords.STAFF_SOURCE, null);
-			this.providerService.recordSystemPass(provider, PipelineStage.ACTIVATION);
-			this.records.publishStatusChanged(providerId, transition.from(), transition.to());
+		if (activates) {
+			// The effects pass ACTIVATION (which publishes ProviderEligibilityChanged) and publish
+			// ProviderStatusChanged.
+			this.transitions.changeStatus(provider, ProviderLifecycle.Event.ACTIVATE, actor,
+					new ProviderLifecycle.Context(missing.isEmpty()), ProviderRecords.STAFF_SOURCE, null);
 		}
 		else if (!added.isEmpty()) {
 			this.records.publishEligibilityChanged(provider);

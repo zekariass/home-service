@@ -62,16 +62,18 @@ class AdminProviderDocumentController {
 			@RequestParam(required = false) @Nullable ProviderDocumentKind kind,
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) @Nullable LocalDate expiresBefore,
 			@RequestParam(required = false) @Nullable Integer limit,
-			@RequestParam(required = false) @Nullable String cursor) {
+			@RequestParam(required = false) @Nullable String cursor, HttpServletResponse response) {
 		Caller caller = this.staff.require(StaffAccess.VIEW_PROVIDERS);
-		return AdminProviderDocumentPageResponse.from(this.documents.queue(status, kind, expiresBefore, cursor,
-				AdminProviderController.limit(limit), caller.access(), caller.actor()));
+		return AdminProviderController.noStore(response,
+				AdminProviderDocumentPageResponse.from(this.documents.queue(status, kind, expiresBefore, cursor,
+						AdminProviderController.limit(limit), caller.access(), caller.actor())));
 	}
 
 	@GetMapping("/{documentId}")
-	AdminProviderDocumentResponse getAdminProviderDocument(@PathVariable UUID documentId) {
+	AdminProviderDocumentResponse getAdminProviderDocument(@PathVariable UUID documentId, HttpServletResponse response) {
 		Caller caller = this.staff.require(StaffAccess.VIEW_PROVIDERS);
-		return AdminProviderDocumentResponse.from(this.documents.get(documentId, caller.access(), caller.actor()));
+		return AdminProviderController.noStore(response,
+				AdminProviderDocumentResponse.from(this.documents.get(documentId, caller.access(), caller.actor())));
 	}
 
 	@PostMapping("/{documentId}/files")
@@ -90,50 +92,56 @@ class AdminProviderDocumentController {
 
 	@PostMapping("/{documentId}/files/{fileId}/completion")
 	AdminProviderDocumentResponse completeProviderDocumentFileUpload(@PathVariable UUID documentId,
-			@PathVariable UUID fileId) {
+			@PathVariable UUID fileId, HttpServletResponse response) {
 		Caller caller = this.staff.requireAny(StaffAccess.MANAGE_PIPELINE, StaffAccess.MANAGE_VETTING);
-		return AdminProviderDocumentResponse
-			.from(this.documents.completeUpload(documentId, fileId, caller.actor(), caller.access()));
+		return AdminProviderController.noStore(response,
+				AdminProviderDocumentResponse
+					.from(this.documents.completeUpload(documentId, fileId, caller.actor(), caller.access())));
 	}
 
 	@PostMapping("/{documentId}/submission")
 	AdminProviderDocumentResponse submitProviderDocument(@PathVariable UUID documentId,
-			@Valid @RequestBody LockVersionInput body) {
+			@Valid @RequestBody LockVersionInput body, HttpServletResponse response) {
 		Caller caller = this.staff.requireAny(StaffAccess.MANAGE_PIPELINE, StaffAccess.MANAGE_VETTING);
-		return AdminProviderDocumentResponse
-			.from(this.documents.submit(documentId, body.lockVersion(), caller.actor(), caller.access()));
+		return AdminProviderController.noStore(response,
+				AdminProviderDocumentResponse
+					.from(this.documents.submit(documentId, body.lockVersion(), caller.actor(), caller.access())));
 	}
 
 	@PostMapping("/{documentId}/verification")
 	AdminProviderDocumentResponse verifyProviderDocument(@PathVariable UUID documentId,
-			@Valid @RequestBody DocumentVerificationInput body) {
+			@Valid @RequestBody DocumentVerificationInput body, HttpServletResponse response) {
 		Caller caller = this.staff.requireAny(StaffAccess.MANAGE_PIPELINE, StaffAccess.MANAGE_VETTING);
-		return AdminProviderDocumentResponse.from(this.documents.verify(documentId, body.lockVersion(),
-				body.issuedOn(), body.expiresOn(), body.note(), caller.actor(), caller.access()));
+		return AdminProviderController.noStore(response,
+				AdminProviderDocumentResponse.from(this.documents.verify(documentId, body.lockVersion(),
+						body.issuedOn(), body.expiresOn(), body.note(), caller.actor(), caller.access())));
 	}
 
 	@PostMapping("/{documentId}/rejection")
 	AdminProviderDocumentResponse rejectProviderDocument(@PathVariable UUID documentId,
-			@Valid @RequestBody DocumentRejectionInput body) {
+			@Valid @RequestBody DocumentRejectionInput body, HttpServletResponse response) {
 		Caller caller = this.staff.requireAny(StaffAccess.MANAGE_PIPELINE, StaffAccess.MANAGE_VETTING);
-		return AdminProviderDocumentResponse.from(this.documents.reject(documentId, body.lockVersion(), body.reason(),
-				body.messageToProvider(), caller.actor(), caller.access()));
+		return AdminProviderController.noStore(response,
+				AdminProviderDocumentResponse.from(this.documents.reject(documentId, body.lockVersion(), body.reason(),
+						body.messageToProvider(), caller.actor(), caller.access())));
 	}
 
 	@PostMapping("/{documentId}/withdrawal")
 	AdminProviderDocumentResponse withdrawProviderDocument(@PathVariable UUID documentId,
-			@Valid @RequestBody ProviderActionReason body) {
+			@Valid @RequestBody ProviderActionReason body, HttpServletResponse response) {
 		Caller caller = this.staff.requireAny(StaffAccess.MANAGE_PIPELINE, StaffAccess.MANAGE_VETTING);
-		return AdminProviderDocumentResponse.from(this.documents.withdraw(documentId, body.lockVersion(),
-				body.reason(), caller.actor(), caller.access()));
+		return AdminProviderController.noStore(response,
+				AdminProviderDocumentResponse.from(this.documents.withdraw(documentId, body.lockVersion(),
+						body.reason(), caller.actor(), caller.access())));
 	}
 
 	@PostMapping("/{documentId}/revocation")
 	AdminProviderDocumentResponse revokeProviderDocument(@PathVariable UUID documentId,
-			@Valid @RequestBody ProviderActionReason body) {
+			@Valid @RequestBody ProviderActionReason body, HttpServletResponse response) {
 		Caller caller = this.staff.requireAny(StaffAccess.MANAGE_PIPELINE, StaffAccess.MANAGE_VETTING);
-		return AdminProviderDocumentResponse.from(this.documents.revoke(documentId, body.lockVersion(), body.reason(),
-				caller.actor(), caller.access()));
+		return AdminProviderController.noStore(response,
+				AdminProviderDocumentResponse.from(this.documents.revoke(documentId, body.lockVersion(), body.reason(),
+						caller.actor(), caller.access())));
 	}
 
 }

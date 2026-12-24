@@ -131,6 +131,49 @@ class DocumentExpiryIntegrationTest {
 	}
 
 	@Test
+	void offboardingCancelsTheTimersOfItsVerifiedDocuments() {
+		UUID providerId = this.fixtures.activeCleaner(LocalDate.of(2027, 3, 31)).id();
+		UUID document = verifiedIdentityDocument(providerId);
+		assertThat(this.fixtures.timersOf(document)).hasSize(2)
+			.allSatisfy(timer -> assertThat(timer.status()).isEqualTo(TimerStatus.SCHEDULED));
+
+		inEthiopia(() -> this.fixtures.providers.offboard(providerId, this.fixtures.lockVersion(providerId),
+				"Test reason", STAFF, ALL));
+
+		// A VERIFIED document is not withdrawn; only ending the record cancels its timers.
+		assertThat(this.fixtures.statusOf(document)).isEqualTo("VERIFIED");
+		assertThat(this.fixtures.timersOf(document)).hasSize(2)
+			.allSatisfy(timer -> assertThat(timer.status()).isEqualTo(TimerStatus.CANCELLED));
+	}
+
+	@Test
+	void closingAnApplicationCancelsTheTimersOfItsVerifiedDocuments() {
+		UUID providerId = this.fixtures.applicant().id();
+		this.fixtures.readyForCleaning(providerId, LocalDate.of(2027, 3, 31));
+		UUID document = verifiedIdentityDocument(providerId);
+		assertThat(this.fixtures.timersOf(document)).hasSize(2)
+			.allSatisfy(timer -> assertThat(timer.status()).isEqualTo(TimerStatus.SCHEDULED));
+
+		inEthiopia(() -> this.fixtures.providers.closeApplication(providerId, this.fixtures.lockVersion(providerId),
+				"Test reason", STAFF, ALL));
+
+		assertThat(this.fixtures.statusOf(document)).isEqualTo("VERIFIED");
+		assertThat(this.fixtures.timersOf(document)).hasSize(2)
+			.allSatisfy(timer -> assertThat(timer.status()).isEqualTo(TimerStatus.CANCELLED));
+	}
+
+	private UUID verifiedIdentityDocument(UUID providerId) {
+		return inEthiopia(() -> this.fixtures.documents.listForProvider(providerId, ALL, STAFF))
+			.items()
+			.stream()
+			.filter(document -> document.kind() == ProviderDocumentKind.IDENTITY_DOCUMENT
+					&& document.status() == ProviderDocumentStatus.VERIFIED)
+			.map(ProviderDocumentView::id)
+			.findFirst()
+			.orElseThrow();
+	}
+
+	@Test
 	void aReplacedDocumentKeepsItsTimersUntilTheCheckRestsOnItsReplacement() {
 		UUID providerId = this.fixtures.applicant().id();
 		ProviderDocumentView first = this.fixtures.verified(ProviderDocumentKind.IDENTITY_DOCUMENT, providerId,

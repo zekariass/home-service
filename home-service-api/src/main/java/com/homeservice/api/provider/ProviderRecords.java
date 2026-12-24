@@ -323,12 +323,12 @@ class ProviderRecords {
 					record.getRecordedAt(), record.getDocumentId(), record.getValidUntil(), record.getNote()))
 			.toList();
 		PipelineStage currentStage = provider.getCurrentStage();
-		if (currentStage != null && currentStage.isVetting() && !access.viewVettingDetails()) {
+		if (currentStage != null && currentStage.revealsVettingProgress() && !access.viewVettingDetails()) {
 			currentStage = null;
 		}
 		boolean includesVetting = stageViews.stream().anyMatch(stage -> stage.stage().isVetting())
 				|| checks.stream().anyMatch(check -> check.stage().isVetting())
-				|| (currentStage != null && currentStage.isVetting());
+				|| (currentStage != null && currentStage.revealsVettingProgress());
 		if (includesVetting && viewer != null) {
 			recordAccess(viewer, "provider.vetting-details.read", "provider.provider", id,
 					Map.of("section", WithheldSection.VETTING_DETAILS.name()));
@@ -364,7 +364,7 @@ class ProviderRecords {
 				continue;
 			}
 			PipelineStage stage = provider.getCurrentStage();
-			if (stage != null && stage.isVetting() && !access.viewVettingDetails()) {
+			if (stage != null && stage.revealsVettingProgress() && !access.viewVettingDetails()) {
 				stage = null;
 			}
 			summaries.add(new ProviderSummaryView(id, provider.getReference(), provider.getStatus(), stage,
@@ -386,10 +386,11 @@ class ProviderRecords {
 			.filter(CategoryActivationEntity::isActive)
 			.forEach(activation -> active.computeIfAbsent(activation.getProviderId(), key -> new ArrayList<>())
 				.add(activation.getCategoryCode()));
-		Map<UUID, List<String>> skillCodes = new LinkedHashMap<>();
+		Map<UUID, List<ProviderCandidateView.Skill>> skillsHeld = new LinkedHashMap<>();
 		this.skills.findByProviderIdInOrderBySkillCodeAsc(ids)
-			.forEach(skill -> skillCodes.computeIfAbsent(skill.getProviderId(), key -> new ArrayList<>())
-				.add(skill.getSkillCode()));
+			.forEach(skill -> skillsHeld.computeIfAbsent(skill.getProviderId(), key -> new ArrayList<>())
+				.add(new ProviderCandidateView.Skill(skill.getSkillCode(), skill.getCategoryCode(),
+						skill.getCertificationLevel())));
 		Map<UUID, List<UUID>> coverage = new LinkedHashMap<>();
 		this.zones.findByProviderIdInOrderByCreatedAtAscIdAsc(ids)
 			.stream()
@@ -399,7 +400,7 @@ class ProviderRecords {
 		return rows.stream()
 			.map(provider -> new ProviderCandidateView(provider.id(), provider.getReference(), provider.getStatus(),
 					provider.getFirstName(), provider.getLanguages(), provider.getYearsOfExperience(),
-					active.getOrDefault(provider.id(), List.of()), skillCodes.getOrDefault(provider.id(), List.of()),
+					active.getOrDefault(provider.id(), List.of()), skillsHeld.getOrDefault(provider.id(), List.of()),
 					coverage.getOrDefault(provider.id(), List.of()), provider.getHomeZoneId()))
 			.toList();
 	}

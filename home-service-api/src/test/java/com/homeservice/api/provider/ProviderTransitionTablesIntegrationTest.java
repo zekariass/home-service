@@ -6,6 +6,8 @@ import static com.homeservice.api.provider.ProviderFixtures.inEthiopia;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -17,24 +19,32 @@ import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.provider.persistence.ProviderDocumentRepository;
+import com.homeservice.api.provider.persistence.ProviderRepository;
 import com.homeservice.api.shared.statemachine.SideEffect;
 import com.homeservice.api.shared.statemachine.TransitionRejectedException;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
 import com.homeservice.api.shared.time.TestClock;
+import com.homeservice.api.shared.timers.Timer;
+import com.homeservice.api.shared.timers.TimerStatus;
 
 /**
  * The provider module's three transition tables, every row, guard, disallowed actor and missing
- * (state, event) pair, run against the database. Provider and stage events go through the
- * module's services and the result is read back from the stored status, its history and the side
- * effects observed; document events go through the module's document transition code with the
- * guard context of the fixtures (the services check the guards first and answer 422).
+ * (state, event) pair, run against the database through the module's transition code
+ * ({@link ProviderTransitions}, {@link DocumentTransitions}) with the guard context of the
+ * fixtures (the services check the guards first and answer 409 or 422). The result is read back
+ * from the stored status and its history, and its side effects from what they did: documents
+ * withdrawn, the ACTIVATION stage passed, timers scheduled or cancelled, files released and events
+ * published.
  */
 @IntegrationTest
+@RecordApplicationEvents
 class ProviderTransitionTablesIntegrationTest {
 
 	/** Sunday 10 January 2027, 09:00 in Addis Ababa. */
@@ -42,11 +52,28 @@ class ProviderTransitionTablesIntegrationTest {
 
 	static final String REASON = "Test reason";
 
+	static final LocalDate EXPIRES_ON = LocalDate.parse("2028-01-31");
+
 	@Autowired
 	ApplicationContext context;
 
 	@Autowired
 	DocumentTransitions documentTransitions;
+
+	@Autowired
+	ProviderTransitions providerTransitions;
+
+	@Autowired
+	DocumentExpiryTimers expiryTimers;
+
+	@Autowired
+	ProviderRecords records;
+
+	@Autowired
+	ProviderRepository providerRepository;
+
+	@Autowired
+	ApplicationEvents events;
 
 	@Autowired
 	ProviderDocumentRepository documentRepository;
@@ -74,29 +101,17 @@ class ProviderTransitionTablesIntegrationTest {
 	Stream<DynamicNode> theProviderTable() {
 		return TransitionTableTestFactory.forTable(ProviderLifecycle.TABLE, ProviderTransitionTablesTests.PROVIDER_FIXTURES)
 			.executor((from, event, actor, context) -> {
-				if (from == ProviderStatus.ACTIVE && event == ProviderLifecycle.Event.ACTIVATE) {
-					// Activating categories of an ACTIVE provider is no transition: the service
-					// never applies this pair, so only the table can answer it.
-					return ProviderLifecycle.TABLE.apply(from, event, actor, context);
-				}
 				UUID id = this.fixtures.applicant().id();
-				if (event == ProviderLifecycle.Event.ACTIVATE && from == ProviderStatus.APPLICANT) {
-					this.fixtures.readyForCleaning(id, null);
-				}
 				// An open document shows whether the record's documents were ended.
 				UUID document = this.fixtures.document(ProviderDocumentKind.HEALTH_CERTIFICATE, id, null).id();
 				this.fixtures.forceStatus(id, from);
 				int entries = timeline(ProviderLifecycle.RECORD_TYPE, id).size();
-				long version = this.fixtures.lockVersion(id);
+				this.events.clear();
 
-				unwrapRejection(() -> switch (event) {
-					case ACTIVATE -> this.fixtures.pipeline.activateCategories(id, version, List.of("cleaning"), null,
-							actor, ALL);
-					case SUSPEND -> this.fixtures.providers.suspend(id, version, REASON, actor, ALL);
-					case REINSTATE -> this.fixtures.providers.reinstate(id, version, REASON, actor, ALL);
-					case OFFBOARD -> this.fixtures.providers.offboard(id, version, REASON, actor, ALL);
-					case CLOSE_APPLICATION -> this.fixtures.providers.closeApplication(id, version, REASON, actor, ALL);
-				});
+				ProviderTransitions.StatusApplied applied = unwrapRejection(() -> this.fixtures
+					.inTransaction(() -> this.providerTransitions.changeStatus(
+							this.providerRepository.findById(id).orElseThrow(), event, actor, context, "test-suite",
+							REASON)));
 
 				List<StatusHistoryEntry> timeline = timeline(ProviderLifecycle.RECORD_TYPE, id);
 				assertThat(timeline).hasSize(entries + 1);
@@ -104,11 +119,22 @@ class ProviderTransitionTablesIntegrationTest {
 				assertThat(entry.previousStatus()).isEqualTo(from.name());
 				assertThat(entry.event()).isEqualToIgnoringCase(event.name());
 				ProviderStatus to = ProviderStatus.valueOf(entry.newStatus());
-				assertThat(inEthiopia(() -> this.fixtures.providers.get(id, ALL, ProviderFixtures.STAFF)).status()).isEqualTo(to);
-				List<SideEffect> sideEffects = this.fixtures.statusOf(document).equals("WITHDRAWN")
-						? List.of(ProviderLifecycle.END_RECORD) : List.of();
-				return new TransitionResult<>(ProviderLifecycle.TABLE.name(), from, event, to, entry.actor(),
-						sideEffects);
+				assertThat(to).isEqualTo(applied.result().to());
+				assertThat(inEthiopia(() -> this.fixtures.providers.get(id, ALL, ProviderFixtures.STAFF)).status())
+					.isEqualTo(to);
+				List<SideEffect> observed = new ArrayList<>();
+				if (this.fixtures.statusOf(document).equals("WITHDRAWN")) {
+					observed.add(ProviderLifecycle.END_RECORD);
+				}
+				if (stageOutcome(id, PipelineStage.ACTIVATION).equals("PASSED")) {
+					observed.add(ProviderLifecycle.PASS_ACTIVATION_STAGE);
+				}
+				if (this.events.stream(ProviderStatusChanged.class)
+					.anyMatch(published -> published.providerId().equals(id) && published.from() == from
+							&& published.to() == to)) {
+					observed.add(ProviderLifecycle.PUBLISH_STATUS_CHANGED);
+				}
+				return new TransitionResult<>(ProviderLifecycle.TABLE.name(), from, event, to, entry.actor(), observed);
 			})
 			.tests();
 	}
@@ -125,11 +151,15 @@ class ProviderTransitionTablesIntegrationTest {
 				if (from != StageOutcomeLifecycle.State.NOT_RECORDED) {
 					this.fixtures.record(id, stage, StageOutcome.valueOf(from.name()), null, "Test set-up note");
 				}
+				// Eligibility changes are published for ACTIVE and SUSPENDED providers.
+				this.fixtures.forceStatus(id, ProviderStatus.ACTIVE);
 				StageOutcome outcome = (event == StageOutcomeLifecycle.Event.PASS) ? StageOutcome.PASSED
 						: StageOutcome.FAILED;
+				this.events.clear();
 
-				unwrapRejection(() -> this.fixtures.pipeline.recordStageOutcome(id, this.fixtures.lockVersion(id),
-						stage, outcome, null, "Test note", actor, ALL));
+				unwrapRejection(() -> this.fixtures.inTransaction(() -> this.providerTransitions.recordStage(
+						this.providerRepository.findById(id).orElseThrow(), stage, outcome, actor, context, null, null,
+						"Test note", "test-suite")));
 
 				UUID recordId = this.fixtures.jdbc
 					.sql("select id from provider_stage_records where provider_id = :id and stage = :stage")
@@ -142,12 +172,12 @@ class ProviderTransitionTablesIntegrationTest {
 				StatusHistoryEntry entry = timeline.getLast();
 				assertThat(entry.event()).isEqualToIgnoringCase(event.name());
 				StageOutcomeLifecycle.State to = StageOutcomeLifecycle.State.valueOf(entry.newStatus());
-				assertThat(this.fixtures.jdbc.sql("select outcome from provider_stage_records where id = :id")
-					.param("id", recordId)
-					.query(String.class)
-					.single()).isEqualTo(to.name());
+				assertThat(stageOutcome(id, stage)).isEqualTo(to.name());
+				List<SideEffect> observed = this.events.stream(ProviderEligibilityChanged.class)
+					.anyMatch(published -> published.providerId().equals(id))
+						? List.of(StageOutcomeLifecycle.PUBLISH_ELIGIBILITY_CHANGED) : List.of();
 				return new TransitionResult<>(StageOutcomeLifecycle.TABLE.name(), from, event, to, entry.actor(),
-						List.of());
+						observed);
 			})
 			.tests();
 	}
@@ -159,23 +189,68 @@ class ProviderTransitionTablesIntegrationTest {
 		return TransitionTableTestFactory.forTable(DocumentLifecycle.TABLE, ProviderTransitionTablesTests.DOCUMENT_FIXTURES)
 			.executor((from, event, actor, context) -> {
 				UUID providerId = this.fixtures.applicant().id();
-				UUID id = this.fixtures.document(ProviderDocumentKind.HEALTH_CERTIFICATE, providerId, null).id();
+				// Eligibility changes are published for ACTIVE and SUSPENDED providers.
+				this.fixtures.forceStatus(providerId, ProviderStatus.ACTIVE);
+				UUID id = this.fixtures.document(ProviderDocumentKind.HEALTH_CERTIFICATE, providerId, EXPIRES_ON).id();
+				// A file shows whether the files were deleted; timers, whether they were cancelled.
+				this.fixtures.addAvailableFile(id);
 				this.fixtures.forceDocumentStatus(id, from);
+				if (from == ProviderDocumentStatus.VERIFIED) {
+					inEthiopia(() -> this.fixtures.inTransaction(() -> {
+						this.expiryTimers.schedule(this.documentRepository.findById(id).orElseThrow(),
+								this.records.settings().documentExpiryWarningDays(), this.records.timeZone(),
+								this.records.now());
+						return null;
+					}));
+				}
+				boolean hadTimers = !this.fixtures.timersOf(id).isEmpty();
+				this.events.clear();
 
-				TransitionResult<ProviderDocumentStatus, DocumentLifecycle.Event> result = unwrapRejection(
+				DocumentTransitions.Applied applied = unwrapRejection(
 					() -> this.fixtures.inTransaction(() -> this.documentTransitions.apply(
 							this.documentRepository.findById(id).orElseThrow(), event, actor, context, "test-suite",
 							null)));
 
+				TransitionResult<ProviderDocumentStatus, DocumentLifecycle.Event> result = applied.result();
 				assertThat(this.fixtures.statusOf(id)).isEqualTo(result.to().name());
 				assertThat(timeline(DocumentLifecycle.RECORD_TYPE, id).getLast().newStatus())
 					.isEqualTo(result.to().name());
-				return result;
+				List<Timer> timers = this.fixtures.timersOf(id);
+				List<SideEffect> observed = new ArrayList<>();
+				if (!hadTimers && !timers.isEmpty()
+						&& timers.stream().allMatch(timer -> timer.status() == TimerStatus.SCHEDULED)) {
+					observed.add(DocumentLifecycle.SCHEDULE_EXPIRY_TIMERS);
+				}
+				if (hadTimers && timers.stream().allMatch(timer -> timer.status() == TimerStatus.CANCELLED)) {
+					observed.add(DocumentLifecycle.CANCEL_EXPIRY_TIMERS);
+				}
+				if (!applied.filesToDelete().isEmpty() && this.fixtures.jdbc
+					.sql("select count(*) from provider_document_files where document_id = :id and status <> 'REJECTED'")
+					.param("id", id)
+					.query(Long.class)
+					.single() == 0) {
+					observed.add(DocumentLifecycle.DELETE_FILES);
+				}
+				if (this.events.stream(ProviderEligibilityChanged.class)
+					.anyMatch(published -> published.providerId().equals(providerId))) {
+					observed.add(DocumentLifecycle.PUBLISH_ELIGIBILITY_CHANGED);
+				}
+				return new TransitionResult<>(result.table(), result.from(), result.event(), result.to(),
+						result.actor(), observed);
 			})
 			.tests();
 	}
 
 	// --- Helpers ---
+
+	private String stageOutcome(UUID providerId, PipelineStage stage) {
+		return this.fixtures.jdbc
+			.sql("select coalesce(max(outcome), 'NONE') from provider_stage_records where provider_id = :id and stage = :stage")
+			.param("id", providerId)
+			.param("stage", stage.name())
+			.query(String.class)
+			.single();
+	}
 
 	private List<StatusHistoryEntry> timeline(String recordType, UUID recordId) {
 		return inEthiopia(() -> this.fixtures.history.timeline(ETHIOPIA, recordType, recordId));

@@ -11,14 +11,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
+import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,8 +36,6 @@ import com.homeservice.api.provider.persistence.ProviderQueries.ProviderFilter;
 import com.homeservice.api.provider.persistence.ProviderRepository;
 import com.homeservice.api.provider.persistence.ProviderZoneEntity;
 import com.homeservice.api.provider.persistence.ProviderZoneRepository;
-import com.homeservice.api.provider.persistence.StageRecordEntity;
-import com.homeservice.api.provider.persistence.StageRecordRepository;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.reference.ReferenceCodeFormat;
 import com.homeservice.api.shared.reference.ReferenceCodeGenerator;
@@ -56,6 +55,9 @@ public class ProviderService {
 
 	private static final Logger log = LoggerFactory.getLogger(ProviderService.class);
 
+	/** The unique index on the phone numbers of open records (V20261225_1100). */
+	static final String OPEN_PHONE_NUMBER_CONSTRAINT = "providers_open_phone_number";
+
 	static final ReferenceCodeFormat REFERENCE_FORMAT = ReferenceCodeFormat.withPrefix("PV");
 
 	/** The statuses a list shows when none is asked for. */
@@ -66,13 +68,11 @@ public class ProviderService {
 
 	private final ProviderZoneRepository zones;
 
-	private final StageRecordRepository stages;
-
 	private final ProviderQueries queries;
 
 	private final ProviderRecords records;
 
-	private final DocumentTransitions documentTransitions;
+	private final ProviderTransitions transitions;
 
 	private final CoverageService coverage;
 
@@ -82,16 +82,15 @@ public class ProviderService {
 
 	private final TransactionTemplate transactions;
 
-	ProviderService(ProviderRepository providers, ProviderZoneRepository zones, StageRecordRepository stages,
-			ProviderQueries queries, ProviderRecords records, DocumentTransitions documentTransitions,
+	ProviderService(ProviderRepository providers, ProviderZoneRepository zones,
+			ProviderQueries queries, ProviderRecords records, ProviderTransitions transitions,
 			CoverageService coverage, ReferenceCodeGenerator references, FileStorageService storage,
 			PlatformTransactionManager transactionManager) {
 		this.providers = providers;
 		this.zones = zones;
-		this.stages = stages;
 		this.queries = queries;
 		this.records = records;
-		this.documentTransitions = documentTransitions;
+		this.transitions = transitions;
 		this.coverage = coverage;
 		this.references = references;
 		this.storage = storage;
@@ -116,7 +115,7 @@ public class ProviderService {
 		ProviderActor creator = ProviderActor.of(actor);
 		String reference = this.references.next(REFERENCE_FORMAT, code -> this.providers.existsByReference(code.value()))
 			.value();
-		ProviderEntity provider = this.providers.save(new ProviderEntity(reference, input.applicationChannel(),
+		ProviderEntity provider = saveChecked(new ProviderEntity(reference, input.applicationChannel(),
 				input.fullName(), input.firstName(), input.phoneNumber(), input.languages(), input.yearsOfExperience(),
 				distinct(input.appliedCategoryCodes()), input.note(), creator, this.records.now()));
 		if (input.homeLocation() != null) {
@@ -127,25 +126,10 @@ public class ProviderService {
 		}
 		this.records.recordCreated(ProviderLifecycle.RECORD_TYPE, provider.id(), ProviderStatus.APPLICANT, "create",
 				actor, ProviderRecords.STAFF_SOURCE, null);
-		recordSystemPass(provider, PipelineStage.APPLICATION);
+		this.transitions.systemPass(provider, PipelineStage.APPLICATION);
 		this.records.refreshCurrentStage(provider);
 		this.records.flush();
 		return this.records.view(provider, access, actor);
-	}
-
-	/** Records a stage the system passes (APPLICATION, ACTIVATION), with its first history entry. */
-	void recordSystemPass(ProviderEntity provider, PipelineStage stage) {
-		Actor system = Actor.system(ProviderRecords.SYSTEM_NAME);
-		Optional<StageRecordEntity> existing = this.stages.findByProviderIdAndStage(provider.id(), stage);
-		StageOutcomeLifecycle.State from = existing.map(record -> StageOutcomeLifecycle.State.of(record.getOutcome()))
-			.orElse(StageOutcomeLifecycle.State.NOT_RECORDED);
-		TransitionResult<StageOutcomeLifecycle.State, StageOutcomeLifecycle.Event> result = ProviderRecords.apply(
-				StageOutcomeLifecycle.TABLE, from, StageOutcomeLifecycle.Event.PASS, system,
-				StageOutcomeLifecycle.Context.NONE);
-		StageRecordEntity record = this.stages.save(new StageRecordEntity(provider.id(), stage, StageOutcome.PASSED,
-				ProviderActor.SYSTEM, this.records.now(), null, null, null));
-		this.records.recordCreated(StageOutcomeLifecycle.RECORD_TYPE, record.id(), result.to(), "pass", system,
-				ProviderRecords.SYSTEM_SOURCE, null);
 	}
 
 	/**
@@ -159,14 +143,14 @@ public class ProviderService {
 
 	/**
 	 * A page of the market's providers, newest first. The filters carry no personal data.
-	 * @throws ProviderActionForbiddenException for a vetting {@code stage} without the vetting
-	 * permission (Q25)
+	 * @throws ProviderActionForbiddenException without the vetting permission, for a {@code stage}
+	 * that is a vetting stage or comes after one (Q25, {@link PipelineStage#revealsVettingProgress})
 	 */
 	@Transactional(readOnly = true)
 	public ProviderPage list(@Nullable Collection<ProviderStatus> statuses, @Nullable PipelineStage stage,
 			@Nullable String categoryCode, @Nullable String skillCode, @Nullable UUID zoneId,
 			@Nullable String reference, @Nullable String cursor, int limit, ProviderAccess access) {
-		if (stage != null && stage.isVetting() && !access.viewVettingDetails()) {
+		if (stage != null && stage.revealsVettingProgress() && !access.viewVettingDetails()) {
 			throw new ProviderActionForbiddenException("provider.view-vetting-details");
 		}
 		Collection<ProviderStatus> shown = (statuses == null || statuses.isEmpty()) ? DEFAULT_LIST_STATUSES : statuses;
@@ -232,7 +216,7 @@ public class ProviderService {
 	/**
 	 * Changes the fields given and keeps the others (provider.yaml AdminProviderChanges). Not for
 	 * closed or offboarded records (409). Recorded in the AuditLog with the names of the fields
-	 * changed, never their values.
+	 * changed, never their values, and the reason given.
 	 */
 	@Transactional
 	public ProviderView update(UUID providerId, ProviderChanges changes, Actor actor, ProviderAccess access) {
@@ -263,6 +247,7 @@ public class ProviderService {
 				throw new ProviderDuplicateException();
 			}
 			provider.changePhoneNumber(changes.phoneNumber());
+			saveChecked(provider);
 			changed.add("phoneNumber");
 		}
 		if (changes.fullName() != null || changes.firstName() != null) {
@@ -305,10 +290,42 @@ public class ProviderService {
 			changed.add("homeLocation");
 		}
 		this.records.refreshCurrentStage(provider);
+		Map<String, Object> details = new LinkedHashMap<>();
+		details.put("fields", changed);
+		if (changes.reason() != null) {
+			details.put("reason", changes.reason());
+		}
 		this.records.recordAction(actor, "provider.record.changed", ProviderLifecycle.RECORD_TYPE, provider.id(),
-				Map.of("fields", changed));
+				details);
 		this.records.flush();
 		return this.records.view(provider, access, actor);
+	}
+
+	/**
+	 * Saves and flushes the record, answering a concurrent insert or change to the same phone number
+	 * (which the exists check before cannot see) with 409, like the check. The database error, which
+	 * quotes the number, is not kept as the cause: it must not reach the logs.
+	 */
+	ProviderEntity saveChecked(ProviderEntity provider) {
+		try {
+			return this.providers.saveAndFlush(provider);
+		}
+		catch (DataIntegrityViolationException ex) {
+			if (violates(ex, OPEN_PHONE_NUMBER_CONSTRAINT)) {
+				throw new ProviderDuplicateException();
+			}
+			throw ex;
+		}
+	}
+
+	private static boolean violates(Throwable failure, String constraint) {
+		for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+			if (cause instanceof ConstraintViolationException violation
+					&& constraint.equalsIgnoreCase(violation.getConstraintName())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private void replaceZones(UUID providerId, ProviderZoneEntity.Kind kind, List<UUID> zoneIds) {
@@ -407,20 +424,15 @@ public class ProviderService {
 	private StatusOutcome changeStatus(UUID providerId, long lockVersion, Event event, String reason, Actor actor,
 			ProviderAccess access) {
 		ProviderEntity provider = this.records.lockForChange(providerId, lockVersion);
-		TransitionResult<ProviderStatus, Event> result = ProviderRecords.apply(ProviderLifecycle.TABLE,
-				provider.getStatus(), event, actor, ProviderLifecycle.Context.NONE);
-		provider.changeStatus(result.to(), reason, this.records.now());
-		this.records.recordTransition(ProviderLifecycle.RECORD_TYPE, provider.id(), result,
-				ProviderRecords.STAFF_SOURCE, reason);
-		List<UUID> filesToDelete = result.sideEffects().contains(ProviderLifecycle.END_RECORD)
-				? this.documentTransitions.endRecord(provider.id(), reason) : List.of();
+		ProviderTransitions.StatusApplied applied = this.transitions.changeStatus(provider, event, actor,
+				ProviderLifecycle.Context.READY, ProviderRecords.STAFF_SOURCE, reason);
+		TransitionResult<ProviderStatus, Event> result = applied.result();
 		this.records.refreshCurrentStage(provider);
 		this.records.recordAction(actor, "provider.status." + event.name().toLowerCase(java.util.Locale.ROOT)
 			.replace('_', '-'), ProviderLifecycle.RECORD_TYPE, provider.id(), Map.of("from", result.from().name(), "to",
 					result.to().name()));
-		this.records.publishStatusChanged(provider.id(), result.from(), result.to());
 		this.records.flush();
-		return new StatusOutcome(this.records.view(provider, access, actor), filesToDelete);
+		return new StatusOutcome(this.records.view(provider, access, actor), applied.filesToDelete());
 	}
 
 	// Validation

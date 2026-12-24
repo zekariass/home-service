@@ -208,6 +208,24 @@ class ProviderContractIntegrationTest {
 	}
 
 	@Test
+	void aProviderOfAnotherMarketIsNotFound() {
+		UUID applicant = UUID.fromString(createApplicant().string("id"));
+		UUID document = this.fixtures.document(ProviderDocumentKind.IDENTITY_DOCUMENT, applicant, null).id();
+		String bothMarkets = this.identity.staffToken(
+				this.identity.staffUser("provider-both-markets", List.of("ET", "UG"), ALL_PERMISSIONS),
+				this.clock.instant());
+		String path = PROVIDERS + "/" + applicant;
+
+		call(HttpMethod.GET, PROVIDER, path, null, "ET", bothMarkets, 200);
+		call(HttpMethod.GET, PROVIDER, path, null, "UG", bothMarkets, 404);
+		call(HttpMethod.GET, PROVIDER + "/documents", path + "/documents", null, "UG", bothMarkets, 404);
+		call(HttpMethod.GET, PROVIDER + "/eligibility", path + "/eligibility?serviceCode=house-cleaning", null, "UG",
+				bothMarkets, 404);
+		call(HttpMethod.GET, DOCUMENT, DOCUMENTS + "/" + document, null, "UG", bothMarkets, 404);
+		call(HttpMethod.GET, DOCUMENT, DOCUMENTS + "/" + document, null, "ET", bothMarkets, 200);
+	}
+
+	@Test
 	void recordChangesMatchTheContract() {
 		IdentityApi.Answer created = createApplicant();
 		String id = created.string("id");

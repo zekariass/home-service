@@ -81,30 +81,27 @@ public class ProviderDocumentService {
 
 	private final DocumentTransitions transitions;
 
-	private final DocumentExpiryTimers timers;
-
 	private final MarketService markets;
 
 	private final FileStorageService storage;
 
-	private final ProviderProperties properties;
+	private final VettingProcessing vettingProcessing;
 
 	private final TransactionTemplate transactions;
 
 	ProviderDocumentService(ProviderDocumentRepository documents, DocumentFileRepository files,
 			ProviderRepository providers, ProviderQueries queries, ProviderRecords records,
-			DocumentTransitions transitions, DocumentExpiryTimers timers, MarketService markets,
-			FileStorageService storage, ProviderProperties properties, PlatformTransactionManager transactionManager) {
+			DocumentTransitions transitions, MarketService markets,
+			FileStorageService storage, VettingProcessing vettingProcessing, PlatformTransactionManager transactionManager) {
 		this.documents = documents;
 		this.files = files;
 		this.providers = providers;
 		this.queries = queries;
 		this.records = records;
 		this.transitions = transitions;
-		this.timers = timers;
 		this.markets = markets;
 		this.storage = storage;
-		this.properties = properties;
+		this.vettingProcessing = vettingProcessing;
 		this.transactions = new TransactionTemplate(transactionManager);
 	}
 
@@ -210,6 +207,7 @@ public class ProviderDocumentService {
 			ProviderAccess access) {
 		ProviderDocumentKind kind = inTransaction(() -> {
 			ProviderDocumentEntity document = handled(documentId, access);
+			refuseUnlessVettingProcessing(document.getKind());
 			requireAwaitingFiles(document);
 			long open = this.files.findByDocumentIdOrderByCreatedAtAscIdAsc(documentId)
 				.stream()
@@ -254,6 +252,7 @@ public class ProviderDocumentService {
 	public ProviderDocumentView completeUpload(UUID documentId, UUID fileId, Actor actor, ProviderAccess access) {
 		DocumentFileEntity pending = inTransaction(() -> {
 			ProviderDocumentEntity document = handled(documentId, access);
+			refuseUnlessVettingProcessing(document.getKind());
 			DocumentFileEntity file = fileOf(document, fileId);
 			if (file.getStatus() == DocumentFileStatus.PENDING && document.getStatus() != ProviderDocumentStatus.AWAITING_FILES) {
 				file.markRejected();
@@ -314,6 +313,7 @@ public class ProviderDocumentService {
 	@Transactional
 	public ProviderDocumentView submit(UUID documentId, long lockVersion, Actor actor, ProviderAccess access) {
 		ProviderDocumentEntity document = handled(documentId, access);
+		refuseUnlessVettingProcessing(document.getKind());
 		ProviderRecords.requireVersion(document, lockVersion);
 		List<DocumentFileEntity> documentFiles = this.files.findByDocumentIdOrderByCreatedAtAscIdAsc(documentId);
 		boolean pending = documentFiles.stream().anyMatch(file -> file.getStatus() == DocumentFileStatus.PENDING);
@@ -369,11 +369,10 @@ public class ProviderDocumentService {
 			this.documents.flush();
 			this.transitions.releaseTimersIfUnused(current.id());
 		}
+		// The dates first: the transition's schedule-expiry-timers effect reads them.
 		document.changeDates(newIssuedOn, newExpiresOn);
 		this.transitions.apply(document, Event.VERIFY, actor, context, ProviderRecords.STAFF_SOURCE, null);
 		document.review(ProviderActor.of(actor), this.records.now(), note, null);
-		this.timers.schedule(document, this.records.settings().documentExpiryWarningDays(), this.records.timeZone(),
-				this.records.now());
 		this.records.recordAction(actor, "provider.document.verified", DocumentLifecycle.RECORD_TYPE, document.id(),
 				Map.of("kind", document.getKind().name()));
 		this.documents.flush();
@@ -412,11 +411,11 @@ public class ProviderDocumentService {
 			ProviderDocumentEntity document = handled(documentId, access);
 			this.records.lock(document.getProviderId());
 			ProviderRecords.requireVersion(document, lockVersion);
-			this.transitions.apply(document, Event.WITHDRAW, actor, DocumentLifecycle.Context.READY,
-					ProviderRecords.STAFF_SOURCE, reason);
+			List<UUID> storedFiles = this.transitions
+				.apply(document, Event.WITHDRAW, actor, DocumentLifecycle.Context.READY, ProviderRecords.STAFF_SOURCE,
+						reason)
+				.filesToDelete();
 			document.review(ProviderActor.of(actor), this.records.now(), reason, null);
-			List<UUID> storedFiles = this.transitions.discardFiles(document.id());
-			this.timers.cancel(document.id());
 			this.documents.flush();
 			return new Withdrawn(view(document, access, actor), storedFiles);
 		});
@@ -434,31 +433,16 @@ public class ProviderDocumentService {
 	public ProviderDocumentView revoke(UUID documentId, long lockVersion, String reason, Actor actor,
 			ProviderAccess access) {
 		ProviderDocumentEntity document = reviewed(documentId, access);
-		ProviderEntity provider = this.records.lock(document.getProviderId());
+		this.records.lock(document.getProviderId());
 		ProviderRecords.requireVersion(document, lockVersion);
+		// Its effects cancel the expiry timers and publish ProviderEligibilityChanged.
 		this.transitions.apply(document, Event.REVOKE, actor, DocumentLifecycle.Context.READY,
 				ProviderRecords.STAFF_SOURCE, reason);
 		document.review(ProviderActor.of(actor), this.records.now(), reason, null);
-		this.timers.cancel(document.id());
 		this.records.recordAction(actor, "provider.document.revoked", DocumentLifecycle.RECORD_TYPE, document.id(),
 				Map.of("kind", document.getKind().name()));
-		this.records.publishEligibilityChanged(provider);
 		this.documents.flush();
 		return view(document, access, actor);
-	}
-
-	/**
-	 * Applies a system event (SUPERSEDE, EXPIRE) to a document, as the module's own reactions do.
-	 * For tests of the transition table.
-	 */
-	@Transactional
-	ProviderDocumentView applySystemEvent(UUID documentId, Event event, Actor actor) {
-		ProviderDocumentEntity document = this.documents.findById(documentId)
-			.orElseThrow(() -> new ProviderDocumentNotFoundException(documentId));
-		this.transitions.apply(document, event, actor, DocumentLifecycle.Context.READY, ProviderRecords.SYSTEM_SOURCE,
-				null);
-		this.documents.flush();
-		return view(document, ProviderAccess.BACKEND, null);
 	}
 
 	// Access
@@ -506,9 +490,16 @@ public class ProviderDocumentService {
 
 	/** OPEN-QUESTION (P1.B0-C, Q27): vetting documents are refused unless processing is enabled. */
 	private void requireVettingProcessing(ProviderDocumentKind kind, String pointer, List<InputError> errors) {
-		if (kind.isVetting() && !this.properties.vettingProcessingEnabled()) {
+		if (kind.isVetting() && !this.vettingProcessing.enabled()) {
 			errors.add(new InputError(pointer, "vetting_processing_disabled"));
 		}
+	}
+
+	/** As {@link #requireVettingProcessing}, refusing at once (422 {@code vetting_processing_disabled}). */
+	private void refuseUnlessVettingProcessing(ProviderDocumentKind kind) {
+		List<InputError> errors = new ArrayList<>();
+		requireVettingProcessing(kind, "", errors);
+		ProviderService.throwIfAny(errors);
 	}
 
 	private static LocalDate expiryKey(@Nullable LocalDate expiresOn) {

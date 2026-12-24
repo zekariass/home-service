@@ -16,41 +16,41 @@
 
 INSERT INTO provider_settings (id, market_id, document_expiry_warning_days, document_expiry_warning_days_illustrative,
                                version, created_at, updated_at)
-VALUES ('01a2b4f0-5c00-7001-9a00-6c2f7d3e1a01', '01a2a257-e900-707e-b680-b0b449442485', 30, true, 0,
-        '2026-12-26T10:00:00Z', '2026-12-26T10:00:00Z');
+VALUES ('01a2acdb-8f80-7001-9a00-6c2f7d3e1a01', '01a2a257-e900-707e-b680-b0b449442485', 30, true, 0,
+        '2026-12-25T11:00:00Z', '2026-12-25T11:00:00Z');
 
 INSERT INTO provider_requirement_sets (id, market_id, risk_tier_code, required_stages, vetting_approval_required,
                                        illustrative, version, created_at, updated_at) VALUES
-    ('01a2b4f0-5c00-7002-8b11-3d4e5f607182', '01a2a257-e900-707e-b680-b0b449442485', 'standard',
+    ('01a2acdb-8f80-7002-8b11-3d4e5f607182', '01a2a257-e900-707e-b680-b0b449442485', 'standard',
      ARRAY['INTERVIEW_AND_SKILLS_ASSESSMENT', 'IDENTITY_AND_DOCUMENT_VERIFICATION', 'REFERENCE_CHECKS', 'TRAINING'],
-     false, true, 0, '2026-12-26T10:00:00Z', '2026-12-26T10:00:00Z'),
-    ('01a2b4f0-5c00-7003-9c22-4e5f60718293', '01a2a257-e900-707e-b680-b0b449442485', 'enhanced-safeguarding',
+     false, true, 0, '2026-12-25T11:00:00Z', '2026-12-25T11:00:00Z'),
+    ('01a2acdb-8f80-7003-9c22-4e5f60718293', '01a2a257-e900-707e-b680-b0b449442485', 'enhanced-safeguarding',
      ARRAY['INTERVIEW_AND_SKILLS_ASSESSMENT', 'IDENTITY_AND_DOCUMENT_VERIFICATION', 'REFERENCE_CHECKS',
            'POLICE_CLEARANCE', 'HEALTH_CHECK', 'TRAINING'],
-     true, true, 0, '2026-12-26T10:00:00Z', '2026-12-26T10:00:00Z');
+     true, true, 0, '2026-12-25T11:00:00Z', '2026-12-25T11:00:00Z');
 
 INSERT INTO provider_skill_definitions (id, market_id, code, category_code, sort_order, illustrative, version,
                                         created_at, updated_at)
-VALUES ('01a2b4f0-5c00-7004-8d33-5f60718293a4', '01a2a257-e900-707e-b680-b0b449442485', 'cleaner', 'cleaning', 1, true,
-        0, '2026-12-26T10:00:00Z', '2026-12-26T10:00:00Z');
+VALUES ('01a2acdb-8f80-7004-8d33-5f60718293a4', '01a2a257-e900-707e-b680-b0b449442485', 'cleaner', 'cleaning', 1, true,
+        0, '2026-12-25T11:00:00Z', '2026-12-25T11:00:00Z');
 
 INSERT INTO provider_skill_definition_names (skill_definition_id, language_code, name, needs_review) VALUES
-    ('01a2b4f0-5c00-7004-8d33-5f60718293a4', 'en', 'Cleaner', false),
-    ('01a2b4f0-5c00-7004-8d33-5f60718293a4', 'am', 'የቤት ጽዳት ባለሙያ', true);
+    ('01a2acdb-8f80-7004-8d33-5f60718293a4', 'en', 'Cleaner', false),
+    ('01a2acdb-8f80-7004-8d33-5f60718293a4', 'am', 'የቤት ጽዳት ባለሙያ', true);
 
 INSERT INTO provider_certification_levels (id, market_id, skill_definition_id, code, sort_order, version, created_at,
                                            updated_at) VALUES
-    ('01a2b4f0-5c00-7005-9e44-60718293a4b5', '01a2a257-e900-707e-b680-b0b449442485',
-     '01a2b4f0-5c00-7004-8d33-5f60718293a4', 'level-1', 1, 0, '2026-12-26T10:00:00Z', '2026-12-26T10:00:00Z'),
-    ('01a2b4f0-5c00-7006-8f55-718293a4b5c6', '01a2a257-e900-707e-b680-b0b449442485',
-     '01a2b4f0-5c00-7004-8d33-5f60718293a4', 'level-2', 2, 0, '2026-12-26T10:00:00Z', '2026-12-26T10:00:00Z'),
-    ('01a2b4f0-5c00-7007-a066-8293a4b5c6d7', '01a2a257-e900-707e-b680-b0b449442485',
-     '01a2b4f0-5c00-7004-8d33-5f60718293a4', 'level-3', 3, 0, '2026-12-26T10:00:00Z', '2026-12-26T10:00:00Z');
+    ('01a2acdb-8f80-7005-9e44-60718293a4b5', '01a2a257-e900-707e-b680-b0b449442485',
+     '01a2acdb-8f80-7004-8d33-5f60718293a4', 'level-1', 1, 0, '2026-12-25T11:00:00Z', '2026-12-25T11:00:00Z'),
+    ('01a2acdb-8f80-7006-8f55-718293a4b5c6', '01a2a257-e900-707e-b680-b0b449442485',
+     '01a2acdb-8f80-7004-8d33-5f60718293a4', 'level-2', 2, 0, '2026-12-25T11:00:00Z', '2026-12-25T11:00:00Z'),
+    ('01a2acdb-8f80-7007-a066-8293a4b5c6d7', '01a2a257-e900-707e-b680-b0b449442485',
+     '01a2acdb-8f80-7004-8d33-5f60718293a4', 'level-3', 3, 0, '2026-12-25T11:00:00Z', '2026-12-25T11:00:00Z');
 
 INSERT INTO provider_certification_level_names (certification_level_id, language_code, name, needs_review) VALUES
-    ('01a2b4f0-5c00-7005-9e44-60718293a4b5', 'en', 'Level 1', false),
-    ('01a2b4f0-5c00-7005-9e44-60718293a4b5', 'am', 'ደረጃ 1', true),
-    ('01a2b4f0-5c00-7006-8f55-718293a4b5c6', 'en', 'Level 2', false),
-    ('01a2b4f0-5c00-7006-8f55-718293a4b5c6', 'am', 'ደረጃ 2', true),
-    ('01a2b4f0-5c00-7007-a066-8293a4b5c6d7', 'en', 'Level 3', false),
-    ('01a2b4f0-5c00-7007-a066-8293a4b5c6d7', 'am', 'ደረጃ 3', true);
+    ('01a2acdb-8f80-7005-9e44-60718293a4b5', 'en', 'Level 1', false),
+    ('01a2acdb-8f80-7005-9e44-60718293a4b5', 'am', 'ደረጃ 1', true),
+    ('01a2acdb-8f80-7006-8f55-718293a4b5c6', 'en', 'Level 2', false),
+    ('01a2acdb-8f80-7006-8f55-718293a4b5c6', 'am', 'ደረጃ 2', true),
+    ('01a2acdb-8f80-7007-a066-8293a4b5c6d7', 'en', 'Level 3', false),
+    ('01a2acdb-8f80-7007-a066-8293a4b5c6d7', 'am', 'ደረጃ 3', true);

@@ -33,6 +33,17 @@ public enum PipelineStage {
 		return this == POLICE_CLEARANCE || this == HEALTH_CHECK;
 	}
 
+	/**
+	 * Whether a provider at this current stage may be past a vetting stage: this stage is a
+	 * vetting stage or comes after one. Without {@code provider.view-vetting-details} such a
+	 * {@code currentStage} is withheld, and filtering by it refused, so no vetting outcome can be
+	 * inferred from it (Q25): a current stage before {@link #POLICE_CLEARANCE} is the earliest
+	 * stage not yet PASSED, which no vetting outcome can change.
+	 */
+	public boolean revealsVettingProgress() {
+		return compareTo(POLICE_CLEARANCE) >= 0;
+	}
+
 	/** Whether staff record it ({@code RecordableStage}); the system records the others. */
 	public boolean isRecordable() {
 		return this != APPLICATION && this != ACTIVATION;

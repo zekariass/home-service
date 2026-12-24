@@ -1,13 +1,16 @@
 package com.homeservice.api.provider;
 
 import com.homeservice.api.shared.statemachine.ActorType;
+import com.homeservice.api.shared.statemachine.Guard;
 import com.homeservice.api.shared.statemachine.SideEffect;
 import com.homeservice.api.shared.statemachine.TransitionTable;
 
 /**
- * The provider status domain (provider.yaml, "Status domains", Q2). Only staff change a status;
- * the activation requirements are checked before the transition, and answered with 422 when they
- * are not met. Activating more categories of an ACTIVE provider is not a status transition.
+ * The provider status domain (provider.yaml, "Status domains", Q2). Only staff change a status.
+ * Activation is guarded by its requirements; the service checks them first and answers 422 with
+ * what is missing, and the guard keeps any other path from skipping them. Activating more
+ * categories of an ACTIVE provider is not a status transition. Every side effect is run by
+ * {@code ProviderTransitions} from the result.
  */
 public final class ProviderLifecycle {
 
@@ -20,38 +23,55 @@ public final class ProviderLifecycle {
 
 	}
 
-	/** The provider status table has no guards: what it would check is answered before, with 422. */
-	public record Context() {
+	/**
+	 * @param activationRequirementsMet every category being activated has SCREENING_CALL and the
+	 * checks of its risk tiers satisfied, a skill of the category, and requirement sets for its tiers
+	 */
+	public record Context(boolean activationRequirementsMet) {
 
-		public static final Context NONE = new Context();
+		/** A context in which every guard holds. */
+		public static final Context READY = new Context(true);
 
 	}
 
-	/** The side effect of offboarding and closing an application (provider.yaml, "Status domains"). */
+	public static final Guard<Context> ACTIVATION_REQUIREMENTS_MET = Guard.of("activation-requirements-met",
+			Context::activationRequirementsMet);
+
+	/** Offboarding and closing an application (provider.yaml, "Status domains"). */
 	public static final SideEffect END_RECORD = SideEffect.named("withdraw-open-documents-and-cancel-document-timers");
+
+	/** Activation records ACTIVATION as PASSED by the system. */
+	public static final SideEffect PASS_ACTIVATION_STAGE = SideEffect.named("pass-activation-stage");
+
+	/** Every status change publishes {@link ProviderStatusChanged}. */
+	public static final SideEffect PUBLISH_STATUS_CHANGED = SideEffect.named("publish-status-changed");
 
 	public static final TransitionTable<ProviderStatus, Event, Context> TABLE = TransitionTable
 		.builder("provider-status", ProviderStatus.class, Event.class, Context.class)
 		.transition(ProviderStatus.APPLICANT, Event.ACTIVATE, ProviderStatus.ACTIVE)
 		.allowedActors(ActorType.STAFF)
+		.guard(ACTIVATION_REQUIREMENTS_MET)
+		.sideEffects(PASS_ACTIVATION_STAGE, PUBLISH_STATUS_CHANGED)
 		.add()
 		.transition(ProviderStatus.APPLICANT, Event.CLOSE_APPLICATION, ProviderStatus.APPLICATION_CLOSED)
 		.allowedActors(ActorType.STAFF)
-		.sideEffects(END_RECORD)
+		.sideEffects(END_RECORD, PUBLISH_STATUS_CHANGED)
 		.add()
 		.transition(ProviderStatus.ACTIVE, Event.SUSPEND, ProviderStatus.SUSPENDED)
 		.allowedActors(ActorType.STAFF)
+		.sideEffects(PUBLISH_STATUS_CHANGED)
 		.add()
 		.transition(ProviderStatus.SUSPENDED, Event.REINSTATE, ProviderStatus.ACTIVE)
 		.allowedActors(ActorType.STAFF)
+		.sideEffects(PUBLISH_STATUS_CHANGED)
 		.add()
 		.transition(ProviderStatus.ACTIVE, Event.OFFBOARD, ProviderStatus.OFFBOARDED)
 		.allowedActors(ActorType.STAFF)
-		.sideEffects(END_RECORD)
+		.sideEffects(END_RECORD, PUBLISH_STATUS_CHANGED)
 		.add()
 		.transition(ProviderStatus.SUSPENDED, Event.OFFBOARD, ProviderStatus.OFFBOARDED)
 		.allowedActors(ActorType.STAFF)
-		.sideEffects(END_RECORD)
+		.sideEffects(END_RECORD, PUBLISH_STATUS_CHANGED)
 		.add()
 		.build();
 

@@ -31,6 +31,9 @@ final class ProviderRequests {
 
 	static final String PHONE_NUMBER = "^\\+[1-9][0-9]{7,14}$";
 
+	/** provider.yaml LanguageCode. */
+	static final String LANGUAGE_CODE = "^[a-z]{2,3}$";
+
 	private ProviderRequests() {
 	}
 
@@ -72,7 +75,8 @@ final class ProviderRequests {
 
 	record AdminProviderInput(@NotNull AssistedApplicationChannel applicationChannel,
 			@NotNull @Size(min = 1, max = 200) String fullName, @NotNull @Size(min = 1, max = 100) String firstName,
-			@NotNull @Pattern(regexp = PHONE_NUMBER) String phoneNumber, @Nullable List<String> languages,
+			@NotNull @Pattern(regexp = PHONE_NUMBER) String phoneNumber,
+			@Nullable List<@Pattern(regexp = LANGUAGE_CODE) String> languages,
 			@Nullable @Min(0) @Max(70) Integer yearsOfExperience,
 			@NotEmpty List<String> appliedCategoryCodes, @Nullable List<UUID> preferredZoneIds,
 			@Nullable @Valid GeoPointInput homeLocation, @Nullable @Size(max = 500) String note) {
@@ -101,7 +105,8 @@ final class ProviderRequests {
 	 */
 	record AdminProviderChanges(@NotNull Long lockVersion, @Nullable @Size(min = 1, max = 500) String reason,
 			@Nullable @Size(min = 1, max = 200) String fullName, @Nullable @Size(min = 1, max = 100) String firstName,
-			@Nullable @Pattern(regexp = PHONE_NUMBER) String phoneNumber, @Nullable List<String> languages,
+			@Nullable @Pattern(regexp = PHONE_NUMBER) String phoneNumber,
+			@Nullable List<@Pattern(regexp = LANGUAGE_CODE) String> languages,
 			@Nullable Optional<Integer> yearsOfExperience, @Nullable List<String> appliedCategoryCodes,
 			@Nullable List<UUID> preferredZoneIds, @Nullable List<UUID> coverageZoneIds,
 			@Nullable Optional<GeoPointInput> homeLocation) {

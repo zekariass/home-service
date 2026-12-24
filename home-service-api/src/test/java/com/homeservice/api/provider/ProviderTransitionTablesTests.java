@@ -1,7 +1,9 @@
 package com.homeservice.api.provider;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.TestFactory;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.statemachine.Transition;
+import com.homeservice.api.shared.statemachine.TransitionRejectedException;
 import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
 
 /**
@@ -26,12 +29,21 @@ class ProviderTransitionTablesTests {
 		@Override
 		public ProviderLifecycle.Context passingContext(
 				Transition<ProviderStatus, ProviderLifecycle.Event, ProviderLifecycle.Context> row) {
-			return ProviderLifecycle.Context.NONE;
+			return ProviderLifecycle.Context.READY;
+		}
+
+		@Override
+		public Optional<ProviderLifecycle.Context> failingContext(
+				Transition<ProviderStatus, ProviderLifecycle.Event, ProviderLifecycle.Context> row) {
+			return switch (row.guard().name()) {
+				case "activation-requirements-met" -> Optional.of(new ProviderLifecycle.Context(false));
+				default -> Optional.empty();
+			};
 		}
 
 		@Override
 		public ProviderLifecycle.Context anyContext(ProviderStatus state, ProviderLifecycle.Event event) {
-			return ProviderLifecycle.Context.NONE;
+			return ProviderLifecycle.Context.READY;
 		}
 
 		@Override
@@ -46,13 +58,24 @@ class ProviderTransitionTablesTests {
 		@Override
 		public StageOutcomeLifecycle.Context passingContext(
 				Transition<StageOutcomeLifecycle.State, StageOutcomeLifecycle.Event, StageOutcomeLifecycle.Context> row) {
-			return StageOutcomeLifecycle.Context.NONE;
+			return StageOutcomeLifecycle.Context.READY;
+		}
+
+		/** Each guard fails on one of its conditions; the other conditions hold. */
+		@Override
+		public Optional<StageOutcomeLifecycle.Context> failingContext(
+				Transition<StageOutcomeLifecycle.State, StageOutcomeLifecycle.Event, StageOutcomeLifecycle.Context> row) {
+			return switch (row.guard().name()) {
+				case "recordable" -> Optional.of(new StageOutcomeLifecycle.Context(true, false, true));
+				case "recordable-on-verified-document" -> Optional.of(new StageOutcomeLifecycle.Context(true, true, false));
+				default -> Optional.empty();
+			};
 		}
 
 		@Override
 		public StageOutcomeLifecycle.Context anyContext(StageOutcomeLifecycle.State state,
 				StageOutcomeLifecycle.Event event) {
-			return StageOutcomeLifecycle.Context.NONE;
+			return StageOutcomeLifecycle.Context.READY;
 		}
 
 		@Override
@@ -123,7 +146,57 @@ class ProviderTransitionTablesTests {
 	void endingARecordEndsItsDocuments() {
 		assertThat(ProviderLifecycle.TABLE.transitions()).filteredOn(row -> !row.to().isOpen())
 			.isNotEmpty()
-			.allSatisfy(row -> assertThat(row.sideEffects()).containsExactly(ProviderLifecycle.END_RECORD));
+			.allSatisfy(row -> assertThat(row.sideEffects()).containsExactly(ProviderLifecycle.END_RECORD,
+					ProviderLifecycle.PUBLISH_STATUS_CHANGED));
+	}
+
+	@Test
+	void everyStatusChangeIsPublished() {
+		assertThat(ProviderLifecycle.TABLE.transitions())
+			.allSatisfy(row -> assertThat(row.sideEffects()).endsWith(ProviderLifecycle.PUBLISH_STATUS_CHANGED));
+	}
+
+	@Test
+	void activationIsGuardedByItsRequirementsAndPassesTheActivationStage() {
+		assertThat(ProviderLifecycle.TABLE.find(ProviderStatus.APPLICANT, ProviderLifecycle.Event.ACTIVATE))
+			.hasValueSatisfying(row -> {
+				assertThat(row.guard().name()).isEqualTo("activation-requirements-met");
+				assertThat(row.sideEffects()).containsExactly(ProviderLifecycle.PASS_ACTIVATION_STAGE,
+						ProviderLifecycle.PUBLISH_STATUS_CHANGED);
+			});
+	}
+
+	@Test
+	void everyStageOutcomeIsGuardedAndChangesEligibility() {
+		assertThat(StageOutcomeLifecycle.TABLE.transitions()).isNotEmpty().allSatisfy(row -> {
+			assertThat(row.isGuarded()).isTrue();
+			assertThat(row.guard().name()).isEqualTo((row.event() == StageOutcomeLifecycle.Event.PASS)
+					? "recordable-on-verified-document" : "recordable");
+			assertThat(row.sideEffects()).containsExactly(StageOutcomeLifecycle.PUBLISH_ELIGIBILITY_CHANGED);
+		});
+	}
+
+	@Test
+	void aStageOutcomeIsRefusedForAClosedRecordAStageTheAccessDoesNotCoverOrAnUnverifiedDocument() {
+		StageOutcomeLifecycle.Context closed = new StageOutcomeLifecycle.Context(false, true, true);
+		StageOutcomeLifecycle.Context notCovered = new StageOutcomeLifecycle.Context(true, false, true);
+		StageOutcomeLifecycle.Context unverified = new StageOutcomeLifecycle.Context(true, true, false);
+		for (StageOutcomeLifecycle.Context context : List.of(closed, notCovered, unverified)) {
+			assertThat(catchThrowableOfType(TransitionRejectedException.class,
+					() -> StageOutcomeLifecycle.TABLE.apply(StageOutcomeLifecycle.State.NOT_RECORDED,
+							StageOutcomeLifecycle.Event.PASS, ProviderFixtures.STAFF, context))
+				.reason()).isEqualTo(TransitionRejectedException.Reason.GUARD_FAILED);
+		}
+		for (StageOutcomeLifecycle.Context context : List.of(closed, notCovered)) {
+			assertThat(catchThrowableOfType(TransitionRejectedException.class,
+					() -> StageOutcomeLifecycle.TABLE.apply(StageOutcomeLifecycle.State.NOT_RECORDED,
+							StageOutcomeLifecycle.Event.FAIL, ProviderFixtures.STAFF, context))
+				.reason()).isEqualTo(TransitionRejectedException.Reason.GUARD_FAILED);
+		}
+		// A FAILED outcome rests on no document.
+		assertThat(StageOutcomeLifecycle.TABLE.apply(StageOutcomeLifecycle.State.NOT_RECORDED,
+				StageOutcomeLifecycle.Event.FAIL, ProviderFixtures.STAFF, unverified).to())
+			.isEqualTo(StageOutcomeLifecycle.State.FAILED);
 	}
 
 	@Test
