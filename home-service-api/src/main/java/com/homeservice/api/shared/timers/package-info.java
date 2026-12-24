@@ -28,7 +28,10 @@
  * <li>re-check the target record's state (the offer may already be accepted);</li>
  * <li>keep external side effects (SMS, gateway calls) out of the handler: publish a domain event
  * instead, and do the side effect in an idempotent event listener;</li>
- * <li>finish well within {@code homeservice.timers.execution-timeout}.</li>
+ * <li>finish well within {@code homeservice.timers.execution-timeout}. That timeout is only
+ * checked when a statement runs, so it cannot cut short a slow outside call; such a call holds the
+ * row lock and a connection, and blocks a concurrent cancel, for as long as it takes (see
+ * {@link com.homeservice.api.shared.timers.TimerHandler}).</li>
  * </ul>
  * Timers are stored in {@code shared_timer}, so Admin can list them by record.
  */

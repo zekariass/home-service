@@ -16,7 +16,10 @@ import org.jspecify.annotations.Nullable;
  *     transaction reference: one transaction produces several events (success, refund,
  *     reversal), and keying them by the reference would drop all but the first.
  * @param headers the request headers worth keeping (names are stored in lower case)
- * @param payload the request body, unchanged
+ * @param payload the request body, decoded as text by the controller. The adapter decodes it with
+ *     the charset the sender declares (UTF-8 for the JSON gateways in scope); the inbox stores this
+ *     string, after redaction, so the stored body is the decoded text, not the exact received
+ *     bytes. The payload hash is taken over its UTF-8 encoding, before redaction
  * @param marketId the market the webhook belongs to, as the adapter resolved it (from the
  *     endpoint or the credentials that verified it); the handler runs in it. If {@code null}, the
  *     current market scope at {@link WebhookInbox#store} is used, and failing that the message is

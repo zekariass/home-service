@@ -1,7 +1,8 @@
 /**
  * Webhook inbox (Design §15.8, §10.10, §15.5): inbound gateway and messaging webhooks are stored
- * raw, acknowledged at once, and processed asynchronously, so a slow handler never makes the
- * sender retry or give up.
+ * as received (the body as decoded text, with sensitive fields redacted; not byte-exact, see
+ * {@link com.homeservice.api.shared.inbox.InboundWebhook#payload()}), acknowledged at once, and
+ * processed asynchronously, so a slow handler never makes the sender retry or give up.
  * <p>
  * <b>Receiving.</b> A webhook controller (added with each gateway adapter, P0.28) first checks the
  * request is genuine and fresh: it verifies the signature over the raw body with the source's
