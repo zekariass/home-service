@@ -480,8 +480,9 @@ public class PaymentService {
 			transactionally(() -> refuseAllocation(intentId, refused.reason().name()));
 		}
 		catch (DataIntegrityViolationException concurrent) {
-			// A concurrent allocation of the same payment took billing's unique key first: read again,
-			// which finds it allocated (an exact repeat is idempotent).
+			// Billing makes a concurrent repeat wait and answers it as idempotent (one receipt per
+			// payment), and the intent's lock serialises this module's own calls. Should a unique key be
+			// hit anyway, read again: the repeat then finds the payment allocated.
 			transactionally(() -> allocateNow(intentId));
 		}
 	}
