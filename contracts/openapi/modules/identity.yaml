@@ -1,0 +1,760 @@
+# Contract of the identity module (identity and access, Design §15.10). Owned by the identity module.
+# Implemented by com.homeservice.api.identity.web.AuthController and ApprovalController.
+#
+# Customers and providers sign in with a phone OTP and get a short-lived access token (a JWT, sent
+# as "Authorization: Bearer <token>") and a refresh token bound to their device. Each refresh token
+# can be used once. Using one twice revokes the whole session. Staff sign in through a separate
+# identity provider (open decision D5), which is not available yet, so this contract has no staff
+# sign-in operation.
+#
+# Every operation acts in one market. Sign-in, verification and refresh name it with the X-Market
+# header (required there). A signed-in customer or provider always acts in the market of their
+# token: an X-Market header naming another market is answered with 403. Staff name the market with
+# X-Market, and their permissions are checked in that market.
+openapi: 3.1.1
+info:
+  title: home-service identity module
+  version: 0.1.0
+paths:
+  /api/v1/auth/otp/challenges:
+    post:
+      operationId: requestSignInChallenge
+      tags: [identity]
+      summary: Send a sign-in code to a phone
+      description: >-
+        Sends a one-time code by SMS to the phone number and returns the challenge to verify it
+        against. The answer is the same whether or not an account exists for the number; the account
+        is created when the code is verified. Requesting a new code makes earlier codes for the same
+        phone invalid. Sending is rate-limited per phone and per client, and a phone locked after too
+        many wrong codes gets no new code until the lock ends (429 with `Retry-After`). Requires the
+        `X-Market` header. The number must be valid by the market's numbering plan and of a kind
+        that can receive the code (400 otherwise).
+      security: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignInChallengeRequest'
+            example:
+              phoneNumber: '+251900000001'
+              accountType: CUSTOMER
+              language: am
+      responses:
+        '202':
+          description: The code is being sent.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpChallenge'
+              example:
+                challengeId: 01941f6c-7c00-7a3e-9b1d-5f2c8e4a6b10
+                expiresAt: '2026-12-24T09:05:00Z'
+                resendAvailableAt: '2026-12-24T09:01:00Z'
+                codeLength: 6
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/auth/otp/verifications:
+    post:
+      operationId: verifySignInChallenge
+      tags: [identity]
+      summary: Verify a sign-in code and start a session
+      description: >-
+        Checks the code against the challenge. On success the phone's account is found or created,
+        a session bound to the device starts, and the response carries an access token and a refresh
+        token. A wrong, expired or already used code is answered with 401, without saying which.
+        Each challenge accepts a limited number of attempts, after which even the right code fails.
+        Repeated failures lock the phone for a while, and each client may try only a limited number
+        of codes per window, across all phones (429 with `Retry-After`). Requires the `X-Market`
+        header naming the market the challenge was requested in.
+      security: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignInVerificationRequest'
+            example:
+              challengeId: 01941f6c-7c00-7a3e-9b1d-5f2c8e4a6b10
+              code: '123456'
+              deviceId: 3f0c9d2e-example-install-id
+      responses:
+        '200':
+          description: Signed in.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionTokens'
+              example:
+                tokenType: Bearer
+                accessToken: eyJraWQiOiJleGFtcGxlIiwiYWxnIjoiUlMyNTYifQ.example.signature
+                expiresIn: 600
+                refreshToken: hsrt_example-opaque-refresh-token
+                refreshTokenExpiresAt: '2027-01-23T09:00:00Z'
+                sessionId: 01941f6c-8a00-7b2c-8d3e-1a2b3c4d5e6f
+                accountId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+                accountType: CUSTOMER
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/auth/tokens/refresh:
+    post:
+      operationId: refreshTokens
+      tags: [identity]
+      summary: Exchange a refresh token for new tokens
+      description: >-
+        Rotates the refresh token: the one sent is used up, and the response carries a new access
+        token and a new refresh token. A refresh token that was already used, or that is sent from
+        another device, revokes the whole session: every refresh token of the session stops working,
+        and so do its access tokens. Answers 401 for any token that cannot be used, without saying
+        why. Requires the `X-Market` header.
+      security: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            example:
+              refreshToken: hsrt_example-opaque-refresh-token
+              deviceId: 3f0c9d2e-example-install-id
+      responses:
+        '200':
+          description: New tokens.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionTokens'
+              example:
+                tokenType: Bearer
+                accessToken: eyJraWQiOiJleGFtcGxlIiwiYWxnIjoiUlMyNTYifQ.example.signature
+                expiresIn: 600
+                refreshToken: hsrt_example-next-refresh-token
+                refreshTokenExpiresAt: '2027-01-23T09:10:00Z'
+                sessionId: 01941f6c-8a00-7b2c-8d3e-1a2b3c4d5e6f
+                accountId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+                accountType: CUSTOMER
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/auth/sessions/current:
+    delete:
+      operationId: signOut
+      tags: [identity]
+      summary: Sign out
+      description: >-
+        Revokes the caller's session: its refresh tokens and access tokens stop working. Only
+        customers and providers have sessions; staff are answered with 403.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '204':
+          description: Signed out.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/auth/me:
+    get:
+      operationId: getCurrentPrincipal
+      tags: [identity]
+      summary: Who is signed in
+      description: >-
+        The signed-in customer, provider or staff user. For staff, `permissions` lists their
+        permissions in the market named by `X-Market` (empty without one), for role-aware
+        navigation; it is always empty for customers and providers.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The signed-in principal.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Principal'
+              example:
+                principalType: CUSTOMER
+                id: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+                marketId: 01941f6c-0000-7000-8000-000000000001
+                sessionId: 01941f6c-8a00-7b2c-8d3e-1a2b3c4d5e6f
+                authenticatedAt: '2026-12-24T09:00:00Z'
+                authenticationMethods: [otp]
+                permissions: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/auth/step-up/challenges:
+    post:
+      operationId: requestStepUpChallenge
+      tags: [identity]
+      summary: Send a code to re-verify before a sensitive action
+      description: >-
+        Sends a one-time code to the signed-in customer's or provider's own phone. Sensitive
+        actions (for example changing the payout account or the phone number) answer 401 with the
+        problem type `urn:home-service:problem:step-up-required` until the user has verified a code
+        recently. The same rate limits and lockout as sign-in apply. Staff re-verify through their
+        identity provider and are answered with 403.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '202':
+          description: The code is being sent.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpChallenge'
+              example:
+                challengeId: 01941f6c-9b00-7d4e-8f5a-6b7c8d9e0f1a
+                expiresAt: '2026-12-24T09:35:00Z'
+                resendAvailableAt: '2026-12-24T09:31:00Z'
+                codeLength: 6
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/auth/step-up/verifications:
+    post:
+      operationId: verifyStepUpChallenge
+      tags: [identity]
+      summary: Verify a step-up code
+      description: >-
+        Checks the code. On success the session counts as freshly verified, and the response carries
+        a new access token that sensitive actions accept for a short time. Later access tokens from
+        a refresh keep the same verification time. Wrong codes count towards the same lockout and
+        per-client limit as sign-in.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StepUpVerificationRequest'
+            example:
+              challengeId: 01941f6c-9b00-7d4e-8f5a-6b7c8d9e0f1a
+              code: '654321'
+      responses:
+        '200':
+          description: Verified.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessToken'
+              example:
+                tokenType: Bearer
+                accessToken: eyJraWQiOiJleGFtcGxlIiwiYWxnIjoiUlMyNTYifQ.example.signature
+                expiresIn: 600
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/approvals:
+    get:
+      operationId: listPendingApprovals
+      tags: [identity]
+      summary: List the approvals the caller can decide
+      description: >-
+        Maker-checker (Design §9.2). Lists the pending approval requests in the market named by
+        `X-Market` that the calling staff user can decide: those whose required permission they
+        hold in that market, and that they did not request themselves. Ordered oldest first. Staff
+        only; customers and providers are answered with 403.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The pending approvals the caller can decide.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalList'
+              example:
+                items:
+                  - id: 01941f6d-0000-7a00-8b00-0c0d0e0f1011
+                    action: billing.manual-refund
+                    subjectType: refund
+                    subjectId: 01941f6d-0000-7a00-8b00-0c0d0e0f2022
+                    summary: Manual refund to a mobile-money wallet (illustrative example)
+                    requiredPermission: billing.approve-refund
+                    status: PENDING
+                    makerId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+                    requestedAt: '2026-12-24T08:00:00Z'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/approvals/{approvalId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/ApprovalId'
+    post:
+      operationId: decideApproval
+      tags: [identity]
+      summary: Approve or reject a pending request
+      description: >-
+        The checker's decision on a pending approval request in the market named by `X-Market`.
+        The checker must be a staff user holding the request's required permission in that market
+        (403 otherwise) and must not be its maker: a maker can never decide their own request (403).
+        A request that is already decided is answered with 409.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+            example:
+              decision: APPROVE
+              reason: Proof of the wallet transfer checked.
+      responses:
+        '200':
+          description: The decided approval request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+              example:
+                id: 01941f6d-0000-7a00-8b00-0c0d0e0f1011
+                action: billing.manual-refund
+                subjectType: refund
+                subjectId: 01941f6d-0000-7a00-8b00-0c0d0e0f2022
+                summary: Manual refund to a mobile-money wallet (illustrative example)
+                requiredPermission: billing.approve-refund
+                status: APPROVED
+                makerId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
+                requestedAt: '2026-12-24T08:00:00Z'
+                checkerId: 01941f6d-0000-7a00-8b00-0c0d0e0f4044
+                decidedAt: '2026-12-24T08:30:00Z'
+                decisionReason: Proof of the wallet transfer checked.
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        An access token from sign-in, refresh or step-up. It is short-lived; get a new one with the
+        refresh token. Customer and provider tokens stop working as soon as their session is revoked.
+  parameters:
+    ApprovalId:
+      name: approvalId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  headers:
+    RetryAfter:
+      description: Seconds until the request may be tried again.
+      schema:
+        type: integer
+        minimum: 1
+      example: 60
+  schemas:
+    PhoneNumber:
+      type: string
+      description: >-
+        Phone number in E.164 format. Validation against each market's phone formats comes with
+        market configuration (P0.13).
+      pattern: '^\+[1-9][0-9]{7,14}$'
+      example: '+251900000001'
+    AccountType:
+      type: string
+      enum: [CUSTOMER, PROVIDER]
+      description: >-
+        Which app is signing in. A person who is both a customer and a provider has a separate
+        account for each, with the same phone number.
+    DeviceId:
+      type: string
+      description: >-
+        A random identifier the app generates once per installation and keeps. The session is bound
+        to it: refreshing from another device revokes the session.
+      pattern: '^[A-Za-z0-9._:-]{8,128}$'
+      example: 3f0c9d2e-example-install-id
+    OtpCode:
+      type: string
+      pattern: '^[0-9]{4,10}$'
+      example: '123456'
+    SignInChallengeRequest:
+      type: object
+      required: [phoneNumber, accountType]
+      additionalProperties: false
+      properties:
+        phoneNumber:
+          $ref: '#/components/schemas/PhoneNumber'
+        accountType:
+          $ref: '#/components/schemas/AccountType'
+        language:
+          type: string
+          description: BCP 47 language of the SMS, for example `am`. Defaults to the market's first language.
+          pattern: '^[a-z]{2,3}$'
+          example: am
+    OtpChallenge:
+      type: object
+      required: [challengeId, expiresAt, resendAvailableAt, codeLength]
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the code stops working.
+        resendAvailableAt:
+          type: string
+          format: date-time
+          description: The earliest time a new code can be requested for the same phone.
+        codeLength:
+          type: integer
+          minimum: 4
+          maximum: 10
+          description: Number of digits in the code, for the input field.
+    SignInVerificationRequest:
+      type: object
+      required: [challengeId, code, deviceId]
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/OtpCode'
+        deviceId:
+          $ref: '#/components/schemas/DeviceId'
+    StepUpVerificationRequest:
+      type: object
+      required: [challengeId, code]
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/OtpCode'
+    RefreshRequest:
+      type: object
+      required: [refreshToken, deviceId]
+      additionalProperties: false
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 256
+        deviceId:
+          $ref: '#/components/schemas/DeviceId'
+    AccessToken:
+      type: object
+      required: [tokenType, accessToken, expiresIn]
+      additionalProperties: false
+      properties:
+        tokenType:
+          type: string
+          enum: [Bearer]
+        accessToken:
+          type: string
+          description: "A JWT. Clients treat it as opaque and send it in the `Authorization` header as `Bearer <token>`."
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: Seconds until the access token expires.
+    SessionTokens:
+      type: object
+      required: [tokenType, accessToken, expiresIn, refreshToken, refreshTokenExpiresAt, sessionId, accountId, accountType]
+      additionalProperties: false
+      properties:
+        tokenType:
+          type: string
+          enum: [Bearer]
+        accessToken:
+          type: string
+          description: "A JWT. Clients treat it as opaque and send it in the `Authorization` header as `Bearer <token>`."
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: Seconds until the access token expires.
+        refreshToken:
+          type: string
+          description: >-
+            Opaque, single-use. Keep it in the device's secure storage and replace it with the one
+            from each refresh. Never log it.
+        refreshTokenExpiresAt:
+          type: string
+          format: date-time
+        sessionId:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          format: uuid
+        accountType:
+          $ref: '#/components/schemas/AccountType'
+    Principal:
+      type: object
+      required: [principalType, id, authenticatedAt, authenticationMethods, permissions]
+      additionalProperties: false
+      properties:
+        principalType:
+          type: string
+          enum: [CUSTOMER, PROVIDER, STAFF]
+        id:
+          type: string
+          format: uuid
+          description: The account ID (customers and providers) or the staff user ID.
+        marketId:
+          type: string
+          format: uuid
+          description: The market of a customer's or provider's account. Absent for staff.
+        sessionId:
+          type: string
+          format: uuid
+          description: The session of a customer or provider. Absent for staff.
+        authenticatedAt:
+          type: string
+          format: date-time
+          description: When the user last proved who they are (sign-in or step-up).
+        authenticationMethods:
+          type: array
+          description: RFC 8176 method values, for example `otp` or `mfa`.
+          items:
+            type: string
+        permissions:
+          type: array
+          description: The staff user's permissions in the current market, ordered by code.
+          items:
+            type: string
+    ApprovalStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED]
+    Approval:
+      type: object
+      required: [id, action, subjectType, subjectId, summary, requiredPermission, status, makerId, requestedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        action:
+          type: string
+          description: What is to be approved, as `<module>.<action>`, for example `billing.manual-refund`.
+          pattern: '^[a-z]+(\.[a-z0-9-]+)+$'
+        subjectType:
+          type: string
+          description: The kind of record the action is about, defined by the requesting module.
+        subjectId:
+          type: string
+          format: uuid
+        summary:
+          type: string
+          description: A short description for the checker. It never contains personal data.
+        requiredPermission:
+          type: string
+          description: The permission a checker must hold in the market.
+          pattern: '^[a-z]+(\.[a-z0-9-]+)+$'
+        status:
+          $ref: '#/components/schemas/ApprovalStatus'
+        makerId:
+          type: string
+          format: uuid
+          description: The staff user who requested it.
+        requestedAt:
+          type: string
+          format: date-time
+        checkerId:
+          type: string
+          format: uuid
+          description: The staff user who decided it. Absent while pending.
+        decidedAt:
+          type: string
+          format: date-time
+        decisionReason:
+          type: string
+    ApprovalList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Approval'
+    ApprovalDecisionRequest:
+      type: object
+      required: [decision]
+      additionalProperties: false
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        reason:
+          type: string
+          maxLength: 500
+          description: Why. Never include personal data.
+  responses:
+    Unauthorized:
+      description: >-
+        No valid access token, or (for sign-in, verification and refresh) a code or token that
+        cannot be used. A sensitive action that needs fresh verification answers with the problem
+        type `urn:home-service:problem:step-up-required`.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Unauthorized
+            status: 401
+            detail: Authentication is required.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    Forbidden:
+      description: >-
+        Signed in, but not allowed: for example a staff user without the permission in this market,
+        a maker deciding their own request, or a customer naming another market.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Forbidden
+            status: 403
+            detail: The signed-in user does not have the permission for this action in this market.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    Conflict:
+      description: The request conflicts with the record's current state, for example an approval already decided.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Conflict
+            status: 409
+            detail: The approval request is already decided.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    TooManyRequests:
+      description: Rate-limited, or the phone is locked after too many wrong codes. Try again after `Retry-After` seconds.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Too Many Requests
+            status: 429
+            detail: Too many codes were requested. Try again later.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    ServiceUnavailable:
+      description: >-
+        Sign-in is unavailable right now: codes cannot be sent (for example no SMS channel is
+        configured in this environment), or the rate limits cannot be checked.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Service Unavailable
+            status: 503
+            detail: Codes cannot be sent right now.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
