@@ -661,7 +661,24 @@ public class ChangeRequestService {
 		if (occurrenceId != null) {
 			return occurrenceChangeable(request.getKind(), this.agreements.occurrenceEntity(occurrenceId));
 		}
-		return request.getKind() != ChangeRequestKind.PAUSE || agreement.getStatus() == AgreementStatus.ACTIVE;
+		if (request.getKind() != ChangeRequestKind.PAUSE) {
+			return true;
+		}
+		return agreement.getStatus() == AgreementStatus.ACTIVE
+				|| agreement.getStatus() == AgreementStatus.PAUSED && continuesAppliedPause(request, agreement);
+	}
+
+	/**
+	 * Whether the pause starts the day after an applied pause ends: the agreement is then paused by
+	 * that pause (its end has not run yet), and this one continues it. Paused for any other reason,
+	 * the agreement cannot take a pause.
+	 */
+	private boolean continuesAppliedPause(ChangeRequestEntity request, AgreementEntity agreement) {
+		LocalDate startsOn = Objects.requireNonNull(request.getPauseStartsOn());
+		return this.requests
+			.findByAgreementIdAndKindAndStatus(agreement.id(), ChangeRequestKind.PAUSE, ChangeRequestStatus.APPLIED)
+			.stream()
+			.anyMatch(other -> Objects.requireNonNull(other.getPauseEndsOn()).plusDays(1).equals(startsOn));
 	}
 
 	private static boolean occurrenceChangeable(ChangeRequestKind kind, OccurrenceEntity occurrence) {
@@ -728,7 +745,10 @@ public class ChangeRequestService {
 		Instant until = OccurrencePlanner.startOf(endsOn.plusDays(1), zone);
 		this.generator.generate(agreement, actor, source, request.id());
 		if (!from.isAfter(now)) {
-			this.agreements.apply(agreement, AgreementEvent.PAUSE, actor, source, "pause-started");
+			// Already paused: an adjacent pause whose end has not run yet; its end sees this one.
+			if (agreement.getStatus() != AgreementStatus.PAUSED) {
+				this.agreements.apply(agreement, AgreementEvent.PAUSE, actor, source, "pause-started");
+			}
 		}
 		else {
 			this.timers.schedule(new TimerRequest(target(request), PAUSE_START_ACTION, from, Map.of(),

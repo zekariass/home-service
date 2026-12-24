@@ -653,6 +653,25 @@ class ChangeRequestIntegrationTest {
 	}
 
 	@Test
+	void aPauseApprovedOnTheDayItStartsWhileTheAdjacentPauseHasNotEndedYetKeepsTheAgreementPaused() {
+		AgreementView plan = activePlan();
+		UUID first = appliedPause(plan, 11, 13);
+		this.clock.fixAt(Instant.parse("2028-09-13T18:00:00Z"));
+		ChangeRequestView requested = request(
+				new NewChangeRequest.Pause(plan.id(), LocalDate.of(2028, 9, 14), LocalDate.of(2028, 9, 16)), CUSTOMER);
+		inEthiopia(() -> this.changeRequests.startPause(first));
+		this.clock.fixAt(Instant.parse("2028-09-14T05:00:00Z"));
+
+		UUID second = inEthiopia(() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null)).id();
+
+		assertThat(get(second).status()).isEqualTo(ChangeRequestStatus.APPLIED);
+		inEthiopia(() -> this.changeRequests.endPause(first));
+		assertThat(agreement(plan).status()).isEqualTo(AgreementStatus.PAUSED);
+		inEthiopia(() -> this.changeRequests.endPause(second));
+		assertThat(agreement(plan).status()).isEqualTo(AgreementStatus.ACTIVE);
+	}
+
+	@Test
 	void backToBackPausesLongerThanTheMaximumTogetherAreRefused() {
 		AgreementView plan = activePlan();
 		ChangeRequestView first = request(
