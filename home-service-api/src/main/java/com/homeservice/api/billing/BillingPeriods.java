@@ -62,6 +62,11 @@ final class BillingPeriods {
 		return period.startsOn().atStartOfDay(zone).toInstant();
 	}
 
+	/** The instant a period ends: the start of the first day after it, in the service location's zone. */
+	static Instant endOf(Period period, ZoneId zone) {
+		return period.endsOn().atStartOfDay(zone).toInstant();
+	}
+
 	/** When a period after the first is invoiced: {@code leadTime} before it starts. */
 	static Instant issueAt(Period period, ZoneId zone, Duration leadTime) {
 		return micros(startOf(period, zone).minus(leadTime));

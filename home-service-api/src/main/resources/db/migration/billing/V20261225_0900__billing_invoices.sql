@@ -255,6 +255,24 @@ BEGIN
 END;
 $$;
 
+-- An invoice is created as a draft, with nothing paid or credited, and issued by an update, so the
+-- issuing checks above always run.
+CREATE FUNCTION billing_invoices_check_insert() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.status <> 'DRAFT' OR NEW.number IS NOT NULL OR NEW.paid_amount <> 0 OR NEW.credited_amount <> 0 THEN
+        RAISE EXCEPTION 'invoice %: an invoice is created as a draft, unnumbered, with nothing paid or credited',
+            NEW.id
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER billing_invoices_created_as_draft
+    BEFORE INSERT ON invoices
+    FOR EACH ROW EXECUTE FUNCTION billing_invoices_check_insert();
 CREATE TRIGGER billing_invoices_issued_immutable
     BEFORE UPDATE ON invoices
     FOR EACH ROW EXECUTE FUNCTION billing_invoices_check_update();

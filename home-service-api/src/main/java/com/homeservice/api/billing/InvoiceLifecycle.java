@@ -16,7 +16,7 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * | DRAFT                             | DISCARD             |                         | VOID        |                          | STAFF, SYSTEM          |
  * | ISSUED                            | BECOME_DUE          |                         | DUE         |                          | SYSTEM                 |
  * | ISSUED, DUE, PARTLY_PAID          | BECOME_OVERDUE      |                         | OVERDUE     |                          | SYSTEM                 |
- * | ISSUED, DUE                       | RECORD_PART_PAYMENT | balance-remaining       | PARTLY_PAID |                          | STAFF, SYSTEM, GATEWAY |
+ * | ISSUED, DUE                       | RECORD_PART_PAYMENT | balance-remaining       | PARTLY_PAID |                          | SYSTEM, GATEWAY        |
  * | ISSUED, DUE, OVERDUE, PARTLY_PAID | SETTLE              | settled-with-payment    | PAID        | cancel-payment-timers    | STAFF, SYSTEM, GATEWAY |
  * | ISSUED, DUE, OVERDUE              | CANCEL_BY_CREDIT    | settled-by-credit-alone | VOID        | cancel-payment-timers    | STAFF, SYSTEM          |
  * | OVERDUE                           | WRITE_OFF           |                         | WRITTEN_OFF | cancel-payment-timers    | STAFF                  |
@@ -29,6 +29,10 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * <p>
  * Settling, voiding and writing off cancel the invoice's reminder, due and overdue timers
  * (Plan P0.26: "a reminder timer ... is cancelled when the invoice is paid").
+ * <p>
+ * Staff record no payments until a manual payment flow exists ({@code InvoiceService}, open
+ * question 13), so a part payment is the gateway's or the system's. {@code SETTLE} keeps staff: a
+ * staff credit note settles a part-paid invoice.
  * <p>
  * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open questions 4, 5 and 9):
  * an invoice credited in full with nothing paid is built as void, and one settled partly by credit
@@ -89,11 +93,11 @@ final class InvoiceLifecycle {
 		.allowedActors(SYSTEM)
 		.add()
 		.transition(InvoiceStatus.ISSUED, InvoiceEvent.RECORD_PART_PAYMENT, InvoiceStatus.PARTLY_PAID)
-		.allowedActors(STAFF, SYSTEM, GATEWAY)
+		.allowedActors(SYSTEM, GATEWAY)
 		.guard(BALANCE_REMAINING)
 		.add()
 		.transition(InvoiceStatus.DUE, InvoiceEvent.RECORD_PART_PAYMENT, InvoiceStatus.PARTLY_PAID)
-		.allowedActors(STAFF, SYSTEM, GATEWAY)
+		.allowedActors(SYSTEM, GATEWAY)
 		.guard(BALANCE_REMAINING)
 		.add()
 		.transition(InvoiceStatus.ISSUED, InvoiceEvent.SETTLE, InvoiceStatus.PAID)

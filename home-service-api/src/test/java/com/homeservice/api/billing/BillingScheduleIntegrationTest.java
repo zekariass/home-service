@@ -185,19 +185,90 @@ class BillingScheduleIntegrationTest {
 		InvoiceView first = onlyInvoice(plan);
 
 		this.clock.fixAt(schedule.nextIssueAt().plusSeconds(1));
-		String issueKey = BillingService.ISSUE_PERIOD_ACTION + ":" + schedule.id() + ":1";
-		await().atMost(TIMEOUT)
-			.until(() -> "FIRED".equals(this.jdbc.sql("SELECT status FROM shared_timer WHERE idempotency_key = :key")
-				.param("key", issueKey)
-				.query(String.class)
-				.single()));
+		await().atMost(TIMEOUT).until(() -> "FIRED".equals(timerStatus(schedule, 1)));
 		assertThat(inEthiopia(() -> this.invoices.findByAgreement(plan.id()))).hasSize(1);
 		assertThat(inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow().nextPeriod()).isEqualTo(1);
 
 		pay(first);
 
 		await().atMost(TIMEOUT).until(() -> inEthiopia(() -> this.invoices.findByAgreement(plan.id())).size() == 2);
-		assertThat(inEthiopia(() -> this.invoices.findByAgreement(plan.id())).getLast().periodNumber()).isEqualTo(1);
+		// Billing confirms the agreement and then catches up once (BillingCatchUp): nothing twice.
+		await().during(Duration.ofSeconds(2)).atMost(TIMEOUT).until(() -> true);
+		assertThat(inEthiopia(() -> this.invoices.findByAgreement(plan.id()))).extracting(InvoiceView::periodNumber)
+			.containsExactly(0, 1);
+	}
+
+	/**
+	 * Re-review R1: an agreement confirmed by staff through the scheduling module, not by paying its
+	 * first invoice, is billed on: the period whose timer fired meanwhile, and the next one's timer.
+	 */
+	@Test
+	void aPlanConfirmedByStaffIsBilledOn() {
+		// Monday, Wednesday and Friday for 12 weeks from Monday 9 July: three 28-day cycles.
+		AgreementView plan = this.fixtures.plan(LocalDate.of(2029, 7, 9), 12);
+		BillingScheduleView schedule = inEthiopia(() -> this.billing.startBilling(plan.id(), "customer-app"));
+		this.clock.fixAt(schedule.nextIssueAt().plusSeconds(1));
+		await().atMost(TIMEOUT).until(() -> "FIRED".equals(timerStatus(schedule, 1)));
+		assertThat(inEthiopia(() -> this.invoices.findByAgreement(plan.id()))).hasSize(1);
+
+		inEthiopia(() -> this.agreements.transition(plan.id(), AgreementEvent.CONFIRM_PAYMENT,
+				Actor.staff("staff-test-finance"), "admin-console", "bank transfer seen"));
+
+		await().atMost(TIMEOUT).until(() -> inEthiopia(() -> this.invoices.findByAgreement(plan.id())).size() == 2);
+		InvoiceView second = inEthiopia(() -> this.invoices.findByAgreement(plan.id())).getLast();
+		assertThat(second.periodNumber()).isEqualTo(1);
+		assertThat(second.periodStartsOn()).isEqualTo(LocalDate.of(2029, 8, 6));
+		assertThat(second.lines().getFirst().quantity()).isEqualTo(12);
+		// The third cycle starts on 3 September: its timer is set for 7 days before.
+		Instant thirdIssue = LocalDate.of(2029, 8, 27).atStartOfDay(ADDIS_ABABA).toInstant();
+		BillingScheduleView after = inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow();
+		assertThat(after.nextPeriod()).isEqualTo(2);
+		assertThat(after.nextIssueAt()).isEqualTo(thirdIssue);
+		assertThat(after.endedAt()).isNull();
+		assertThat(timerStatus(schedule, 2)).isEqualTo("SCHEDULED");
+
+		// Catching up again issues nothing more and finds the same timer.
+		inEthiopia(() -> this.billing.catchUpAfterConfirmation(plan.id()));
+		assertThat(inEthiopia(() -> this.invoices.findByAgreement(plan.id()))).hasSize(2);
+		assertThat(this.jdbc.sql("SELECT count(*) FROM shared_timer WHERE target_id = :id")
+			.param("id", schedule.id())
+			.query(Long.class)
+			.single()).isEqualTo(2);
+	}
+
+	/**
+	 * Re-review R2, open question 15 (placeholder): a first invoice paid weeks late bills the current
+	 * cycle and the later ones, never a cycle that ended while the agreement waited. The current
+	 * cycle has started, so its invoice is due when issued.
+	 */
+	@Test
+	void aLateFirstPaymentBillsFromTheCurrentPeriodOnly() {
+		AgreementView plan = this.fixtures.plan(LocalDate.of(2029, 7, 9), 12);
+		BillingScheduleView schedule = inEthiopia(() -> this.billing.startBilling(plan.id(), "customer-app"));
+		InvoiceView first = onlyInvoice(plan);
+
+		// Monday 10 September, in the third cycle (3 September to 1 October).
+		Instant paidAt = LocalDate.of(2029, 9, 10).atTime(LocalTime.of(10, 0)).atZone(ADDIS_ABABA).toInstant();
+		this.clock.fixAt(paidAt);
+		await().atMost(TIMEOUT).until(() -> "FIRED".equals(timerStatus(schedule, 1)));
+		await().atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.invoices.get(first.id())).status() == InvoiceStatus.OVERDUE);
+		assertThat(inEthiopia(() -> this.invoices.findByAgreement(plan.id()))).hasSize(1);
+
+		pay(first);
+
+		await().atMost(TIMEOUT).until(() -> inEthiopia(() -> this.invoices.findByAgreement(plan.id())).size() == 2);
+		await().during(Duration.ofSeconds(2)).atMost(TIMEOUT).until(() -> true);
+		List<InvoiceView> all = inEthiopia(() -> this.invoices.findByAgreement(plan.id()));
+		assertThat(all).extracting(InvoiceView::periodNumber).containsExactly(0, 2);
+		InvoiceView current = all.getLast();
+		assertThat(current.periodStartsOn()).isEqualTo(LocalDate.of(2029, 9, 3));
+		assertThat(current.lines().getFirst().quantity()).isEqualTo(12);
+		assertThat(current.issuedAt()).isEqualTo(paidAt);
+		assertThat(current.dueAt()).isEqualTo(paidAt);
+		// The plan has no fourth cycle: the schedule ends.
+		await().atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow().endedAt() != null);
 	}
 
 	@Test
@@ -298,6 +369,14 @@ class BillingScheduleIntegrationTest {
 	private void pay(InvoiceView invoice) {
 		inEthiopia(() -> this.invoices.allocatePayment(
 				PaymentToAllocate.toOne(UuidV7.next(), invoice.id(), invoice.total()), GATEWAY, "fake-gateway"));
+	}
+
+	private String timerStatus(BillingScheduleView schedule, int period) {
+		return this.jdbc.sql("SELECT status FROM shared_timer WHERE idempotency_key = :key")
+			.param("key", BillingService.ISSUE_PERIOD_ACTION + ":" + schedule.id() + ":" + period)
+			.query(String.class)
+			.optional()
+			.orElse("NONE");
 	}
 
 	private InvoiceView onlyInvoice(AgreementView agreement) {

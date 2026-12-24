@@ -155,6 +155,38 @@ class InvoiceCorrectionIntegrationTest {
 			.hasMessageContaining("lines cannot be added");
 	}
 
+	/** Re-review N-a: an invoice inserted already issued would skip the issuing checks. */
+	@Test
+	void theDatabaseCreatesInvoicesOnlyAsUnpaidDrafts() {
+		InvoiceView issued = issued("100.00");
+		InvoiceView draft = draft("100.00");
+
+		assertThatThrownBy(() -> update(RAW_COPY.formatted(
+				"'number', 'INV-RAW-' || left(gen_random_uuid()::text, 8), 'total_amount', 0"), issued.id()))
+			.hasMessageContaining("created as a draft");
+		assertThatThrownBy(() -> update(RAW_COPY.formatted("'paid_amount', 10"), draft.id()))
+			.hasMessageContaining("created as a draft");
+		assertThatThrownBy(() -> update(RAW_COPY.formatted("'credited_amount', 10"), draft.id()))
+			.hasMessageContaining("created as a draft");
+		assertThatThrownBy(() -> update(RAW_COPY.formatted("'status', 'PAID'"), draft.id()))
+			.hasMessageContaining("created as a draft");
+		// The same copy of an unpaid draft is accepted: the refusals above are the trigger's.
+		UUID copy = UuidV7.next();
+		assertThat(update(RAW_COPY.formatted("'id', '" + copy + "'"), draft.id())).isEqualTo(1);
+		this.jdbc.sql("DELETE FROM invoices WHERE id = :id").param("id", copy).update();
+	}
+
+	/**
+	 * Inserts a copy of an invoice by SQL alone, with a fresh ID and the changes given as
+	 * {@code jsonb_build_object} arguments.
+	 */
+	static final String RAW_COPY = """
+			INSERT INTO invoices
+			SELECT (jsonb_populate_record(NULL::invoices,
+			    to_jsonb(i) || jsonb_build_object('id', gen_random_uuid()) || jsonb_build_object(%s))).*
+			FROM invoices i WHERE i.id = :id
+			""";
+
 	/** Review S6, open question 12: an invoice charging nothing could never be paid, so it is not issued. */
 	@Test
 	void anInvoiceChargingNothingIsNotIssued() {

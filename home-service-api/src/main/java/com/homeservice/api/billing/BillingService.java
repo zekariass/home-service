@@ -54,14 +54,30 @@ import com.homeservice.api.shared.timers.Timers;
  * schedule's visits in the cycle at the agreed price per visit ({@code BillingPeriods}), due before
  * the cycle's first visit. The cycle's occurrences already generated are locked as invoiced (Design
  * §15.7), so a plan change does not regenerate them; those beyond the generation horizon are not
- * (follow-up with scheduling).</li>
+ * (follow-up with scheduling). These locks are optimistic: {@link AgreementService#lock} changes
+ * versioned occurrences, flushed when the transaction commits, so a schedule change committed
+ * meanwhile makes the issue fail with an optimistic-lock conflict and roll back, and the timer or
+ * the event that issued it runs it again.</li>
  * <li>Placement: one invoice per month from its start, of the agreed monthly fee, due before the
  * month's first shift.</li>
  * </ul>
  * Each later period is issued by a timer {@code home-service.billing.issue-lead-time} before it
  * starts, until the schedule has no more periods or the agreement ended. A later period is issued
- * only once the agreement is confirmed: while it still awaits its first payment, the schedule waits,
- * and confirming the first payment issues what has come due since.
+ * only once the agreement is confirmed: while it still awaits its first payment, the schedule waits.
+ * When the agreement is confirmed ({@code AWAITING_PAYMENT} to {@code ACTIVE} or {@code TRIAL}, by
+ * billing, staff, the system or a gateway alike), billing catches up after that commits
+ * ({@code BillingCatchUp}): it issues the periods whose time has come and schedules the next one's
+ * timer.
+ * <p>
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 15): what a first
+ * payment confirmed late bills for the periods that came and went while the agreement waited for it
+ * is a business rule the design does not settle. The options: bill only from the current period
+ * onward; shift the agreement's start (the schedule's anchor) to the confirmation; or refuse a
+ * confirmation that comes too late. Built as a placeholder: the catch-up never issues a period that
+ * ended before it ran (it is skipped, and its visits are not invoiced or locked); it issues the
+ * current period, in full, and the later ones. If the current period has already started, its
+ * invoice is due as {@code BillingPeriods.dueAt} says: when it is issued, since its service has
+ * started.
  * <p>
  * When the agreement's first invoice is paid, billing confirms the first payment on the agreement
  * (its {@code CONFIRM_PAYMENT}, or {@code START_TRIAL} for a placement), as the agreement's
@@ -159,7 +175,7 @@ public class BillingService {
 				(cadence == BillingCadence.CYCLE) ? this.properties.planCycleDays() : null,
 				agreement.schedule().rule().startsOn(), agreement.timeZone(), agreement.agreedPrice(),
 				this.currencies.require(currency)));
-		issueDuePeriods(schedule, agreement, source);
+		issueDuePeriods(schedule, agreement, source, false);
 		return BillingViews.schedule(schedule);
 	}
 
@@ -189,7 +205,7 @@ public class BillingService {
 			schedule.end(period, now());
 			return;
 		}
-		issueDuePeriods(schedule, agreement, "system");
+		issueDuePeriods(schedule, agreement, "system", false);
 	}
 
 	/**
@@ -220,21 +236,46 @@ public class BillingService {
 		}
 		AgreementEvent event = (agreement.kind() == AgreementKind.PLACEMENT) ? AgreementEvent.START_TRIAL
 				: AgreementEvent.CONFIRM_PAYMENT;
-		AgreementView confirmed = this.agreements.transition(agreement.id(), event, Actor.system("billing"), "system",
+		// The later periods follow from the agreement's status change (catchUpAfterConfirmation).
+		this.agreements.transition(agreement.id(), event, Actor.system("billing"), "system",
 				"invoice " + invoice.get().getNumber() + " paid");
-		// Later periods wait for the confirmation: issue those whose time has come meanwhile.
-		this.schedules.findByAgreementId(agreement.id())
-			.flatMap(schedule -> this.schedules.lockById(schedule.id()))
-			.filter(schedule -> schedule.getEndedAt() == null)
-			.ifPresent(schedule -> issueDuePeriods(schedule, confirmed, "system"));
+	}
+
+	/**
+	 * The agreement was confirmed (its first payment, or a trial started), by whatever path: issues
+	 * the later periods whose time has come while it waited, except those that ended before now
+	 * (open question 15), and schedules the next one's timer. Idempotent: run again, it issues
+	 * nothing more and finds the same timer.
+	 */
+	@Transactional
+	void catchUpAfterConfirmation(UUID agreementId) {
+		Optional<BillingScheduleEntity> found = this.schedules.findByAgreementId(agreementId)
+			.flatMap(schedule -> this.schedules.lockById(schedule.id()));
+		if (found.isEmpty() || found.get().getEndedAt() != null) {
+			return;
+		}
+		AgreementView agreement;
+		try {
+			agreement = this.agreements.get(agreementId);
+		}
+		catch (AgreementNotFoundException gone) {
+			return;
+		}
+		if (agreement.status() == AgreementStatus.AWAITING_PAYMENT) {
+			return;
+		}
+		issueDuePeriods(found.get(), agreement, "system", true);
 	}
 
 	/**
 	 * Issues the schedule's next period if its time has come (period 0 always has), and so on until
 	 * one lies ahead, which gets an issue timer. Ends the schedule when the agreement has ended or
 	 * the schedule rule has no more periods.
+	 * @param catchingUp whether the agreement was just confirmed: periods that have ended are then
+	 * skipped, not issued (open question 15)
 	 */
-	private void issueDuePeriods(BillingScheduleEntity schedule, AgreementView agreement, String source) {
+	private void issueDuePeriods(BillingScheduleEntity schedule, AgreementView agreement, String source,
+			boolean catchingUp) {
 		Instant now = now();
 		ZoneId zone = schedule.getTimeZone();
 		while (true) {
@@ -252,11 +293,17 @@ public class BillingService {
 			}
 			if (number > 0) {
 				Instant issueAt = BillingPeriods.issueAt(period, zone, this.properties.issueLeadTime());
-				// Not before the agreement is confirmed (its first invoice paid): confirmFirstPayment
-				// issues the period then, if its time has come.
+				// Not before the agreement is confirmed: catchUpAfterConfirmation issues it then.
 				if (issueAt.isAfter(now) || agreement.status() == AgreementStatus.AWAITING_PAYMENT) {
 					waitFor(schedule, number, issueAt);
 					return;
+				}
+				// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 15):
+				// placeholder, a period that ended while the agreement awaited its first payment is
+				// not billed.
+				if (catchingUp && !BillingPeriods.endOf(period, zone).isAfter(now)) {
+					schedule.waitForPeriod(number + 1, now);
+					continue;
 				}
 			}
 			issue(schedule, agreement, period, rule, source);
@@ -309,7 +356,9 @@ public class BillingService {
 			}
 			default -> throw new IllegalStateException("Unknown cadence " + schedule.getCadence());
 		}
-		// The locks first, and issuing (which takes the market's invoice number) last.
+		// The locks first, and issuing (which takes the market's invoice number) last. The locks are
+		// optimistic (versioned occurrences, flushed at commit): a concurrent schedule change makes
+		// this transaction fail and roll back, and its timer or event runs it again.
 		for (UUID occurrenceId : occurrencesToLock) {
 			this.agreements.lock(occurrenceId, LockReason.INVOICED);
 		}
