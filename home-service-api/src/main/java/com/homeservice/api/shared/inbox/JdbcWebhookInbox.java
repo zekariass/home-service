@@ -23,6 +23,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -82,14 +83,22 @@ class JdbcWebhookInbox implements WebhookInbox {
 		if (inserted.isPresent()) {
 			return new WebhookReceipt(inserted.get(), false, false);
 		}
-		StoredDigest existing = jdbc.sql("""
+		// The ID is taken. Only a message in the webhook's own market is a duplicate we may report.
+		Optional<StoredDigest> sameMarket = jdbc.sql("""
 				SELECT id, payload_sha256 FROM shared_webhook_inbox
-				WHERE source = :source AND external_event_id = :externalEventId
+				WHERE source = :source AND external_event_id = :externalEventId AND market_id = :marketId
 				""")
 			.param("source", redacted.source())
 			.param("externalEventId", redacted.externalEventId())
+			.param("marketId", redacted.marketId())
 			.query((rs, rowNum) -> new StoredDigest(rs.getObject("id", UUID.class), rs.getString("payload_sha256")))
-			.single();
+			.optional();
+		if (sameMarket.isEmpty()) {
+			log.warn("Webhook {} {} is already stored for another market; rejected", redacted.source(),
+					redacted.externalEventId());
+			throw new WebhookMarketConflictException(redacted.source(), redacted.externalEventId());
+		}
+		StoredDigest existing = sameMarket.get();
 		boolean mismatch = !existing.payloadSha256().equals(payloadSha256);
 		if (mismatch) {
 			// Never log the payload itself: it may hold personal or payment data.
@@ -116,8 +125,10 @@ class JdbcWebhookInbox implements WebhookInbox {
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<WebhookMessage> find(UUID messageId) {
-		return jdbc.sql("SELECT * FROM shared_webhook_inbox WHERE id = :id")
+		UUID marketId = MarketScope.require();
+		return jdbc.sql("SELECT * FROM shared_webhook_inbox WHERE id = :id AND market_id = :marketId")
 			.param("id", messageId)
+			.param("marketId", marketId)
 			.query(rowMapper)
 			.optional();
 	}
@@ -125,8 +136,13 @@ class JdbcWebhookInbox implements WebhookInbox {
 	@Override
 	@Transactional(readOnly = true)
 	public Optional<WebhookMessage> find(String source, String externalEventId) {
-		return jdbc.sql("SELECT * FROM shared_webhook_inbox WHERE source = :source AND external_event_id = :externalEventId")
+		UUID marketId = MarketScope.require();
+		return jdbc.sql("""
+				SELECT * FROM shared_webhook_inbox
+				WHERE source = :source AND external_event_id = :externalEventId AND market_id = :marketId
+				""")
 			.param("source", source)
+			.param("marketId", marketId)
 			.param("externalEventId", externalEventId)
 			.query(rowMapper)
 			.optional();

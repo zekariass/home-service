@@ -12,7 +12,8 @@
  * source, the sender's own per-event ID (not a payment or transaction reference), the headers worth
  * keeping, the raw body and the webhook's market, and answers 2xx as soon as it returns. The market
  * is required: the controller resolves it from the endpoint or the credentials that verified the
- * request, because the handler runs inside a transaction and can no longer enter one. It does no other work. A
+ * request, because the handler runs inside a transaction and can no longer enter one. Reading
+ * messages back ({@code WebhookInbox.find}) sees only the current market's messages. It does no other work. A
  * redelivered webhook (same source and event ID) is stored once and reported as a duplicate; one
  * whose body differs is also flagged and logged. The controller still answers 2xx.
  * <p>

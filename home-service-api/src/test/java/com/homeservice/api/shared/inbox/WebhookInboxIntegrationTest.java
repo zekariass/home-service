@@ -1,6 +1,7 @@
 package com.homeservice.api.shared.inbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.awaitility.Awaitility.await;
 
@@ -32,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.market.MarketScopeRequiredException;
 import com.homeservice.api.shared.work.DurableWorkQueue;
 import com.homeservice.api.shared.work.QueueWorker;
 import com.homeservice.api.shared.work.RetryPolicy;
@@ -118,7 +120,7 @@ class WebhookInboxIntegrationTest {
 		assertThat(otherBody.duplicate()).isTrue();
 		assertThat(otherBody.payloadMismatch()).isTrue();
 		assertThat(otherBody.messageId()).isEqualTo(first.messageId());
-		assertThat(inbox.find(first.messageId()).orElseThrow().payload()).isEqualTo("{\"status\":\"pending\"}");
+		assertThat(find(first.messageId()).orElseThrow().payload()).isEqualTo("{\"status\":\"pending\"}");
 	}
 
 	@Test
@@ -177,7 +179,7 @@ class WebhookInboxIntegrationTest {
 			processor.processWaitingMessages();
 		}
 
-		WebhookMessage dead = inbox.find(receipt.messageId()).orElseThrow();
+		WebhookMessage dead = find(receipt.messageId()).orElseThrow();
 		assertThat(dead.status()).isEqualTo(WebhookStatus.DEAD);
 		assertThat(dead.attempts()).isEqualTo(3);
 		assertThat(dead.lastError()).contains("simulated handler failure");
@@ -218,8 +220,8 @@ class WebhookInboxIntegrationTest {
 		assertThat(marketAtProcessing).containsEntry("evt-market", Optional.of(market))
 			.containsEntry("evt-other-market", Optional.of(otherMarket));
 		assertThat(transactionAtProcessing).containsEntry("evt-market", true);
-		assertThat(inbox.find(source, "evt-market").orElseThrow().marketId()).isEqualTo(market);
-		assertThat(inbox.find(source, "evt-other-market").orElseThrow().marketId()).isEqualTo(otherMarket);
+		assertThat(find("evt-market").orElseThrow().marketId()).isEqualTo(market);
+		assertThat(findIn(otherMarket, "evt-other-market").orElseThrow().marketId()).isEqualTo(otherMarket);
 	}
 
 	@Test
@@ -229,7 +231,7 @@ class WebhookInboxIntegrationTest {
 		assertThatNullPointerException()
 			.isThrownBy(() -> new InboundWebhook(source, "evt-no-market", Map.of(), "{}", null))
 			.withMessageContaining("marketId");
-		assertThat(inbox.find(source, "evt-no-market")).isEmpty();
+		assertThat(find("evt-no-market")).isEmpty();
 	}
 
 	@Test
@@ -265,7 +267,7 @@ class WebhookInboxIntegrationTest {
 				Map.of("Authorization", "Bearer fake-token", "Cookie", "session=fake", "X-Gateway-Signature", "sig"),
 				"{\"account\":\"1000123456789\",\"status\":\"success\"}", market));
 
-		WebhookMessage stored = inbox.find(receipt.messageId()).orElseThrow();
+		WebhookMessage stored = find(receipt.messageId()).orElseThrow();
 		assertThat(stored.headers()).containsOnlyKeys("x-gateway-signature");
 		assertThat(stored.payload()).isEqualTo("{\"account\":\"***\",\"status\":\"success\"}");
 	}
@@ -277,7 +279,48 @@ class WebhookInboxIntegrationTest {
 			status.setRollbackOnly();
 		});
 
-		assertThat(inbox.find(source, "evt-rolled-back")).isEmpty();
+		assertThat(find("evt-rolled-back")).isEmpty();
+	}
+
+	@Test
+	void aMarketCannotFindAnotherMarketsMessages() {
+		UUID otherMarket = UuidV7.next();
+		WebhookReceipt receipt = inbox.store(webhook("evt-private", "{}"));
+
+		MarketScope.run(otherMarket, () -> {
+			assertThat(inbox.find(receipt.messageId())).isEmpty();
+			assertThat(inbox.find(source, "evt-private")).isEmpty();
+		});
+		assertThat(find(receipt.messageId())).isPresent();
+		assertThat(find("evt-private")).isPresent();
+		assertThatExceptionOfType(MarketScopeRequiredException.class).isThrownBy(() -> inbox.find(receipt.messageId()));
+		assertThatExceptionOfType(MarketScopeRequiredException.class)
+			.isThrownBy(() -> inbox.find(source, "evt-private"));
+	}
+
+	@Test
+	void theSameEventIdForAnotherMarketIsRejectedWithoutRevealingTheStoredMessage() {
+		inbox.store(webhook("evt-shared-id", "{}"));
+
+		assertThatExceptionOfType(WebhookMarketConflictException.class)
+			.isThrownBy(() -> inbox.store(new InboundWebhook(source, "evt-shared-id", Map.of(), "{}", UuidV7.next())))
+			.withMessageNotContaining(market.toString());
+		assertThat(rows("evt-shared-id")).isEqualTo(1);
+		assertThat(find("evt-shared-id").orElseThrow().marketId()).isEqualTo(market);
+	}
+
+	/** The test market's message with this ID. */
+	private Optional<WebhookMessage> find(UUID messageId) {
+		return MarketScope.call(market, () -> inbox.find(messageId));
+	}
+
+	/** The test market's message with this external event ID. */
+	private Optional<WebhookMessage> find(String externalEventId) {
+		return findIn(market, externalEventId);
+	}
+
+	private Optional<WebhookMessage> findIn(UUID marketId, String externalEventId) {
+		return MarketScope.call(marketId, () -> inbox.find(source, externalEventId));
 	}
 
 	private InboundWebhook webhook(String externalEventId, String payload) {
@@ -321,7 +364,7 @@ class WebhookInboxIntegrationTest {
 	}
 
 	private WebhookStatus status(UUID messageId) {
-		return inbox.find(messageId).orElseThrow().status();
+		return find(messageId).orElseThrow().status();
 	}
 
 	private int rows(String externalEventId) {
