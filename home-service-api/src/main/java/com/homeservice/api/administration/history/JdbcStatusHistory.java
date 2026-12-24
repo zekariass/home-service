@@ -67,8 +67,10 @@ class JdbcStatusHistory implements StatusHistory {
 			.query((rs, rowNum) -> new LastEntry(rs.getLong("record_seq"), rs.getString("new_status")))
 			.optional();
 		if (last.isEmpty() && change.previousStatus() != null) {
-			throw conflict(change, "it has no recorded history, so its first entry must be its initial status "
-					+ "(no previous status), but this transition starts from " + change.previousStatus());
+			// Never a race: a record and its created entry commit together, so this is a caller bug
+			// (a missing created entry, or a different record type), not a conflict to retry.
+			throw new IllegalStateException(message(change, "it has no recorded history, so its first entry must be "
+					+ "its initial status (no previous status), but this transition starts from " + change.previousStatus()));
 		}
 		if (last.isPresent() && !last.get().status().equals(change.previousStatus())) {
 			throw conflict(change, "its last recorded status is %s, but this transition starts from %s"

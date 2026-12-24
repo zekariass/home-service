@@ -1,5 +1,7 @@
 package com.homeservice.api.shared.web;
 
+import java.net.URI;
+
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.jspecify.annotations.Nullable;
@@ -30,8 +32,14 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  * {@code ErrorResponseException} and {@code ResponseStatusException}) are handled by
  * {@link ResponseEntityExceptionHandler}. An exception class annotated with
  * {@link ResponseStatus @ResponseStatus} keeps that status; its {@code reason}, if set, becomes the
- * detail. Anything else is unexpected: it is logged with its stack trace and answered with a
- * generic 500 problem. A response never contains an exception's message or stack trace. Every
+ * detail. An exception without that annotation that reports a lost race with another
+ * transaction ({@link ConcurrentChanges}: an optimistic-locking failure, a status-history conflict,
+ * a PostgreSQL exclusion-constraint violation) is answered with a 409 problem of type
+ * {@value #CONCURRENT_CHANGE_TYPE}, telling the client to reload and retry; it is logged as a
+ * WARN with the exception classes and only what is safe to log (a marked conflict's message, the
+ * violated constraint's name), and with its stack trace at DEBUG. Anything else is
+ * unexpected: it is logged with its stack trace and answered with a generic 500 problem. A
+ * response never contains an exception's message or stack trace. Every
  * problem carries the request's {@code correlationId}, so support can find the log entry.
  * <p>
  * Logs name the matched route pattern (for example {@code /api/v1/customers/{id}}), never the raw
@@ -49,6 +57,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
 	static final String UNMATCHED_ROUTE = "<unmatched route>";
 
+	/** Problem type of a change that lost a race with another transaction's change of the same record. */
+	static final String CONCURRENT_CHANGE_TYPE = "urn:home-service:problem:concurrent-change";
+
+	static final String CONCURRENT_CHANGE_TITLE = "Concurrent change";
+
+	static final String CONCURRENT_CHANGE_DETAIL = "The record was changed by another request while this one was being "
+			+ "handled. Reload it and retry.";
+
 	private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
 	@ExceptionHandler(Exception.class)
@@ -56,6 +72,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		String route = request.getMethod() + " " + routeOf(request);
 		ResponseStatus declared = AnnotatedElementUtils.findMergedAnnotation(exception.getClass(),
 				ResponseStatus.class);
+		Throwable conflict = (declared == null) ? ConcurrentChanges.find(exception) : null;
+		if (conflict != null) {
+			// Class names, plus only what is safe to log (a marked conflict's message, a constraint
+			// name): the other messages can carry SQL, keys and values. They are in the DEBUG trace.
+			String diagnostic = ConcurrentChanges.diagnostic(exception, conflict);
+			log.warn("{} answered 409 for {}: concurrent change ({}){}", route, exception.getClass().getName(),
+					conflict.getClass().getName(), diagnostic.isEmpty() ? "" : ": " + diagnostic);
+			log.debug("Concurrent change handling {}", route, exception);
+			return problemResponse(concurrentChangeProblem(), request);
+		}
 		HttpStatus status = (declared != null) ? declared.code() : HttpStatus.INTERNAL_SERVER_ERROR;
 		ProblemDetail problem = ProblemDetail.forStatus(status);
 		if (declared != null && StringUtils.hasText(declared.reason())) {
@@ -70,8 +96,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		else {
 			log.warn("{} answered {} for {}", route, status.value(), exception.getClass().getName());
 		}
+		return problemResponse(problem, request);
+	}
+
+	private static ProblemDetail concurrentChangeProblem() {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, CONCURRENT_CHANGE_DETAIL);
+		problem.setType(URI.create(CONCURRENT_CHANGE_TYPE));
+		problem.setTitle(CONCURRENT_CHANGE_TITLE);
+		return problem;
+	}
+
+	private static ResponseEntity<ProblemDetail> problemResponse(ProblemDetail problem, HttpServletRequest request) {
 		addCorrelationId(problem, correlationId(request.getAttribute(CorrelationIdFilter.ATTRIBUTE)));
-		return ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
+		return ResponseEntity.status(problem.getStatus()).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
 	}
 
 	@Override
