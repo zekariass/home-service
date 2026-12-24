@@ -6,6 +6,13 @@
 -- what they may do is granted per market by role assignments, which are market-scoped.
 --
 -- Secrets are never stored: OTP codes are kept as an HMAC and refresh tokens as a SHA-256 hash.
+--
+-- A child row is always in its parent's market: references between market-scoped tables are
+-- composite (id, market_id) foreign keys, as in the markets module.
+--
+-- OPEN-QUESTION: https://github.com/zekariass/home-service/issues/16 (question 8). OTP challenges
+-- and guards keep phone numbers, and nothing purges them yet; the retention period is not in the
+-- design (§16). A purge job on P0.10 timers follows once it is decided.
 
 -- A customer's or provider's account. A person who is both has one account of each type.
 CREATE TABLE user_accounts (
@@ -17,7 +24,8 @@ CREATE TABLE user_accounts (
     version      bigint      NOT NULL,
     created_at   timestamptz NOT NULL,
     updated_at   timestamptz NOT NULL,
-    UNIQUE (market_id, account_type, phone_number)
+    UNIQUE (market_id, account_type, phone_number),
+    UNIQUE (id, market_id)
 );
 
 -- A one-time code sent to a phone, for sign-in or for step-up re-verification of an account.
@@ -27,7 +35,7 @@ CREATE TABLE otp_challenges (
     phone_number    varchar(16) NOT NULL CHECK (phone_number ~ '^\+[1-9][0-9]{7,14}$'),
     purpose         varchar(16) NOT NULL CHECK (purpose IN ('SIGN_IN', 'STEP_UP')),
     account_type    varchar(16) NOT NULL CHECK (account_type IN ('CUSTOMER', 'PROVIDER')),
-    account_id      uuid        REFERENCES user_accounts (id),
+    account_id      uuid,
     code_nonce      uuid        NOT NULL UNIQUE,
     code_hash       varchar(64) NOT NULL CHECK (code_hash ~ '^[0-9a-f]{64}$'),
     code_length     integer     NOT NULL CHECK (code_length BETWEEN 4 AND 10),
@@ -40,7 +48,8 @@ CREATE TABLE otp_challenges (
     created_at      timestamptz NOT NULL,
     updated_at      timestamptz NOT NULL,
     CHECK ((status = 'VERIFIED') = (verified_at IS NOT NULL)),
-    CHECK ((purpose = 'STEP_UP') = (account_id IS NOT NULL))
+    CHECK ((purpose = 'STEP_UP') = (account_id IS NOT NULL)),
+    FOREIGN KEY (account_id, market_id) REFERENCES user_accounts (id, market_id)
 );
 
 CREATE INDEX otp_challenges_by_phone ON otp_challenges (market_id, phone_number, created_at);
@@ -65,7 +74,7 @@ CREATE TABLE otp_guards (
 CREATE TABLE user_sessions (
     id                uuid         PRIMARY KEY,
     market_id         uuid         NOT NULL REFERENCES markets (id),
-    account_id        uuid         NOT NULL REFERENCES user_accounts (id),
+    account_id        uuid         NOT NULL,
     device_id         varchar(128) NOT NULL,
     status            varchar(16)  NOT NULL CHECK (status IN ('ACTIVE', 'REVOKED')),
     revocation_reason varchar(32)  CHECK (revocation_reason IN
@@ -77,7 +86,9 @@ CREATE TABLE user_sessions (
     created_at        timestamptz  NOT NULL,
     updated_at        timestamptz  NOT NULL,
     CHECK ((status = 'REVOKED') = (revoked_at IS NOT NULL)),
-    CHECK ((status = 'REVOKED') = (revocation_reason IS NOT NULL))
+    CHECK ((status = 'REVOKED') = (revocation_reason IS NOT NULL)),
+    UNIQUE (id, market_id),
+    FOREIGN KEY (account_id, market_id) REFERENCES user_accounts (id, market_id)
 );
 
 CREATE INDEX user_sessions_active_by_device ON user_sessions (account_id, device_id) WHERE status = 'ACTIVE';
@@ -86,7 +97,7 @@ CREATE INDEX user_sessions_active_by_device ON user_sessions (account_id, device
 CREATE TABLE refresh_tokens (
     id         uuid        PRIMARY KEY,
     market_id  uuid        NOT NULL REFERENCES markets (id),
-    session_id uuid        NOT NULL REFERENCES user_sessions (id),
+    session_id uuid        NOT NULL,
     token_hash varchar(64) NOT NULL UNIQUE CHECK (token_hash ~ '^[0-9a-f]{64}$'),
     status     varchar(16) NOT NULL CHECK (status IN ('ACTIVE', 'USED', 'REVOKED')),
     expires_at timestamptz NOT NULL,
@@ -94,7 +105,8 @@ CREATE TABLE refresh_tokens (
     version    bigint      NOT NULL,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
-    CHECK ((status = 'USED') = (used_at IS NOT NULL))
+    CHECK ((status = 'USED') = (used_at IS NOT NULL)),
+    FOREIGN KEY (session_id, market_id) REFERENCES user_sessions (id, market_id)
 );
 
 CREATE INDEX refresh_tokens_by_session ON refresh_tokens (session_id);

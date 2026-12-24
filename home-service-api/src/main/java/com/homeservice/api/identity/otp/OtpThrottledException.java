@@ -26,6 +26,10 @@ public class OtpThrottledException extends ErrorResponseException {
 		return new OtpThrottledException("Too many codes were requested. Try again later.", retryAfter);
 	}
 
+	static OtpThrottledException tooManyAttempts(Duration retryAfter) {
+		return new OtpThrottledException("Too many codes were tried. Try again later.", retryAfter);
+	}
+
 	static OtpThrottledException locked(Duration retryAfter) {
 		return new OtpThrottledException("Too many wrong codes. Try again later.", retryAfter);
 	}

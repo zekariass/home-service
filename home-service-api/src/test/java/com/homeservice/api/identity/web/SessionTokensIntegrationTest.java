@@ -4,8 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -193,6 +200,65 @@ class SessionTokensIntegrationTest {
 
 		assertThat(api.me(first.string("accessToken")).status()).isEqualTo(401);
 		assertThat(sessionState(first)).isEqualTo("REVOKED/REPLACED");
+	}
+
+	@Test
+	void twoConcurrentRefreshesWithOneTokenGiveOneSuccessAndRevokeTheSession() throws Exception {
+		for (int round = 0; round < 3; round++) {
+			clock.advance(properties.otp().resendInterval());
+			Answer signedIn = signIn(IdentityApi.DEVICE);
+			String refreshToken = signedIn.string("refreshToken");
+
+			List<Answer> answers = concurrently(() -> api.refresh(refreshToken, IdentityApi.DEVICE),
+					() -> api.refresh(refreshToken, IdentityApi.DEVICE));
+
+			assertThat(answers).extracting(Answer::status).containsExactlyInAnyOrder(200, 401);
+			assertThat(sessionState(signedIn)).isEqualTo("REVOKED/REFRESH_TOKEN_REUSED");
+			Answer winner = answers.stream().filter(answer -> answer.status() == 200).findFirst().orElseThrow();
+			assertThat(api.refresh(winner.string("refreshToken"), IdentityApi.DEVICE).status()).isEqualTo(401);
+			assertThat(api.me(winner.string("accessToken")).status()).isEqualTo(401);
+		}
+	}
+
+	@Test
+	void aRefreshRacingASignOutNeitherDeadlocksNorFails() throws Exception {
+		for (int round = 0; round < 5; round++) {
+			clock.advance(properties.otp().resendInterval());
+			Answer signedIn = signIn(IdentityApi.DEVICE);
+
+			List<Answer> answers = concurrently(
+					() -> api.refresh(signedIn.string("refreshToken"), IdentityApi.DEVICE),
+					() -> api.delete("/api/v1/auth/sessions/current", null, signedIn.string("accessToken")));
+
+			assertThat(answers.get(0).status()).isIn(200, 401);
+			assertThat(answers.get(1).status()).isEqualTo(204);
+			assertThat(sessionState(signedIn)).isEqualTo("REVOKED/SIGNED_OUT");
+			if (answers.get(0).status() == 200) {
+				assertThat(api.refresh(answers.get(0).string("refreshToken"), IdentityApi.DEVICE).status())
+					.isEqualTo(401);
+			}
+		}
+	}
+
+	/** Runs both calls at the same moment and returns their answers in order. */
+	private static List<Answer> concurrently(Callable<Answer> first, Callable<Answer> second) throws Exception {
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			CountDownLatch start = new CountDownLatch(1);
+			Future<Answer> one = executor.submit(() -> {
+				start.await();
+				return first.call();
+			});
+			Future<Answer> two = executor.submit(() -> {
+				start.await();
+				return second.call();
+			});
+			start.countDown();
+			return List.of(one.get(30, TimeUnit.SECONDS), two.get(30, TimeUnit.SECONDS));
+		}
+		finally {
+			executor.shutdownNow();
+		}
 	}
 
 	private Answer signIn(String device) {

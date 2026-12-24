@@ -2,6 +2,7 @@ package com.homeservice.api.identity.security;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -19,12 +20,18 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 import com.homeservice.api.identity.config.IdentityProperties;
 import com.homeservice.api.identity.config.IdentitySecrets;
+import com.homeservice.api.identity.persistence.StaffUserRepository;
 import com.homeservice.api.identity.session.SessionService;
 import com.homeservice.api.shared.market.MarketLookup;
 
@@ -37,13 +44,20 @@ import com.homeservice.api.shared.market.MarketLookup;
  * <li>Every other path is denied.</li>
  * </ul>
  * Stateless: no HTTP session, no cookies, so no CSRF token is needed; clients send the access token
- * as a bearer token on each request.
+ * as a bearer token on each request. The public sign-in operations ignore an {@code Authorization}
+ * header, so a client holding an expired access token can still refresh or sign in again.
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
 
 	static final String[] PUBLIC_SIGN_IN_PATHS = { "/api/v1/auth/otp/challenges", "/api/v1/auth/otp/verifications",
 			"/api/v1/auth/tokens/refresh" };
+
+	/**
+	 * Tolerance for a token's {@code nbf} only, for clock differences between instances. Expiry
+	 * stays exact ({@link AccessTokenValidator}).
+	 */
+	static final Duration NOT_BEFORE_SKEW = Duration.ofSeconds(30);
 
 	@Bean
 	SecurityFilterChain apiSecurityFilterChain(HttpSecurity http, JwtDecoder accessTokenDecoder, MarketLookup markets,
@@ -62,6 +76,7 @@ class SecurityConfiguration {
 				.requestMatchers("/api/v1/**").authenticated()
 				.anyRequest().denyAll())
 			.oauth2ResourceServer(resourceServer -> resourceServer
+				.bearerTokenResolver(bearerTokenResolver())
 				.jwt(jwt -> jwt.decoder(accessTokenDecoder)
 					.jwtAuthenticationConverter(token -> new AuthenticatedUserToken(AccessTokens.principalOf(token))))
 				.authenticationEntryPoint(problems)
@@ -71,20 +86,30 @@ class SecurityConfiguration {
 		return http.build();
 	}
 
+	/** The bearer token of a request, except on the public sign-in operations, which need none. */
+	static BearerTokenResolver bearerTokenResolver() {
+		RequestMatcher publicSignIn = new OrRequestMatcher(Arrays.stream(PUBLIC_SIGN_IN_PATHS)
+			.map(path -> (RequestMatcher) PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, path))
+			.toList());
+		DefaultBearerTokenResolver defaults = new DefaultBearerTokenResolver();
+		return request -> publicSignIn.matches(request) ? null : defaults.resolve(request);
+	}
+
 	/** Verifies the API's own access tokens with the signing key's public half. */
 	@Bean
 	JwtDecoder accessTokenDecoder(IdentitySecrets secrets, IdentityProperties properties, SessionService sessions,
-			Clock clock) {
+			StaffUserRepository staffUsers, Clock clock) {
 		NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(secrets.publicKey())
 			.signatureAlgorithm(SignatureAlgorithm.RS256)
 			.validateType(false)
 			.build();
-		// One clock for issuing and checking, so tests can move time; no skew, as the API checks its own tokens.
-		JwtTimestampValidator timestamps = new JwtTimestampValidator(Duration.ZERO);
+		// One clock for issuing and checking, so tests can move time. The skew applies to nbf only in
+		// effect: AccessTokenValidator refuses a token from its exp on.
+		JwtTimestampValidator timestamps = new JwtTimestampValidator(NOT_BEFORE_SKEW);
 		timestamps.setClock(clock);
 		timestamps.setAllowEmptyExpiryClaim(false);
 		decoder.setJwtValidator(new AccessTokenValidator(
-				List.of(timestamps, new JwtIssuerValidator(properties.tokens().issuer())), sessions, clock));
+				List.of(timestamps, new JwtIssuerValidator(properties.tokens().issuer())), sessions, staffUsers, clock));
 		return decoder;
 	}
 

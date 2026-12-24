@@ -14,7 +14,18 @@ import org.springframework.data.jpa.repository.Query;
 /** Sessions of the current market. */
 public interface UserSessionRepository extends JpaRepository<UserSessionEntity, UUID> {
 
-	boolean existsByIdAndStatusAndExpiresAtAfter(UUID id, UserSessionEntity.Status status, Instant now);
+	/** Whether the session is active and unexpired at {@code now}, and its account is active. */
+	@Query("""
+			select case when count(s) > 0 then true else false end
+			from UserSessionEntity s, UserAccountEntity a
+			where s.id = :id and s.status = :sessionStatus and s.expiresAt > :now
+			and a.id = s.accountId and a.status = :accountStatus""")
+	boolean existsUsable(UUID id, Instant now, UserSessionEntity.Status sessionStatus,
+			UserAccountEntity.Status accountStatus);
+
+	default boolean isUsable(UUID id, Instant now) {
+		return existsUsable(id, now, UserSessionEntity.Status.ACTIVE, UserAccountEntity.Status.ACTIVE);
+	}
 
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select s from UserSessionEntity s where s.id = :id")

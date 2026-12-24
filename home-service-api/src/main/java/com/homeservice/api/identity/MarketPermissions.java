@@ -44,6 +44,16 @@ public class MarketPermissions {
 	 * @throws AuthenticationRequiredException (401) if no one is signed in
 	 * @throws MarketPermissionDeniedException (403) if the signed-in user does not hold it
 	 */
+	/** Whether the signed-in user is an active staff user holding some role in the current market. */
+	@Transactional(readOnly = true)
+	public boolean holdsAnyRole() {
+		MarketScope.require();
+		return CurrentUser.find()
+			.filter(AuthenticatedUser::isStaff)
+			.map(user -> assignments.holdsAnyRole(user.id()))
+			.orElse(false);
+	}
+
 	@Transactional(readOnly = true)
 	public void require(Permission permission) {
 		CurrentUser.require();

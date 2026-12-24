@@ -57,13 +57,17 @@ public record IdentityProperties(boolean generateMissingSecrets, Otp otp, SignIn
 	 * @param maxSendsPerClient codes requested from one client address within
 	 * {@code clientSendWindow} (counted in Redis)
 	 * @param clientSendWindow the window for {@code maxSendsPerClient}
+	 * @param maxVerificationsPerClient codes tried from one client address within
+	 * {@code clientVerificationWindow}, across all phones (counted in Redis)
+	 * @param clientVerificationWindow the window for {@code maxVerificationsPerClient}
 	 * @param hashKey Base64 key, at least 32 bytes, for the HMAC of codes and of client addresses;
 	 * from the secrets manager ({@code IDENTITY_OTP_HASH_KEY})
 	 */
 	public record Otp(Sender sender, int codeLength, Duration codeValidity, int maxAttemptsPerChallenge,
 			int maxFailedAttemptsPerPhone, Duration failedAttemptsWindow, Duration lockoutDuration,
 			Duration resendInterval, int maxSendsPerPhone, Duration sendWindow, int maxSendsPerClient,
-			Duration clientSendWindow, @Nullable String hashKey) {
+			Duration clientSendWindow, int maxVerificationsPerClient, Duration clientVerificationWindow,
+			@Nullable String hashKey) {
 
 		public Otp {
 			Objects.requireNonNull(sender, "home-service.identity.otp.sender");
@@ -78,6 +82,8 @@ public record IdentityProperties(boolean generateMissingSecrets, Otp otp, SignIn
 			requirePositive("send-window", sendWindow);
 			requireBetween("max-sends-per-client", maxSendsPerClient, 1, 1_000_000);
 			requirePositive("client-send-window", clientSendWindow);
+			requireBetween("max-verifications-per-client", maxVerificationsPerClient, 1, 1_000_000);
+			requirePositive("client-verification-window", clientVerificationWindow);
 		}
 
 	}

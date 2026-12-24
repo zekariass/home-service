@@ -72,7 +72,14 @@ public final class IdentityApi {
 
 	public Answer exchange(HttpMethod method, String path, @Nullable Object body, @Nullable String market,
 			@Nullable String token) {
+		return exchange(method, path, body, market, token, Map.of());
+	}
+
+	/** An exchange with extra request headers. */
+	public Answer exchange(HttpMethod method, String path, @Nullable Object body, @Nullable String market,
+			@Nullable String token, Map<String, String> extraHeaders) {
 		RestClient.RequestBodySpec request = client.method(method).uri(path).headers(headers -> {
+			extraHeaders.forEach(headers::set);
 			if (market != null) {
 				headers.set("X-Market", market);
 			}

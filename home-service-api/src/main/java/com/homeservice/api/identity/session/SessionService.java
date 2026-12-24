@@ -30,6 +30,9 @@ import com.homeservice.api.shared.market.MarketScope;
  * Sessions and their rotating refresh tokens, in the current market. A session is bound to the
  * device that signed in; its refresh tokens form one family, and a sign of theft (a used token
  * presented again, or a token presented from another device) revokes the whole family.
+ * <p>
+ * Lock order, everywhere: the session row first, then its refresh tokens. So a refresh racing a
+ * sign-out, a replacement or a reuse of the same token waits instead of deadlocking.
  */
 @Service
 public class SessionService {
@@ -92,9 +95,11 @@ public class SessionService {
 	public IssuedSession refresh(String refreshToken, String deviceId) {
 		MarketScope.require();
 		Instant now = clock.instant();
-		RefreshTokenEntity token = refreshTokens.findWithLockByTokenHash(hash(refreshToken))
-			.orElseThrow(RefreshRejectedException::new);
-		UserSessionEntity session = sessions.findWithLockById(token.getSessionId())
+		String tokenHash = hash(refreshToken);
+		UUID sessionId = refreshTokens.findSessionIdByTokenHash(tokenHash).orElseThrow(RefreshRejectedException::new);
+		UserSessionEntity session = sessions.findWithLockById(sessionId).orElseThrow(RefreshRejectedException::new);
+		RefreshTokenEntity token = refreshTokens.findWithLockByTokenHash(tokenHash)
+			.filter(found -> found.getSessionId().equals(sessionId))
 			.orElseThrow(RefreshRejectedException::new);
 		if (session.getStatus() == UserSessionEntity.Status.REVOKED) {
 			throw new RefreshRejectedException();
@@ -147,11 +152,14 @@ public class SessionService {
 		return accessTokens.issueForSession(account, session);
 	}
 
-	/** Whether the session is active, for the access-token check on every request. */
+	/**
+	 * Whether the session is active and its account is not disabled, for the access-token check on
+	 * every request: revoking the session or disabling the account ends its access tokens at once.
+	 */
 	@Transactional(readOnly = true)
 	public boolean isActive(UUID sessionId) {
 		MarketScope.require();
-		return sessions.existsByIdAndStatusAndExpiresAtAfter(sessionId, UserSessionEntity.Status.ACTIVE, clock.instant());
+		return sessions.isUsable(sessionId, clock.instant());
 	}
 
 	private IssuedSession issue(UserAccountEntity account, UserSessionEntity session, Instant now) {

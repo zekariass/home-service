@@ -44,15 +44,20 @@ public class ApprovalService {
 	}
 
 	/**
-	 * Records a request for approval, with the signed-in staff user as its maker. The requesting
-	 * module checks beforehand that the maker may request the action.
+	 * Records a request for approval, with the signed-in staff user as its maker. The maker is an
+	 * active staff user with a role in the current market; the requesting module checks beforehand
+	 * that the maker may request the action.
 	 * @throws AuthenticationRequiredException (401) if no one is signed in
-	 * @throws AccessNotPermittedException (403) if the signed-in user is not staff
+	 * @throws AccessNotPermittedException (403) if the signed-in user is not an active staff user
+	 * with a role in the current market
 	 */
 	@Transactional
 	public ApprovalView request(NewApprovalRequest request) {
 		MarketScope.require();
 		AuthenticatedUser maker = CurrentUser.requireStaff();
+		if (!permissions.holdsAnyRole()) {
+			throw new AccessNotPermittedException();
+		}
 		ApprovalRequestEntity entity = approvals.save(new ApprovalRequestEntity(request.action(), request.subjectType(),
 				request.subjectId(), request.summary(), request.requiredPermission().code(), maker.id()));
 		return view(entity);

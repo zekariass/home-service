@@ -51,9 +51,11 @@ class AuthController {
 	}
 
 	@PostMapping("/otp/verifications")
-	AuthResponses.SessionTokens verifySignInChallenge(@Valid @RequestBody AuthRequests.SignInVerification body) {
+	AuthResponses.SessionTokens verifySignInChallenge(@Valid @RequestBody AuthRequests.SignInVerification body,
+			HttpServletRequest request) {
 		requireMarket();
-		return AuthResponses.SessionTokens.from(signIn.verifySignIn(body.challengeId(), body.code(), body.deviceId()));
+		return AuthResponses.SessionTokens.from(
+				signIn.verifySignIn(body.challengeId(), body.code(), body.deviceId(), request.getRemoteAddr()));
 	}
 
 	@PostMapping("/tokens/refresh")
@@ -85,9 +87,11 @@ class AuthController {
 	}
 
 	@PostMapping("/step-up/verifications")
-	AuthResponses.AccessToken verifyStepUpChallenge(@Valid @RequestBody AuthRequests.StepUpVerification body) {
+	AuthResponses.AccessToken verifyStepUpChallenge(@Valid @RequestBody AuthRequests.StepUpVerification body,
+			HttpServletRequest request) {
 		AuthenticatedUser user = CurrentUser.requireAccountHolder();
-		return AuthResponses.AccessToken.from(signIn.verifyStepUp(user, body.challengeId(), body.code()));
+		return AuthResponses.AccessToken.from(
+				signIn.verifyStepUp(user, body.challengeId(), body.code(), request.getRemoteAddr()));
 	}
 
 	private static void requireMarket() {

@@ -21,6 +21,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
+import org.springframework.http.HttpMethod;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.identity.IdentityApi;
@@ -260,6 +261,46 @@ class OtpSignInIntegrationTest {
 	}
 
 	@Test
+	void aForwardedForHeaderDoesNotChangeTheClient() {
+		for (int i = 0; i < otp.maxSendsPerClient(); i++) {
+			assertThat(requestCodeForwardedFor(String.format("+2519%08d", 2000 + i), "198.51.100." + i).status())
+				.isEqualTo(202);
+		}
+
+		assertThat(requestCodeForwardedFor("+251900009999", "203.0.113.77").status()).isEqualTo(429);
+	}
+
+	@Test
+	void aClientMayTryOnlyTheConfiguredNumberOfCodesPerWindowAcrossPhones() {
+		for (int i = 0; i < otp.maxVerificationsPerClient(); i++) {
+			assertThat(api.verifyCode(UUID.randomUUID(), "000000", IdentityApi.DEVICE).status()).isEqualTo(401);
+		}
+
+		Answer refused = api.verifyCode(UUID.randomUUID(), "000000", IdentityApi.DEVICE);
+		assertThat(refused.status()).isEqualTo(429);
+		assertThat(refused.json()).containsEntry("detail", "Too many codes were tried. Try again later.");
+		assertThat(refused.headers().getFirst("Retry-After")).isNotNull();
+
+		clock.advance(otp.clientVerificationWindow());
+		assertThat(api.verifyCode(UUID.randomUUID(), "000000", IdentityApi.DEVICE).status()).isEqualTo(401);
+	}
+
+	@Test
+	void aCodeVerifiedForADisabledAccountStaysUsed() {
+		signIn(IdentityApi.PHONE, "CUSTOMER");
+		clock.advance(otp.resendInterval());
+		Answer challenge = api.requestCode(IdentityApi.PHONE, "CUSTOMER");
+		String code = code(challenge);
+		data.jdbc().update("update user_accounts set status = 'DISABLED'");
+
+		assertThat(api.verifyCode(challenge.string("challengeId"), code, IdentityApi.DEVICE).status()).isEqualTo(403);
+
+		assertThat(data.jdbc().queryForObject("select status from otp_challenges where id = ?", String.class,
+				UUID.fromString(challenge.string("challengeId")))).isEqualTo("VERIFIED");
+		assertThat(api.verifyCode(challenge.string("challengeId"), code, IdentityApi.DEVICE).status()).isEqualTo(401);
+	}
+
+	@Test
 	void anExpiredCodeIsRefused() {
 		Answer challenge = api.requestCode(IdentityApi.PHONE, "CUSTOMER");
 		clock.advance(otp.codeValidity());
@@ -339,6 +380,12 @@ class OtpSignInIntegrationTest {
 	}
 
 	/** A code of the same length that is certainly wrong. */
+	private Answer requestCodeForwardedFor(String phone, String forwardedFor) {
+		return api.exchange(HttpMethod.POST, "/api/v1/auth/otp/challenges",
+				Map.of("phoneNumber", phone, "accountType", "CUSTOMER"), "ET", null,
+				Map.of("X-Forwarded-For", forwardedFor, "Forwarded", "for=" + forwardedFor));
+	}
+
 	static String wrongCode(String code) {
 		char first = code.charAt(0);
 		return (first == '9' ? '0' : (char) (first + 1)) + code.substring(1);

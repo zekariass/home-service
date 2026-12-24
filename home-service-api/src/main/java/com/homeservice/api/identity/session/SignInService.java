@@ -54,13 +54,14 @@ public class SignInService {
 	}
 
 	/**
-	 * Verifies a sign-in code and starts a session on the device. Wrong codes stay counted.
+	 * Verifies a sign-in code and starts a session on the device. Wrong codes stay counted, and a
+	 * code verified for a disabled account stays used.
 	 * @throws OtpVerificationFailedException (401) if the code cannot be accepted
 	 * @throws AccountDisabledException (403) if the phone's account is disabled
 	 */
-	@Transactional(noRollbackFor = OtpVerificationFailedException.class)
-	public IssuedSession verifySignIn(UUID challengeId, String code, String deviceId) {
-		VerifiedChallenge verified = otp.verify(challengeId, code, Purpose.SIGN_IN, null);
+	@Transactional(noRollbackFor = { OtpVerificationFailedException.class, AccountDisabledException.class })
+	public IssuedSession verifySignIn(UUID challengeId, String code, String deviceId, String clientAddress) {
+		VerifiedChallenge verified = otp.verify(challengeId, code, Purpose.SIGN_IN, null, clientAddress);
 		UserAccountEntity account = accounts
 			.findByAccountTypeAndPhoneNumber(verified.accountType(), verified.phoneNumber())
 			.orElseGet(() -> accounts.save(new UserAccountEntity(verified.accountType(), verified.phoneNumber())));
@@ -84,9 +85,10 @@ public class SignInService {
 	 * @throws OtpVerificationFailedException (401) if the code cannot be accepted
 	 */
 	@Transactional(noRollbackFor = OtpVerificationFailedException.class)
-	public IssuedAccessToken verifyStepUp(AuthenticatedUser user, UUID challengeId, String code) {
+	public IssuedAccessToken verifyStepUp(AuthenticatedUser user, UUID challengeId, String code,
+			String clientAddress) {
 		UserAccountEntity account = activeAccount(user);
-		otp.verify(challengeId, code, Purpose.STEP_UP, account.getId());
+		otp.verify(challengeId, code, Purpose.STEP_UP, account.getId(), clientAddress);
 		return sessions.markVerified(Objects.requireNonNull(user.sessionId(), "sessionId"));
 	}
 

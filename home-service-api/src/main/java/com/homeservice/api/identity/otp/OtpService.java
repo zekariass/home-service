@@ -13,6 +13,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.homeservice.api.identity.AccountType;
 import com.homeservice.api.identity.config.IdentityProperties;
@@ -42,14 +44,14 @@ public class OtpService {
 
 	private final OtpSender sender;
 
-	private final ClientSendRateLimiter clientLimiter;
+	private final ClientRateLimiter clientLimiter;
 
 	private final IdentityProperties.Otp settings;
 
 	private final Clock clock;
 
 	OtpService(OtpChallengeRepository challenges, OtpGuardRepository guards, OtpHashing hashing, OtpSender sender,
-			ClientSendRateLimiter clientLimiter, IdentityProperties properties, Clock clock) {
+			ClientRateLimiter clientLimiter, IdentityProperties properties, Clock clock) {
 		this.challenges = challenges;
 		this.guards = guards;
 		this.hashing = hashing;
@@ -60,7 +62,10 @@ public class OtpService {
 	}
 
 	/**
-	 * Sends a new code to the phone. Earlier pending codes for the phone stop working.
+	 * Sends a new code to the phone. Earlier pending codes for the phone stop working. The code is
+	 * handed to the sender after the challenge commits, so a slow gateway never holds the phone's
+	 * guard lock; if the sender then fails, the caller gets its error and can ask again after the
+	 * resend interval.
 	 * @param accountId the account being re-verified, for {@link Purpose#STEP_UP}; {@code null} for sign-in
 	 * @param clientAddress the requesting client's address, for the per-client limit
 	 * @throws OtpThrottledException (429) if a limit is reached or the phone is locked
@@ -71,7 +76,10 @@ public class OtpService {
 			@Nullable UUID accountId, @Nullable String language, String clientAddress) {
 		UUID marketId = MarketScope.require();
 		Instant now = clock.instant();
-		clientLimiter.acquire(clientAddress, now);
+		if (!sender.isAvailable()) {
+			throw new OtpDeliveryUnavailableException();
+		}
+		clientLimiter.acquire(ClientRateLimiter.Limit.CODE_REQUESTS, clientAddress, now);
 		OtpGuardEntity guard = lockGuard(marketId, phoneNumber, now);
 		Optional<Instant> lockedUntil = guard.lockedUntil(now);
 		if (lockedUntil.isPresent()) {
@@ -98,7 +106,8 @@ public class OtpService {
 		OtpChallengeEntity challenge = challenges.save(new OtpChallengeEntity(phoneNumber, purpose, accountType, accountId,
 				nonce, hashing.codeHash(nonce, code), settings.codeLength(), language, now.plus(settings.codeValidity())));
 		UUID challengeId = Objects.requireNonNull(challenge.getId());
-		sender.send(new OtpMessage(challengeId, marketId, phoneNumber, code, purpose, language, challenge.getExpiresAt()));
+		sendAfterCommit(
+				new OtpMessage(challengeId, marketId, phoneNumber, code, purpose, language, challenge.getExpiresAt()));
 		log.info("OTP challenge {} issued for {}", challengeId, purpose);
 		return new IssuedChallenge(challengeId, challenge.getExpiresAt(), now.plus(settings.resendInterval()),
 				settings.codeLength());
@@ -111,12 +120,16 @@ public class OtpService {
 	 * @param accountId for {@link Purpose#STEP_UP}, the account that must own the challenge;
 	 * {@code null} for sign-in
 	 * @throws OtpVerificationFailedException (401) for any code that cannot be accepted
-	 * @throws OtpThrottledException (429) if the phone is locked
+	 * @param clientAddress the verifying client's address, for the per-client limit
+	 * @throws OtpThrottledException (429) if the phone is locked or the client has tried too many codes
+	 * @throws RateLimiterUnavailableException (503) if the per-client limit cannot be checked
 	 */
 	@Transactional(noRollbackFor = OtpVerificationFailedException.class)
-	public VerifiedChallenge verify(UUID challengeId, String code, Purpose purpose, @Nullable UUID accountId) {
+	public VerifiedChallenge verify(UUID challengeId, String code, Purpose purpose, @Nullable UUID accountId,
+			String clientAddress) {
 		MarketScope.require();
 		Instant now = clock.instant();
+		clientLimiter.acquire(ClientRateLimiter.Limit.CODE_VERIFICATIONS, clientAddress, now);
 		String phoneNumber = challenges.findPhoneNumberById(challengeId)
 			.orElseThrow(OtpVerificationFailedException::new);
 		OtpGuardEntity guard = guards.findWithLockByPhoneNumber(phoneNumber)
@@ -143,6 +156,21 @@ public class OtpService {
 		guard.recordSuccess();
 		log.info("OTP challenge {} verified", challengeId);
 		return new VerifiedChallenge(challengeId, phoneNumber, challenge.getAccountType(), now);
+	}
+
+	private void sendAfterCommit(OtpMessage message) {
+		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+			sender.send(message);
+			return;
+		}
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+
+			@Override
+			public void afterCommit() {
+				sender.send(message);
+			}
+
+		});
 	}
 
 	private OtpGuardEntity lockGuard(UUID marketId, String phoneNumber, Instant now) {

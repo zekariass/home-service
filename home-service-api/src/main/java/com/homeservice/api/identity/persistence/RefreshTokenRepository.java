@@ -18,6 +18,13 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshTokenEntity
 	@Query("select t from RefreshTokenEntity t where t.tokenHash = :tokenHash")
 	Optional<RefreshTokenEntity> findWithLockByTokenHash(String tokenHash);
 
+	/**
+	 * The session of a token, read without a lock: callers lock the session first and then the
+	 * token, the one lock order of every session operation.
+	 */
+	@Query("select t.sessionId from RefreshTokenEntity t where t.tokenHash = :tokenHash")
+	Optional<UUID> findSessionIdByTokenHash(String tokenHash);
+
 	List<RefreshTokenEntity> findBySessionIdAndStatus(UUID sessionId, RefreshTokenEntity.Status status);
 
 }

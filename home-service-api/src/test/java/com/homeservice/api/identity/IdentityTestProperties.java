@@ -24,7 +24,8 @@ public final class IdentityTestProperties {
 	public static IdentityProperties withStepUpMaxAge(Duration maxAge) {
 		return new IdentityProperties(true,
 				new Otp(Sender.FAKE, 6, Duration.ofMinutes(5), 5, 10, Duration.ofMinutes(60), Duration.ofMinutes(60),
-						Duration.ofSeconds(60), 5, Duration.ofMinutes(60), 50, Duration.ofMinutes(10), null),
+						Duration.ofSeconds(60), 5, Duration.ofMinutes(60), 50, Duration.ofMinutes(10), 100,
+						Duration.ofMinutes(10), null),
 				new SignInPhones(Set.of(PhoneNumberKind.MOBILE, PhoneNumberKind.FIXED_LINE_OR_MOBILE), true),
 				new Tokens("home-service-api", Duration.ofMinutes(10), Duration.ofMinutes(15), Duration.ofDays(30),
 						Duration.ofDays(90), null, null),

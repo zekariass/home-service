@@ -12,6 +12,7 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 import com.homeservice.api.identity.AuthenticatedUser;
+import com.homeservice.api.identity.persistence.StaffUserRepository;
 import com.homeservice.api.identity.session.SessionService;
 import com.homeservice.api.identity.session.TokenClaims;
 import com.homeservice.api.shared.market.MarketScope;
@@ -25,9 +26,11 @@ import com.homeservice.api.shared.market.MarketScope;
  * <li>{@code typ} is {@value AccessTokens#TYPE};</li>
  * <li>the claims are well formed, and the audience matches the principal type, so a customer or
  * provider token is never taken for a staff token (Design §15.10);</li>
- * <li>a staff token asserts MFA;</li>
- * <li>a customer's or provider's session is still active, so revoking a session (sign-out,
- * refresh-token reuse) ends its access tokens at once, not only when they expire.</li>
+ * <li>a staff token asserts MFA, and its staff user is still active, so disabling a staff user
+ * ends their access at once;</li>
+ * <li>a customer's or provider's session is still active and its account is not disabled, so
+ * revoking a session (sign-out, refresh-token reuse) or disabling an account ends its access tokens
+ * at once, not only when they expire.</li>
  * </ol>
  */
 final class AccessTokenValidator implements OAuth2TokenValidator<Jwt> {
@@ -36,11 +39,15 @@ final class AccessTokenValidator implements OAuth2TokenValidator<Jwt> {
 
 	private final SessionService sessions;
 
+	private final StaffUserRepository staffUsers;
+
 	private final Clock clock;
 
-	AccessTokenValidator(List<OAuth2TokenValidator<Jwt>> standard, SessionService sessions, Clock clock) {
+	AccessTokenValidator(List<OAuth2TokenValidator<Jwt>> standard, SessionService sessions,
+			StaffUserRepository staffUsers, Clock clock) {
 		this.standard = List.copyOf(standard);
 		this.sessions = sessions;
+		this.staffUsers = staffUsers;
 		this.clock = clock;
 	}
 
@@ -72,8 +79,11 @@ final class AccessTokenValidator implements OAuth2TokenValidator<Jwt> {
 			return invalid("The token's audience does not match its principal.");
 		}
 		if (user.isStaff()) {
-			return user.authenticationMethods().contains(TokenClaims.METHOD_MFA) ? OAuth2TokenValidatorResult.success()
-					: invalid("A staff token requires multi-factor authentication.");
+			if (!user.authenticationMethods().contains(TokenClaims.METHOD_MFA)) {
+				return invalid("A staff token requires multi-factor authentication.");
+			}
+			return staffUsers.isActive(user.id()) ? OAuth2TokenValidatorResult.success()
+					: invalid("The staff user is not active.");
 		}
 		boolean active = MarketScope.call(Objects.requireNonNull(user.marketId()),
 				() -> sessions.isActive(Objects.requireNonNull(user.sessionId())));

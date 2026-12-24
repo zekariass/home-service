@@ -74,8 +74,9 @@ paths:
         a session bound to the device starts, and the response carries an access token and a refresh
         token. A wrong, expired or already used code is answered with 401, without saying which.
         Each challenge accepts a limited number of attempts, after which even the right code fails.
-        Repeated failures lock the phone for a while (429 with `Retry-After`). Requires the
-        `X-Market` header naming the market the challenge was requested in.
+        Repeated failures lock the phone for a while, and each client may try only a limited number
+        of codes per window, across all phones (429 with `Retry-After`). Requires the `X-Market`
+        header naming the market the challenge was requested in.
       security: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
@@ -117,6 +118,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/auth/tokens/refresh:
     post:
       operationId: refreshTokens
@@ -270,8 +273,8 @@ paths:
       description: >-
         Checks the code. On success the session counts as freshly verified, and the response carries
         a new access token that sensitive actions accept for a short time. Later access tokens from
-        a refresh keep the same verification time. Wrong codes count towards the same lockout as
-        sign-in.
+        a refresh keep the same verification time. Wrong codes count towards the same lockout and
+        per-client limit as sign-in.
       security:
         - bearerAuth: []
       parameters:
@@ -308,6 +311,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/approvals:
     get:
       operationId: listPendingApprovals
@@ -738,7 +743,9 @@ components:
             detail: Too many codes were requested. Try again later.
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     ServiceUnavailable:
-      description: Codes cannot be sent right now, for example because no SMS channel is configured in this environment.
+      description: >-
+        Sign-in is unavailable right now: codes cannot be sent (for example no SMS channel is
+        configured in this environment), or the rate limits cannot be checked.
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'

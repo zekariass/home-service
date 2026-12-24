@@ -23,6 +23,16 @@ public interface StaffRoleAssignmentRepository extends JpaRepository<StaffRoleAs
 	List<String> findPermissions(UUID staffUserId, StaffUserEntity.Status active);
 
 	/** Whether the active staff user holds the permission in the current market. */
+	@Query("""
+			select count(a) from StaffRoleAssignmentEntity a join a.staffUser u
+			where u.id = :staffUserId and u.status = :active""")
+	long countAssignments(UUID staffUserId, StaffUserEntity.Status active);
+
+	/** Whether an active staff user holds any role in the current market. */
+	default boolean holdsAnyRole(UUID staffUserId) {
+		return countAssignments(staffUserId, StaffUserEntity.Status.ACTIVE) > 0;
+	}
+
 	default boolean holds(UUID staffUserId, String permission) {
 		return countGrants(staffUserId, permission, StaffUserEntity.Status.ACTIVE) > 0;
 	}

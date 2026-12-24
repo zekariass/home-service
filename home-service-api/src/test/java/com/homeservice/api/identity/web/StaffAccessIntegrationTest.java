@@ -1,6 +1,7 @@
 package com.homeservice.api.identity.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
@@ -18,6 +19,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.identity.AccessNotPermittedException;
 import com.homeservice.api.identity.ApprovalService;
 import com.homeservice.api.identity.ApprovalView;
 import com.homeservice.api.identity.IdentityApi;
@@ -208,11 +210,35 @@ class StaffAccessIntegrationTest {
 	}
 
 	@Test
-	void aDisabledStaffUserLosesTheirPermissionsAtOnce() {
+	void aDisabledStaffUserLosesTheirAccessAtOnce() {
 		ApprovalView request = requestRefundApproval("ET");
+		String issuedBefore = token(checker);
 		data.jdbc().update("update staff_users set status = 'DISABLED' where id = ?", checker);
 
-		assertThat(decide(checker, request.id(), "ET", "APPROVE").status()).isEqualTo(403);
+		assertThat(decide(checker, request.id(), "ET", "APPROVE").status()).isEqualTo(401);
+		assertThat(api.get("/api/v1/auth/me", "ET", issuedBefore).status()).isEqualTo(401);
+		assertThat(pendingCount()).isEqualTo(1);
+		data.asStaff(checker, "ET", T0, () -> {
+			assertThat(permissions.has(Permission.of(APPROVE_REFUND))).isFalse();
+			return null;
+		});
+	}
+
+	@Test
+	void aMakerIsAnActiveStaffUserWithARoleInTheMarket() {
+		UUID ugandaOnly = data.staffUser("ug-only", List.of("UG"), APPROVE_REFUND);
+		UUID noRoles = data.staffUser("no-roles", List.of());
+
+		assertThatExceptionOfType(AccessNotPermittedException.class)
+			.isThrownBy(() -> data.asStaff(ugandaOnly, "ET", T0, () -> approvals.request(refund())));
+		assertThatExceptionOfType(AccessNotPermittedException.class)
+			.isThrownBy(() -> data.asStaff(noRoles, "ET", T0, () -> approvals.request(refund())));
+		data.jdbc().update("update staff_users set status = 'DISABLED' where id = ?", maker);
+		assertThatExceptionOfType(AccessNotPermittedException.class)
+			.isThrownBy(() -> data.asStaff(maker, "ET", T0, () -> approvals.request(refund())));
+		assertThat(pendingCount()).isZero();
+
+		assertThat(data.asStaff(ugandaOnly, "UG", T0, () -> approvals.request(refund())).id()).isNotNull();
 	}
 
 	@Test

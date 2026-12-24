@@ -64,6 +64,11 @@ spring:
 server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
+  # The client address (rate limits) is the TCP peer: X-Forwarded-For and Forwarded are ignored,
+  # so a client cannot choose its own address. A deployment behind a load balancer sets
+  # SERVER_FORWARD_HEADERS_STRATEGY=native together with the trusted proxies
+  # (server.tomcat.remoteip.internal-proxies) of that environment.
+  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:none}
 
 management:
   endpoints:
@@ -159,6 +164,9 @@ home-service:
       # Per client address. Many phones can share one address behind carrier-grade NAT.
       max-sends-per-client: 50
       client-send-window: 10m
+      # Codes tried per client address, across all phones (guessing many phones' codes).
+      max-verifications-per-client: 100
+      client-verification-window: 10m
       hash-key: ${IDENTITY_OTP_HASH_KEY:}
     # OPEN-QUESTION: https://github.com/zekariass/home-service/issues/16 (question 7).
     # Illustrative: which valid numbers may sign in. Codes go by SMS, so only lines that can
