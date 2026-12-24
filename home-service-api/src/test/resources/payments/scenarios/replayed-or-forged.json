@@ -1,0 +1,57 @@
+{
+  "name": "replayed-or-forged",
+  "description": "A captured success webhook replayed outside the signature tolerance, and one whose body was changed after signing, are rejected and not stored. A redirect or webhook alone never marks the payment successful.",
+  "steps": [
+    {
+      "gateway": "complete"
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_1",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "signedAgo": "PT10M",
+      "expectHttp": 401
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_2",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "forge": true,
+      "expectHttp": 401
+    }
+  ],
+  "expected": {
+    "attempt": "PENDING",
+    "intent": "OPEN",
+    "invoice": "ISSUED",
+    "ledgerPostings": 0,
+    "allocations": 0,
+    "storedWebhooks": 0
+  }
+}

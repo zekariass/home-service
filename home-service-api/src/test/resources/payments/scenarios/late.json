@@ -1,0 +1,42 @@
+{
+  "name": "late",
+  "description": "The customer approves the payment just before the intent expires; the gateway's webhook arrives a day later, after the expiry timer fired. Money the gateway collected is never ignored: the late success still pays the intent.",
+  "steps": [
+    {
+      "advanceClock": "PT25H"
+    },
+    {
+      "awaitIntent": "EXPIRED"
+    },
+    {
+      "gateway": "complete"
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_1",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    }
+  ],
+  "expected": {
+    "attempt": "SUCCEEDED",
+    "intent": "ALLOCATED",
+    "invoice": "PAID",
+    "ledgerPostings": 1,
+    "allocations": 1,
+    "storedWebhooks": 1
+  }
+}

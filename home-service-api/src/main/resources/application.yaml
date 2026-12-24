@@ -276,6 +276,23 @@ home-service:
     grace-period: 48h
     # How long before the due date each payment reminder goes out.
     reminder-offsets: 48h, 24h
+  # Payments (billing module, Design §10.1, §10.2, §10.5). Every value here is required.
+  # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): intent-lifetime and
+  # max-attempts-per-intent are ILLUSTRATIVE; the design gives an intent an expiry (§10.1) and lets a
+  # customer retry (§10.5) but sets no values. webhook-tolerance and webhook-max-size are engineering
+  # values; the size is ILLUSTRATIVE until a real gateway's largest event is known.
+  payments:
+    # How long an unpaid payment intent stays open.
+    intent-lifetime: 24h
+    # How many attempts one intent may have.
+    max-attempts-per-intent: 10
+    # How far a webhook's signed timestamp may be from its arrival before it is rejected as a replay.
+    webhook-tolerance: 5m
+    # The longest webhook body accepted (at most 1MB); a longer one is answered 413 without being read.
+    webhook-max-size: 64KB
+    # Each market's payment methods and the gateway that handles each (Design §10.2, §10.3). None here:
+    # staging and production offer no method until a real gateway adapter (Chapa, P1.D2) is configured.
+    markets: {}
 
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by
@@ -340,6 +357,15 @@ home-service:
     # development; the notifications dev inbox (P0.14) will show them.
     otp:
       sender: fake
+  # The fake payment gateway (billing.payment.gateway.fake) until the real gateways are configured.
+  # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 6): the method codes are ILLUSTRATIVE; which
+  # methods each market offers is decided with each gateway (Design §10.3).
+  payments:
+    markets:
+      ET:
+        methods:
+          fake-wallet: fake
+          fake-card: fake
 
 management:
   endpoint:
@@ -411,6 +437,19 @@ home-service:
     generate-missing-secrets: true
     otp:
       sender: fake
+  # The fake payment gateway (billing.payment.gateway.fake) until the real gateways are configured.
+  # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 6): the method codes are ILLUSTRATIVE; which
+  # methods each market offers is decided with each gateway (Design §10.3).
+  payments:
+    markets:
+      ET:
+        methods:
+          fake-wallet: fake
+          fake-card: fake
+      # Uganda in tests only: a currency with no minor unit (UGX) through the same gateway.
+      UG:
+        methods:
+          fake-wallet: fake
 
 management:
   endpoint:

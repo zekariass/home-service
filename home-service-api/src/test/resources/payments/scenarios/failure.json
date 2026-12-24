@@ -1,0 +1,36 @@
+{
+  "name": "failure",
+  "description": "The payment is declined; the gateway sends a failure webhook. The intent stays open for another attempt.",
+  "steps": [
+    {
+      "gateway": "fail"
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_1",
+        "type": "payment.failed",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    }
+  ],
+  "expected": {
+    "attempt": "FAILED",
+    "intent": "OPEN",
+    "invoice": "ISSUED",
+    "ledgerPostings": 0,
+    "allocations": 0,
+    "storedWebhooks": 1
+  }
+}

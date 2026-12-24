@@ -1,0 +1,65 @@
+{
+  "name": "out-of-order-failure-first",
+  "description": "A failure event arrives while the payment is still pending at the gateway (it is about an earlier try), then the payment succeeds. Only the gateway's verified state counts.",
+  "steps": [
+    {
+      "webhook": {
+        "id": "evt_${run}_1",
+        "type": "payment.failed",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    },
+    {
+      "expectState": {
+        "attempt": "PENDING",
+        "intent": "OPEN",
+        "invoice": "ISSUED",
+        "ledgerPostings": 0,
+        "allocations": 0,
+        "storedWebhooks": 1
+      }
+    },
+    {
+      "gateway": "complete"
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_2",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    }
+  ],
+  "expected": {
+    "attempt": "SUCCEEDED",
+    "intent": "ALLOCATED",
+    "invoice": "PAID",
+    "ledgerPostings": 1,
+    "allocations": 1,
+    "storedWebhooks": 2
+  }
+}

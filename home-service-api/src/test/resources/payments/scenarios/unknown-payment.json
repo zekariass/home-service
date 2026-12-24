@@ -1,0 +1,55 @@
+{
+  "name": "unknown-payment",
+  "description": "A genuine webhook about a payment this market has no attempt for (another environment, or a reference that is not ours) is stored and ignored.",
+  "steps": [
+    {
+      "gateway": "complete"
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_1",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${otherReference}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_2",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "not-a-reference",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    }
+  ],
+  "expected": {
+    "attempt": "PENDING",
+    "intent": "OPEN",
+    "invoice": "ISSUED",
+    "ledgerPostings": 0,
+    "allocations": 0,
+    "storedWebhooks": 2
+  }
+}

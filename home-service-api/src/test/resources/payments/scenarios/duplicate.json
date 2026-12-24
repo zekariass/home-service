@@ -1,0 +1,74 @@
+{
+  "name": "duplicate",
+  "description": "The success webhook is delivered twice with the same event ID, and once more as a new event: one success, one allocation, one ledger posting.",
+  "steps": [
+    {
+      "gateway": "complete"
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_1",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_1",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_2",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    }
+  ],
+  "expected": {
+    "attempt": "SUCCEEDED",
+    "intent": "ALLOCATED",
+    "invoice": "PAID",
+    "ledgerPostings": 1,
+    "allocations": 1,
+    "storedWebhooks": 2
+  }
+}

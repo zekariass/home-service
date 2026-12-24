@@ -1,0 +1,74 @@
+{
+  "name": "out-of-order",
+  "description": "The success webhook arrives first; an earlier pending event and a stale failure event arrive after it. The payment stays successful.",
+  "steps": [
+    {
+      "gateway": "complete"
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_3",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_1",
+        "type": "payment.pending",
+        "created": "2000-01-01T00:00:00Z",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    },
+    {
+      "webhook": {
+        "id": "evt_${run}_2",
+        "type": "payment.failed",
+        "created": "2000-01-01T00:00:01Z",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    }
+  ],
+  "expected": {
+    "attempt": "SUCCEEDED",
+    "intent": "ALLOCATED",
+    "invoice": "PAID",
+    "ledgerPostings": 1,
+    "allocations": 1,
+    "storedWebhooks": 3
+  }
+}

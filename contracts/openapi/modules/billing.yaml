@@ -1,5 +1,6 @@
 # Contract of the billing module (billing and payments, Design §10, §15.2). Owned by the billing module.
-# Implemented by com.homeservice.api.billing.web.AdminInvoiceController.
+# Implemented by com.homeservice.api.billing.web.AdminInvoiceController and
+# com.homeservice.api.billing.payment.web.PaymentWebhookController.
 #
 # Invoices and credit notes (P0.26, Design §10.11). Staff read an agreement's invoices and one invoice
 # with its lines, credit notes and payments, in the market named by X-Market, with the
@@ -9,6 +10,11 @@
 # Paths: staff-console operations on resources customers also access live under /api/v1/admin/, with
 # their own staff schemas (Admin*). Customers reading their own invoices come later, with the customer
 # app and website, under /api/v1/invoices and their own schemas.
+#
+# Payments (P0.28, Design §10.1, §10.2, §15.8): payment gateways send their webhooks to a public endpoint
+# per gateway and market, authenticated by the gateway's signature, not an access token. Payment intents
+# and attempts are created through the module's Java API; their HTTP endpoints come with checkout and
+# payment links (P1.D1).
 #
 # Money is a MoneyAmount (shared.yaml): a decimal string with the currency's exact decimals.
 openapi: 3.1.1
@@ -170,6 +176,92 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/payments/webhooks/{gateway}/{marketCode}:
+    post:
+      operationId: receivePaymentWebhook
+      tags: [billing]
+      summary: Receive a payment gateway's webhook
+      description: >-
+        Where a payment gateway sends its events (Design §10.1 step 5, §15.8). Public: the gateway's
+        signature authenticates the request instead of an access token. The body and headers are the
+        gateway's own format, so the signature header is not declared as a parameter: each gateway
+        names its own. The fake gateway (local development and tests only, body schema
+        `fake-gateway-webhook-event.schema.json`) signs with the header
+        `Fake-Signature: t=<epoch seconds>,v1=<hex HMAC-SHA256 of "t." followed by the raw body>`, using
+        the market's signing secret.
+
+
+        The request is answered 204 as soon as it is stored in the webhook inbox; it is processed
+        later. A redelivered event (same event ID) is stored once and also answered 204. An event never
+        marks a payment successful by itself: processing it asks the gateway, server-side, for the
+        payment's state.
+
+
+        The checks run in this order, so a later one is never reached when an earlier one fails. A
+        body that is not `application/json` is answered 415. A market that does not exist or does not
+        use the gateway is answered 404, before the body is read and before the signature is checked
+        (so a 404 says nothing about the signature). A body longer than the configured maximum
+        (`home-service.payments.webhook-max-size`, 64 KB, illustrative) is answered 413 without being
+        read further. A signature that does not verify with the market's secret, or a signed timestamp
+        more than the configured tolerance from the time of arrival (a replay), is answered 401. A body
+        that is not JSON or has no event ID is answered 400. An event ID the gateway already used for
+        another market is answered 409; retrying it cannot succeed. Nothing is stored on any of these.
+      security: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - name: gateway
+          in: path
+          required: true
+          description: The gateway's ID. `fake` is the fake gateway, configured in local development and tests only.
+          schema:
+            type: string
+            enum: [fake]
+        - name: marketCode
+          in: path
+          required: true
+          description: Code of the market the webhook is for (ISO 3166-1 alpha-2), whose signing secret verifies it.
+          schema:
+            type: string
+            pattern: '^[A-Z]{2}$'
+          example: ET
+      requestBody:
+        required: true
+        description: The gateway's event, exactly as it sent it. Its signature is over these bytes.
+        content:
+          application/json:
+            schema:
+              $ref: '../../billing/fake-gateway-webhook-event.schema.json#'
+            example:
+              id: evt_01941f6e-7000-7a00-8b00-0c0d0e0f7077
+              type: payment.succeeded
+              created: '2028-09-02T08:00:00Z'
+              data:
+                reference: 01941f6e-8000-7a00-8b00-0c0d0e0f8088
+                transaction: fake_tx_01941f6e-9000-7a00-8b00-0c0d0e0f9099
+                amount: '1250.00'
+                currency: ETB
+                method: fake-wallet
+                payer:
+                  name: Test Payer
+                  phone: '+251900000000'
+      responses:
+        '204':
+          description: Stored for processing, or a redelivery of an event already stored.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/WebhookRejected'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/WebhookConflict'
+        '413':
+          $ref: '#/components/responses/WebhookTooLarge'
+        '415':
+          $ref: '#/components/responses/WebhookUnsupportedMediaType'
 components:
   parameters:
     InvoiceId:
@@ -181,6 +273,69 @@ components:
         type: string
         format: uuid
       example: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+  responses:
+    WebhookRejected:
+      description: >-
+        The webhook's signature does not verify with the market's signing secret, or its signed
+        timestamp is outside the tolerance (a replay). Nothing was stored.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Unauthorized
+            status: 401
+            detail: The webhook signature or timestamp is not valid.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    WebhookConflict:
+      description: >-
+        The gateway's event ID is already stored for another market. Nothing was stored, and the
+        problem names neither the other market nor the stored event. Retrying cannot succeed.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Conflict
+            status: 409
+            detail: The webhook event ID is already used by another endpoint.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    WebhookTooLarge:
+      description: >-
+        The body is longer than the configured maximum, by its `Content-Length` or by the bytes sent.
+        It was not read past the maximum, and nothing was stored.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Content Too Large
+            status: 413
+            detail: The webhook body is too large.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    WebhookUnsupportedMediaType:
+      description: The body is not `application/json`. Nothing was stored.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Unsupported Media Type
+            status: 415
+            detail: Content-Type 'text/plain' is not supported.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
   schemas:
     InvoiceKind:
       type: string
