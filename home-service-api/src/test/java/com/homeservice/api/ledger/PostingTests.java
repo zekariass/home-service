@@ -1,0 +1,119 @@
+package com.homeservice.api.ledger;
+
+import static com.homeservice.api.ledger.LedgerAccountType.CUSTOMER_RECEIPTS;
+import static com.homeservice.api.ledger.LedgerAccountType.PLATFORM_REVENUE;
+import static com.homeservice.api.ledger.LedgerAccountType.PROVIDER_PAYABLES_PENDING;
+import static com.homeservice.api.ledger.LedgerAccountType.TAXES_WITHHELD;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.money.Money;
+
+/**
+ * The double-entry rules every posting obeys before anything reaches the database: it balances,
+ * has at least two lines, uses one currency and only positive amounts.
+ */
+class PostingTests {
+
+	private static final LedgerReference PAYMENT = LedgerReference.of("billing.payment", UuidV7.next());
+
+	private static final LedgerAccount RECEIPTS_ETB = LedgerAccount.platform(CUSTOMER_RECEIPTS, "ETB");
+
+	private static final LedgerAccount REVENUE_ETB = LedgerAccount.platform(PLATFORM_REVENUE, "ETB");
+
+	@Test
+	void aBalancedPostingIsAccepted() {
+		UUID provider = UuidV7.next();
+		Posting posting = posting(List.of(PostingLine.debit(REVENUE_ETB, etb("1000.00")),
+				PostingLine.credit(LedgerAccount.provider(PROVIDER_PAYABLES_PENDING, provider, "ETB"), etb("980.00")),
+				PostingLine.credit(LedgerAccount.platform(TAXES_WITHHELD, "ETB"), etb("20.00"))));
+
+		assertThat(posting.total()).isEqualTo(etb("1000"));
+		assertThat(posting.lines()).hasSize(3);
+	}
+
+	@Test
+	void aPostingThatDoesNotBalanceIsRefused() {
+		assertThatExceptionOfType(InvalidPostingException.class)
+			.isThrownBy(() -> posting(List.of(PostingLine.debit(RECEIPTS_ETB, etb("1000.00")),
+					PostingLine.credit(REVENUE_ETB, etb("999.99")))))
+			.withMessage("A posting must balance: payment-received debits ETB 1000.00 but credits ETB 999.99");
+	}
+
+	@Test
+	void aPostingNeedsAtLeastTwoLines() {
+		assertThatExceptionOfType(InvalidPostingException.class)
+			.isThrownBy(() -> posting(List.of(PostingLine.debit(RECEIPTS_ETB, etb("10.00")))))
+			.withMessage("A posting needs at least two lines, but payment-received has 1");
+		assertThatExceptionOfType(InvalidPostingException.class).isThrownBy(() -> posting(List.of()));
+	}
+
+	@Test
+	void aPostingCannotMixCurrencies() {
+		LedgerAccount revenueUgx = LedgerAccount.platform(PLATFORM_REVENUE, "UGX");
+
+		assertThatExceptionOfType(InvalidPostingException.class)
+			.isThrownBy(() -> posting(List.of(PostingLine.debit(RECEIPTS_ETB, etb("100.00")),
+					PostingLine.credit(revenueUgx, Money.of("100", "UGX")))))
+			.withMessage("A posting has one currency: payment-received is in ETB but has a line of UGX 100");
+	}
+
+	@Test
+	void aLineAmountMustBePositiveAndInItsAccountsCurrency() {
+		assertThatExceptionOfType(InvalidPostingException.class)
+			.isThrownBy(() -> PostingLine.debit(RECEIPTS_ETB, etb("0.00")));
+		assertThatExceptionOfType(InvalidPostingException.class)
+			.isThrownBy(() -> PostingLine.credit(RECEIPTS_ETB, etb("-5.00")));
+		assertThatExceptionOfType(InvalidPostingException.class)
+			.isThrownBy(() -> PostingLine.debit(RECEIPTS_ETB, Money.of("100", "UGX")))
+			.withMessageContaining("is not in its account's currency ETB");
+	}
+
+	@Test
+	void aReversedLineKeepsItsAccountAndAmountOnTheOtherSide() {
+		PostingLine line = PostingLine.debit(RECEIPTS_ETB, etb("12.50"));
+
+		assertThat(line.reversed()).isEqualTo(PostingLine.credit(RECEIPTS_ETB, etb("12.50")));
+		assertThat(line.reversed().reversed()).isEqualTo(line);
+	}
+
+	@Test
+	void providerAccountsNeedAProviderAndPlatformAccountsHaveNone() {
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> new LedgerAccount(PROVIDER_PAYABLES_PENDING, null, "ETB"))
+			.withMessage("PROVIDER_PAYABLES_PENDING is held per provider: give the provider");
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> new LedgerAccount(PLATFORM_REVENUE, UuidV7.next(), "ETB"))
+			.withMessage("PLATFORM_REVENUE is a platform account: it has no provider");
+	}
+
+	@Test
+	void sourceKeysAndRuleNamesAreChecked() {
+		List<PostingLine> lines = List.of(PostingLine.debit(RECEIPTS_ETB, etb("1.00")),
+				PostingLine.credit(REVENUE_ETB, etb("1.00")));
+
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> new Posting("Payment Received", PAYMENT, "key", "ETB", lines, null, null));
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> new Posting("payment-received", PAYMENT, " ", "ETB", lines, null, null));
+		assertThatIllegalArgumentException().isThrownBy(
+				() -> new Posting("payment-received", PAYMENT, "k".repeat(201), "ETB", lines, null, null));
+		assertThatIllegalArgumentException().isThrownBy(() -> LedgerReference.of("Billing Payment", UuidV7.next()));
+	}
+
+	private static Posting posting(List<PostingLine> lines) {
+		return new Posting("payment-received", PAYMENT, "payment-received:" + PAYMENT, "ETB", lines, null, null);
+	}
+
+	private static Money etb(String amount) {
+		return Money.of(amount, "ETB");
+	}
+
+}
