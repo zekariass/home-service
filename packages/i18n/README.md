@@ -1,0 +1,66 @@
+# @home-service/i18n
+
+Shared user-facing text for every home-service app (website, mobile, later Admin and the provider app), in English and Amharic, with ICU MessageFormat plurals. Design §13.2 and §16 (Localisation).
+
+**Owned by:** P0.07 created the package and its API. Each feature task owns its own namespace files. P0.15 adds Ethiopian calendar and local-time formatting here; nothing in this package converts dates yet.
+
+## Message files
+
+One flat JSON object per **feature namespace and language**, so parallel tasks never edit the same file (AGENTS.md §3):
+
+```
+en/<namespace>.json               English, the reference: its keys define the namespace
+am/<namespace>.json               Amharic: exactly the same keys
+needs-review/am/<namespace>.json  Amharic keys written by AI, awaiting a native speaker
+reviewed/am/<namespace>.json      Amharic keys a native speaker checked, with a fingerprint
+src/catalog.ts                    Generated from the files above; never edit by hand
+```
+
+Namespace names are lower camelCase (`checkout`, `serviceForms`), because they become TypeScript identifiers.
+
+Messages are [ICU MessageFormat](https://formatjs.github.io/docs/core-concepts/icu-syntax/): `{name}` for an argument, `{count, plural, one {# visit} other {# visits}}` for a plural. Never build a sentence by concatenating messages. Tags such as `<b>` are not interpreted; they are literal text.
+
+### Adding a namespace
+
+1. Add `en/<namespace>.json` and `am/<namespace>.json`.
+2. List the Amharic keys you wrote with AI in `needs-review/am/<namespace>.json`.
+3. Run `npm run i18n:generate` from the repository root. It rewrites [`src/catalog.ts`](src/catalog.ts), which imports every namespace for the bundlers and types. Commit the result. Two tasks that add namespaces at once can both touch this file; resolve a conflict by regenerating it, not by merging lines.
+4. Run `npm run i18n:check`.
+
+### Review status: `needs-review` and `reviewed`
+
+AGENTS.md §7: Amharic that an AI wrote is marked `needs-review` until a native speaker checks it (task H.10). The marker sits in sidecar files, so it stays out of the runtime messages, and tooling can read it. **Every Amharic message must have a review status**, and the check fails for any message that has none. An AI translation nobody marked therefore cannot pass as reviewed.
+
+- `needs-review/am/<namespace>.json` is a JSON array of keys. These are written by AI and not yet checked. `npm run i18n:needs-review` lists them with their text.
+- `reviewed/am/<namespace>.json` is an object of key to fingerprint, for keys a native speaker has checked. The fingerprint is a hash of the message as it was reviewed. If someone edits a reviewed message, the check fails until the message goes back to `needs-review` or is reviewed again.
+
+After checking translations, a reviewer runs `npm run i18n:mark-reviewed -- am/common welcome visitCount`. It moves those keys from `needs-review` to `reviewed` and records their fingerprints.
+
+## Using it
+
+```ts
+import { createTranslator } from '@home-service/i18n';
+
+const t = createTranslator('am', 'common');
+t('welcome');                  // "እንኳን ደህና መጡ"
+t('visitCount', { count: 3 }); // "3 ጉብኝቶች", with Amharic plural rules
+```
+
+Namespaces and keys are typed from the English files, so a misspelled key fails the typecheck. The package is plain TypeScript with no React dependency, and the apps use its source directly, with no build step and no configuration. Next.js 16 (Turbopack) compiles workspace packages itself, so no `transpilePackages` entry is needed, and Metro resolves workspaces on its own.
+
+### Why intl-messageformat
+
+[`intl-messageformat`](https://formatjs.github.io/docs/intl-messageformat/) (FormatJS) is the ICU MessageFormat engine underneath `react-intl`. It is framework-free ESM, runs unchanged in Next.js and React Native, and implements the full ICU syntax, including plurals, `selectordinal` and select. i18next needs a separate ICU plugin built on the same library, and adds a resource-loading layer the apps do not need yet. A React binding (a provider and a hook) can be added on top when the apps need locale switching.
+
+Plural rules come from `Intl.PluralRules`. Browsers and Node have it; React Native's Hermes engine does not. [`src/plural-rules.native.ts`](src/plural-rules.native.ts), which Metro picks on Android and iOS, therefore installs the FormatJS polyfill with English and Amharic data. It installs it unconditionally, so an engine whose own implementation knows English but not Amharic cannot pick the wrong Amharic plural. Add a language's locale data there when you add the language.
+
+## Checks
+
+| Command (from the repository root) | Does |
+|---|---|
+| `npm run i18n:check` | Fails when a language lacks a namespace or key that English has, has a key English lacks, has invalid ICU syntax, uses different arguments from English, or uses a plural category the language does not have. Also fails when a message has no review status, has changed since its review, or is listed as both, when a review file names a missing key, and when `src/catalog.ts` is out of date. |
+| `npm run i18n:needs-review` | Lists every message marked `needs-review` |
+| `npm run i18n:generate` | Rewrites `src/catalog.ts` from the message files |
+| `npm run i18n:mark-reviewed -- <lang>/<namespace> <key>...` | Records a native speaker's review of those keys |
+| `npm run typecheck -w @home-service/i18n` | Typechecks the package; also fails when Amharic lacks an English key |
+| `npm run test -w @home-service/i18n` | Unit tests (Vitest) |

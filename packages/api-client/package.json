@@ -1,0 +1,16 @@
+{
+  "name": "@home-service/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "TypeScript client generated from the OpenAPI contract (skeleton; filled in by P0.06)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3"
+  }
+}

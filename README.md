@@ -8,6 +8,7 @@ Managed home-services platform, kept in a single repository.
 | [`home-website/`](home-website/) | Customer website | Next.js |
 | [`home-service-api/`](home-service-api/) | Backend REST API | Spring Boot, Java 25 |
 | [`contracts/`](contracts/) | OpenAPI contract of the API, and its tooling | OpenAPI 3.1 |
+| [`packages/`](packages/) | Shared TypeScript packages for the JavaScript apps: [`i18n`](packages/i18n/) (English and Amharic messages), [`design-tokens`](packages/design-tokens/) (placeholder until the brand is decided), [`forms`](packages/forms/) and [`api-client`](packages/api-client/) (skeletons) | TypeScript |
 | [`docs/`](docs/) | Design requirements and implementation plan | |
 
 ## Prerequisites
@@ -41,15 +42,22 @@ Run these from the repository root.
 
 | Command | Does |
 |---|---|
-| `npm run install:all` | Install the mobile, website and contract-tooling dependencies |
+| `npm run install:all` | Install the dependencies of every JavaScript app and package (`npm install` at the root), and of the contract tooling in `contracts/`. Use `npm ci` for a clean install from the lockfile, as CI does. |
 | `npm run infra:up` | Start the local services and wait until they are healthy |
 | `npm run infra:down` | Stop the local services, keeping their data |
 | `npm run infra:reset` | Stop the local services and delete their data |
 | `npm run dev:api` | Start the local services, then the API |
 | `npm run mobile` | Start the Expo dev server |
+| `npm run mobile:lint` / `mobile:typecheck` | Lint or typecheck the mobile app |
 | `npm run web` | Start the website dev server |
 | `npm run web:build` | Build the website |
-| `npm run web:lint` | Lint the website |
+| `npm run web:lint` / `web:typecheck` | Lint or typecheck the website |
+| `npm run packages:typecheck` / `packages:test` | Typecheck or test every shared package in `packages/` |
+| `npm run i18n:check` | Check the message catalogue: Amharic has every English key, valid ICU syntax, the same arguments |
+| `npm run i18n:needs-review` | List the Amharic messages marked `needs-review` (written by AI, not yet checked by a native speaker) |
+| `npm run i18n:generate` | Regenerate `packages/i18n/src/catalog.ts` after adding a message namespace |
+| `npm run i18n:mark-reviewed -- am/<namespace> <key>...` | Record that a native speaker checked these Amharic messages |
+| `npm run check:react` | Check that the workspace installs `react` and `react-dom` exactly once |
 | `npm run api` | Run the API (the local services must be running) |
 | `npm run api:test` | Run the API tests (needs Docker; starts its own containers) |
 | `npm run api:build` | Package the API |
@@ -60,7 +68,16 @@ Run these from the repository root.
 | `npm run contract:bundle` | Bundle the contract into one file, `contracts/dist/openapi.yaml` (git-ignored) |
 | `npm run scripts:test` | Test the repository scripts in `scripts/` |
 
-Each app, and `contracts/`, manages its own dependencies and lockfile.
+The website, the mobile app and the shared packages share one lockfile (see "JavaScript workspace" below). `contracts/` keeps its own lockfile, and the API is built with Maven.
+
+## JavaScript workspace
+
+The website, the mobile app and `packages/*` form one [npm workspace](https://docs.npmjs.com/cli/using-npm/workspaces), declared in the root `package.json`, with **one lockfile**, the root `package-lock.json`. Install from the repository root, never inside an app (that would create a second lockfile). To add a dependency to one app or package, run `npm install <name> -w <workspace>` from the root; in the mobile app use `npx expo install <name>` inside `home-mobile/`, which picks SDK-compatible versions and updates the root lockfile. When `home-admin/` and `home-provider/` are created, add them to `workspaces`.
+
+Apps depend on a shared package with `"@home-service/<name>": "*"` and import its TypeScript source directly, with no build step: Next.js 16 (Turbopack) compiles workspace packages itself, and Expo's Metro resolves workspaces without configuration since SDK 52. Two rules keep this working:
+
+- **One React version.** Expo SDK 58 pins `react` and `react-dom` (19.3.0); every app uses exactly that version, so the workspace installs a single copy. Two copies of React break hooks at runtime. If two apps ask for different versions, npm quietly nests a second copy, and root `overrides` don't prevent it. `npm run check:react` (run in CI) fails when that happens.
+- **Packages stay platform-neutral.** Code that only React Native needs goes in a `.native.ts` file next to the shared one, which Metro picks on Android and iOS (see `packages/i18n/src/plural-rules.native.ts`).
 
 ## API contract
 
@@ -96,7 +113,8 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 | Job | Runs |
 |---|---|
 | `api` | `./mvnw -B -ntp verify` in `home-service-api/` on JDK 25, including the Testcontainers integration tests |
-| `website` | `npm ci`, lint, typecheck (`next typegen` then `tsc --noEmit`) and build in `home-website/` |
-| `mobile` | `npm ci`, `npx expo lint`, `npx tsc --noEmit` and `npx expo export --platform web` in `home-mobile/` |
+| `website` | Root `npm ci`, then lint, typecheck (`next typegen` then `tsc --noEmit`) and build of `home-website/` |
+| `mobile` | Root `npm ci`, then `npx expo lint`, `npx tsc --noEmit` and `npx expo export --platform web` in `home-mobile/` |
+| `packages` | Root `npm ci`, then typecheck and test every package in `packages/`, the message catalogue check (`npm run i18n:check`) and the single-React check (`npm run check:react`) |
 | `migrations` | The script tests, then `scripts/check-migrations.mjs`: on a pull request against its base branch, on a push to `main` against `main` before the push |
 | `contract` | `npm ci` in `contracts/`, the contract lint, the checker's tests, `scripts/check-contract.mjs` (breaking changes, against the same base as `migrations`) and a mock-server smoke test |

@@ -1,0 +1,10 @@
+{
+  "welcome": "እንኳን ደህና መጡ",
+  "languageName": "አማርኛ",
+  "actions.continue": "ቀጥል",
+  "actions.cancel": "ሰርዝ",
+  "actions.retry": "እንደገና ይሞክሩ",
+  "status.loading": "በመጫን ላይ…",
+  "errors.generic": "የሆነ ችግር ተፈጥሯል። እባክዎ እንደገና ይሞክሩ።",
+  "visitCount": "{count, plural, one {# ጉብኝት} other {# ጉብኝቶች}}"
+}

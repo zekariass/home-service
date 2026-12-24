@@ -1,4 +1,9 @@
+import { color, fontStack } from "@home-service/design-tokens";
+import { createTranslator } from "@home-service/i18n";
 import Image from "next/image";
+
+const english = createTranslator("en", "common");
+const amharic = createTranslator("am", "common");
 
 export default function Home() {
   return (
@@ -13,6 +18,14 @@ export default function Home() {
           priority
         />
         <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
+          {/* Shared packages: a translation from @home-service/i18n in both languages, coloured with a design token. */}
+          <p className="text-2xl font-semibold" style={{ color: color.primary }}>
+            <span lang="en">{english("welcome")}</span>
+            {" · "}
+            <span lang="am" style={{ fontFamily: fontStack.ethiopic }}>
+              {amharic("welcome")}
+            </span>
+          </p>
           <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
             To get started, edit the{" "}
             <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
