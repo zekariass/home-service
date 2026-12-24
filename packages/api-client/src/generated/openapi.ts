@@ -832,7 +832,7 @@ export interface paths {
         put?: never;
         /**
          * Send a draft price book version for approval
-         * @description Staff, the maker: sends a DRAFT version for maker-checker approval, with the `lockVersion` they read, to take effect at `effectiveFrom` (in the future) once approved, or at the approval if it is left out (see the file header). The backend runs the test cases first: if one of the version's own cases fails, nothing changes and it is answered with 422 `price-test-cases-failed`, with the run. A book that no longer matches the catalogue or the form in effect at that time is answered with 422 and each problem, and so is an `effectiveFrom` in the past or before a version that is already scheduled (pointer `/effectiveFrom`; cancel the scheduled version first). On success the version is PENDING_APPROVAL and frozen, its owner-decided mirror is recorded in identity's approval queue (file header, Q4), and the submission is in the status history and the AuditLog with the run's summary. A stale `lockVersion` is answered with 409 `concurrent-change`, and a version that is not a draft with 409 `config-version-state-conflict`. Staff only, with `pricing.manage-price-books` and `pricing.view-price-books` in the market named by `X-Market` (403 otherwise). OPEN-QUESTION (P0.29b, Q5): whether a maker may schedule a price change for later, and how far ahead, is not settled (Design §5.6: "publishing makes it active from a set time"). Placeholder: any future time, not before a version already scheduled; offers and agreements already made keep their price snapshots. If the approval comes after the requested time, it is refused with 422 `effective-time-passed` and the maker reschedules (withdraws the version and sends it again): the conservative choice, instead of publishing at a time nobody asked for.
+         * @description Staff, the maker: sends a DRAFT version for maker-checker approval, with the `lockVersion` they read, to take effect at `effectiveFrom` (in the future) once approved, or at the approval if it is left out (see the file header). The backend runs the test cases first: if one of the version's own cases fails, nothing changes and it is answered with 422 `price-test-cases-failed`, with the run. A book that no longer matches the catalogue or the form in effect at that time is answered with 422 and each problem, and so is an `effectiveFrom` in the past or before a version that is already scheduled (pointer `/effectiveFrom`; cancel the scheduled version first). On success the version is PENDING_APPROVAL and frozen with a new `submissionId`, its owner-decided mirror is recorded in identity's approval queue (file header, Q4), and the submission is in the status history and the AuditLog with the run's summary. A stale `lockVersion` is answered with 409 `concurrent-change`, and a version that is not a draft with 409 `config-version-state-conflict`. Staff only, with `pricing.manage-price-books` and `pricing.view-price-books` in the market named by `X-Market` (403 otherwise). OPEN-QUESTION (P0.29b, Q5): whether a maker may schedule a price change for later, and how far ahead, is not settled (Design §5.6: "publishing makes it active from a set time"). Placeholder: any future time, not before a version already scheduled; offers and agreements already made keep their price snapshots. If the approval comes after the requested time, it is refused with 422 `effective-time-passed` and the maker reschedules (withdraws the version and sends it again): the conservative choice, instead of publishing at a time nobody asked for.
          */
         post: operations["submitAdminPriceBookVersion"];
         delete?: never;
@@ -863,7 +863,7 @@ export interface paths {
         put?: never;
         /**
          * Approve or reject a price book version awaiting approval
-         * @description Staff, the checker: decides a PENDING_APPROVAL version (see the file header). This is the only way a price book version is decided: identity's `decideApproval` refuses its mirrored request (409, Q4). APPROVE needs `reviewedTestRun`, the fingerprint of the run they reviewed, and publishes the version: from its effective time new prices come from it, and the version it supersedes stays readable. When the results, the tested content or the superseded version now differ from the reviewed run, it is answered with 409 `price-test-run-changed` (run and review again). Separately, a book that no longer matches the catalogue or the form in effect at its effective time is answered with 422 and each problem, an approval after the requested effective time with 422 `effective-time-passed` (the maker reschedules; Q5), and a version that would take effect before one already scheduled with 422 (pointer `/effectiveFrom`). REJECT needs a `reason` and leaves the version REJECTED. The decision is recorded on the identity request, in the status history and in the AuditLog (with the version's contentHash, number, requested effectiveFrom and submitter, and the run's summary in the reason). A version that is not awaiting approval is answered with 409 `config-version-state-conflict`. Staff only, with `pricing.approve-price-books` and `pricing.view-price-books` in the market named by `X-Market`, and never a maker of the version: its creator, an editor or its submitter (403 otherwise).
+         * @description Staff, the checker: decides a PENDING_APPROVAL version (see the file header). This is the only way a price book version is decided: identity's `decideApproval` refuses its mirrored request (409, Q4). Both decisions need `reviewedSubmission`, the `submissionId` the checker reviewed: another submission (after a withdrawal and a new submission, perhaps with another effective time) is answered with 409 `price-submission-changed`. APPROVE also needs `reviewedTestRun`, the fingerprint of the run they reviewed, and publishes the version: from its effective time new prices come from it, and the version it supersedes stays readable. When the results, the tested content or the superseded version now differ from the reviewed run, it is answered with 409 `price-test-run-changed` (run and review again). Separately, a book that no longer matches the catalogue or the form in effect at its effective time is answered with 422 and each problem, an approval after the requested effective time with 422 `effective-time-passed` (the maker reschedules; Q5), and a version that would take effect before one already scheduled with 422 (pointer `/effectiveFrom`). REJECT needs a `reason` and leaves the version REJECTED. The decision is recorded on the identity request, in the status history and in the AuditLog (with the version's contentHash, number, requested effectiveFrom and submitter, and the run's summary in the reason). A version that is not awaiting approval is answered with 409 `config-version-state-conflict`. Staff only, with `pricing.approve-price-books` and `pricing.view-price-books` in the market named by `X-Market`, and never a maker of the version: its creator, an editor or anyone who submitted it (403 otherwise).
          */
         post: operations["decideAdminPriceBookVersion"];
         delete?: never;
@@ -925,7 +925,7 @@ export interface paths {
         put?: never;
         /**
          * Withdraw a version awaiting approval back to draft
-         * @description Staff, usually the maker: takes a PENDING_APPROVAL version back to DRAFT before a checker decides it, with the `lockVersion` they read, for example to correct a mistake or to reschedule it (Q5). It can then be edited and sent again; a new submission runs the test cases again and records a new approval request. The mirrored identity request is withdrawn in the same transaction, so it leaves the checkers' queue. The withdrawal is recorded in the status history and the AuditLog (`config.version.withdrawn`, with the version's contentHash and number). A stale `lockVersion` is answered with 409 `concurrent-change`, and a version that is not awaiting approval (already decided, for example) with 409 `config-version-state-conflict`. Staff only, with `pricing.manage-price-books` and `pricing.view-price-books` in the market named by `X-Market` (403 otherwise). OPEN-QUESTION (P0.29b, Q8): whether a version awaiting approval expires, and after how long, is the owner's to decide. Placeholder: it never expires.
+         * @description Staff, usually the maker: takes a PENDING_APPROVAL version back to DRAFT before a checker decides it, with the `lockVersion` they read, for example to correct a mistake or to reschedule it (Q5). It can then be edited and sent again; a new submission runs the test cases again, gets a new `submissionId` (so a decision on the withdrawn submission is refused with 409 `price-submission-changed`) and records a new approval request. The mirrored identity request is withdrawn in the same transaction, so it leaves the checkers' queue. The withdrawal is recorded in the status history and the AuditLog (`config.version.withdrawn`, with the version's contentHash and number). A stale `lockVersion` is answered with 409 `concurrent-change`, and a version that is not awaiting approval (already decided, for example) with 409 `config-version-state-conflict`. Staff only, with `pricing.manage-price-books` and `pricing.view-price-books` in the market named by `X-Market` (403 otherwise). OPEN-QUESTION (P0.29b, Q8): whether a version awaiting approval expires, and after how long, is the owner's to decide. Placeholder: it never expires.
          */
         post: operations["withdrawAdminPriceBookVersion"];
         delete?: never;
@@ -4566,6 +4566,11 @@ export interface components {
              * @description The time the maker asked for when sending it for approval, if any.
              */
             requestedEffectiveFrom?: string;
+            /**
+             * Format: uuid
+             * @description Identifies the version's current submission for approval: new on every submission, so it names exactly the submission (requested effective time, note, submitter) a checker reviews and sends back as `reviewedSubmission`. Kept once the version is decided; absent for a draft, also after a withdrawal.
+             */
+            submissionId?: string;
             /** @description The maker's note on what changed. Never personal data. */
             changeSummary?: string;
             /** @description SHA-256 of the canonical content, which price snapshots and audit entries record. */
@@ -4586,7 +4591,7 @@ export interface components {
         } & {
             [key: string]: string;
         };
-        /** @description An amount inside a price book: a non-negative decimal string in the book's currency, at most 15 integer digits and 4 decimal places, never a JSON number. The backend also checks that it is aligned to the currency's exponent, with no more decimal places than the currency has (ETB 2, UGX 0; so no ETB 10.005 and no UGX 0.5), which the schema cannot express: a misaligned amount is answered with 422 and its pointer. Charges, minimums, rates per unit, fixed surcharges and discounts, tier amounts and rounding increments must also be greater than zero. */
+        /** @description An amount inside a price book: a non-negative decimal string in the book's currency, at most 15 integer digits and 4 decimal places, never a JSON number. The backend also checks that it is aligned to the currency's exponent, with no more decimal places than the currency has (ETB 2, UGX 0; so no ETB 10.005 and no UGX 0.5), which the schema cannot express: a misaligned amount is answered with 422 and its pointer. BASE and MINIMUM amounts, rates per unit, fixed surcharges and discounts, and rounding increments must also be greater than zero; a tier amount may be zero (for example a first tier that is free). */
         DecimalAmount: string;
         /**
          * @description A fact about when the work happens that a surcharge can depend on (Design §5.2). Copied from pricing's PriceCondition.
@@ -4748,6 +4753,11 @@ export interface components {
              * @description The time the maker asked for when sending it for approval, if any.
              */
             requestedEffectiveFrom?: string;
+            /**
+             * Format: uuid
+             * @description Identifies the version's current submission for approval: new on every submission, so it names exactly the submission (requested effective time, note, submitter) a checker reviews and sends back as `reviewedSubmission`. Kept once the version is decided; absent for a draft, also after a withdrawal.
+             */
+            submissionId?: string;
             /** @description The maker's note on what changed. Never personal data. */
             changeSummary?: string;
             /** @description SHA-256 of the canonical content, which price snapshots and audit entries record. */
@@ -4767,7 +4777,7 @@ export interface components {
             key: string;
             version: number;
         };
-        /** @description Identifies a test run's outcome (SHA-256, lower-case hex) over the tested version and its content hash, the superseded version, and every result with the prices it gave. Because it includes the content hash, it is the guarantee against a change between the test run and the decision: if the version's content was edited (after a withdrawal), another version was published, or any result or price came out differently, the fingerprint differs and the approval is refused with 409 `price-test-run-changed`. */
+        /** @description Identifies a test run's outcome (SHA-256, lower-case hex) over the tested version and its content hash, the superseded version, and every result with the prices it gave. Because it includes the content hash, it is the guarantee against a change between the test run and the decision: if the version's content was edited (after a withdrawal), another version was published, or any result or price came out differently, the fingerprint differs and the approval is refused with 409 `price-test-run-changed`. It does not include the requested effective time: the decision is bound to the submission separately, by `reviewedSubmission` (409 `price-submission-changed`), because a submission ID changes on every submission, also one with the same time, content and results, and a run is also made for a draft, which has no requested time. */
         Fingerprint: string;
         /**
          * @description PASSED: the computed price is the expected one. CHANGED: it differs. NOT_PRICED: the tested version cannot price the case's input (for example an unknown variant). REMOVED: a case of the superseded version that the tested version no longer has. INPUT_CHANGED: the tested version has a case of that name with another input. Only PASSED passes.
@@ -4871,10 +4881,15 @@ export interface components {
             /** @description For the checker, the status history and the AuditLog. Never personal data. */
             note?: string;
         };
-        /** @description The checker's decision. APPROVE needs `reviewedTestRun`; REJECT needs `reason`. */
+        /** @description The checker's decision on the submission they reviewed (`reviewedSubmission`). APPROVE also needs `reviewedTestRun`; REJECT needs `reason`. */
         AdminPriceBookDecision: {
             /** @enum {string} */
             decision: "APPROVE" | "REJECT";
+            /**
+             * Format: uuid
+             * @description The `submissionId` of the submission the checker reviewed.
+             */
+            reviewedSubmission: string;
             reviewedTestRun?: components["schemas"]["Fingerprint"];
             /** @description Why, for the approval request, the status history and the AuditLog. Never personal data. */
             reason?: string;
@@ -8387,7 +8402,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
             };
         };
-        /** @description 409, with one of five problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the version or decided it at the same time; reload and retry. `urn:home-service:problem:config-version-state-conflict`: the version's status does not allow this, for example editing a version awaiting approval; retrying does not help. `urn:home-service:problem:config-version-conflict`: the price book already has an open version. `urn:home-service:problem:price-test-run-changed`: the test run no longer comes out as the one reviewed; run the test cases again and review them. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
+        /** @description 409, with one of six problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the version or decided it at the same time; reload and retry. `urn:home-service:problem:config-version-state-conflict`: the version's status does not allow this, for example editing a version awaiting approval; retrying does not help. `urn:home-service:problem:config-version-conflict`: the price book already has an open version. `urn:home-service:problem:price-test-run-changed`: the test run no longer comes out as the one reviewed; run the test cases again and review them. `urn:home-service:problem:price-submission-changed`: the version's current submission is not the one reviewed (it was withdrawn and sent again, perhaps for another effective time); reload it and review it again. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
         PricingConflict: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];
@@ -11011,6 +11026,7 @@ export interface operations {
                      *           "lockVersion": 2,
                      *           "inEffect": true,
                      *           "effectiveFrom": "2027-01-04T06:00:00Z",
+                     *           "submissionId": "01a2b100-0000-7000-8000-0000000000b1",
                      *           "changeSummary": "First prices (illustrative)",
                      *           "contentHash": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592",
                      *           "createdAt": "2027-01-03T08:00:00Z",
@@ -11024,6 +11040,7 @@ export interface operations {
                      *           "lockVersion": 1,
                      *           "inEffect": false,
                      *           "requestedEffectiveFrom": "2027-02-01T21:00:00Z",
+                     *           "submissionId": "01a2b100-0000-7000-8000-0000000000b2",
                      *           "changeSummary": "Visit up by ETB 50.00 (illustrative)",
                      *           "contentHash": "7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5",
                      *           "createdAt": "2027-01-20T08:00:00Z",
@@ -11270,6 +11287,7 @@ export interface operations {
                      *       "lockVersion": 2,
                      *       "inEffect": true,
                      *       "effectiveFrom": "2027-01-04T06:00:00Z",
+                     *       "submissionId": "01a2b100-0000-7000-8000-0000000000b1",
                      *       "changeSummary": "First prices (illustrative)",
                      *       "contentHash": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592",
                      *       "createdAt": "2027-01-03T08:00:00Z",
@@ -11864,6 +11882,7 @@ export interface operations {
                      *       "lockVersion": 1,
                      *       "inEffect": false,
                      *       "requestedEffectiveFrom": "2027-02-01T21:00:00Z",
+                     *       "submissionId": "01a2b100-0000-7000-8000-0000000000b2",
                      *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
                      *       "contentHash": "7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5",
                      *       "createdAt": "2027-01-20T08:00:00Z",
@@ -12001,6 +12020,7 @@ export interface operations {
                      *       "inEffect": false,
                      *       "effectiveFrom": "2027-02-01T21:00:00Z",
                      *       "requestedEffectiveFrom": "2027-02-01T21:00:00Z",
+                     *       "submissionId": "01a2b100-0000-7000-8000-0000000000b2",
                      *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
                      *       "contentHash": "7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5",
                      *       "createdAt": "2027-01-20T08:00:00Z",
@@ -12402,6 +12422,7 @@ export interface operations {
                      *       "inEffect": false,
                      *       "effectiveFrom": "2027-02-01T21:00:00Z",
                      *       "requestedEffectiveFrom": "2027-02-01T21:00:00Z",
+                     *       "submissionId": "01a2b100-0000-7000-8000-0000000000b2",
                      *       "changeSummary": "Visit up by ETB 50.00 (illustrative)",
                      *       "contentHash": "7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5",
                      *       "createdAt": "2027-01-20T08:00:00Z",

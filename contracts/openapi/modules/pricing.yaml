@@ -34,8 +34,10 @@
 # SUPERSEDES is the published version that would be in effect at the tested version's effective time
 # (the time the maker asked for, or now when none was asked or the version is a draft), not simply the
 # latest published one: with version 2 scheduled for February and version 3 asked for March, version
-# 3's run compares against version 2. A run is computed on request and never stored; its
-# `fingerprint` identifies its outcome.
+# 3's run compares against version 2. Archived versions never count, a cancelled scheduled version
+# included: unlike ConfigVersions.activeAt, which still counts a version archived after the time it
+# is asked about, the run looks only at published versions that are not archived. A run is computed
+# on request and never stored; its `fingerprint` identifies its outcome.
 # OPEN-QUESTION (P0.29b, Q3): what a test case is, beyond P0.23's format, is not settled by the design:
 # whether expected lines are required, how many cases a service must keep, and whether the market or
 # the service sets a minimum set (for example one per variant). Placeholder: P0.23's rule, at least
@@ -48,7 +50,9 @@
 # 1. The maker sends a DRAFT for approval (`submitAdminPriceBookVersion`, with its lockVersion). The
 #    backend runs the test cases first and refuses a version whose OWN cases fail (422
 #    `price-test-cases-failed`, with the run), so its expectations describe its own prices. The
-#    version is frozen (PENDING_APPROVAL). The backend also records a mirror of it in the identity
+#    version is frozen (PENDING_APPROVAL) and gets a new `submissionId`, which identifies this
+#    submission (its requested effective time, its note and its submitter); every submission gets a
+#    new one. The backend also records a mirror of it in the identity
 #    module's approval queue (ApprovalService, `identity.yaml`): action `pricing.publish-price-book`,
 #    subject type `pricing.price-book-version`, subject ID the version's ID, required permission
 #    `pricing.approve-price-books`, marked OWNER-DECIDED (below). It appears in the checker's
@@ -56,8 +60,11 @@
 #    (`withdrawAdminPriceBookVersion`).
 # 2. The checker runs the test cases (`runAdminPriceTestCases`), reviews every result, the failures
 #    of the superseded version's cases being the price changes they approve, and decides
-#    (`decideAdminPriceBookVersion`). Approving sends the `fingerprint` of the run they reviewed. The
-#    fingerprint covers the tested version and its content hash, the superseded version and every
+#    (`decideAdminPriceBookVersion`). The decision sends the `submissionId` they reviewed, and
+#    approving also sends the `fingerprint` of the run they reviewed. A submission other than the
+#    reviewed one (the maker withdrew the version and sent it again, perhaps for another effective
+#    time) is answered with 409 `price-submission-changed`, so a checker who reviewed "from 1
+#    February" never approves it retimed. The fingerprint covers the tested version and its content hash, the superseded version and every
 #    result with its prices, so if the results, the tested content or the superseded version now
 #    differ (for example another version was published, or the version was edited and sent again
 #    since the run), it is answered with 409 `price-test-run-changed`, and the checker runs and
@@ -66,7 +73,8 @@
 #    effect from the time the maker asked for, or from the approval if none was asked. Rejecting needs
 #    a reason and leaves the version REJECTED (a new draft can start from it).
 # The checker holds `pricing.approve-price-books` in the market and is not a maker of the version:
-# not its creator, any editor or its submitter (403 otherwise, whatever permissions they hold). This
+# not its creator, any editor or anyone who submitted it, earlier submitters before a withdrawal
+# included (403 otherwise, whatever permissions they hold). This
 # is pricing's own check over every maker of the configuration version (P0.23's guard
 # `approver-is-not-maker`), not identity's, which knows only the submitter. The submission, a
 # withdrawal and the decision are recorded in the version's status history and in the AuditLog
@@ -177,6 +185,7 @@ paths:
                     lockVersion: 2
                     inEffect: true
                     effectiveFrom: '2027-01-04T06:00:00Z'
+                    submissionId: 01a2b100-0000-7000-8000-0000000000b1
                     changeSummary: First prices (illustrative)
                     contentHash: 5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592
                     createdAt: '2027-01-03T08:00:00Z'
@@ -188,6 +197,7 @@ paths:
                     lockVersion: 1
                     inEffect: false
                     requestedEffectiveFrom: '2027-02-01T21:00:00Z'
+                    submissionId: 01a2b100-0000-7000-8000-0000000000b2
                     changeSummary: Visit up by ETB 50.00 (illustrative)
                     contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
                     createdAt: '2027-01-20T08:00:00Z'
@@ -377,6 +387,7 @@ paths:
                 lockVersion: 2
                 inEffect: true
                 effectiveFrom: '2027-01-04T06:00:00Z'
+                submissionId: 01a2b100-0000-7000-8000-0000000000b1
                 changeSummary: First prices (illustrative)
                 contentHash: 5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592
                 createdAt: '2027-01-03T08:00:00Z'
@@ -784,8 +795,8 @@ paths:
         form in effect at that time is answered with 422 and each problem, and so is an
         `effectiveFrom` in the past or before a version that is already scheduled (pointer
         `/effectiveFrom`; cancel the scheduled version first). On success the version is
-        PENDING_APPROVAL and frozen, its owner-decided mirror is recorded in identity's approval
-        queue (file header, Q4), and the submission is in the status history and the AuditLog with
+        PENDING_APPROVAL and frozen with a new `submissionId`, its owner-decided mirror is recorded
+        in identity's approval queue (file header, Q4), and the submission is in the status history and the AuditLog with
         the run's summary. A stale `lockVersion` is answered with 409 `concurrent-change`, and a
         version that is not a draft with 409 `config-version-state-conflict`. Staff only, with
         `pricing.manage-price-books` and `pricing.view-price-books` in the market named by
@@ -831,6 +842,7 @@ paths:
                 lockVersion: 1
                 inEffect: false
                 requestedEffectiveFrom: '2027-02-01T21:00:00Z'
+                submissionId: 01a2b100-0000-7000-8000-0000000000b2
                 changeSummary: Visit up by ETB 50.00 (illustrative)
                 contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
                 createdAt: '2027-01-20T08:00:00Z'
@@ -904,7 +916,10 @@ paths:
       description: >-
         Staff, the checker: decides a PENDING_APPROVAL version (see the file header). This is the
         only way a price book version is decided: identity's `decideApproval` refuses its mirrored
-        request (409, Q4). APPROVE needs `reviewedTestRun`, the fingerprint of the run they reviewed,
+        request (409, Q4). Both decisions need `reviewedSubmission`, the `submissionId` the checker
+        reviewed: another submission (after a withdrawal and a new submission, perhaps with another
+        effective time) is answered with 409 `price-submission-changed`. APPROVE also needs
+        `reviewedTestRun`, the fingerprint of the run they reviewed,
         and publishes the version: from its effective time new prices come from it, and the version
         it supersedes stays readable. When the results, the tested content or the superseded version
         now differ from the reviewed run, it is answered with 409 `price-test-run-changed` (run and
@@ -918,7 +933,7 @@ paths:
         reason). A version that is not awaiting approval is answered with 409
         `config-version-state-conflict`. Staff only, with `pricing.approve-price-books` and
         `pricing.view-price-books` in the market named by `X-Market`, and never a maker of the
-        version: its creator, an editor or its submitter (403 otherwise).
+        version: its creator, an editor or anyone who submitted it (403 otherwise).
       x-implementation: planned
       security:
         - bearerAuth: []
@@ -937,12 +952,14 @@ paths:
                 summary: Approve the reviewed run
                 value:
                   decision: APPROVE
+                  reviewedSubmission: 01a2b100-0000-7000-8000-0000000000b2
                   reviewedTestRun: 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
                   reason: The change to two-bedrooms is the intended visit increase.
               reject:
                 summary: Reject, with the reason
                 value:
                   decision: REJECT
+                  reviewedSubmission: 01a2b100-0000-7000-8000-0000000000b2
                   reason: The deep-clean price should not change in this version.
       responses:
         '200':
@@ -963,6 +980,7 @@ paths:
                 inEffect: false
                 effectiveFrom: '2027-02-01T21:00:00Z'
                 requestedEffectiveFrom: '2027-02-01T21:00:00Z'
+                submissionId: 01a2b100-0000-7000-8000-0000000000b2
                 changeSummary: Visit up by ETB 50.00 (illustrative)
                 contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
                 createdAt: '2027-01-20T08:00:00Z'
@@ -1137,7 +1155,8 @@ paths:
         Staff, usually the maker: takes a PENDING_APPROVAL version back to DRAFT before a checker
         decides it, with the `lockVersion` they read, for example to correct a mistake or to
         reschedule it (Q5). It can then be edited and sent again; a new submission runs the test
-        cases again and records a new approval request. The mirrored identity request is withdrawn
+        cases again, gets a new `submissionId` (so a decision on the withdrawn submission is refused
+        with 409 `price-submission-changed`) and records a new approval request. The mirrored identity request is withdrawn
         in the same transaction, so it leaves the checkers' queue. The withdrawal is recorded in the
         status history and the AuditLog (`config.version.withdrawn`, with the version's contentHash
         and number). A stale `lockVersion` is answered with 409 `concurrent-change`, and a version
@@ -1287,6 +1306,7 @@ paths:
                 inEffect: false
                 effectiveFrom: '2027-02-01T21:00:00Z'
                 requestedEffectiveFrom: '2027-02-01T21:00:00Z'
+                submissionId: 01a2b100-0000-7000-8000-0000000000b2
                 changeSummary: Visit up by ETB 50.00 (illustrative)
                 contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
                 createdAt: '2027-01-20T08:00:00Z'
@@ -1372,7 +1392,11 @@ components:
         includes the content hash, it is the guarantee against a change between the test run and
         the decision: if the version's content was edited (after a withdrawal), another version was
         published, or any result or price came out differently, the fingerprint differs and the
-        approval is refused with 409 `price-test-run-changed`.
+        approval is refused with 409 `price-test-run-changed`. It does not include the requested
+        effective time: the decision is bound to the submission separately, by
+        `reviewedSubmission` (409 `price-submission-changed`), because a submission ID changes on
+        every submission, also one with the same time, content and results, and a run is also made
+        for a draft, which has no requested time.
       pattern: '^[0-9a-f]{64}$'
     DecimalAmount:
       type: string
@@ -1381,9 +1405,9 @@ components:
         15 integer digits and 4 decimal places, never a JSON number. The backend also checks that it
         is aligned to the currency's exponent, with no more decimal places than the currency has (ETB
         2, UGX 0; so no ETB 10.005 and no UGX 0.5), which the schema cannot express: a misaligned
-        amount is answered with 422 and its pointer. Charges, minimums, rates per unit, fixed
-        surcharges and discounts, tier amounts and rounding increments must also be greater than
-        zero.
+        amount is answered with 422 and its pointer. BASE and MINIMUM amounts, rates per unit, fixed
+        surcharges and discounts, and rounding increments must also be greater than zero; a tier
+        amount may be zero (for example a first tier that is free).
       pattern: '^[0-9]{1,15}(\.[0-9]{1,4})?$'
     SignedDecimalAmount:
       type: string
@@ -1774,6 +1798,14 @@ components:
           type: string
           format: date-time
           description: The time the maker asked for when sending it for approval, if any.
+        submissionId:
+          type: string
+          format: uuid
+          description: >-
+            Identifies the version's current submission for approval: new on every submission, so
+            it names exactly the submission (requested effective time, note, submitter) a checker
+            reviews and sends back as `reviewedSubmission`. Kept once the version is decided;
+            absent for a draft, also after a withdrawal.
         changeSummary:
           type: string
           maxLength: 500
@@ -1835,6 +1867,14 @@ components:
           type: string
           format: date-time
           description: The time the maker asked for when sending it for approval, if any.
+        submissionId:
+          type: string
+          format: uuid
+          description: >-
+            Identifies the version's current submission for approval: new on every submission, so
+            it names exactly the submission (requested effective time, note, submitter) a checker
+            reviews and sends back as `reviewedSubmission`. Kept once the version is decided;
+            absent for a draft, also after a withdrawal.
         changeSummary:
           type: string
           maxLength: 500
@@ -1910,13 +1950,19 @@ components:
           description: For the checker, the status history and the AuditLog. Never personal data.
     AdminPriceBookDecision:
       type: object
-      description: The checker's decision. APPROVE needs `reviewedTestRun`; REJECT needs `reason`.
-      required: [decision]
+      description: >-
+        The checker's decision on the submission they reviewed (`reviewedSubmission`). APPROVE also
+        needs `reviewedTestRun`; REJECT needs `reason`.
+      required: [decision, reviewedSubmission]
       additionalProperties: false
       properties:
         decision:
           type: string
           enum: [APPROVE, REJECT]
+        reviewedSubmission:
+          type: string
+          format: uuid
+          description: The `submissionId` of the submission the checker reviewed.
         reviewedTestRun:
           $ref: '#/components/schemas/Fingerprint'
         reason:
@@ -2079,7 +2125,7 @@ components:
   responses:
     PricingConflict:
       description: >-
-        409, with one of five problem types. `urn:home-service:problem:concurrent-change` (the shared
+        409, with one of six problem types. `urn:home-service:problem:concurrent-change` (the shared
         ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the
         version or decided it at the same time; reload and retry.
         `urn:home-service:problem:config-version-state-conflict`: the version's status does not allow
@@ -2087,6 +2133,9 @@ components:
         `urn:home-service:problem:config-version-conflict`: the price book already has an open
         version. `urn:home-service:problem:price-test-run-changed`: the test run no longer comes out
         as the one reviewed; run the test cases again and review them.
+        `urn:home-service:problem:price-submission-changed`: the version's current submission is not
+        the one reviewed (it was withdrawn and sent again, perhaps for another effective time);
+        reload it and review it again.
         `urn:home-service:problem:idempotency-request-in-progress`: a request with the same
         Idempotency-Key is still being handled; retry shortly.
       headers:
@@ -2108,6 +2157,14 @@ components:
                 title: Test run changed
                 status: 409
                 detail: The price test run is not the one reviewed. Run the test cases again and review them.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            submissionChanged:
+              summary: The submission is not the one reviewed
+              value:
+                type: urn:home-service:problem:price-submission-changed
+                title: Submission changed
+                status: 409
+                detail: This version was sent for approval again since you reviewed it. Reload it and review it again.
                 correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
             inProgress:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
