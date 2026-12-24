@@ -1,8 +1,10 @@
 package com.homeservice.api.catalogue;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -12,6 +14,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.homeservice.api.administration.AuditLog;
+import com.homeservice.api.administration.AuditRecord;
 import com.homeservice.api.catalogue.persistence.CategoryEntity;
 import com.homeservice.api.catalogue.persistence.CategoryRepository;
 import com.homeservice.api.catalogue.persistence.RiskTierEntity;
@@ -28,7 +32,10 @@ import com.homeservice.api.catalogue.persistence.VariantEntity;
 import com.homeservice.api.catalogue.persistence.VariantRepository;
 import com.homeservice.api.markets.CoverageService;
 import com.homeservice.api.markets.CoverageZoneView;
+import com.homeservice.api.markets.LanguageView;
+import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.statemachine.Actor;
 
 /**
  * Published API: changes to the current market's catalogue (Design §3, §5.1), for Admin. There
@@ -37,7 +44,17 @@ import com.homeservice.api.shared.market.MarketScope;
  * <p>
  * Codes never change, because forms (and, later, prices) are keyed by them; what customers read
  * is the translated text. Every text list needs English; other languages are optional here, and
- * AI-written ones are marked {@code needsReview}.
+ * AI-written ones are marked {@code needsReview}. A text's language is a language code of the
+ * platform ({@code en}, {@code am}, no region subtag) and, when the market is active, one of the
+ * market's languages.
+ * <p>
+ * Creating a service, which assigns its risk tier, is appended to the audit log (Design §15.5):
+ * the tier decides the provider vetting and safeguarding the service needs (Design §3.2, §12.4).
+ * A future change of a service's tier must be audited the same way.
+ * OPEN-QUESTION (P0.21, https://github.com/zekariass/home-service/pull/29, "risk tier assignment"):
+ * whether childcare and elderly-assistance services must be on the enhanced-safeguarding tier by
+ * rule, and who may assign or change a tier (for example with the safeguarding officer's
+ * approval, Design §9.2), is not settled. Any tier of the market is accepted for now.
  */
 @Service
 @Transactional
@@ -47,7 +64,8 @@ public class CatalogueAdministration {
 
 	static final int MAX_CODE_LENGTH = 60;
 
-	private static final Pattern LANGUAGE_TAG = Pattern.compile("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*");
+	/** The platform's language codes ({@code languages.code}) have no region or script subtag. */
+	private static final Pattern LANGUAGE_CODE = Pattern.compile("[a-z]{2,3}");
 
 	private final CatalogueService catalogue;
 
@@ -65,9 +83,13 @@ public class CatalogueAdministration {
 
 	private final CoverageService coverage;
 
+	private final MarketService markets;
+
+	private final AuditLog auditLog;
+
 	CatalogueAdministration(CatalogueService catalogue, CategoryRepository categories, ServiceRepository services,
 			RiskTierRepository riskTiers, VariantRepository variants, ScopeItemRepository scopeItems,
-			ServiceZoneRepository serviceZones, CoverageService coverage) {
+			ServiceZoneRepository serviceZones, CoverageService coverage, MarketService markets, AuditLog auditLog) {
 		this.catalogue = catalogue;
 		this.categories = categories;
 		this.services = services;
@@ -76,6 +98,8 @@ public class CatalogueAdministration {
 		this.scopeItems = scopeItems;
 		this.serviceZones = serviceZones;
 		this.coverage = coverage;
+		this.markets = markets;
+		this.auditLog = auditLog;
 	}
 
 	public CategoryView createCategory(NewCategory category) {
@@ -89,9 +113,13 @@ public class CatalogueAdministration {
 				category.illustrative(), texts(category.texts()))));
 	}
 
-	/** Creates an active service, available in no zone until {@link #setAvailableZones} is called. */
-	public ServiceView createService(NewService service) {
-		MarketScope.require();
+	/**
+	 * Creates an active service, available in no zone until {@link #setAvailableZones} is called,
+	 * and appends {@code catalogue.service.created} with its risk tier to the audit log.
+	 * @param actor the staff member (or, for seed data, the system) creating it
+	 */
+	public ServiceView createService(NewService service, Actor actor) {
+		UUID marketId = MarketScope.require();
 		checkCode(service.code(), "service");
 		checkSortOrder(service.sortOrder());
 		if (service.models().isEmpty()) {
@@ -104,8 +132,16 @@ public class CatalogueAdministration {
 			.orElseThrow(() -> new InvalidCatalogueEntryException("No category with code " + service.categoryCode()));
 		RiskTierEntity tier = riskTiers.findByCode(service.riskTierCode())
 			.orElseThrow(() -> new InvalidCatalogueEntryException("No risk tier with code " + service.riskTierCode()));
-		services.saveAndFlush(new ServiceEntity(category.getId(), tier.getId(), service.code(), service.sortOrder(),
-				service.illustrative(), service.models(), texts(service.texts())));
+		ServiceEntity created = services.saveAndFlush(new ServiceEntity(category.getId(), tier.getId(), service.code(),
+				service.sortOrder(), service.illustrative(), service.models(), texts(service.texts())));
+		Map<String, Object> details = new LinkedHashMap<>();
+		details.put("code", service.code());
+		details.put("category", category.getCode());
+		details.put("riskTier", tier.getCode());
+		details.put("models", service.models().stream().map(Enum::name).sorted().toList());
+		details.put("illustrative", service.illustrative());
+		auditLog.append(new AuditRecord(actor, "catalogue.service.created", "catalogue.service",
+				created.getId().toString(), marketId, details));
 		return getService(service.code());
 	}
 
@@ -237,7 +273,7 @@ public class CatalogueAdministration {
 		}
 	}
 
-	private static Set<TranslatedText> texts(List<CatalogueText> texts) {
+	private Set<TranslatedText> texts(List<CatalogueText> texts) {
 		checkLanguages(texts.stream().map(CatalogueText::language).toList());
 		Set<TranslatedText> result = new LinkedHashSet<>();
 		for (CatalogueText text : texts) {
@@ -248,7 +284,7 @@ public class CatalogueAdministration {
 		return result;
 	}
 
-	private static Set<TranslatedName> names(List<CatalogueName> names) {
+	private Set<TranslatedName> names(List<CatalogueName> names) {
 		checkLanguages(names.stream().map(CatalogueName::language).toList());
 		Set<TranslatedName> result = new LinkedHashSet<>();
 		for (CatalogueName name : names) {
@@ -258,17 +294,25 @@ public class CatalogueAdministration {
 		return result;
 	}
 
-	private static void checkLanguages(List<String> languages) {
+	private void checkLanguages(List<String> languages) {
 		if (!languages.contains("en")) {
 			throw new InvalidCatalogueEntryException("English text is required");
 		}
 		if (new HashSet<>(languages).size() != languages.size()) {
 			throw new InvalidCatalogueEntryException("One text per language");
 		}
-		languages.stream().filter(language -> !LANGUAGE_TAG.matcher(language).matches()).findFirst()
+		languages.stream().filter(language -> !LANGUAGE_CODE.matcher(language).matches()).findFirst()
 			.ifPresent(language -> {
-				throw new InvalidCatalogueEntryException("Not a language tag: " + language);
+				throw new InvalidCatalogueEntryException("Not a language code (two or three lower-case letters, no "
+						+ "region): " + language);
 			});
+		UUID marketId = MarketScope.require();
+		markets.findActiveMarkets().stream().filter(market -> market.id().equals(marketId)).findFirst()
+			.map(market -> market.languages().stream().map(LanguageView::code).collect(Collectors.toSet()))
+			.ifPresent(offered -> languages.stream().filter(language -> !offered.contains(language)).findFirst()
+				.ifPresent(language -> {
+					throw new InvalidCatalogueEntryException("Not a language of the market: " + language);
+				}));
 	}
 
 	private static void checkName(String name) {

@@ -31,6 +31,13 @@ public record FormValidation(List<AnswerError> errors, @Nullable ObjectNode norm
 		return errors.isEmpty();
 	}
 
+	/** The errors or the dimension keys, never the answers, which can be personal data. */
+	@Override
+	public String toString() {
+		return (dimensions != null) ? "FormValidation[valid, dimensions " + dimensions.values().keySet() + "]"
+				: "FormValidation[invalid, " + AnswerError.describe(errors) + "]";
+	}
+
 	/** A copy of the normalized answers, when valid. */
 	@Override
 	public @Nullable ObjectNode normalized() {
@@ -58,6 +65,12 @@ public record FormValidation(List<AnswerError> errors, @Nullable ObjectNode norm
 		@Override
 		public JsonNode answers() {
 			return answers.deepCopy();
+		}
+
+		/** The dimension keys, never the answers, which can be personal data. */
+		@Override
+		public String toString() {
+			return "Valid[dimensions " + dimensions.values().keySet() + "]";
 		}
 
 	}

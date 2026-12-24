@@ -116,7 +116,7 @@ final class FormDefinitionReader {
 		JsonNode idNode = node.get("id");
 		if (idNode == null || !FormValues.isId(idNode)) {
 			problems.add(at + ".id: is required and must be lower case letters, digits and underscores, "
-					+ "starting with a letter, at most 40 characters");
+					+ "starting with a letter, at most 40 characters, not constructor");
 		}
 		else if (!ids.add(idNode.stringValue())) {
 			problems.add(at + ".id: repeats question id '" + idNode.stringValue() + "'");
@@ -165,7 +165,7 @@ final class FormDefinitionReader {
 		if (dimensionNode != null && type.canSetDimension()) {
 			if (!FormValues.isId(dimensionNode)) {
 				problems.add(at + ".dimension: must be lower case letters, digits and underscores, starting with a "
-						+ "letter, at most 40 characters");
+						+ "letter, at most 40 characters, not constructor");
 			}
 			else if (!dimensions.add(dimensionNode.stringValue())) {
 				problems.add(at + ".dimension: repeats dimension '" + dimensionNode.stringValue() + "'");
@@ -204,7 +204,7 @@ final class FormDefinitionReader {
 			JsonNode unitNode = node.get("unit");
 			if (unitNode == null || !FormValues.isId(unitNode)) {
 				problems.add(at + ".unit: is required for a number question and must be lower case letters, digits "
-						+ "and underscores, starting with a letter");
+						+ "and underscores, starting with a letter, at most 40 characters, not constructor");
 			}
 			else {
 				unit = unitNode.stringValue();
@@ -266,7 +266,7 @@ final class FormDefinitionReader {
 			JsonNode code = option.get("code");
 			if (code == null || !FormValues.isId(code)) {
 				problems.add(optionAt + ".code: is required and must be lower case letters, digits and underscores, "
-						+ "starting with a letter");
+						+ "starting with a letter, at most 40 characters, not constructor");
 				continue;
 			}
 			if (!codes.add(code.stringValue())) {
@@ -276,7 +276,7 @@ final class FormDefinitionReader {
 			JsonNode dimensionValue = option.get("dimensionValue");
 			if (dimensionValue != null && !FormValues.isId(dimensionValue)) {
 				problems.add(optionAt + ".dimensionValue: must be lower case letters, digits and underscores, "
-						+ "starting with a letter");
+						+ "starting with a letter, at most 40 characters, not constructor");
 				continue;
 			}
 			options.add(new Option(code.stringValue(),
@@ -477,7 +477,7 @@ final class FormDefinitionReader {
 			JsonNode id = section.get("id");
 			if (id == null || !FormValues.isId(id)) {
 				problems.add(at + ".id: is required and must be lower case letters, digits and underscores, starting "
-						+ "with a letter");
+						+ "with a letter, at most 40 characters, not constructor");
 			}
 			else if (!sectionIds.add(id.stringValue())) {
 				problems.add(at + ".id: repeats section id '" + id.stringValue() + "'");
@@ -621,8 +621,11 @@ final class FormDefinitionReader {
 			if (text == null || !text.isString()) {
 				problems.add(languageAt + ".text: is required");
 			}
-			else if (text.stringValue().isBlank()) {
+			else if (FormValues.isBlank(text.stringValue())) {
 				problems.add(languageAt + ".text: must not be blank");
+			}
+			else if (!FormValues.isStorableText(text.stringValue())) {
+				problems.add(languageAt + ".text: must not contain control characters or unpaired surrogates");
 			}
 			else if (FormValues.codePoints(text.stringValue()) > MAX_LABEL_LENGTH) {
 				problems.add(languageAt + ".text: must be at most " + MAX_LABEL_LENGTH + " characters");

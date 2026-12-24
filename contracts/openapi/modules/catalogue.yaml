@@ -231,7 +231,6 @@ paths:
                             text: Your home
                           am:
                             text: ቤትዎ
-                            needsReview: true
                         questions: [bedrooms, has_pets]
                     questions:
                       bedrooms:
@@ -451,8 +450,8 @@ components:
         zoneIds:
           type: array
           description: >-
-            The coverage zones the service is available in, ordered by ID. Empty when it is not
-            available anywhere yet.
+            The active coverage zones the service is available in, ordered by ID. Empty when it is
+            not available anywhere (yet, or because its zones were closed).
           items:
             type: string
             format: uuid
@@ -479,4 +478,8 @@ components:
           format: date-time
           description: When this version took effect (UTC).
         definition:
+          description: >-
+            The definition, both layers, as published, except that translated texts carry no
+            needsReview flag: that is an editorial marker, left out of the public API as for every
+            catalogue text. The dimension keys and sensitivities are part of it.
           $ref: '../../forms/form-definition.schema.json#'

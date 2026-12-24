@@ -17,7 +17,7 @@ public class InvalidFormAnswersException extends RuntimeException {
 	private final List<AnswerError> errors;
 
 	public InvalidFormAnswersException(List<AnswerError> errors) {
-		super("Invalid form answers: " + errors);
+		super("Invalid form answers: " + AnswerError.describe(errors));
 		this.errors = List.copyOf(errors);
 	}
 

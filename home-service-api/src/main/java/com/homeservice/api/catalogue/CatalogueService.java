@@ -21,12 +21,16 @@ import com.homeservice.api.catalogue.persistence.ServiceRepository;
 import com.homeservice.api.catalogue.persistence.ServiceZoneEntity;
 import com.homeservice.api.catalogue.persistence.ServiceZoneRepository;
 import com.homeservice.api.catalogue.persistence.VariantRepository;
+import com.homeservice.api.markets.CoverageService;
+import com.homeservice.api.markets.CoverageZoneView;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
  * Published API: the current market's catalogue as customers see it (Design §3, §5.1): active
  * categories, active services in active categories with their variants, inclusions, exclusions,
- * risk tier and zone availability. Works in the caller's {@link MarketScope} and throws
+ * risk tier and zone availability. Availability only counts coverage zones that markets still has
+ * active ({@link CoverageService#findActiveZones()}): a zone operations closed lists no service,
+ * though its service_zones rows stay, and count again if it is reopened. Works in the caller's {@link MarketScope} and throws
  * {@link com.homeservice.api.shared.market.MarketScopeRequiredException} without one. The forms
  * of services are in {@link ServiceForms}; changes go through {@link CatalogueAdministration}.
  */
@@ -46,14 +50,18 @@ public class CatalogueService {
 
 	private final ServiceZoneRepository serviceZones;
 
+	private final CoverageService coverage;
+
 	CatalogueService(CategoryRepository categories, ServiceRepository services, RiskTierRepository riskTiers,
-			VariantRepository variants, ScopeItemRepository scopeItems, ServiceZoneRepository serviceZones) {
+			VariantRepository variants, ScopeItemRepository scopeItems, ServiceZoneRepository serviceZones,
+			CoverageService coverage) {
 		this.categories = categories;
 		this.services = services;
 		this.riskTiers = riskTiers;
 		this.variants = variants;
 		this.scopeItems = scopeItems;
 		this.serviceZones = serviceZones;
+		this.coverage = coverage;
 	}
 
 	/** The active categories, in display order. */
@@ -65,7 +73,7 @@ public class CatalogueService {
 	/**
 	 * The active services of active categories, in display order (category, then service),
 	 * optionally only those of one category or available in one coverage zone. An unknown category
-	 * or zone gives an empty list.
+	 * or zone, or a zone that is not active, gives an empty list.
 	 */
 	public List<ServiceSummaryView> findActiveServices(@Nullable String categoryCode, @Nullable UUID zoneId) {
 		MarketScope.require();
@@ -76,8 +84,9 @@ public class CatalogueService {
 		Map<UUID, String> tierCodes = riskTiers.findAll().stream()
 			.collect(Collectors.toMap(RiskTierEntity::getId, RiskTierEntity::getCode));
 		Set<UUID> inZone = (zoneId == null) ? null
-				: serviceZones.findByCoverageZoneId(zoneId).stream().map(ServiceZoneEntity::getServiceId)
-					.collect(Collectors.toSet());
+				: !activeZoneIds().contains(zoneId) ? Set.of()
+						: serviceZones.findByCoverageZoneId(zoneId).stream().map(ServiceZoneEntity::getServiceId)
+							.collect(Collectors.toSet());
 		return found.stream()
 			.filter(service -> categoryCode == null || categoryCode.equals(categoryCodes.get(service.getCategoryId())))
 			.filter(service -> inZone == null || inZone.contains(service.getId()))
@@ -115,7 +124,12 @@ public class CatalogueService {
 		return categories.findByCode(service.categoryCode()).map(CategoryEntity::isActive).orElse(false);
 	}
 
+	private Set<UUID> activeZoneIds() {
+		return coverage.findActiveZones().stream().map(CoverageZoneView::id).collect(Collectors.toSet());
+	}
+
 	private ServiceView view(ServiceEntity service) {
+		Set<UUID> activeZones = activeZoneIds();
 		CategoryEntity category = categories.findById(service.getCategoryId()).orElseThrow();
 		RiskTierEntity tier = riskTiers.findByIdIn(List.of(service.getRiskTierId())).stream().findFirst().orElseThrow();
 		return CatalogueViews.of(service, category.getCode(), tier,
@@ -123,6 +137,7 @@ public class CatalogueService {
 				scopeItems.findByServiceIdOrderBySortOrderAscCodeAsc(service.getId()),
 				serviceZones.findByServiceIdOrderByCoverageZoneId(service.getId()).stream()
 					.map(ServiceZoneEntity::getCoverageZoneId)
+					.filter(activeZones::contains)
 					.toList());
 	}
 

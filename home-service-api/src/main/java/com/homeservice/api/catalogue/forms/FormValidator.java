@@ -17,11 +17,14 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Validates answers against a form's logic layer, with exactly the rules of the TypeScript
- * validator in {@code packages/forms}: both pass {@code contracts/test-vectors/forms.json}, whose
- * {@code rules} list is the specification. In short:
+ * Validates answers against a form's logic layer, with the rules of
+ * {@code contracts/test-vectors/forms.json}, whose {@code rules} list is the specification. It
+ * passes every vector there, and the TypeScript validator in {@code packages/forms} (a follow-up)
+ * will pass the same ones. In short:
  * <ol>
- * <li>Answers that are not a JSON object give only {@link AnswerErrorCode#NOT_AN_OBJECT}.</li>
+ * <li>Answers that are not a JSON object give only {@link AnswerErrorCode#NOT_AN_OBJECT}, and
+ * answers with more keys than the form has questions only
+ * {@link AnswerErrorCode#TOO_MANY_ANSWERS}.</li>
  * <li>Questions are checked in definition order, each giving at most one error; then each answer
  * key that is not a question gives {@link AnswerErrorCode#UNKNOWN_QUESTION}, in UTF-16 code unit
  * order.</li>
@@ -43,6 +46,9 @@ public final class FormValidator {
 	public static FormValidation validate(FormDefinition form, @Nullable JsonNode answers) {
 		if (answers == null || !answers.isObject()) {
 			return new FormValidation(List.of(new AnswerError(null, AnswerErrorCode.NOT_AN_OBJECT)), null, null);
+		}
+		if (answers.size() > form.questions().size()) {
+			return new FormValidation(List.of(new AnswerError(null, AnswerErrorCode.TOO_MANY_ANSWERS)), null, null);
 		}
 		List<AnswerError> errors = new ArrayList<>();
 		Map<String, Boolean> shown = new HashMap<>();
@@ -163,6 +169,9 @@ public final class FormValidator {
 			case TEXT -> {
 				if (!answer.isString()) {
 					yield AnswerErrorCode.WRONG_TYPE;
+				}
+				if (!FormValues.isStorableText(answer.stringValue())) {
+					yield AnswerErrorCode.INVALID_TEXT;
 				}
 				int length = FormValues.codePoints(answer.stringValue());
 				if (question.minLength() != null && length < question.minLength()) {

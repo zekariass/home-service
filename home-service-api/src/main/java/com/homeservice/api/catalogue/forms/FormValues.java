@@ -14,8 +14,12 @@ import tools.jackson.databind.JsonNode;
  */
 final class FormValues {
 
-	/** Question ids, section ids, option codes, units and dimension keys. */
-	static final Pattern ID = Pattern.compile("[a-z][a-z0-9_]{0,39}");
+	/**
+	 * Question ids, section ids, option codes, units and dimension keys. {@code constructor} is
+	 * the one {@code Object.prototype} property name this pattern would otherwise allow, so a
+	 * JavaScript client that looks answers or options up by key can never find an inherited one.
+	 */
+	static final Pattern ID = Pattern.compile("(?!constructor$)[a-z][a-z0-9_]{0,39}");
 
 	static final Pattern LANGUAGE_TAG = Pattern.compile("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*");
 
@@ -49,9 +53,32 @@ final class FormValues {
 		return TIME.matcher(value).matches();
 	}
 
-	/** Whether a text answer counts as unanswered. */
+	/** Whether a text answer or label counts as blank (unanswered, for an answer). */
 	static boolean isBlank(String value) {
 		return BLANK.matcher(value).matches();
+	}
+
+	/**
+	 * Whether a text answer or label can be stored: no control character U+0000 to U+001F other
+	 * than tab, line feed and carriage return, and no UTF-16 surrogate without its pair.
+	 */
+	static boolean isStorableText(String value) {
+		for (int i = 0; i < value.length(); i++) {
+			char c = value.charAt(i);
+			if (c < 0x20 && c != '\t' && c != '\n' && c != '\r') {
+				return false;
+			}
+			if (Character.isHighSurrogate(c)) {
+				if (i + 1 >= value.length() || !Character.isLowSurrogate(value.charAt(i + 1))) {
+					return false;
+				}
+				i++;
+			}
+			else if (Character.isLowSurrogate(c)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	static int codePoints(String value) {

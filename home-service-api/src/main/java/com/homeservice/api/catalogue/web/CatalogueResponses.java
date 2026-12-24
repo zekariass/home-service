@@ -15,6 +15,7 @@ import com.homeservice.api.catalogue.ServiceView;
 import com.homeservice.api.catalogue.VariantView;
 
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** The response records of {@code catalogue.yaml}, each mapping a published view by hand. */
 final class CatalogueResponses {
@@ -124,7 +125,8 @@ final class CatalogueResponses {
 
 	/**
 	 * Contract schema {@code ServiceForm}. {@code effectiveFrom} is an ISO 8601 UTC instant, and
-	 * {@code definition} the stored definition, both layers.
+	 * {@code definition} the stored definition, both layers, without the editorial
+	 * {@code needsReview} flags of its translated texts (as for every catalogue text).
 	 */
 	record ServiceFormResponse(String serviceCode, int version, UUID versionId, int schemaVersion,
 			String effectiveFrom, JsonNode definition) {
@@ -135,7 +137,21 @@ final class CatalogueResponses {
 				throw new IllegalStateException("Only a published form version is served");
 			}
 			return new ServiceFormResponse(form.serviceCode(), form.number(), form.versionId(), form.schemaVersion(),
-					effectiveFrom.toString(), form.definition());
+					effectiveFrom.toString(), withoutReviewFlags(form.definition()));
+		}
+
+		/** A copy without {@code needsReview}, which only translated texts (in the UI layer) have. */
+		static JsonNode withoutReviewFlags(JsonNode definition) {
+			JsonNode copy = definition.deepCopy();
+			removeReviewFlags(copy.path("ui"));
+			return copy;
+		}
+
+		private static void removeReviewFlags(JsonNode node) {
+			if (node instanceof ObjectNode object) {
+				object.remove("needsReview");
+			}
+			node.forEach(CatalogueResponses.ServiceFormResponse::removeReviewFlags);
 		}
 
 	}

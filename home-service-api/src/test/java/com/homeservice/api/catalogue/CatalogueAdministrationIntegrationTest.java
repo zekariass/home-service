@@ -17,7 +17,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.administration.AuditEntry;
+import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.statemachine.Actor;
 
 /**
  * Catalogue changes through the Java Admin API (Plan P0.21): categories, services, variants,
@@ -28,6 +31,8 @@ class CatalogueAdministrationIntegrationTest {
 
 	static final List<CatalogueText> TEXTS = List.of(new CatalogueText("en", "Test entry", "Fake test data.", false),
 			new CatalogueText("am", "የሙከራ ግቤት", "የሙከራ መረጃ።", true));
+
+	static final Actor STAFF = Actor.staff("test-catalogue-editor");
 
 	static final List<CatalogueName> NAMES = List.of(new CatalogueName("en", "Test item", false));
 
@@ -40,12 +45,15 @@ class CatalogueAdministrationIntegrationTest {
 	@Autowired
 	JdbcClient jdbc;
 
+	@Autowired
+	AuditLog auditLog;
+
 	private final String suffix = Long.toString(System.nanoTime(), 36);
 
 	@AfterEach
 	void removeTestRows() {
-		jdbc.sql("delete from services where code like 'test-%'").update();
-		jdbc.sql("delete from service_categories where code like 'test-%'").update();
+		jdbc.sql("delete from services where code like 'test-admin-%'").update();
+		jdbc.sql("delete from service_categories where code like 'test-admin-%'").update();
 	}
 
 	@Test
@@ -53,7 +61,7 @@ class CatalogueAdministrationIntegrationTest {
 		ServiceView created = inEthiopia(() -> {
 			administration.createCategory(new NewCategory(code("category"), 9, true, TEXTS));
 			administration.createService(new NewService(code("service"), code("category"), "enhanced-safeguarding",
-					Set.of(ServiceModel.PLACEMENT, ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS));
+					Set.of(ServiceModel.PLACEMENT, ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS), STAFF);
 			administration.addVariant(code("service"), new NewVariant("part-time", 2, TEXTS));
 			administration.addVariant(code("service"), new NewVariant("full-time", 1, TEXTS));
 			administration.addScopeItem(code("service"),
@@ -126,21 +134,52 @@ class CatalogueAdministrationIntegrationTest {
 			.isInstanceOf(InvalidCatalogueEntryException.class)
 			.hasMessageContaining("English");
 		assertThatThrownBy(() -> inEthiopia(() -> administration.createService(new NewService(code("other"),
-				code("category"), "standard", Set.of(), 1, true, TEXTS))))
+				code("category"), "standard", Set.of(), 1, true, TEXTS), STAFF)))
 			.isInstanceOf(InvalidCatalogueEntryException.class);
 		assertThatThrownBy(() -> inEthiopia(() -> administration.createService(new NewService(code("other"),
-				"test-no-such-category", "standard", Set.of(ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS))))
+				"test-no-such-category", "standard", Set.of(ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS), STAFF)))
 			.isInstanceOf(InvalidCatalogueEntryException.class);
 		assertThatThrownBy(() -> inEthiopia(() -> administration.createService(new NewService(code("other"),
-				code("category"), "no-such-tier", Set.of(ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS))))
+				code("category"), "no-such-tier", Set.of(ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS), STAFF)))
 			.isInstanceOf(InvalidCatalogueEntryException.class);
 		assertThatThrownBy(() -> inEthiopia(() -> administration.createService(new NewService(code("service"),
-				code("category"), "standard", Set.of(ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS))))
+				code("category"), "standard", Set.of(ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS), STAFF)))
 			.isInstanceOf(InvalidCatalogueEntryException.class)
 			.hasMessageContaining("already exists");
 		assertThatThrownBy(() -> inEthiopia(() -> administration.addScopeItem(code("service"),
 				new NewScopeItem(ScopeItemKind.INCLUDED, "meals", "no-such-variant", 1, NAMES))))
 			.isInstanceOf(InvalidCatalogueEntryException.class);
+	}
+
+	@Test
+	void creatingAServiceIsAuditedWithItsRiskTier() {
+		inEthiopia(() -> administration.createCategory(new NewCategory(code("category"), 9, true, TEXTS)));
+		ServiceView created = inEthiopia(() -> administration.createService(new NewService(code("service"),
+				code("category"), "enhanced-safeguarding", Set.of(ServiceModel.PLACEMENT), 1, true, TEXTS), STAFF));
+
+		List<AuditEntry> entries = inEthiopia(
+				() -> auditLog.entriesFor(ETHIOPIA, "catalogue.service", created.id().toString()));
+		assertThat(entries).singleElement().satisfies(entry -> {
+			assertThat(entry.action()).isEqualTo("catalogue.service.created");
+			assertThat(entry.actor()).isEqualTo(STAFF);
+			assertThat(entry.marketId()).isEqualTo(ETHIOPIA);
+			assertThat(entry.details()).contains("\"riskTier\":\"enhanced-safeguarding\"")
+				.contains("\"code\":\"" + code("service") + "\"");
+		});
+	}
+
+	@Test
+	void textsMustBeInALanguageOfTheMarket() {
+		assertThatThrownBy(() -> inEthiopia(() -> administration.createCategory(new NewCategory(code("category"), 9,
+				true, List.of(new CatalogueText("en-US", "Test", "Fake test data.", false),
+						new CatalogueText("en", "Test", "Fake test data.", false))))))
+			.isInstanceOf(InvalidCatalogueEntryException.class)
+			.hasMessageContaining("en-US");
+		assertThatThrownBy(() -> inEthiopia(() -> administration.createCategory(new NewCategory(code("category"), 9,
+				true, List.of(new CatalogueText("en", "Test", "Fake test data.", false),
+						new CatalogueText("lg", "Test", "Fake test data.", false))))))
+			.isInstanceOf(InvalidCatalogueEntryException.class)
+			.hasMessageContaining("Not a language of the market: lg");
 	}
 
 	@Test
@@ -164,12 +203,12 @@ class CatalogueAdministrationIntegrationTest {
 		inEthiopia(() -> {
 			administration.createCategory(new NewCategory(code("category"), 9, true, TEXTS));
 			return administration.createService(new NewService(code("service"), code("category"), "standard",
-					Set.of(ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS));
+					Set.of(ServiceModel.ONE_TIME_VISIT), 1, true, TEXTS), STAFF);
 		});
 	}
 
 	private String code(String what) {
-		return "test-" + what + "-" + suffix;
+		return "test-admin-" + what + "-" + suffix;
 	}
 
 	private static <T> T inEthiopia(Supplier<T> operation) {

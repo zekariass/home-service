@@ -14,8 +14,9 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Runs the shared answer vectors in {@code contracts/test-vectors/forms.json} through the backend
- * validator. The TypeScript validator in {@code packages/forms} runs the same vectors, so an answer
- * either rejects, the other rejects with the same errors (Plan P0.21, done-when).
+ * validator. The TypeScript validator in {@code packages/forms} (a follow-up) will run the same
+ * vectors, so that an answer either rejects, the other rejects with the same errors (Plan P0.21,
+ * done-when).
  */
 class FormAnswerVectorsTests {
 
@@ -30,11 +31,8 @@ class FormAnswerVectorsTests {
 
 		FormValidation result = FormValidator.validate(form, vector.get("answers"));
 
-		List<String> expected = vector.path("errors").valueStream()
-			.map(error -> (error.path("question").isNull() ? "(answers)" : error.path("question").asString()) + ": "
-					+ error.path("code").asString())
-			.toList();
-		assertThat(result.errors()).map(AnswerError::toString).containsExactlyElementsOf(expected);
+		List<AnswerError> expected = FormVectors.errors(vector);
+		assertThat(result.errors()).containsExactlyElementsOf(expected);
 		if (expected.isEmpty()) {
 			assertThat(FormVectors.comparable(result.normalized())).isEqualTo(FormVectors.comparable(vector.get("normalized")));
 			assertThat(FormVectors.comparable(result.dimensions().json()))

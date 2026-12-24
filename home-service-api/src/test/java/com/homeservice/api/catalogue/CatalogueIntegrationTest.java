@@ -44,6 +44,7 @@ class CatalogueIntegrationTest {
 	void removeTestRows() {
 		jdbc.sql("delete from service_zones where coverage_zone_id = ?").param(UGANDA_TEST_ZONE).update();
 		jdbc.sql("delete from coverage_zones where id = ?").param(UGANDA_TEST_ZONE).update();
+		jdbc.sql("update coverage_zones set active = true where id = ?").param(ARADA_ZONE).update();
 	}
 
 	@Test
@@ -101,6 +102,17 @@ class CatalogueIntegrationTest {
 			.extracting(ServiceSummaryView::code).containsExactly(HOUSE_CLEANING_CODE);
 		assertThat(MarketScope.call(ETHIOPIA, () -> catalogue.findActiveServices("childcare", null))).isEmpty();
 		assertThat(MarketScope.call(ETHIOPIA, () -> catalogue.findActiveServices(null, UUID.randomUUID()))).isEmpty();
+	}
+
+	@Test
+	void aZoneMarketsClosedListsNoService() {
+		jdbc.sql("update coverage_zones set active = false where id = ?").param(ARADA_ZONE).update();
+
+		assertThat(MarketScope.call(ETHIOPIA, () -> catalogue.findActiveServices(null, ARADA_ZONE))).isEmpty();
+		assertThat(MarketScope.call(ETHIOPIA, () -> catalogue.getActiveService(HOUSE_CLEANING_CODE)).zoneIds())
+			.containsExactly(BOLE_ZONE, KIRKOS_ZONE);
+		assertThat(MarketScope.call(ETHIOPIA, () -> catalogue.findActiveServices(null, BOLE_ZONE)))
+			.extracting(ServiceSummaryView::code).containsExactly(HOUSE_CLEANING_CODE);
 	}
 
 	@Test

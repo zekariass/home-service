@@ -64,7 +64,7 @@ class FormRewordingTests {
 
 	static List<JsonNode> validAnswers() {
 		return FormVectors.ROOT.path("answerVectors").valueStream()
-			.filter(vector -> vector.path("errors").isEmpty())
+			.filter(vector -> vector.path("errors").isEmpty() && "all-types".equals(vector.path("form").asString()))
 			.map(vector -> vector.get("answers"))
 			.toList();
 	}

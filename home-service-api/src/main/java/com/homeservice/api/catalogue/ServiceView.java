@@ -16,7 +16,7 @@ import java.util.UUID;
  * @param texts names and descriptions, ordered by language
  * @param variants its active variants, in display order
  * @param scope what every variant includes and excludes, in display order
- * @param zoneIds the coverage zones it is available in, ordered by ID
+ * @param zoneIds the active coverage zones it is available in, ordered by ID
  */
 public record ServiceView(UUID id, String code, String categoryCode, RiskTierView riskTier, List<ServiceModel> models,
 		boolean illustrative, boolean active, List<CatalogueText> texts, List<VariantView> variants,

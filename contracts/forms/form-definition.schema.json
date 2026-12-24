@@ -17,14 +17,14 @@
   },
   "$defs": {
     "Id": {
-      "description": "A stable identifier: a question id (the answer's key), a section id or an option code. Never shown to customers and never reworded: changing it is a new question or option.",
+      "description": "A stable identifier: a question id (the answer's key), a section id or an option code. Never shown to customers and never reworded: changing it is a new question or option. constructor is excluded: it is the one Object.prototype property name the pattern would otherwise allow.",
       "type": "string",
-      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+      "pattern": "^(?!constructor$)[a-z][a-z0-9_]{0,39}$"
     },
     "DimensionKey": {
       "description": "A named pricing dimension (Design §5.6), for example bedrooms, hours or people. Pricing rules read dimensions, never question ids or labels.",
       "type": "string",
-      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+      "pattern": "^(?!constructor$)[a-z][a-z0-9_]{0,39}$"
     },
     "IsoDate": {
       "description": "A calendar date, YYYY-MM-DD (Gregorian).",
@@ -200,7 +200,13 @@
       "required": ["text"],
       "additionalProperties": false,
       "properties": {
-        "text": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S" },
+        "text": {
+          "description": "Not blank: at least one character other than space, tab, carriage return and line feed (the same blankness as text answers; other whitespace such as U+00A0 is not blank). No control character other than tab, line feed and carriage return. Validators also reject unpaired UTF-16 surrogates, which a pattern cannot express.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "^[^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]*[^ \\t\\r\\n\\u0000-\\u001F][^\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]*$"
+        },
         "needsReview": {
           "description": "True for AI-written text not yet checked by a native speaker (AGENTS.md section 7). Default false.",
           "type": "boolean"

@@ -9,6 +9,8 @@
   },
   "rules": [
     "Answers must be a JSON object, or the only error is {question: null, code: not_an_object}.",
+    "Answers with more keys than the form has questions give only {question: null, code: too_many_answers}, whatever else is wrong: a technical bound that keeps errors small.",
+    "Answers and options are looked up as own properties only (Object.hasOwn in JavaScript): an answer key such as __proto__, constructor or toString is an unknown question. No question id, option code or dimension key is constructor (the definition rules reject it), so no JavaScript prototype property can be found by mistake.",
     "Questions are checked in definition order, each giving at most one error. Then every answer key that is not a question id gives unknown_question, sorted by UTF-16 code units (the default string order of both Java and JavaScript).",
     "A question is shown when it has no showIf, or when its showIf condition holds. A condition holds only when the question it refers to is shown and its answer, as given, is of that question's type and meets the condition. Numbers compare by value.",
     "An answer is empty when it is absent or null, or for multi_choice an empty array, or for text a string of only spaces, tabs, carriage returns and line feeds (no other whitespace).",
@@ -17,7 +19,7 @@
     "multi_choice: wrong_type unless an array of strings; unknown_option if any element is not an option code; duplicate_option if any code repeats; too_few_selected below minSelected; too_many_selected above maxSelected.",
     "number: wrong_type unless a JSON number; below_minimum or above_maximum by value; then not_an_integer if it has a fractional part. (Range comes before integrality, so 10.5 with max 10 is above_maximum.) Validators compare as IEEE 754 doubles, as JavaScript does.",
     "boolean: wrong_type unless true or false.",
-    "text: wrong_type unless a string; too_short below minLength, too_long above maxLength, counting Unicode code points of the string as given.",
+    "text: wrong_type unless a string; invalid_text if it contains a control character U+0000 to U+001F other than tab, line feed and carriage return, or a UTF-16 surrogate without its pair (neither can be stored as JSON text in PostgreSQL); then too_short below minLength, too_long above maxLength, counting Unicode code points of the string as given.",
     "date: wrong_type unless a string; invalid_date unless YYYY-MM-DD naming a real Gregorian date; below_minimum or above_maximum against min and max.",
     "time: wrong_type unless a string; invalid_time unless HH:mm from 00:00 to 23:59; below_minimum or above_maximum against min and max.",
     "normalized: the non-empty answers of shown questions, multi_choice codes in option order, numbers as integers, everything else as given.",
@@ -25,6 +27,7 @@
   ],
   "errorCodes": [
     "not_an_object",
+    "too_many_answers",
     "hidden",
     "required",
     "wrong_type",
@@ -35,6 +38,7 @@
     "below_minimum",
     "above_maximum",
     "not_an_integer",
+    "invalid_text",
     "too_short",
     "too_long",
     "invalid_date",
@@ -239,6 +243,15 @@
             "widget": "textarea"
           }
         }
+      }
+    },
+    "required-text": {
+      "questions": [
+        { "id": "notes", "type": "text", "required": true, "maxLength": 10 }
+      ],
+      "ui": {
+        "sections": [{ "id": "notes_section", "title": { "en": { "text": "Notes" } }, "questions": ["notes"] }],
+        "questions": { "notes": { "label": { "en": { "text": "Notes" } }, "widget": "input" } }
       }
     }
   },
@@ -607,6 +620,140 @@
         { "question": "has_pets", "code": "wrong_type" },
         { "question": "zzz", "code": "unknown_question" }
       ]
+    },
+    {
+      "id": "text-with-a-null-character-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "Gate\u0000code" },
+      "errors": [{ "question": "access_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-with-an-escape-character-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "\u001b[31mred" },
+      "errors": [{ "question": "access_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-with-an-unpaired-high-surrogate-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "abc\ud800def" },
+      "errors": [{ "question": "access_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-with-an-unpaired-low-surrogate-is-invalid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "\udc00abc" },
+      "errors": [{ "question": "access_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-invalid-character-is-checked-before-length",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": true, "pet_notes": "\u0000" },
+      "errors": [{ "question": "pet_notes", "code": "invalid_text" }]
+    },
+    {
+      "id": "text-tabs-line-breaks-and-surrogate-pairs-are-valid",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "Gate\r\n\tcode \ud83d\ude00" },
+      "errors": [],
+      "normalized": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "access_notes": "Gate\r\n\tcode \ud83d\ude00" },
+      "dimensions": { "property_type": "apartment", "bedrooms": 1, "visit_days": ["mon", "tue"], "has_pets": false }
+    },
+    {
+      "id": "required-text-of-only-whitespace-is-unanswered",
+      "form": "required-text",
+      "answers": { "notes": " \t\r\n" },
+      "errors": [{ "question": "notes", "code": "required" }]
+    },
+    {
+      "id": "required-text-empty-string-is-unanswered",
+      "form": "required-text",
+      "answers": { "notes": "" },
+      "errors": [{ "question": "notes", "code": "required" }]
+    },
+    {
+      "id": "required-text-answered",
+      "form": "required-text",
+      "answers": { "notes": " Gate 4 " },
+      "errors": [],
+      "normalized": { "notes": " Gate 4 " },
+      "dimensions": {}
+    },
+    {
+      "id": "hidden-questions-with-empty-answers-are-not-errors",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "floors": null, "stairs_cleaning": null, "studio_area": null, "ironing_items": null, "pet_notes": " \t " },
+      "errors": [],
+      "normalized": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false },
+      "dimensions": { "property_type": "apartment", "bedrooms": 1, "visit_days": ["mon", "tue"], "has_pets": false }
+    },
+    {
+      "id": "hidden-question-with-an-empty-string-choice-is-answered",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "floors": "" },
+      "errors": [{ "question": "floors", "code": "hidden" }]
+    },
+    {
+      "id": "too-many-answers-is-the-only-error",
+      "form": "all-types",
+      "answers": { "property_type": "castle", "bedrooms": 11, "days": ["mon", "tue"], "has_pets": false, "x01": 1, "x02": 1, "x03": 1, "x04": 1, "x05": 1, "x06": 1, "x07": 1, "x08": 1, "x09": 1, "x10": 1, "x11": 1 },
+      "errors": [{ "question": null, "code": "too_many_answers" }]
+    },
+    {
+      "id": "as-many-answer-keys-as-questions-are-checked",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "x01": 1, "x02": 1, "x03": 1, "x04": 1, "x05": 1, "x06": 1, "x07": 1, "x08": 1, "x09": 1, "x10": 1 },
+      "errors": [{ "question": "x01", "code": "unknown_question" }, { "question": "x02", "code": "unknown_question" }, { "question": "x03", "code": "unknown_question" }, { "question": "x04", "code": "unknown_question" }, { "question": "x05", "code": "unknown_question" }, { "question": "x06", "code": "unknown_question" }, { "question": "x07", "code": "unknown_question" }, { "question": "x08", "code": "unknown_question" }, { "question": "x09", "code": "unknown_question" }, { "question": "x10", "code": "unknown_question" }]
+    },
+    {
+      "id": "prototype-property-names-are-unknown-questions",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "toString": "x", "constructor": 1, "__proto__": { "bedrooms": 2 } },
+      "errors": [{ "question": "__proto__", "code": "unknown_question" }, { "question": "constructor", "code": "unknown_question" }, { "question": "toString", "code": "unknown_question" }]
+    },
+    {
+      "id": "date-century-year-not-divisible-by-400-is-not-a-leap-year",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2100-02-29" },
+      "errors": [{ "question": "visit_date", "code": "invalid_date" }]
+    },
+    {
+      "id": "date-1900-02-29-is-not-a-real-date",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "1900-02-29" },
+      "errors": [{ "question": "visit_date", "code": "invalid_date" }]
+    },
+    {
+      "id": "date-2000-02-29-is-a-real-date",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1, "days": ["mon", "tue"], "has_pets": false, "visit_date": "2000-02-29" },
+      "errors": [{ "question": "visit_date", "code": "below_minimum" }]
+    },
+    {
+      "id": "number-negative-zero-is-zero",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": -0, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [],
+      "normalized": { "property_type": "apartment", "bedrooms": 0, "days": ["mon", "tue"], "has_pets": false },
+      "dimensions": { "property_type": "apartment", "bedrooms": 0, "visit_days": ["mon", "tue"], "has_pets": false }
+    },
+    {
+      "id": "number-overflowing-a-double-is-above-maximum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 1e400, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "above_maximum" }]
+    },
+    {
+      "id": "number-overflowing-a-double-negatively-is-below-minimum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": -1e400, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "below_minimum" }]
+    },
+    {
+      "id": "number-beyond-2-to-the-53-is-above-maximum",
+      "form": "all-types",
+      "answers": { "property_type": "apartment", "bedrooms": 9007199254740993, "days": ["mon", "tue"], "has_pets": false },
+      "errors": [{ "question": "bedrooms", "code": "above_maximum" }]
     }
   ],
   "invalidDefinitions": [
@@ -1162,6 +1309,42 @@
           "questions": { "pets": { "label": { "en": { "text": "Pets" } }, "unitLabel": { "en": { "text": "pets" } } } }
         }
       }
+    },
+    {
+      "id": "question-id-constructor",
+      "at": "questions[0].id",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "constructor", "type": "boolean", "required": true }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["constructor"] }], "questions": { "constructor": { "label": { "en": { "text": "C" } } } } } }
+    },
+    {
+      "id": "dimension-key-constructor",
+      "at": "questions[0].dimension",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "pets", "type": "boolean", "required": true, "dimension": "constructor" }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets" } } } } } }
+    },
+    {
+      "id": "option-code-constructor",
+      "at": "questions[0].options[1].code",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "pets", "type": "single_choice", "required": true, "options": [{ "code": "dog" }, { "code": "constructor" }] }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets" } }, "options": { "dog": { "en": { "text": "Dog" } }, "constructor": { "en": { "text": "C" } } } } } } }
+    },
+    {
+      "id": "label-of-only-tabs-and-line-breaks",
+      "at": "ui.questions.pets.label.en.text",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "pets", "type": "boolean", "required": true }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "\t\r\n" } } } } } }
+    },
+    {
+      "id": "label-with-a-null-character",
+      "at": "ui.questions.pets.label.en.text",
+      "schemaRejects": true,
+      "definition": { "questions": [{ "id": "pets", "type": "boolean", "required": true }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets\u0000" } } } } } }
+    },
+    {
+      "id": "label-with-an-unpaired-surrogate",
+      "at": "ui.questions.pets.label.en.text",
+      "schemaRejects": false,
+      "definition": { "questions": [{ "id": "pets", "type": "boolean", "required": true }], "ui": { "sections": [{ "id": "s", "title": { "en": { "text": "S" } }, "questions": ["pets"] }], "questions": { "pets": { "label": { "en": { "text": "Pets \ud800" } } } } } }
     }
   ]
 }

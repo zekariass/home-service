@@ -56,17 +56,166 @@ class CatalogueControllerIntegrationTest {
 		Response response = get("/api/v1/markets/ET/catalogue/services/house-cleaning");
 
 		assertThat(response.status()).isEqualTo(200);
-		assertThat(response.body()).containsEntry("code", "house-cleaning")
-			.containsEntry("categoryCode", "cleaning")
-			.containsEntry("models", List.of("ONE_TIME_VISIT", "RECURRING_PLAN"))
-			.containsEntry("illustrative", true)
-			.containsKeys("riskTier", "texts", "variants", "inclusions", "exclusions", "zoneIds");
-		assertThat(response.body().get("riskTier")).isInstanceOfSatisfying(Map.class,
-				tier -> assertThat(tier).containsEntry("code", "standard"));
-		assertThat(response.body().get("zoneIds")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.LIST)
-			.contains(BOLE_ZONE);
-		assertThat(((List<?>) response.body().get("variants")).stream().map(variant -> (Object) ((Map<?, ?>) variant).get("code")).toList())
-			.containsExactly("regular", "deep");
+		assertThat(response.body()).isEqualTo(json("""
+				{
+					"code": "house-cleaning",
+					"categoryCode": "cleaning",
+					"riskTier": {
+						"code": "standard",
+						"names": [
+							{
+								"language": "am",
+								"name": "መደበኛ"
+							},
+							{
+								"language": "en",
+								"name": "Standard"
+							}
+						]
+					},
+					"models": [
+						"ONE_TIME_VISIT",
+						"RECURRING_PLAN"
+					],
+					"illustrative": true,
+					"texts": [
+						{
+							"language": "am",
+							"name": "የቤት ጽዳት",
+							"description": "ለማሳያ የቀረበ አገልግሎት፦ የቤት መደበኛ እና ጥልቅ ጽዳት።"
+						},
+						{
+							"language": "en",
+							"name": "House cleaning",
+							"description": "Illustrative sample service: regular and deep cleaning of a home."
+						}
+					],
+					"variants": [
+						{
+							"code": "regular",
+							"texts": [
+								{
+									"language": "am",
+									"name": "መደበኛ ጽዳት",
+									"description": "የመረጧቸውን ክፍሎች መደበኛ ጽዳት።"
+								},
+								{
+									"language": "en",
+									"name": "Regular cleaning",
+									"description": "Routine cleaning of the rooms you choose."
+								}
+							],
+							"inclusions": [],
+							"exclusions": []
+						},
+						{
+							"code": "deep",
+							"texts": [
+								{
+									"language": "am",
+									"name": "ጥልቅ ጽዳት",
+									"description": "የቁም ሳጥኖችንና የቤት ዕቃዎችን ውስጥ ጨምሮ ጥልቅ ጽዳት።"
+								},
+								{
+									"language": "en",
+									"name": "Deep cleaning",
+									"description": "A thorough clean, including inside cupboards and appliances."
+								}
+							],
+							"inclusions": [
+								{
+									"code": "inside-cupboards",
+									"names": [
+										{
+											"language": "am",
+											"name": "የቁም ሳጥኖችና የቤት ዕቃዎች ውስጥ"
+										},
+										{
+											"language": "en",
+											"name": "Inside cupboards and appliances"
+										}
+									]
+								}
+							],
+							"exclusions": []
+						}
+					],
+					"inclusions": [
+						{
+							"code": "dusting",
+							"names": [
+								{
+									"language": "am",
+									"name": "አቧራ ማራገፍና ገጽታዎችን መወልወል"
+								},
+								{
+									"language": "en",
+									"name": "Dusting and wiping of surfaces"
+								}
+							]
+						},
+						{
+							"code": "floors",
+							"names": [
+								{
+									"language": "am",
+									"name": "ወለል መጥረግና መወልወል"
+								},
+								{
+									"language": "en",
+									"name": "Sweeping and mopping floors"
+								}
+							]
+						},
+						{
+							"code": "kitchen-and-bathrooms",
+							"names": [
+								{
+									"language": "am",
+									"name": "ኩሽናና መታጠቢያ ቤቶችን ማጽዳት"
+								},
+								{
+									"language": "en",
+									"name": "Cleaning the kitchen and bathrooms"
+								}
+							]
+						}
+					],
+					"exclusions": [
+						{
+							"code": "trades",
+							"names": [
+								{
+									"language": "am",
+									"name": "የቧንቧ፣ የኤሌክትሪክና ሌሎች የሙያ ሥራዎች"
+								},
+								{
+									"language": "en",
+									"name": "Plumbing, electrical work and other trades"
+								}
+							]
+						},
+						{
+							"code": "laundry-and-ironing",
+							"names": [
+								{
+									"language": "am",
+									"name": "ልብስ ማጠብና መተኮስ፣ እንደ ተጨማሪ ካልተመረጡ በስተቀር"
+								},
+								{
+									"language": "en",
+									"name": "Laundry and ironing, unless chosen as extras"
+								}
+							]
+						}
+					],
+					"zoneIds": [
+						"01a2a7ec-220b-7d81-a9ce-c1ff83b759d3",
+						"01a2a7ec-220c-7a75-bcd7-7d9e226d490a",
+						"01a2a7ec-220d-77d9-9393-e887e1a9e7ac"
+					]
+				}
+				"""));
 	}
 
 	@Test
@@ -80,6 +229,7 @@ class CatalogueControllerIntegrationTest {
 			.containsKeys("versionId", "effectiveFrom", "definition");
 		assertThat(response.body().get("definition")).isInstanceOfSatisfying(Map.class,
 				definition -> assertThat(definition).containsKeys("questions", "ui"));
+		assertThat(response.body().toString()).contains("ቤትዎ").doesNotContain("needsReview");
 	}
 
 	@Test
@@ -101,6 +251,11 @@ class CatalogueControllerIntegrationTest {
 
 		assertThat(response.status()).isEqualTo(400);
 		assertThat(response.contentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+	}
+
+	private static Map<String, Object> json(String text) {
+		return JsonMapper.shared().readValue(text, new TypeReference<Map<String, Object>>() {
+		});
 	}
 
 	private List<Object> serviceCodes(String path) {

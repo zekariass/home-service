@@ -10,7 +10,9 @@
 -- The service's illustrative form is a published catalogue.form configuration version, which only
 -- the administration module's API may write (status history and audit included). The catalogue
 -- module's IllustrativeFormSeed publishes it at start-up from
--- catalogue/illustrative-forms/ET/house-cleaning.json, while the service has no form version yet.
+-- catalogue/illustrative-forms/ET/house-cleaning.json, while the service has no form version yet,
+-- and only where home-service.catalogue.illustrative-forms.enabled is true (local and test). Its
+-- bounds (hours, bedrooms, household size) are illustrative too.
 --
 -- Amharic text is AI-written and marked needs_review = true until a native speaker checks it.
 -- IDs are fixed UUIDv7 values so that every environment has the same rows.

@@ -91,6 +91,12 @@ management:
         enabled: true
 
 home-service:
+  # Catalogue (P0.21): publish the ILLUSTRATIVE sample forms of the seed services at start-up
+  # (catalogue.IllustrativeFormSeed). Off by default, so staging and production never publish
+  # sample forms; local development and tests turn it on.
+  catalogue:
+    illustrative-forms:
+      enabled: false
   # Private file storage (shared.storage, Design §15.5, §16): an S3-compatible bucket that is
   # never public. Objects are reached only through short-lived presigned URLs.
   storage:
@@ -260,6 +266,9 @@ spring:
 home-service:
   # This deployment's environment, recorded on exported configuration bundles (P0.20).
   environment: local
+  catalogue:
+    illustrative-forms:
+      enabled: true
   # The fake geocoder (markets module) until the maps and geocoding provider is chosen (D4).
   # Staging and production set no provider, so they refuse to start until the real one exists.
   markets:
@@ -321,6 +330,9 @@ spring:
 
 home-service:
   environment: test
+  catalogue:
+    illustrative-forms:
+      enabled: true
   markets:
     geocoding:
       provider: fake

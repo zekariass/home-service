@@ -6,10 +6,12 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -32,9 +34,18 @@ import tools.jackson.databind.json.JsonMapper;
  * Forms are versioned configuration, which only the administration module's API writes, with its
  * status history and audit entries; a SQL seed migration could not, so the catalogue seed
  * migration creates the services and this class their forms. Instances starting together are
- * safe: the second one's draft is refused as a conflict and skipped.
+ * safe: the second one's draft is refused as a conflict (or by a unique constraint) and skipped.
+ * <p>
+ * Only with {@code home-service.catalogue.illustrative-forms.enabled=true}, which the local and
+ * test profiles set: staging and production never publish sample forms. The sample forms' bounds
+ * (for example 2 to 10 hours, at most 10 bedrooms) are ILLUSTRATIVE as well, like the rest of the
+ * seed catalogue.
+ * OPEN-QUESTION (P0.21, https://github.com/zekariass/home-service/pull/29, "launch catalogue"):
+ * the real forms and their bounds come with the launch catalogue; a minimum number of hours is a
+ * pricing or scheduling rule (Design §5.2), not settled here.
  */
 @Component
+@ConditionalOnProperty(name = "home-service.catalogue.illustrative-forms.enabled", havingValue = "true")
 class IllustrativeFormSeed {
 
 	static final String LOCATION = "classpath*:catalogue/illustrative-forms/*/*.json";
@@ -109,7 +120,7 @@ class IllustrativeFormSeed {
 				log.info("Published the illustrative form of {} in {}", serviceCode, marketCode);
 			});
 		}
-		catch (ConfigVersionConflictException ex) {
+		catch (ConfigVersionConflictException | DataIntegrityViolationException ex) {
 			log.info("The illustrative form of {} in {} is being published by another instance", serviceCode,
 					marketCode);
 		}

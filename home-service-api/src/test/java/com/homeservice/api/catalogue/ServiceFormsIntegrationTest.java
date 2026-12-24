@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -62,7 +63,8 @@ class ServiceFormsIntegrationTest {
 	@AfterEach
 	void removeTestService() {
 		// The form versions stay (configuration history is kept for good); their key is unique to the test.
-		jdbc.sql("delete from services where code = ?").param(serviceCode).update();
+		jdbc.sql("delete from services where code = ? or code like ?").param(serviceCode).param(serviceCode + "-%")
+			.update();
 	}
 
 	@Test
@@ -116,17 +118,22 @@ class ServiceFormsIntegrationTest {
 	 */
 	@Test
 	void theServerGivesEveryVectorsResultForAPublishedForm() {
-		int version = publish(FormVectors.form("all-types"));
+		Map<String, String> serviceOfForm = new HashMap<>();
+		FormVectors.ROOT.path("forms").propertyStream().forEach(form -> {
+			String code = serviceCode + "-" + serviceOfForm.size();
+			createService(code);
+			inEthiopia(() -> {
+				ServiceFormView draft = forms.createDraft(code, form.getValue(), "Test version", EDITOR);
+				return forms.publish(code, draft.versionId(), null, EDITOR);
+			});
+			serviceOfForm.put(form.getKey(), code);
+		});
 
 		FormVectors.ROOT.path("answerVectors").valueStream().forEach(vector -> {
-			FormValidation result = inEthiopia(() -> forms.check(serviceCode, version, vector.get("answers")));
-			List<String> expected = vector.path("errors").valueStream()
-				.map(error -> (error.path("question").isNull() ? "(answers)" : error.path("question").asString()) + ": "
-						+ error.path("code").asString())
-				.toList();
-			assertThat(result.errors()).as(vector.path("id").asString())
-				.map(AnswerError::toString)
-				.containsExactlyElementsOf(expected);
+			String code = serviceOfForm.get(vector.path("form").asString());
+			FormValidation result = inEthiopia(() -> forms.check(code, 1, vector.get("answers")));
+			List<AnswerError> expected = FormVectors.errors(vector);
+			assertThat(result.errors()).as(vector.path("id").asString()).containsExactlyElementsOf(expected);
 			if (expected.isEmpty()) {
 				assertThat(FormVectors.comparable(result.dimensions().json())).as(vector.path("id").asString())
 					.isEqualTo(FormVectors.comparable(vector.get("dimensions")));
@@ -215,9 +222,13 @@ class ServiceFormsIntegrationTest {
 
 	private void createService() {
 		serviceCreated = true;
-		inEthiopia(() -> administration.createService(new NewService(serviceCode, "cleaning", "standard",
+		createService(serviceCode);
+	}
+
+	private void createService(String code) {
+		inEthiopia(() -> administration.createService(new NewService(code, "cleaning", "standard",
 				Set.of(ServiceModel.ONE_TIME_VISIT), 99, true,
-				List.of(new CatalogueText("en", "Test service", "Fake test data.", false)))));
+				List.of(new CatalogueText("en", "Test service", "Fake test data.", false))), EDITOR.actor()));
 	}
 
 	private static JsonNode withNewRequiredQuestion(JsonNode definition) {
@@ -235,7 +246,7 @@ class ServiceFormsIntegrationTest {
 
 	private static List<JsonNode> validAnswers() {
 		return FormVectors.ROOT.path("answerVectors").valueStream()
-			.filter(vector -> vector.path("errors").isEmpty())
+			.filter(vector -> vector.path("errors").isEmpty() && "all-types".equals(vector.path("form").asString()))
 			.map(vector -> vector.get("answers"))
 			.toList();
 	}

@@ -2,6 +2,8 @@ package com.homeservice.api.catalogue.forms;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -57,6 +59,14 @@ public final class FormVectors {
 	static Stream<Arguments> forms() {
 		return ROOT.path("forms").propertyStream()
 			.map(entry -> Arguments.argumentSet(entry.getKey(), entry.getValue()));
+	}
+
+	/** The errors a vector expects, in order. */
+	public static List<AnswerError> errors(JsonNode vector) {
+		return vector.path("errors").valueStream()
+			.map(error -> new AnswerError(error.path("question").isNull() ? null : error.path("question").asString(),
+					AnswerErrorCode.valueOf(error.path("code").asString().toUpperCase(Locale.ROOT))))
+			.toList();
 	}
 
 	/** A copy of a JSON value in which numbers compare by value (3, 3L and 3.0 are equal). */

@@ -10,6 +10,13 @@ public enum AnswerErrorCode {
 	/** The answers are not a JSON object. */
 	NOT_AN_OBJECT,
 
+	/**
+	 * The answers have more keys than the form has questions, so at least one is unknown. This is
+	 * the only error then: a technical bound that keeps errors and messages small, whatever the
+	 * client sends.
+	 */
+	TOO_MANY_ANSWERS,
+
 	/** A question hidden by its condition was answered. */
 	HIDDEN,
 
@@ -39,6 +46,12 @@ public enum AnswerErrorCode {
 
 	/** A number has a fractional part. */
 	NOT_AN_INTEGER,
+
+	/**
+	 * A text contains a control character other than tab, line feed and carriage return, or an
+	 * unpaired UTF-16 surrogate: neither can be stored as JSON text in PostgreSQL.
+	 */
+	INVALID_TEXT,
 
 	/** A text is shorter than the question's minimum length. */
 	TOO_SHORT,

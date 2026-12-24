@@ -7,17 +7,12 @@
 -- *_names tables are value collections of their owner row (JPA element collections): no market_id
 -- of their own, read and written only through their owner, deleted with it. References between
 -- catalogue rows, and to coverage zones, are composite (id, market_id) foreign keys, so a row can
--- only point at a row of its own market.
+-- only point at a row of its own market (coverage_zones' key comes from markets' V20261224_1800).
 --
 -- Codes are stable identifiers (lower-case words joined by hyphens), never shown to customers:
 -- names and descriptions are translations. `needs_review` is true for AI-written text until a
 -- native speaker has checked it (AGENTS.md section 7). `illustrative` marks sample rows that are
 -- not a real offer.
-
--- Lets catalogue rows reference a coverage zone of their own market with a composite foreign key,
--- as markets did for cities (V20261224_1200). id is already the primary key, so this adds no
--- constraint on the zones themselves.
-ALTER TABLE coverage_zones ADD CONSTRAINT coverage_zones_id_market_id_key UNIQUE (id, market_id);
 
 -- Risk tiers (Design §3.2): each service has one, and it drives provider requirements and
 -- workflow. Which checks a tier requires in each market (for example a police clearance "where the

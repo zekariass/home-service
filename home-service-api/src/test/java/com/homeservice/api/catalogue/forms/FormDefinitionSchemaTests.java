@@ -16,10 +16,13 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * The JSON Schema of the format ({@code contracts/forms/form-definition.schema.json}) and the
- * backend agree: the vector forms satisfy it (checked with the contract test's schema subset;
- * the TypeScript follow-up checks the full schema with a JSON Schema 2020-12 validator), the
- * definitions the vectors mark as rejected by the schema break its structural rules, and its
- * lists of question types, sensitivities and widgets are the backend's.
+ * backend agree, as far as the contract test's schema subset (types, properties, required,
+ * patterns, enums, bounds; no {@code allOf}, {@code if} or {@code oneOf}) can tell: the vector
+ * forms and the seed form satisfy it, every invalid definition the vectors mark
+ * {@code schemaRejects: false} satisfies it too, and its lists of question types, sensitivities
+ * and widgets are the backend's. The {@code schemaRejects: true} flags need a full JSON Schema
+ * 2020-12 validator; they were checked with ajv when written, and the TypeScript follow-up in
+ * {@code packages/forms} checks them in CI.
  */
 class FormDefinitionSchemaTests {
 
@@ -35,6 +38,18 @@ class FormDefinitionSchemaTests {
 	@MethodSource("forms")
 	void everyVectorFormSatisfiesTheSchema(JsonNode form) {
 		assertThat(contract.violations(FormVectors.MAPPER.convertValue(form, Object.class), schema)).isEmpty();
+	}
+
+	static Stream<Arguments> definitionsTheSchemaAccepts() {
+		return FormVectors.named("invalidDefinitions")
+			.filter(arguments -> !((JsonNode) arguments.get()[0]).path("schemaRejects").asBoolean());
+	}
+
+	@ParameterizedTest
+	@MethodSource("definitionsTheSchemaAccepts")
+	void definitionsMarkedAsAcceptedByTheSchemaSatisfyIt(JsonNode vector) {
+		assertThat(contract.violations(FormVectors.MAPPER.convertValue(vector.get("definition"), Object.class), schema))
+			.isEmpty();
 	}
 
 	@Test

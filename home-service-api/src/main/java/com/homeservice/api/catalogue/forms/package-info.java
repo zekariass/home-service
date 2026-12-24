@@ -13,11 +13,11 @@
  * price.
  * <p>
  * <b>One behaviour, two validators.</b> {@link com.homeservice.api.catalogue.forms.FormValidator}
- * and the TypeScript validator in {@code packages/forms} implement the same rules and both pass
- * {@code contracts/test-vectors/forms.json}, so an answer the client rejects is rejected here too,
- * with the same error codes. There is deliberately no expression language: conditions are
- * {@code equals}, {@code in} and {@code includes} on one earlier answer, so both validators stay
- * small and identical.
+ * passes {@code contracts/test-vectors/forms.json}, and the TypeScript validator in
+ * {@code packages/forms} (a follow-up of P0.07) will pass the same vectors, so that an answer the
+ * client rejects is rejected here too, with the same error codes. There is deliberately no
+ * expression language: conditions are {@code equals}, {@code in} and {@code includes} on one
+ * earlier answer, so both validators stay small and identical.
  * <p>
  * Pure logic: no Spring beans and no database. Published to other modules as the {@code forms} named
  * interface of the catalogue module; pricing (P0.23) reads
