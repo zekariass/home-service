@@ -24,7 +24,7 @@ function textStyleSlug(script: Script, name: string): string {
 }
 
 function px(value: number): string {
-  return value === 0 ? '0' : `${value}px`;
+  return `${value}px`;
 }
 
 /** The CSS `font` shorthand for a text style, for example `700 32px/1.2 "Figtree", …`. */

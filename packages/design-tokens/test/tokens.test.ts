@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import {
   type ColorGroup,
@@ -10,6 +10,7 @@ import {
   figmaColorName,
   fontFamily,
   fontStack,
+  nativeTextStyle,
   palette,
   paletteEntries,
   radius,
@@ -142,7 +143,7 @@ describe('contrast (WCAG 2.2 AA)', () => {
     expect(contrast(color.text.tertiary, color.bg.surface)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it.each(['canvas', 'surface'])('the focus ring meets 3:1 on bg/%s (WCAG 2.4.13 needs 3:1)', (bg) => {
+  it.each(['canvas', 'surface'])('the focus ring meets 3:1 on bg/%s (WCAG 1.4.11 non-text contrast)', (bg) => {
     expect(contrast(color.border.focus, color.bg[bg as 'canvas' | 'surface'])).toBeGreaterThanOrEqual(3);
   });
 
@@ -213,8 +214,8 @@ describe('typography', () => {
     expect(style?.fontFamily).toBe(family);
     expect(style?.fontWeight).toBe(weightOf[weight]);
     expect(style?.fontSize).toBe(fontSize);
-    expect(style?.lineHeight).toBeCloseTo(lineHeightPercent / 100, 6);
-    expect(style?.letterSpacing).toBeCloseTo(letterSpacingPercent / 100, 6);
+    expect(style?.lineHeightRatio).toBeCloseTo(lineHeightPercent / 100, 6);
+    expect(style?.letterSpacingEm).toBeCloseTo(letterSpacingPercent / 100, 6);
     expect(style?.textTransform).toBe(textCase === 'UPPER' ? 'uppercase' : undefined);
   });
 
@@ -223,7 +224,7 @@ describe('typography', () => {
       const latin = textStyle.latin[name as keyof typeof textStyle.latin];
       expect(ethiopic.fontSize, name).toBe(latin.fontSize);
       expect(ethiopic.fontWeight, name).toBe(latin.fontWeight);
-      expect(ethiopic.lineHeight, name).toBeGreaterThan(latin.lineHeight);
+      expect(ethiopic.lineHeightRatio, name).toBeGreaterThan(latin.lineHeightRatio);
     }
   });
 
@@ -251,9 +252,51 @@ describe('typography', () => {
     });
     expect(toNativeTextStyle(textStyle.latin.titleS).lineHeight).toBe(22.95);
     expect(toNativeTextStyle(textStyle.latin.overline)).toMatchObject({ letterSpacing: 0.96, textTransform: 'uppercase' });
-    expect(toNativeTextStyle(textStyle.ethiopic.bodyL, (family, weight) => `${family}_${weight}`).fontFamily).toBe(
-      'Menbere_400',
-    );
+  });
+
+  it('leaves out fontWeight when the family is resolved per weight', () => {
+    const native = toNativeTextStyle(textStyle.ethiopic.titleM, (family, weight) => `${family}_${weight}`);
+    expect(native).toEqual({ fontFamily: 'Menbere_600', fontSize: 20, lineHeight: 29, letterSpacing: 0 });
+    expect('fontWeight' in native).toBe(false);
+  });
+
+  it('has every style ready for React Native', () => {
+    expect(nativeTextStyle.latin.bodyL).toEqual({
+      fontFamily: 'Figtree',
+      fontWeight: '400',
+      fontSize: 16,
+      lineHeight: 24,
+      letterSpacing: 0,
+    });
+    expect(nativeTextStyle.ethiopic.bodyL.lineHeight).toBe(25.6);
+    expect(nativeTextStyle.latin.overline.textTransform).toBe('uppercase');
+    for (const script of ['latin', 'ethiopic'] as const) {
+      for (const [name, style] of Object.entries(textStyle[script])) {
+        const native = (nativeTextStyle[script] as Record<string, unknown>)[name];
+        expect(native, `${script}.${name}`).toEqual(toNativeTextStyle(style));
+      }
+    }
+  });
+
+  it('keeps the raw styles out of React Native line height and letter spacing (type-level)', () => {
+    // The keys React Native reads as points. A raw style spread into an RN style must not
+    // set them, or Body L would get a 1.5 pt line height and clip its glyphs.
+    interface NativeLike {
+      fontFamily?: string;
+      fontWeight?: string;
+      fontSize?: number;
+      lineHeight?: number;
+      letterSpacing?: number;
+      textTransform?: string;
+    }
+    expectTypeOf(textStyle.latin.bodyL).not.toHaveProperty('lineHeight');
+    expectTypeOf(textStyle.latin.bodyL).not.toHaveProperty('letterSpacing');
+    // @ts-expect-error -- the ratio is lineHeightRatio, never lineHeight.
+    expect(textStyle.latin.bodyL.lineHeight).toBeUndefined();
+    const spread: NativeLike = { ...textStyle.latin.bodyL };
+    expect(spread.lineHeight).toBeUndefined();
+    expect(spread.letterSpacing).toBeUndefined();
+    expectTypeOf(nativeTextStyle.latin.bodyL).toExtend<NativeLike>();
   });
 
   it('converts for the web with the font stack and em letter spacing', () => {
@@ -262,7 +305,7 @@ describe('typography', () => {
       fontWeight: '700',
       fontSize: '24px',
       lineHeight: 1.4,
-      letterSpacing: '0',
+      letterSpacing: '0em',
     });
     expect(toWebTextStyle(textStyle.latin.webDisplay).letterSpacing).toBe('-0.015em');
   });

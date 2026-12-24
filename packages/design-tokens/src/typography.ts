@@ -41,6 +41,12 @@ export const fontWeight = {
 
 export type FontWeight = (typeof fontWeight)[keyof typeof fontWeight];
 
+/**
+ * A text style as the design defines it. It is not a React Native or CSS style: line height
+ * and letter spacing are relative to the font size, so they are named `lineHeightRatio` and
+ * `letterSpacingEm` (React Native's `lineHeight` and `letterSpacing` are points). Use
+ * `nativeTextStyle` / `toNativeTextStyle` or `toWebTextStyle`.
+ */
 export interface TextStyle {
   /** The Figma style name, for example `Latin/Title L`. */
   readonly figmaName: string;
@@ -48,10 +54,10 @@ export interface TextStyle {
   readonly fontWeight: FontWeight;
   /** Pixels. */
   readonly fontSize: number;
-  /** A multiple of the font size (Figma's percentage / 100). */
-  readonly lineHeight: number;
-  /** A fraction of the font size, that is em (Figma's percentage / 100). */
-  readonly letterSpacing: number;
+  /** A multiple of the font size (Figma's percentage / 100), for example 1.5. */
+  readonly lineHeightRatio: number;
+  /** A fraction of the font size, that is em (Figma's percentage / 100), for example -0.01. */
+  readonly letterSpacingEm: number;
   readonly textTransform?: 'uppercase';
 }
 
@@ -60,16 +66,16 @@ function style(
   name: string,
   weight: FontWeight,
   fontSize: number,
-  lineHeight: number,
-  letterSpacing = 0,
+  lineHeightRatio: number,
+  letterSpacingEm = 0,
 ): TextStyle {
   return {
     figmaName: `${script === 'latin' ? 'Latin' : 'Ethiopic'}/${name}`,
     fontFamily: fontFamily[script],
     fontWeight: weight,
     fontSize,
-    lineHeight,
-    letterSpacing,
+    lineHeightRatio,
+    letterSpacingEm,
   };
 }
 
@@ -116,10 +122,15 @@ export const textStyle = {
 export type LatinTextStyleName = keyof typeof textStyle.latin;
 export type EthiopicTextStyleName = keyof typeof textStyle.ethiopic;
 
-/** A React Native text style: pixel line height and letter spacing. */
+/** A React Native text style: line height and letter spacing in points (pixels). */
 export interface NativeTextStyle {
   fontFamily: string;
-  fontWeight: FontWeight;
+  /**
+   * Left out when `toNativeTextStyle` is given a `resolveFamily`: a family loaded per weight
+   * (such as `Figtree_700Bold`) already is that weight, and a `fontWeight` next to it can make
+   * Android synthesise bold or fall back to the system font.
+   */
+  fontWeight?: FontWeight;
   fontSize: number;
   lineHeight: number;
   letterSpacing: number;
@@ -131,26 +142,55 @@ function roundPx(value: number): number {
 }
 
 /**
- * Converts a text style for React Native, where line height and letter spacing are pixels.
- * `resolveFamily` maps the family and weight to the name the app loaded the font under
- * (for example `Figtree_700Bold` with @expo-google-fonts); by default the family name.
+ * Converts a text style for React Native, where line height and letter spacing are points.
+ *
+ * Without `resolveFamily`, `fontFamily` is the family name (`Figtree`, `Menbere`) and
+ * `fontWeight` picks the weight: use that when the app loads one family with every weight.
+ * With `resolveFamily`, it maps the family and weight to the name the app loaded that weight
+ * under (for example `(family, weight) => …` returning `Figtree_700Bold` with
+ * @expo-google-fonts), and `fontWeight` is left out.
  */
 export function toNativeTextStyle(
   textStyleValue: TextStyle,
-  resolveFamily: (family: string, weight: FontWeight) => string = (family) => family,
+  resolveFamily?: (family: string, weight: FontWeight) => string,
 ): NativeTextStyle {
   const native: NativeTextStyle = {
-    fontFamily: resolveFamily(textStyleValue.fontFamily, textStyleValue.fontWeight),
-    fontWeight: textStyleValue.fontWeight,
+    fontFamily:
+      resolveFamily === undefined
+        ? textStyleValue.fontFamily
+        : resolveFamily(textStyleValue.fontFamily, textStyleValue.fontWeight),
     fontSize: textStyleValue.fontSize,
-    lineHeight: roundPx(textStyleValue.fontSize * textStyleValue.lineHeight),
-    letterSpacing: roundPx(textStyleValue.fontSize * textStyleValue.letterSpacing),
+    lineHeight: roundPx(textStyleValue.fontSize * textStyleValue.lineHeightRatio),
+    letterSpacing: roundPx(textStyleValue.fontSize * textStyleValue.letterSpacingEm),
   };
+  if (resolveFamily === undefined) {
+    native.fontWeight = textStyleValue.fontWeight;
+  }
   if (textStyleValue.textTransform !== undefined) {
     native.textTransform = textStyleValue.textTransform;
   }
   return native;
 }
+
+type NativeTextStyles = {
+  readonly [S in Script]: { readonly [N in keyof (typeof textStyle)[S]]: NativeTextStyle };
+};
+
+function nativeStyles<S extends Script>(script: S): NativeTextStyles[S] {
+  return Object.fromEntries(
+    Object.entries(textStyle[script]).map(([name, value]: [string, TextStyle]) => [name, toNativeTextStyle(value)]),
+  ) as NativeTextStyles[S];
+}
+
+/**
+ * Every text style ready for React Native, with the family name and `fontWeight`, for
+ * example `{ ...nativeTextStyle.ethiopic.bodyL, color: color.text.primary }`. If the app
+ * loads one font per weight, use `toNativeTextStyle(textStyle.…, resolveFamily)` instead.
+ */
+export const nativeTextStyle: NativeTextStyles = {
+  latin: nativeStyles('latin'),
+  ethiopic: nativeStyles('ethiopic'),
+};
 
 /** A web text style, usable as a React `style` object. */
 export interface WebTextStyle {
@@ -172,8 +212,8 @@ export function toWebTextStyle(textStyleValue: TextStyle): WebTextStyle {
     fontFamily: fontStack[scriptOf(textStyleValue)],
     fontWeight: textStyleValue.fontWeight,
     fontSize: `${textStyleValue.fontSize}px`,
-    lineHeight: textStyleValue.lineHeight,
-    letterSpacing: textStyleValue.letterSpacing === 0 ? '0' : `${textStyleValue.letterSpacing}em`,
+    lineHeight: textStyleValue.lineHeightRatio,
+    letterSpacing: `${textStyleValue.letterSpacingEm}em`,
   };
   if (textStyleValue.textTransform !== undefined) {
     web.textTransform = textStyleValue.textTransform;

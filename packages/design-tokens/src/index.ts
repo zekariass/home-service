@@ -9,7 +9,7 @@ import { color, colorAliases, semanticColor } from './color';
 import { designWidth, radius, size, space } from './dimension';
 import { elevation, shadow } from './elevation';
 import { palette } from './primitives';
-import { fontFamily, fontStack, fontWeight, textStyle } from './typography';
+import { fontFamily, fontStack, fontWeight, nativeTextStyle, textStyle } from './typography';
 
 export {
   type ColorGroup,
@@ -43,6 +43,7 @@ export {
   fontFamily,
   fontStack,
   fontWeight,
+  nativeTextStyle,
   textStyle,
   toNativeTextStyle,
   toWebTextStyle,
@@ -61,6 +62,7 @@ export const tokens = {
   fontStack,
   fontWeight,
   textStyle,
+  nativeTextStyle,
   elevation,
   shadow,
 } as const;
