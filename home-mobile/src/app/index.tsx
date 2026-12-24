@@ -1,3 +1,6 @@
+import type { Schema } from '@home-service/api-client';
+import { color } from '@home-service/design-tokens';
+import { createTranslator, type Locale } from '@home-service/i18n';
 import * as Device from 'expo-device';
 import { Platform, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,6 +11,13 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { WebBadge } from '@/components/web-badge';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+
+// The greeting's languages, typed both as app locales and as the API contract's language tags
+// (Language.code, a type generated into @home-service/api-client).
+const languages = { english: 'en', amharic: 'am' } as const satisfies Record<string, Locale & Schema<'Language'>['code']>;
+
+const english = createTranslator(languages.english, 'common');
+const amharic = createTranslator(languages.amharic, 'common');
 
 function getDevMenuHint() {
   if (Platform.OS === 'web') {
@@ -36,6 +46,10 @@ export default function HomeScreen() {
           <AnimatedIcon />
           <ThemedText type="title" style={styles.title}>
             Welcome to&nbsp;Expo
+          </ThemedText>
+          {/* Shared packages: a translation from @home-service/i18n in both languages, coloured with a design token. */}
+          <ThemedText style={styles.sharedGreeting}>
+            {english('welcome')} · {amharic('welcome')}
           </ThemedText>
         </ThemedView>
 
@@ -84,6 +98,10 @@ const styles = StyleSheet.create({
   },
   title: {
     textAlign: 'center',
+  },
+  sharedGreeting: {
+    textAlign: 'center',
+    color: color.primary,
   },
   code: {
     textTransform: 'uppercase',

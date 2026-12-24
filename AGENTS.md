@@ -192,20 +192,27 @@ Run these from the repository root (see [README.md](README.md)):
 
 | Command | Does |
 |---|---|
-| `npm run install:all` | Install the mobile and website dependencies |
+| `npm run install:all` | Install everything: `npm install` at the root, then the contract tooling (`npm --prefix contracts install`), which `contract:*` and `api-client:*` need |
+| `npm install` | Install every JavaScript app and package (one npm workspace, one root `package-lock.json`). Always from the root; `npm install <name> -w <workspace>` adds a dependency, and in `home-mobile/` use `npx expo install <name>`. |
 | `npm run dev:api` | Start the local services (Docker Compose) and then the API |
 | `npm run infra:up` / `infra:down` / `infra:reset` | Start, stop, or stop and delete the local services |
 | `npm run api` / `api:test` / `api:build` | Run, test or package the API. Tests need Docker and start their own containers. |
-| `npm run web` / `web:build` / `web:lint` | Run, build or lint the website |
-| `npm run mobile` | Start the Expo dev server |
+| `npm run web` / `web:build` / `web:lint` / `web:typecheck` | Run, build, lint or typecheck the website |
+| `npm run mobile` / `mobile:lint` / `mobile:typecheck` | Start the Expo dev server, or lint or typecheck the mobile app |
+| `npm run packages:typecheck` / `packages:test` | Typecheck or test the shared packages in `packages/` |
+| `npm run i18n:check` | Check the message catalogue in `packages/i18n`: every English key exists in Amharic, valid ICU, same arguments, every Amharic message either `needs-review` or reviewed, `src/catalog.ts` current |
+| `npm run i18n:generate` | Regenerate `packages/i18n/src/catalog.ts` after adding a namespace (on a merge conflict there, regenerate) |
+| `npm run i18n:needs-review` / `i18n:mark-reviewed -- am/<namespace> <key>...` | List the Amharic messages marked `needs-review`, or record a native speaker's review |
+| `npm run check:react` | Check that the workspace installs `react` and `react-dom` exactly once |
 | `npm run check:migrations` | Check your migrations against `origin/main`, as CI does: merged migrations unchanged, new ones correctly named and later than every migration on `main`. It compares committed `HEAD` with the `origin/main` you last fetched, so commit and run `git fetch origin` first. |
 | `npm run contract:lint` | Lint the OpenAPI contract in `contracts/openapi/` (Redocly, rules in `contracts/redocly.yaml`) |
 | `npm run contract:breaking` | Check the contract for breaking changes against `origin/main` (or the ref given after `--`), as CI does. A breaking change fails unless `info.version` in `contracts/openapi/openapi.yaml` gets a major bump (a minor bump while it is 0.x). A changed `operationId` is breaking. To remove an operation, deprecate it first with an `x-sunset` date (README, "API contract"). |
 | `npm run contract:mock` | Start a mock server (Prism) on `http://127.0.0.1:4010` that answers from the contract's examples, for frontend work |
 | `npm run contract:bundle` | Bundle the contract into one file, `contracts/dist/openapi.yaml` |
+| `npm run api-client:generate` / `api-client:check` | Regenerate the TypeScript API types (`packages/api-client/src/generated/openapi.ts`) from the contract, or check that they are current, as the `contract` CI job does. Needs the contract tooling (`npm run install:all`, or `npm --prefix contracts ci`). Commit the regenerated file with every contract change; on a merge conflict there, regenerate. |
 | `npm run scripts:test` | Test the repository scripts in `scripts/` |
 
-For the mobile app, also run `npx expo lint` and `npx tsc --noEmit` inside `home-mobile/` before declaring a task done. The API build needs `JAVA_HOME` pointing at JDK 25. **The Docker Compose stack is shared by every worktree on the machine**: verify your work with `npm run api:test` (Testcontainers gives each run its own database), never by running against the Compose database, and never run `infra:reset`. Integration tests are annotated with `@IntegrationTest` (`home-service-api/src/test/java/com/homeservice/api/IntegrationTest.java`), which starts PostgreSQL with PostGIS and Redis through Testcontainers, uses the `test` profile and shares one cached context across test classes. Don't add `@SpringBootTest` with your own container setup. CI (`.github/workflows/ci.yml`) runs the jobs `api`, `website`, `mobile`, `migrations` and `contract` on every pull request; all must pass (rule 9). The `api` job also checks that the implemented API matches the contract (`ApiContractIntegrationTest`), so a controller change without its contract change fails it. Run the matching commands above before pushing. Later Phase 0 tasks add the other apps, and update this table and the CI jobs when they do.
+For the mobile app, also run `npx expo lint` inside `home-mobile/` and `npm run mobile:typecheck` (it writes the git-ignored `expo-env.d.ts`, then runs `tsc --noEmit`) before declaring a task done. The API build needs `JAVA_HOME` pointing at JDK 25. **The Docker Compose stack is shared by every worktree on the machine**: verify your work with `npm run api:test` (Testcontainers gives each run its own database), never by running against the Compose database, and never run `infra:reset`. Integration tests are annotated with `@IntegrationTest` (`home-service-api/src/test/java/com/homeservice/api/IntegrationTest.java`), which starts PostgreSQL with PostGIS and Redis through Testcontainers, uses the `test` profile and shares one cached context across test classes. Don't add `@SpringBootTest` with your own container setup. CI (`.github/workflows/ci.yml`) runs the jobs `api`, `website`, `mobile`, `packages`, `migrations` and `contract` on every pull request; all must pass (rule 9). The `api` job also checks that the implemented API matches the contract (`ApiContractIntegrationTest`), so a controller change without its contract change fails it. Run the matching commands above before pushing. Later Phase 0 tasks add the other apps, and update this table and the CI jobs when they do.
 
 ## 10. Task card template
 

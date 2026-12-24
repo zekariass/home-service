@@ -1,1 +1,4 @@
 * text=auto
+# Generated files: always LF (their generators write LF), and collapsed in GitHub reviews.
+packages/api-client/src/generated/openapi.ts text eol=lf linguist-generated=true
+packages/i18n/src/catalog.ts text eol=lf linguist-generated=true

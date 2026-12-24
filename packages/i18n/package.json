@@ -1,0 +1,27 @@
+{
+  "name": "@home-service/i18n",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared translations (English and Amharic, ICU MessageFormat) for the home-service apps",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "check:messages": "node scripts/check-messages.mjs",
+    "needs-review": "node scripts/check-messages.mjs --needs-review",
+    "generate": "node scripts/check-messages.mjs --generate",
+    "mark-reviewed": "node scripts/check-messages.mjs --mark-reviewed"
+  },
+  "dependencies": {
+    "@formatjs/intl-pluralrules": "8.0.0",
+    "intl-messageformat": "13.0.0"
+  },
+  "devDependencies": {
+    "@formatjs/icu-messageformat-parser": "3.5.23",
+    "typescript": "~6.0.3",
+    "vitest": "5.1.2"
+  }
+}

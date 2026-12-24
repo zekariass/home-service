@@ -1,0 +1,10 @@
+[
+  "welcome",
+  "languageName",
+  "actions.continue",
+  "actions.cancel",
+  "actions.retry",
+  "status.loading",
+  "errors.generic",
+  "visitCount"
+]

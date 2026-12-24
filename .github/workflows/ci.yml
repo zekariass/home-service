@@ -1,5 +1,5 @@
 # CI for every pull request and every push to main (Plan P0.03).
-# The job names (api, website, mobile, migrations, contract) are meant to become the required status
+# The job names (api, website, mobile, packages, migrations, contract) are meant to become the required status
 # checks on main once the owner enables branch protection (task H.4). Renaming a job then
 # breaks branch protection, so change job names together with the repository settings.
 #
@@ -22,8 +22,8 @@ concurrency:
 permissions:
   contents: read
 
-# In the website and mobile jobs every check runs once the install succeeded, even if an
-# earlier check failed, so one run reports all lint, type and build errors.
+# In the website, mobile and packages jobs every check runs once the install succeeded, even
+# if an earlier check failed, so one run reports all lint, type, test and build errors.
 env:
   NEXT_TELEMETRY_DISABLED: '1'
   EXPO_NO_TELEMETRY: '1'
@@ -51,13 +51,13 @@ jobs:
       - name: Build and test
         run: ./mvnw -B -ntp verify
 
+  # The JavaScript jobs share one npm workspace (root package.json) and one lockfile
+  # (package-lock.json): each runs `npm ci` once at the root, then its checks through the
+  # workspace.
   website:
     name: website
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: home-website
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,31 +66,26 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: home-website/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Install
         id: install
         run: npm ci
       - name: Lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npm run lint
+        run: npm run lint -w home-website
       # next typegen writes the route types (LayoutProps, PageProps) that tsc needs;
       # next build would write them too, but typecheck runs first.
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: |
-          npx next typegen
-          npx tsc --noEmit
+        run: npm run typecheck -w home-website
       - name: Build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npm run build
+        run: npm run build -w home-website
 
   mobile:
     name: mobile
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: home-mobile
     steps:
       - uses: actions/checkout@v7
         with:
@@ -99,26 +94,62 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: home-mobile/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Install
         id: install
         run: npm ci
       - name: Lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: home-mobile
         run: npx expo lint
-      # expo-env.d.ts is git-ignored and normally written by `expo start`. It pulls in
-      # expo/types (CSS modules, images); write the same content so tsc sees them.
+      # The typecheck script first writes expo-env.d.ts (git-ignored, normally written by
+      # `expo start`), which pulls in expo/types (CSS modules, images), then runs tsc.
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: |
-          printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
-          npx tsc --noEmit
+        run: npm run mobile:typecheck
       # Bundles the whole app with Metro and renders its routes (app.json: web.output
       # "server"), with no native toolchain. Web is the one platform that can be fully
       # exported here; native-only files (no .web variant) are covered by lint and tsc.
       - name: Build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: home-mobile
         run: npx expo export --platform web
+
+  # The shared packages in packages/: typecheck, unit tests, and the message catalogue
+  # check (every key English has exists in Amharic, valid ICU, same arguments, a review
+  # status for every Amharic message, src/catalog.ts current). Also checks that the
+  # workspace installs React once: npm would quietly nest a second copy if two apps asked
+  # for different versions.
+  packages:
+    name: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install
+        id: install
+        run: npm ci
+      - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run packages:typecheck
+      - name: Check messages
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run i18n:check
+      - name: Single React version
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          node --test scripts/check-single-react.test.mjs
+          npm run check:react
+      - name: Test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run packages:test
 
   # On a pull request: compares with the base branch. On a push to main: compares with
   # main before the push, so a merge that lands migrations out of order (two pull requests
@@ -161,7 +192,8 @@ jobs:
 
   # The OpenAPI contract (Plan §1.4, P0.06). Whether the implementation matches the contract is
   # checked in the api job (ApiContractIntegrationTest); this job checks the contract itself:
-  # lint, no breaking change without a version bump, and a mock server that starts from it.
+  # lint, no breaking change without a version bump, a mock server that starts from it, and the
+  # TypeScript types generated from it (packages/api-client) being current.
   # The base for the breaking-change check is chosen as in the migrations job.
   contract:
     name: contract
@@ -187,7 +219,12 @@ jobs:
         working-directory: contracts
       - name: Test the checker
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: node --test scripts/check-contract.test.mjs scripts/contract-lint.test.mjs
+        run: node --test scripts/check-contract.test.mjs scripts/contract-lint.test.mjs scripts/generate-api-client.test.mjs
+      # packages/api-client/src/generated/openapi.ts is generated from the contract and committed,
+      # so a contract change must come with the regenerated types (npm run api-client:generate).
+      - name: API client is up to date
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node scripts/generate-api-client.mjs --check
       - name: Check for breaking changes against the base
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:

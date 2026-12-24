@@ -1,16 +1,30 @@
 {
   "name": "home-service",
   "private": true,
+  "workspaces": [
+    "home-website",
+    "home-mobile",
+    "packages/*"
+  ],
   "scripts": {
-    "install:all": "npm --prefix home-mobile install && npm --prefix home-website install && npm --prefix contracts install",
+    "install:all": "npm install && npm --prefix contracts install",
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
     "infra:reset": "docker compose down --volumes",
     "dev:api": "npm run infra:up && npm run api",
-    "mobile": "npm --prefix home-mobile start",
-    "web": "npm --prefix home-website run dev",
-    "web:build": "npm --prefix home-website run build",
-    "web:lint": "npm --prefix home-website run lint",
+    "mobile": "npm run start -w home-mobile",
+    "mobile:lint": "npm run lint -w home-mobile",
+    "mobile:typecheck": "npm run typecheck -w home-mobile",
+    "web": "npm run dev -w home-website",
+    "web:build": "npm run build -w home-website",
+    "web:lint": "npm run lint -w home-website",
+    "web:typecheck": "npm run typecheck -w home-website",
+    "packages:typecheck": "npm run typecheck -w packages",
+    "packages:test": "npm run test -w packages --if-present",
+    "i18n:check": "npm run check:messages -w @home-service/i18n",
+    "i18n:needs-review": "npm run needs-review -w @home-service/i18n",
+    "i18n:generate": "npm run generate -w @home-service/i18n",
+    "i18n:mark-reviewed": "npm run mark-reviewed -w @home-service/i18n --",
     "api": "node scripts/mvnw.mjs spring-boot:run -Dspring-boot.run.profiles=local",
     "api:test": "node scripts/mvnw.mjs test",
     "api:build": "node scripts/mvnw.mjs package",
@@ -19,6 +33,9 @@
     "contract:breaking": "node scripts/check-contract.mjs",
     "contract:mock": "npm --prefix contracts run mock",
     "contract:bundle": "npm --prefix contracts run bundle",
+    "api-client:generate": "node scripts/generate-api-client.mjs",
+    "api-client:check": "node scripts/generate-api-client.mjs --check",
+    "check:react": "node scripts/check-single-react.mjs",
     "scripts:test": "node --test \"scripts/*.test.mjs\""
   }
 }

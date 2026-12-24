@@ -1,0 +1,10 @@
+{
+  "welcome": "Welcome",
+  "languageName": "English",
+  "actions.continue": "Continue",
+  "actions.cancel": "Cancel",
+  "actions.retry": "Try again",
+  "status.loading": "Loading…",
+  "errors.generic": "Something went wrong. Please try again.",
+  "visitCount": "{count, plural, one {# visit} other {# visits}}"
+}

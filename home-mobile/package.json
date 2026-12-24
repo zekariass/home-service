@@ -4,6 +4,9 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.2.1",
+    "@home-service/api-client": "*",
+    "@home-service/design-tokens": "*",
+    "@home-service/i18n": "*",
     "expo": "~58.1.5",
     "expo-constants": "~58.0.16",
     "expo-device": "~58.0.5",
@@ -39,7 +42,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "typecheck": "node ./scripts/write-expo-env.js && tsc --noEmit"
   },
   "private": true
 }
