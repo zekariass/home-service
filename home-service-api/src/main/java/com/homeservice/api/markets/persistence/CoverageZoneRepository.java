@@ -13,15 +13,15 @@ public interface CoverageZoneRepository extends JpaRepository<CoverageZoneEntity
 
 	/**
 	 * IDs of the market's active zones whose boundary covers the point (a point on the boundary
-	 * counts), smallest zone first. Native SQL, because the boundary is a PostGIS geography, so it
-	 * filters on the market itself. IDs are returned as text to keep the native result mapping
-	 * trivial.
+	 * counts; edges are straight lines in longitude and latitude), smallest zone first by true area
+	 * in square metres. Native SQL, because the boundary is a PostGIS geometry, so it filters on the
+	 * market itself. IDs are returned as text to keep the native result mapping trivial.
 	 */
 	@NativeQuery("""
 			select cast(z.id as varchar) from coverage_zones z
 			where z.market_id = :marketId and z.active
-			  and ST_Covers(z.boundary, cast(ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326) as geography))
-			order by ST_Area(z.boundary), z.id""")
+			  and ST_Covers(z.boundary, ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326))
+			order by ST_Area(cast(z.boundary as geography)), z.id""")
 	List<String> findIdsCovering(UUID marketId, double latitude, double longitude);
 
 	@EntityGraph(attributePaths = "names")

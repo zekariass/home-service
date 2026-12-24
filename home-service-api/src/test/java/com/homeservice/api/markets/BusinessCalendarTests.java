@@ -158,17 +158,31 @@ class BusinessCalendarTests {
 	}
 
 	@Test
-	void misuseIsRejected() {
+	void aNegativeAmountIsRejected() {
+		assertThatThrownBy(() -> weekdays(NO_HOLIDAYS).plus(at(2028, 9, 6, 9, 0), Duration.ofMinutes(-1)))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	/** A timer that has not started yet has run for no time, rather than failing. */
+	@Test
+	void noBusinessTimeRunsBackwards() {
 		BusinessCalendar calendar = weekdays(NO_HOLIDAYS);
 
-		assertThatThrownBy(() -> calendar.plus(at(2028, 9, 6, 9, 0), Duration.ofMinutes(-1)))
-			.isInstanceOf(IllegalArgumentException.class);
-		assertThatThrownBy(() -> calendar.between(at(2028, 9, 6, 9, 0), at(2028, 9, 6, 8, 0)))
-			.isInstanceOf(IllegalArgumentException.class);
-		assertThatThrownBy(() -> new BusinessCalendar(ADDIS_ABABA, List.of(), NO_HOLIDAYS).plus(at(2028, 9, 6, 9, 0),
-				Duration.ofHours(1))).isInstanceOf(IllegalStateException.class).hasMessageContaining("no business hours");
+		assertThat(calendar.between(at(2028, 9, 6, 10, 0), at(2028, 9, 6, 9, 0))).isEqualTo(Duration.ZERO);
+		assertThat(calendar.between(at(2028, 9, 6, 10, 0), at(2028, 9, 6, 10, 0))).isEqualTo(Duration.ZERO);
+	}
+
+	/** Uganda has no business hours yet: a deadline there is a configuration gap, said plainly. */
+	@Test
+	void aMarketWithoutBusinessHoursHasNoDeadlines() {
+		BusinessCalendar noHours = new BusinessCalendar(ZoneId.of("Africa/Kampala"), List.of(), NO_HOLIDAYS);
+
+		assertThatThrownBy(() -> noHours.plus(at(2028, 9, 6, 9, 0), Duration.ofHours(1)))
+			.isInstanceOf(BusinessHoursNotConfiguredException.class)
+			.hasMessageContaining("no business hours");
+		assertThat(noHours.between(at(2028, 9, 4, 0, 0), at(2028, 9, 11, 0, 0))).isEqualTo(Duration.ZERO);
 		assertThatThrownBy(() -> new BusinessCalendar(ADDIS_ABABA, nineToFive(), date -> true).plus(at(2028, 9, 6, 9, 0),
-				Duration.ofHours(1))).isInstanceOf(IllegalStateException.class);
+				Duration.ofHours(1))).isInstanceOf(BusinessHoursNotConfiguredException.class);
 	}
 
 	static BusinessCalendar weekdays(Predicate<LocalDate> holidays) {

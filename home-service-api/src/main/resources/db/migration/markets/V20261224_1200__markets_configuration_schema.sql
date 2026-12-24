@@ -5,6 +5,10 @@
 -- collections of their owner row (JPA element collections): they hold no market_id of their own,
 -- are only ever read and written through their owner, and are deleted with it.
 --
+-- Rows that belong to a city must belong to the city's market. cities came from P0.05's merged
+-- migration, so its (id, market_id) key for composite foreign keys is added here.
+ALTER TABLE cities ADD CONSTRAINT cities_id_market_id_key UNIQUE (id, market_id);
+
 -- Translated names: one row per language. `needs_review` is true for AI-written text until a
 -- native speaker has checked it (AGENTS.md section 7).
 
@@ -21,13 +25,14 @@ CREATE TABLE city_names (
 CREATE TABLE sub_cities (
     id         uuid        PRIMARY KEY,
     market_id  uuid        NOT NULL REFERENCES markets (id),
-    city_id    uuid        NOT NULL REFERENCES cities (id),
+    city_id    uuid        NOT NULL,
     name       text        NOT NULL,
     active     boolean     NOT NULL,
     version    bigint      NOT NULL,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
-    UNIQUE (city_id, name)
+    UNIQUE (city_id, name),
+    FOREIGN KEY (city_id, market_id) REFERENCES cities (id, market_id)
 );
 CREATE INDEX sub_cities_market_city ON sub_cities (market_id, city_id);
 
@@ -40,21 +45,24 @@ CREATE TABLE sub_city_names (
 );
 
 -- Coverage zones: the service areas of a city, as PostGIS polygons (Design §13.4 item 5, §15.4).
--- WGS 84 geography (SRID 4326), so containment and areas are on the spheroid. A point on the
--- boundary counts as inside (ST_Covers). `illustrative` marks seed zones that are not real
--- operating areas; real zones are drawn by operations.
+-- WGS 84 (SRID 4326) geometry, not geography: a zone's edges are straight lines in longitude and
+-- latitude, exactly as operations draw them on a map. (Geography edges would be geodesics, which
+-- bow away from the drawn line, so a point on a drawn edge could fall outside.) A point on the
+-- boundary counts as inside (ST_Covers). Areas and distances in metres cast to geography.
+-- `illustrative` marks seed zones that are not real operating areas.
 CREATE TABLE coverage_zones (
-    id           uuid                       PRIMARY KEY,
-    market_id    uuid                       NOT NULL REFERENCES markets (id),
-    city_id      uuid                       NOT NULL REFERENCES cities (id),
-    name         text                       NOT NULL,
-    boundary     geography(MultiPolygon, 4326) NOT NULL CHECK (ST_IsValid(boundary::geometry)),
-    illustrative boolean                    NOT NULL,
-    active       boolean                    NOT NULL,
-    version      bigint                     NOT NULL,
-    created_at   timestamptz                NOT NULL,
-    updated_at   timestamptz                NOT NULL,
-    UNIQUE (city_id, name)
+    id           uuid                         PRIMARY KEY,
+    market_id    uuid                         NOT NULL REFERENCES markets (id),
+    city_id      uuid                         NOT NULL,
+    name         text                         NOT NULL,
+    boundary     geometry(MultiPolygon, 4326) NOT NULL CHECK (ST_IsValid(boundary)),
+    illustrative boolean                      NOT NULL,
+    active       boolean                      NOT NULL,
+    version      bigint                       NOT NULL,
+    created_at   timestamptz                  NOT NULL,
+    updated_at   timestamptz                  NOT NULL,
+    UNIQUE (city_id, name),
+    FOREIGN KEY (city_id, market_id) REFERENCES cities (id, market_id)
 );
 CREATE INDEX coverage_zones_market ON coverage_zones (market_id);
 CREATE INDEX coverage_zones_boundary ON coverage_zones USING gist (boundary);
@@ -120,6 +128,9 @@ CREATE TABLE id_type_names (
 --   GREGORIAN_FIXED  the same Gregorian month and day every year (rule_month, rule_day);
 --   ETHIOPIAN_FIXED  the same Ethiopian-calendar month (1 Meskerem to 13 Pagume) and day, converted
 --                    with shared.calendar.EthiopianDate;
+-- A fixed rule must name a day that exists in some year: a mistyped rule is rejected here rather
+-- than silently never occurring. Only 29 February and Pagume 6 are skipped in the years without
+-- them.
 --   ANNOUNCED        dates that move (Orthodox Easter, the Islamic holidays) or whose observance is
 --                    announced: administrators enter each year's dates in public_holiday_dates.
 -- A holiday closes the whole local day for business-time calculations.
@@ -137,7 +148,14 @@ CREATE TABLE public_holidays (
     UNIQUE (market_id, code),
     CHECK ((date_rule = 'ANNOUNCED') = (rule_month IS NULL)),
     CHECK ((rule_month IS NULL) = (rule_day IS NULL)),
-    CHECK (date_rule <> 'GREGORIAN_FIXED' OR rule_month <= 12)
+    CHECK (rule_day IS NULL OR rule_day >= 1),
+    CHECK (date_rule <> 'ETHIOPIAN_FIXED'
+           OR rule_day <= CASE WHEN rule_month = 13 THEN 6 ELSE 30 END),
+    CHECK (date_rule <> 'GREGORIAN_FIXED'
+           OR (rule_month <= 12
+               AND rule_day <= CASE WHEN rule_month = 2 THEN 29
+                                    WHEN rule_month IN (4, 6, 9, 11) THEN 30
+                                    ELSE 31 END))
 );
 
 CREATE TABLE public_holiday_names (

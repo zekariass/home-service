@@ -19,6 +19,7 @@ import jakarta.persistence.Table;
 import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.markets.HolidayDateRule;
+import com.homeservice.api.markets.PublicHolidayView;
 import com.homeservice.api.shared.persistence.MarketScopedEntity;
 
 /**
@@ -74,9 +75,7 @@ public class PublicHolidayEntity extends MarketScopedEntity {
 
 	/** A holiday on the same month and day every year, in the Gregorian or the Ethiopian calendar. */
 	public static PublicHolidayEntity fixed(String code, HolidayDateRule dateRule, int month, int day) {
-		if (dateRule == HolidayDateRule.ANNOUNCED) {
-			throw new IllegalArgumentException("A fixed holiday needs a fixed date rule");
-		}
+		PublicHolidayView.requireValidRule(code, dateRule, month, day);
 		return new PublicHolidayEntity(code, dateRule, month, day);
 	}
 

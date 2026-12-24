@@ -93,6 +93,37 @@ class MarketsConfigurationIntegrationTest {
 				"Behind the example building, blue gate"))).isEmpty();
 	}
 
+	/** A sub-city must belong to a city of its own market: the composite foreign key refuses the rest. */
+	@Test
+	void aSubCityCannotPointAtAnotherMarketsCity() {
+		assertThatThrownBy(() -> jdbc.sql("insert into sub_cities (id, market_id, city_id, name, active, version,"
+				+ " created_at, updated_at) values (?, ?, ?, 'Cross-market (test)', true, 0, now(), now())")
+			.param(UUID.fromString("01a2a7ec-2300-7000-8000-000000000002"))
+			.param(UGANDA)
+			.param(ADDIS_ABABA)
+			.update()).rootCause().hasMessageContaining("sub_cities_city_id_market_id_fkey");
+	}
+
+	/** The table rejects a mistyped holiday rule, as {@code PublicHolidayView} does. */
+	@Test
+	void aHolidayRuleForADayThatNeverExistsIsRejectedByTheDatabase() {
+		for (String rule : List.of("'GREGORIAN_FIXED', 4, 31", "'GREGORIAN_FIXED', 2, 30", "'ETHIOPIAN_FIXED', 1, 31",
+				"'ETHIOPIAN_FIXED', 13, 7")) {
+			assertThatThrownBy(() -> jdbc.sql("insert into public_holidays (id, market_id, code, date_rule, rule_month,"
+					+ " rule_day, active, version, created_at, updated_at) values ('01a2a7ec-2300-7000-8000-000000000003',"
+					+ " '01a2a257-e900-707e-b680-b0b449442485', 'TYPO', " + rule + ", true, 0, now(), now())").update())
+				.as(rule)
+				.rootCause()
+				.hasMessageContaining("check constraint");
+		}
+	}
+
+	@Test
+	void kampalaHasItsEnglishName() {
+		assertThat(MarketScope.call(UGANDA, () -> markets.findActiveCities())).singleElement()
+			.satisfies(city -> assertThat(city.names()).containsExactly(new LocalizedName("en", "Kampala", false)));
+	}
+
 	@Test
 	void ethiopiaAcceptsTheIdTypesOfTheDesign() {
 		assertThat(MarketScope.call(ETHIOPIA, () -> markets.findActiveIdTypes())).extracting(IdTypeView::code)

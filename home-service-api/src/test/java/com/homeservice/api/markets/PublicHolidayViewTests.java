@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import com.homeservice.api.markets.persistence.PublicHolidayEntity;
+
 /**
  * Holiday dates per year. The Ethiopian-calendar rules are checked against the Gregorian dates
  * the holidays are publicly known by (Adwa 2 March, Patriots' Victory 5 May, Derg 28 May, and
@@ -69,6 +71,26 @@ class PublicHolidayViewTests {
 			.isInstanceOf(IllegalArgumentException.class);
 		assertThatThrownBy(() -> new PublicHolidayView("X", HolidayDateRule.ETHIOPIAN_FIXED, 1, null, Set.of(), List.of()))
 			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	/** A mistyped rule would otherwise never occur, silently: it is rejected instead. */
+	@ParameterizedTest(name = "{0} month {1} day {2}")
+	@CsvSource({ "GREGORIAN_FIXED, 4, 31", "GREGORIAN_FIXED, 2, 30", "GREGORIAN_FIXED, 13, 1", "GREGORIAN_FIXED, 1, 0",
+			"GREGORIAN_FIXED, 0, 1", "ETHIOPIAN_FIXED, 1, 31", "ETHIOPIAN_FIXED, 13, 7", "ETHIOPIAN_FIXED, 14, 1",
+			"ETHIOPIAN_FIXED, 1, 0" })
+	void aRuleForADayThatNeverExistsIsRejected(HolidayDateRule rule, int month, int day) {
+		assertThatThrownBy(() -> new PublicHolidayView("TYPO", rule, month, day, Set.of(), List.of()))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("never exists");
+		assertThatThrownBy(() -> PublicHolidayEntity.fixed("TYPO", rule, month, day))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@ParameterizedTest(name = "{0} month {1} day {2}")
+	@CsvSource({ "GREGORIAN_FIXED, 2, 29", "GREGORIAN_FIXED, 12, 31", "ETHIOPIAN_FIXED, 13, 6", "ETHIOPIAN_FIXED, 12, 30" })
+	void rulesForDaysThatExistInSomeYearAreAccepted(HolidayDateRule rule, int month, int day) {
+		assertThat(new PublicHolidayView("OK", rule, month, day, Set.of(), List.of()).ruleDay()).isEqualTo(day);
+		assertThat(PublicHolidayEntity.fixed("OK", rule, month, day).getRuleDay()).isEqualTo(day);
 	}
 
 	@Test

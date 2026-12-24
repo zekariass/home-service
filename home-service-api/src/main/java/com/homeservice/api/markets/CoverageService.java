@@ -37,7 +37,8 @@ public class CoverageService {
 
 	/**
 	 * The current market's active zones that cover the point, smallest first. A point on a zone's
-	 * boundary is covered. Empty when the market does not serve the point.
+	 * boundary is covered; edges are straight lines in longitude and latitude, as drawn on a map.
+	 * Empty when the market does not serve the point.
 	 */
 	@Transactional(readOnly = true)
 	public List<CoverageZoneView> findZonesCovering(GeoPoint point) {

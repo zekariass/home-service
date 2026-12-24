@@ -21,7 +21,7 @@ import com.homeservice.api.shared.persistence.MarketScopedEntity;
 /**
  * A coverage zone: a service area of a city (Design §13.4, §15.4). Market-scoped.
  * <p>
- * The {@code boundary} polygon (PostGIS {@code geography(MultiPolygon, 4326)}) is deliberately not
+ * The {@code boundary} polygon (PostGIS {@code geometry(MultiPolygon, 4326)}) is deliberately not
  * mapped: the application only asks PostGIS which zones cover a point
  * ({@link CoverageZoneRepository#findIdsCovering}), so no JTS or Hibernate Spatial dependency is
  * needed. Zones are therefore written with SQL (seed migrations today, the Admin zone tooling

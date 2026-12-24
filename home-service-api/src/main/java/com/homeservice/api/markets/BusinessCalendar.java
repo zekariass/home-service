@@ -80,8 +80,8 @@ public final class BusinessCalendar {
 	 * uses up an interval is that interval's closing time. A zero amount is {@code start} itself
 	 * during business time, otherwise the next opening.
 	 * @throws IllegalArgumentException if {@code amount} is negative
-	 * @throws IllegalStateException if the market has no business hours, or there is not enough
-	 * business time within {@value #MAX_DAYS_SEARCHED} days
+	 * @throws BusinessHoursNotConfiguredException if the market has no business hours, or there is
+	 * not enough business time within {@value #MAX_DAYS_SEARCHED} days
 	 */
 	public Instant plus(Instant start, Duration amount) {
 		if (amount.isNegative()) {
@@ -107,16 +107,18 @@ public final class BusinessCalendar {
 				remaining = remaining.minus(available);
 			}
 		}
-		throw new IllegalStateException("Not enough business time within " + MAX_DAYS_SEARCHED + " days of " + start);
+		throw new BusinessHoursNotConfiguredException(
+				"Not enough business time within " + MAX_DAYS_SEARCHED + " days of " + start);
 	}
 
 	/**
-	 * The business time between two instants, for example how long an SLA timer has run.
-	 * @throws IllegalArgumentException if {@code to} is before {@code from}
+	 * The business time between two instants, for example how long an SLA timer has run. Zero when
+	 * {@code to} is not after {@code from} (a timer that has not started yet has run for no time).
+	 * A market without business hours has zero business time between any two instants.
 	 */
 	public Duration between(Instant from, Instant to) {
-		if (to.isBefore(from)) {
-			throw new IllegalArgumentException("The end " + to + " is before the start " + from);
+		if (!to.isAfter(from)) {
+			return Duration.ZERO;
 		}
 		Duration total = Duration.ZERO;
 		LocalDate last = to.atZone(zone).toLocalDate();
@@ -137,7 +139,7 @@ public final class BusinessCalendar {
 
 	private void requireSomeBusinessHours() {
 		if (week.values().stream().allMatch(List::isEmpty)) {
-			throw new IllegalStateException("The market has no business hours configured");
+			throw new BusinessHoursNotConfiguredException("The market has no business hours configured");
 		}
 	}
 

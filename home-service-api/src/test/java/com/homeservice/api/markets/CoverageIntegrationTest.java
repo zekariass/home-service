@@ -79,6 +79,34 @@ class CoverageIntegrationTest {
 		assertThat(MarketScope.call(ETHIOPIA, () -> coverage.findZonesCovering(OUTSIDE))).isEmpty();
 	}
 
+	/**
+	 * Zone edges are straight lines in longitude and latitude, as drawn on a map, and a point on
+	 * the boundary is covered: a corner, a point on a north-south edge, and the midpoint of an
+	 * east-west edge (which a geodesic edge would miss by some centimetres).
+	 */
+	@Test
+	void aPointOnAZoneBoundaryIsCovered() {
+		GeoPoint corner = new GeoPoint(8.975, 38.770);
+		GeoPoint onEastEdge = new GeoPoint(8.995, 38.830);
+		GeoPoint onSouthEdge = new GeoPoint(8.975, 38.800);
+
+		for (GeoPoint point : List.of(corner, onEastEdge, onSouthEdge)) {
+			assertThat(MarketScope.call(ETHIOPIA, () -> coverage.findCoveringZone(point))).as(point.format())
+				.map(CoverageZoneView::id)
+				.contains(BOLE_ZONE);
+		}
+		assertThat(MarketScope.call(ETHIOPIA, () -> coverage.findCoveringZone(new GeoPoint(8.9749, 38.800)))).isEmpty();
+	}
+
+	/** A zone must belong to a city of its own market: the composite foreign key refuses the rest. */
+	@Test
+	void aZoneCannotPointAtAnotherMarketsCity() {
+		assertThatThrownBy(() -> insertZone(UGANDA, ADDIS_ABABA, "Ugandan zone on Addis Ababa (test)",
+				"POLYGON((38.70 8.90, 38.90 8.90, 38.90 9.10, 38.70 9.10, 38.70 8.90))"))
+			.rootCause()
+			.hasMessageContaining("coverage_zones_city_id_market_id_fkey");
+	}
+
 	@Test
 	void anInactiveZoneCoversNothing() {
 		jdbc.sql("update coverage_zones set active = false where id = ?").param(BOLE_ZONE).update();
@@ -133,7 +161,7 @@ class CoverageIntegrationTest {
 		jdbc.sql("""
 				insert into coverage_zones (id, market_id, city_id, name, boundary, illustrative, active, version,
 				                            created_at, updated_at)
-				values (?, ?, ?, ?, ST_Multi(ST_GeomFromText(?, 4326))::geography, true, true, 0, now(), now())""")
+				values (?, ?, ?, ?, ST_Multi(ST_GeomFromText(?, 4326)), true, true, 0, now(), now())""")
 			.param(TEST_ZONE)
 			.param(market)
 			.param(city)

@@ -8,9 +8,10 @@ import java.util.Optional;
  * places and a map pin into a description, within the current market.
  * <p>
  * OPEN-QUESTION (P0.13 PR, "geocoding"; Plan §3 decision D4): the maps and geocoding provider is
- * not chosen. The only adapter is {@code markets.geocoding.FakeGeocoder}, which knows only the
- * places registered with it. The real adapter, with its credentials per market and environment,
- * comes once D4 is decided. Callers must cope with "no result", which is what the fake returns.
+ * not chosen. The only adapter is the fake in {@code markets.geocoding}, selected with
+ * {@code home-service.markets.geocoding.provider=fake} in the local and test profiles; staging and
+ * production refuse to start until the real adapter exists. Callers must cope with "no result",
+ * which is what the fake returns.
  */
 public interface Geocoder {
 

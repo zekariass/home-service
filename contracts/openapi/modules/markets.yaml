@@ -174,8 +174,9 @@ paths:
       tags: [markets]
       summary: Check whether an active market serves a point
       description: >-
-        Public: the active coverage zones of the market that cover a map pin, smallest first. A
-        point on a zone's boundary is covered. `covered` is false, with no zones, where the market
+        Public: the active coverage zones of the market that cover a map pin, smallest first. Zone
+        edges are straight lines in longitude and latitude, as drawn on a map, and a point on a
+        zone's boundary is covered. `covered` is false, with no zones, where the market
         does not serve the point. Coordinates out of range are answered with 400, and a code that
         is not an active market's with 404.
       parameters:

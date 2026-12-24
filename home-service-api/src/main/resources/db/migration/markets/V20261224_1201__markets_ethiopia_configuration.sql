@@ -1,6 +1,6 @@
 -- Ethiopia launch configuration (Plan P0.13; Design §13.2): city names, the sub-cities of
 -- Addis Ababa, illustrative coverage zones, the address schema, ID types, public holidays and
--- illustrative business hours. Plus the English name of Kampala, Uganda's seeded city.
+-- illustrative business hours.
 --
 -- IDs are fixed UUIDv7 values so that every environment has the same rows (as in P0.05).
 -- Amharic text is AI-written and marked needs_review = true until a native speaker checks it.
@@ -10,8 +10,7 @@
 
 INSERT INTO city_names (city_id, language_code, name, needs_review) VALUES
     ('01a2a257-e902-720c-ae6b-21560f08ddbf', 'en', 'Addis Ababa', false),
-    ('01a2a257-e902-720c-ae6b-21560f08ddbf', 'am', 'አዲስ አበባ', true),
-    ('01a2a257-e903-72f8-b839-5895b816ef90', 'en', 'Kampala', false);
+    ('01a2a257-e902-720c-ae6b-21560f08ddbf', 'am', 'አዲስ አበባ', true);
 
 -- Sub-cities of Addis Ababa: the eleven sub-cities, including Lemi Kura (created in 2020). ----
 
@@ -62,15 +61,15 @@ INSERT INTO sub_city_names (sub_city_id, language_code, name, needs_review) VALU
 INSERT INTO coverage_zones (id, market_id, city_id, name, boundary, illustrative, active, version, created_at, updated_at) VALUES
     ('01a2a7ec-220b-7d81-a9ce-c1ff83b759d3', '01a2a257-e900-707e-b680-b0b449442485', '01a2a257-e902-720c-ae6b-21560f08ddbf',
      'Bole (illustrative)',
-     ST_GeogFromText('SRID=4326;MULTIPOLYGON(((38.770 8.975, 38.830 8.975, 38.830 9.015, 38.770 9.015, 38.770 8.975)))'),
+     ST_GeomFromText('MULTIPOLYGON(((38.770 8.975, 38.830 8.975, 38.830 9.015, 38.770 9.015, 38.770 8.975)))', 4326),
      true, true, 0, '2026-12-24T12:00:00Z', '2026-12-24T12:00:00Z'),
     ('01a2a7ec-220c-7a75-bcd7-7d9e226d490a', '01a2a257-e900-707e-b680-b0b449442485', '01a2a257-e902-720c-ae6b-21560f08ddbf',
      'Kirkos (illustrative)',
-     ST_GeogFromText('SRID=4326;MULTIPOLYGON(((38.735 8.995, 38.760 8.995, 38.760 9.020, 38.735 9.020, 38.735 8.995)))'),
+     ST_GeomFromText('MULTIPOLYGON(((38.735 8.995, 38.760 8.995, 38.760 9.020, 38.735 9.020, 38.735 8.995)))', 4326),
      true, true, 0, '2026-12-24T12:00:00Z', '2026-12-24T12:00:00Z'),
     ('01a2a7ec-220d-77d9-9393-e887e1a9e7ac', '01a2a257-e900-707e-b680-b0b449442485', '01a2a257-e902-720c-ae6b-21560f08ddbf',
      'Arada (illustrative)',
-     ST_GeogFromText('SRID=4326;MULTIPOLYGON(((38.735 9.025, 38.765 9.025, 38.765 9.050, 38.735 9.050, 38.735 9.025)))'),
+     ST_GeomFromText('MULTIPOLYGON(((38.735 9.025, 38.765 9.025, 38.765 9.050, 38.735 9.050, 38.735 9.025)))', 4326),
      true, true, 0, '2026-12-24T12:00:00Z', '2026-12-24T12:00:00Z');
 
 INSERT INTO coverage_zone_names (coverage_zone_id, language_code, name, needs_review) VALUES

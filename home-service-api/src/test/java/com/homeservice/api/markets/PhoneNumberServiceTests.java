@@ -30,7 +30,7 @@ class PhoneNumberServiceTests {
 
 		assertThat(number).isEqualTo(new PhoneNumberView("+251911234567", "ET", true, PhoneNumberKind.MOBILE,
 				"091 123 4567", "+251 91 123 4567"));
-		assertThat(number.isMobile()).isTrue();
+		assertThat(number.kind()).isEqualTo(PhoneNumberKind.MOBILE);
 	}
 
 	@Test
@@ -53,7 +53,6 @@ class PhoneNumberServiceTests {
 		PhoneNumberView number = PhoneNumberService.parse("011 111 2345", "ET");
 
 		assertThat(number.kind()).isEqualTo(PhoneNumberKind.FIXED_LINE);
-		assertThat(number.isMobile()).isFalse();
 	}
 
 	@Test
@@ -62,7 +61,7 @@ class PhoneNumberServiceTests {
 
 		assertThat(number.regionCode()).isEqualTo("UG");
 		assertThat(number.inMarket()).isFalse();
-		assertThat(number.isMobile()).isTrue();
+		assertThat(number.kind()).isEqualTo(PhoneNumberKind.MOBILE);
 	}
 
 	@Test

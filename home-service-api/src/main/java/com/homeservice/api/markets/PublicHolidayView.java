@@ -2,6 +2,7 @@ package com.homeservice.api.markets;
 
 import java.time.DateTimeException;
 import java.time.LocalDate;
+import java.time.MonthDay;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -25,20 +26,59 @@ import com.homeservice.api.shared.calendar.EthiopianDate;
 public record PublicHolidayView(String code, HolidayDateRule dateRule, @Nullable Integer ruleMonth,
 		@Nullable Integer ruleDay, Set<LocalDate> announcedDates, List<LocalizedName> names) {
 
+	/**
+	 * @throws IllegalArgumentException if the rule names a day that never exists (see
+	 * {@link #requireValidRule})
+	 */
 	public PublicHolidayView {
-		Objects.requireNonNull(dateRule, "dateRule");
-		if ((dateRule == HolidayDateRule.ANNOUNCED) != (ruleMonth == null) || (ruleMonth == null) != (ruleDay == null)) {
-			throw new IllegalArgumentException(code + ": a fixed rule has a month and day, an announced one has neither");
-		}
+		requireValidRule(code, dateRule, ruleMonth, ruleDay);
 		announcedDates = Set.copyOf(announcedDates);
 		names = List.copyOf(names);
 	}
 
 	/**
-	 * The holiday's Gregorian dates in a Gregorian year: none, one, or (for an Ethiopian date near
-	 * the year's ends, or several announced dates) more. A fixed date that does not exist in a year
-	 * (29 February, Pagume 6) does not occur that year. Ethiopian dates outside the range of
-	 * {@link EthiopianDate} do not occur either.
+	 * Checks a date rule, as the {@code public_holidays} table's constraints do: a fixed rule has a
+	 * month and a day that exists in some year (Gregorian: up to the month's length, 29 February
+	 * allowed; Ethiopian: months 1 to 13, days up to 30, Pagume up to 6), an announced rule has
+	 * neither. A mistyped rule is rejected rather than silently never occurring.
+	 * @throws IllegalArgumentException if the rule is not valid
+	 */
+	public static void requireValidRule(String code, HolidayDateRule dateRule, @Nullable Integer ruleMonth,
+			@Nullable Integer ruleDay) {
+		Objects.requireNonNull(dateRule, "dateRule");
+		if ((dateRule == HolidayDateRule.ANNOUNCED) != (ruleMonth == null) || (ruleMonth == null) != (ruleDay == null)) {
+			throw new IllegalArgumentException(code + ": a fixed rule has a month and day, an announced one has neither");
+		}
+		if (ruleMonth == null || ruleDay == null) {
+			return;
+		}
+		boolean valid = switch (dateRule) {
+			case GREGORIAN_FIXED -> isGregorianMonthDay(ruleMonth, ruleDay);
+			case ETHIOPIAN_FIXED -> ruleMonth >= 1 && ruleMonth <= 13 && ruleDay >= 1 && ruleDay <= (ruleMonth == 13 ? 6 : 30);
+			case ANNOUNCED -> false;
+		};
+		if (!valid) {
+			throw new IllegalArgumentException(
+					code + ": " + dateRule + " month " + ruleMonth + " day " + ruleDay + " never exists");
+		}
+	}
+
+	private static boolean isGregorianMonthDay(int month, int day) {
+		try {
+			MonthDay.of(month, day);
+			return true;
+		}
+		catch (DateTimeException ex) {
+			return false;
+		}
+	}
+
+	/**
+	 * The holiday's Gregorian dates in a Gregorian year: none, one, or (for several announced
+	 * dates) more. The rule is valid (see {@link #requireValidRule}), so the only fixed dates that
+	 * are skipped are 29 February in a common year and Pagume 6 outside an Ethiopian leap year.
+	 * Ethiopian dates outside the range of {@link EthiopianDate} (years 1900 to 2199) do not occur
+	 * either.
 	 */
 	public SortedSet<LocalDate> datesIn(int year) {
 		SortedSet<LocalDate> dates = new TreeSet<>();

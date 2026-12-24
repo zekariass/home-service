@@ -132,6 +132,11 @@ spring:
   # Mail settings (Mailpit on port 51025) are added with the email adapter in P0.14.
 
 home-service:
+  # The fake geocoder (markets module) until the maps and geocoding provider is chosen (D4).
+  # Staging and production set no provider, so they refuse to start until the real one exists.
+  markets:
+    geocoding:
+      provider: fake
   # RustFS from docker-compose.yml, with the bucket created by its init step.
   storage:
     endpoint: ${STORAGE_ENDPOINT:http://localhost:59000}
@@ -168,6 +173,9 @@ spring:
       host: localhost
 
 home-service:
+  markets:
+    geocoding:
+      provider: fake
   # Tests get RustFS from Testcontainers, which overrides endpoint and credentials.
   storage:
     endpoint: http://placeholder
