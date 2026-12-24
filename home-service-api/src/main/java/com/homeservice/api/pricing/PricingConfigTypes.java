@@ -29,12 +29,12 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * <b>Approval.</b> Publishing needs no maker-checker approval when every price test case gives
  * its expected price; otherwise {@link PricingAdministration#publish} refuses, and the version
  * must be approved by a second staff member (Design §5.6). OPEN-QUESTION (P0.23,
- * https://github.com/zekariass/home-service/pull/PR, Q5): Design §9.2 lists "pricing changes"
+ * https://github.com/zekariass/home-service/pull/33, Q5): Design §9.2 lists "pricing changes"
  * among the maker-checker actions, which may mean every price book version needs approval even
  * when its test cases pass. That is one {@code .publishApproval(PublishApproval.REQUIRED)} line
  * here.
  * <p>
- * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/PR, Q8; Plan §3 decision
+ * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q8; Plan §3 decision
  * D8): launch prices are not decided. No price book is seeded: a service has no price until one
  * is published, and the tests use values labelled illustrative.
  */

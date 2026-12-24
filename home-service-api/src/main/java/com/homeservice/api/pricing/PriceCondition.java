@@ -6,7 +6,7 @@ package com.homeservice.api.pricing;
  * These are not form answers: the module that knows the schedule (scheduling, booking) decides
  * which hold and passes them with the request.
  * <p>
- * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/PR, Q6): what makes work
+ * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q6): what makes work
  * urgent, same-day or out of hours (lead time, the market's business hours) is not defined, and
  * distance-zone surcharges are not built: zones have no distance bands yet. The caller asserts
  * the conditions; pricing only applies the configured rules to them.

@@ -24,7 +24,7 @@ package com.homeservice.api.pricing;
  * This is the order Design §5.6 lists the types in, except that {@link #TIERED}, a charge like
  * {@link #PER_UNIT}, comes before {@link #MINIMUM}, so the minimum applies to every charge.
  * <p>
- * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/PR, Q1): the design names
+ * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q1): the design names
  * the rule types but does not settle their order. This order is a placeholder for the owner to
  * confirm, in particular that a discount can take a price below its minimum (the minimum applies
  * before discounts), that surcharges apply after the minimum, and that rounding comes before tax.
@@ -57,7 +57,7 @@ public enum PriceRuleType {
 	/**
 	 * A reduction, for example by frequency or length of commitment.
 	 * <p>
-	 * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/PR, Q2): the design
+	 * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q2): the design
 	 * does not say how surcharges and discounts stack. Placeholder: they do not compound (each
 	 * percentage applies to the same subtotal), discounts together stop at zero, and the
 	 * percentage bounds (above 0 and at most 100) are technical limits, not business caps.
@@ -67,7 +67,7 @@ public enum PriceRuleType {
 	/**
 	 * The customer-facing rounding of the price before tax (Design §10.6).
 	 * <p>
-	 * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/PR, Q4): no module has
+	 * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q4): no module has
 	 * a default rounding mode or increment, and markets have no rounding setting yet. Each price
 	 * book therefore must carry exactly one rounding rule with its increment and modes; nothing is
 	 * assumed when it is missing.
@@ -77,7 +77,7 @@ public enum PriceRuleType {
 	/**
 	 * A tax line, for example VAT (Design §5.2), configured per market.
 	 * <p>
-	 * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/PR, Q3; Plan §3 decision
+	 * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q3; Plan §3 decision
 	 * D6): tax rates, whether prices are shown inclusive or exclusive of tax, the tax base and its
 	 * rounding are not decided. This is the mechanism only: every rate, the inclusive flag and the
 	 * rounding mode come from the price book, the base is the rounded subtotal, and no rate is
