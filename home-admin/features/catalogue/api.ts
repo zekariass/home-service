@@ -1,5 +1,7 @@
 import type { Schema } from "@home-service/api-client";
 
+import { isTestRun } from "./test-run-shape";
+
 /*
  * The admin API of the cleaning service and price screen (P0.29c): catalogue.yaml's admin service
  * and form version operations and pricing.yaml's price book versions (contract P0.29b). Every one
@@ -71,9 +73,7 @@ export function problemFrom(status: number | null, body: unknown): ProblemInfo {
         return typeof entry.pointer === "string" && typeof entry.code === "string" ? [{ pointer: entry.pointer, code: entry.code }] : [];
       })
     : [];
-  const testRun = typeof record.testRun === "object" && record.testRun !== null && Array.isArray((record.testRun as { results?: unknown }).results)
-    ? (record.testRun as PriceTestRun)
-    : null;
+  const testRun = isTestRun(record.testRun) ? record.testRun : null;
   return { status, type, errors, testRun };
 }
 

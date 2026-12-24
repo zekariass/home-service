@@ -275,5 +275,7 @@
   "publishForm.effectiveFrom",
   "publishForm.effectiveFromHint",
   "publishForm.reason",
-  "publishForm.button"
+  "publishForm.button",
+  "retry.frozen",
+  "retry.button"
 ]

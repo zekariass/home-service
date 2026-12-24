@@ -2,12 +2,11 @@
 
 import { createTranslator, type Locale } from "@home-service/i18n";
 import { useRouter } from "next/navigation";
-import { useActionState, useId, useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 
-import { ActionForm, useAttemptKey, type ServerAction } from "./ActionForm";
+import { ActionForm, fieldsOf, RetryNotice, useAttempt, type ServerAction } from "./ActionForm";
 import type { InputError } from "./api";
 import styles from "./catalogue.module.css";
-import { IDLE } from "./outcome";
 import { TestRunView } from "./TestRunView";
 import { fieldErrorText, ProblemBanner } from "./ui";
 
@@ -21,6 +20,8 @@ type VersionRef = {
   readonly serviceCode: string;
   readonly versionId: string;
   readonly lockVersion: number;
+  /** The market the page was rendered for; the server action refuses to act in another one. */
+  readonly market: string;
 };
 
 function TextArea({ locale, name, label, required, errors, hint }: { locale: Locale; name: string; label: string; required?: boolean; errors: readonly InputError[]; hint?: string }) {
@@ -159,6 +160,7 @@ export function DecisionForm({
   locale,
   serviceCode,
   versionId,
+  market,
   reviewedSubmission,
   reviewedTestRun,
   action,
@@ -167,6 +169,7 @@ export function DecisionForm({
   locale: Locale;
   serviceCode: string;
   versionId: string;
+  market: string;
   reviewedSubmission: string;
   reviewedTestRun: string | null;
   action: ServerAction;
@@ -174,7 +177,7 @@ export function DecisionForm({
 }) {
   const t = createTranslator(locale, "adminCatalogue");
   return (
-    <ActionForm locale={locale} action={action} hidden={{ serviceCode, versionId, reviewedSubmission, reviewedTestRun: reviewedTestRun ?? "" }}>
+    <ActionForm locale={locale} action={action} hidden={{ serviceCode, versionId, market, reviewedSubmission, reviewedTestRun: reviewedTestRun ?? "" }}>
       {({ pending, outcome }) => (
         <>
           <TextArea locale={locale} name="reason" label={t("decision.reason")} errors={errorsOf(outcome)} hint={t("decision.reasonHint")} />
@@ -221,6 +224,7 @@ export function FormDefinitionEditor({
   serviceCode,
   versionId,
   lockVersion,
+  market,
   definition,
   changeSummary,
   action,
@@ -230,14 +234,14 @@ export function FormDefinitionEditor({
   serviceCode: string;
   versionId: string | null;
   lockVersion: number | null;
+  market: string;
   definition: string;
   changeSummary: string;
   action: ServerAction;
   readOnly: boolean;
 }) {
   const t = createTranslator(locale, "adminCatalogue");
-  const [outcome, dispatch, pending] = useActionState(action, IDLE);
-  const attemptKey = useAttemptKey(outcome);
+  const { outcome, pending, frozen, send } = useAttempt(action);
   const [text, setText] = useState(definition);
   const [jsonError, setJsonError] = useState(false);
   const id = useId();
@@ -245,20 +249,23 @@ export function FormDefinitionEditor({
     <form
       className={styles.subRows}
       action={(formData) => {
-        try {
-          JSON.parse(text);
-        } catch {
-          setJsonError(true);
-          return;
+        if (!frozen) {
+          try {
+            JSON.parse(text);
+          } catch {
+            setJsonError(true);
+            return;
+          }
         }
         setJsonError(false);
-        formData.set("idempotencyKey", attemptKey());
-        dispatch(formData);
+        send(fieldsOf(formData));
       }}
     >
       <input type="hidden" name="serviceCode" value={serviceCode} />
+      <input type="hidden" name="market" value={market} />
       <input type="hidden" name="versionId" value={versionId ?? ""} />
       <input type="hidden" name="lockVersion" value={lockVersion ?? ""} />
+      <fieldset disabled={frozen} className={styles.contents}>
       {readOnly ? null : (
         <div className={styles.field}>
           <label htmlFor={`${id}-summary`} className="text-label-m">
@@ -286,8 +293,9 @@ export function FormDefinitionEditor({
           {jsonError ? fieldErrorText(locale, { pointer: "/definition", code: "invalid_json" }) : t("formEditor.definitionHint")}
         </span>
       </div>
+      </fieldset>
       <ProblemBanner locale={locale} outcome={outcome} />
-      {readOnly ? null : (
+      {frozen ? <RetryNotice locale={locale} pending={pending} /> : readOnly ? null : (
         <div>
           <button type="submit" className={`text-label-l ${styles.button}`} disabled={pending}>
             {versionId === null ? t("editor.create") : t("editor.save")}

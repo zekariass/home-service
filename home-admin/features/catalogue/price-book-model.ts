@@ -69,11 +69,18 @@ export interface RuleDraft {
   /** ROUNDING (the total's mode) and TAX. */
   readonly mode: string;
   readonly lineMode: string;
-  readonly inclusive: boolean;
+  /** TAX: "true" (contained in the price) or "false" (added to it); "" until the maker chooses. */
+  readonly inclusive: "" | "true" | "false";
   /** `when`: variant codes, comma separated; conditions; dimension tests. */
   readonly whenVariants: string;
   readonly whenConditions: readonly Condition[];
   readonly whenTests: readonly DimensionTestDraft[];
+  /**
+   * Whether the saved rule had a `when` object, and in it a `conditions` array, even an empty one:
+   * kept as saved, so an unchanged rule gives the same content (and content hash).
+   */
+  readonly keepWhen: boolean;
+  readonly keepWhenConditions: boolean;
 }
 
 export interface TestCaseDraft {
@@ -85,6 +92,9 @@ export interface TestCaseDraft {
   readonly expectedTotal: string;
   /** Expected lines, each a rule code and a signed amount (a DISCOUNT line is negative). */
   readonly expectedLines: readonly { readonly rule: string; readonly amount: string }[];
+  /** Whether the saved case had `input.conditions` and `expected.lines`, even empty: kept as saved. */
+  readonly keepConditions: boolean;
+  readonly keepLines: boolean;
 }
 
 export interface PriceBookDraft {
@@ -109,18 +119,21 @@ export function emptyRule(type: RuleType): RuleDraft {
     adjustBy: "percent",
     percent: "",
     increment: "",
-    // No rounding mode, tier mode or amount is preset: the console has no default (AGENTS.md §6).
+    // No rounding mode, tier mode, amount or tax inclusivity is preset: the console has no default
+    // (AGENTS.md §6), and whether a tax is contained in the price is a legal question for the maker.
     mode: "",
     lineMode: "",
-    inclusive: false,
+    inclusive: "",
     whenVariants: "",
     whenConditions: [],
     whenTests: [],
+    keepWhen: false,
+    keepWhenConditions: false,
   };
 }
 
 export function emptyTestCase(variant: string): TestCaseDraft {
-  return { name: "", variant, dimensions: [], conditions: [], expectedTotal: "", expectedLines: [] };
+  return { name: "", variant, dimensions: [], conditions: [], expectedTotal: "", expectedLines: [], keepConditions: false, keepLines: false };
 }
 
 /**
@@ -174,6 +187,8 @@ function ruleFrom(rule: PriceRule): RuleDraft {
     whenVariants: when?.variants?.join(", ") ?? "",
     whenConditions: (when?.conditions ?? []) as Condition[],
     whenTests: (when?.dimensions ?? []).map(testFrom),
+    keepWhen: when !== undefined,
+    keepWhenConditions: when?.conditions !== undefined,
   };
   switch (rule.type) {
     case "BASE":
@@ -191,7 +206,7 @@ function ruleFrom(rule: PriceRule): RuleDraft {
     case "ROUNDING":
       return { ...withWhen, increment: rule.increment, mode: rule.mode, lineMode: rule.lineMode };
     case "TAX":
-      return { ...withWhen, rate: rule.rate, inclusive: rule.inclusive, mode: rule.mode };
+      return { ...withWhen, rate: rule.rate, inclusive: rule.inclusive ? "true" : "false", mode: rule.mode };
   }
 }
 
@@ -203,6 +218,8 @@ function testCaseFrom(testCase: PriceTestCase): TestCaseDraft {
     conditions: (testCase.input.conditions ?? []) as Condition[],
     expectedTotal: testCase.expected.total,
     expectedLines: (testCase.expected.lines ?? []).map((line) => ({ rule: line.rule, amount: line.amount })),
+    keepConditions: testCase.input.conditions !== undefined,
+    keepLines: testCase.expected.lines !== undefined,
   };
 }
 
@@ -275,22 +292,29 @@ function typedValue(errors: Collector, pointer: string, kind: DimensionKind | un
   }
 }
 
+/** TAX `inclusive`: the maker's explicit choice, never a default. */
+function inclusiveOf(errors: Collector, pointer: string, value: RuleDraft["inclusive"]): boolean {
+  if (value === "") errors.add(pointer, "required");
+  return value === "true";
+}
+
 function labelsOf(errors: Collector, pointer: string, labels: readonly LabelDraft[]): Schema<"AdminPriceRuleLabels"> {
-  const result: Record<string, string> = {};
+  // A Map, not an object, so a key such as "constructor" or "__proto__" is only a key.
+  const result = new Map<string, string>();
   labels.forEach((label, index) => {
     const language = label.language.trim();
     const text = label.text.trim();
     if (language.length === 0 && text.length === 0) return;
     if (!PATTERNS.language.test(language)) errors.add(`${pointer}/${index}/language`, "invalid_language");
     if (text.length === 0) errors.add(`${pointer}/${language || index}`, "required");
-    if (language in result) errors.add(`${pointer}/${language}`, "duplicate");
-    result[language] = text;
+    if (result.has(language)) errors.add(`${pointer}/${language}`, "duplicate");
+    result.set(language, text);
   });
-  if (!("en" in result)) errors.add(`${pointer}/en`, "english_label_required");
-  return result as Schema<"AdminPriceRuleLabels">;
+  if (!result.has("en")) errors.add(`${pointer}/en`, "english_label_required");
+  return Object.fromEntries(result) as Schema<"AdminPriceRuleLabels">;
 }
 
-function whenOf(errors: Collector, pointer: string, rule: RuleDraft, kinds: Readonly<Record<string, DimensionKind>>): Schema<"AdminPriceRuleWhen"> | undefined {
+function whenOf(errors: Collector, pointer: string, rule: RuleDraft, kinds: ReadonlyMap<string, DimensionKind>): Schema<"AdminPriceRuleWhen"> | undefined {
   const variants = list(rule.whenVariants);
   variants.forEach((code, index) => {
     if (!PATTERNS.code.test(code)) errors.add(`${pointer}/variants/${index}`, "invalid_code");
@@ -300,7 +324,7 @@ function whenOf(errors: Collector, pointer: string, rule: RuleDraft, kinds: Read
     const dimension = errors.text(`${at}/dimension`, test.dimension, PATTERNS.dimensionKey, "invalid_key");
     switch (test.test) {
       case "equals": {
-        const value = typedValue(errors, `${at}/equals`, kinds[dimension], test.value);
+        const value = typedValue(errors, `${at}/equals`, kinds.get(dimension), test.value);
         return { dimension, equals: Array.isArray(value) ? value.join(",") : value };
       }
       case "in":
@@ -317,12 +341,12 @@ function whenOf(errors: Collector, pointer: string, rule: RuleDraft, kinds: Read
   });
   const when: { variants?: string[]; conditions?: Condition[]; dimensions?: Schema<"AdminPriceDimensionTest">[] } = {};
   if (variants.length > 0) when.variants = variants;
-  if (rule.whenConditions.length > 0) when.conditions = [...new Set(rule.whenConditions)];
+  if (rule.whenConditions.length > 0 || rule.keepWhenConditions) when.conditions = [...new Set(rule.whenConditions)];
   if (dimensions.length > 0) when.dimensions = dimensions;
-  return Object.keys(when).length === 0 ? undefined : when;
+  return Object.keys(when).length === 0 && !rule.keepWhen ? undefined : when;
 }
 
-function ruleOf(errors: Collector, index: number, rule: RuleDraft, kinds: Readonly<Record<string, DimensionKind>>): PriceRule {
+function ruleOf(errors: Collector, index: number, rule: RuleDraft, kinds: ReadonlyMap<string, DimensionKind>): PriceRule {
   const pointer = `/rules/${index}`;
   const code = errors.text(`${pointer}/code`, rule.code, PATTERNS.code, "invalid_code");
   const labels = labelsOf(errors, `${pointer}/labels`, rule.labels);
@@ -377,28 +401,28 @@ function ruleOf(errors: Collector, index: number, rule: RuleDraft, kinds: Readon
         code,
         labels,
         rate: errors.text(`${pointer}/rate`, rule.rate, PATTERNS.percent, "invalid_percent"),
-        inclusive: rule.inclusive,
+        inclusive: inclusiveOf(errors, `${pointer}/inclusive`, rule.inclusive),
         mode: errors.text(`${pointer}/mode`, rule.mode, /^(UP|DOWN|CEILING|FLOOR|HALF_UP|HALF_DOWN|HALF_EVEN)$/, "required") as Schema<"PriceRoundingMode">,
       };
   }
 }
 
-function testCaseOf(errors: Collector, index: number, testCase: TestCaseDraft, kinds: Readonly<Record<string, DimensionKind>>): PriceTestCase {
+function testCaseOf(errors: Collector, index: number, testCase: TestCaseDraft, kinds: ReadonlyMap<string, DimensionKind>): PriceTestCase {
   const pointer = `/testCases/${index}`;
   const name = errors.text(`${pointer}/name`, testCase.name, PATTERNS.testCaseName, "invalid_name");
   const variant = errors.text(`${pointer}/input/variant`, testCase.variant, PATTERNS.code, "invalid_code");
-  const dimensions: Record<string, number | boolean | string | string[]> = {};
+  const dimensions = new Map<string, number | boolean | string | string[]>();
   testCase.dimensions.forEach((entry, entryIndex) => {
     const key = errors.text(`${pointer}/input/dimensions/${entryIndex}`, entry.key, PATTERNS.dimensionKey, "invalid_key");
-    if (key in dimensions) errors.add(`${pointer}/input/dimensions/${key}`, "duplicate");
-    dimensions[key] = typedValue(errors, `${pointer}/input/dimensions/${key}`, kinds[key], entry.value);
+    if (dimensions.has(key)) errors.add(`${pointer}/input/dimensions/${key}`, "duplicate");
+    dimensions.set(key, typedValue(errors, `${pointer}/input/dimensions/${key}`, kinds.get(key), entry.value));
   });
-  const input: PriceTestCase["input"] = { variant, dimensions };
-  if (testCase.conditions.length > 0) input.conditions = [...new Set(testCase.conditions)];
+  const input: PriceTestCase["input"] = { variant, dimensions: Object.fromEntries(dimensions) };
+  if (testCase.conditions.length > 0 || testCase.keepConditions) input.conditions = [...new Set(testCase.conditions)];
   const expected: PriceTestCase["expected"] = {
     total: errors.text(`${pointer}/expected/total`, testCase.expectedTotal, PATTERNS.amount, "invalid_amount"),
   };
-  if (testCase.expectedLines.length > 0) {
+  if (testCase.expectedLines.length > 0 || testCase.keepLines) {
     expected.lines = testCase.expectedLines.map((line, lineIndex) => ({
       rule: errors.text(`${pointer}/expected/lines/${lineIndex}/rule`, line.rule, PATTERNS.code, "invalid_code"),
       amount: errors.text(`${pointer}/expected/lines/${lineIndex}/amount`, line.amount, PATTERNS.signedAmount, "invalid_signed_amount"),
@@ -415,11 +439,11 @@ export function contentFromModel(model: PriceBookDraft): BuildResult {
   variants.forEach((code, index) => {
     if (!PATTERNS.code.test(code)) errors.add(`/variants/${index}`, "invalid_code");
   });
-  const dimensions: Record<string, DimensionKind> = {};
+  const dimensions = new Map<string, DimensionKind>();
   model.dimensions.forEach((dimension, index) => {
     const key = errors.text(`/dimensions/${index}`, dimension.key, PATTERNS.dimensionKey, "invalid_key");
-    if (key in dimensions) errors.add(`/dimensions/${key}`, "duplicate");
-    dimensions[key] = dimension.kind;
+    if (dimensions.has(key)) errors.add(`/dimensions/${key}`, "duplicate");
+    dimensions.set(key, dimension.kind);
   });
   if (model.rules.length === 0) errors.add("/rules", "required");
   if (model.testCases.length === 0) errors.add("/testCases", "required");
@@ -434,5 +458,5 @@ export function contentFromModel(model: PriceBookDraft): BuildResult {
     if (name.length > 0 && names.indexOf(name) !== index) errors.add(`/testCases/${index}/name`, "duplicate");
   });
   if (errors.errors.length > 0) return { ok: false, errors: errors.errors };
-  return { ok: true, content: { currency: model.currency, variants, dimensions, rules, testCases } };
+  return { ok: true, content: { currency: model.currency, variants, dimensions: Object.fromEntries(dimensions), rules, testCases } };
 }

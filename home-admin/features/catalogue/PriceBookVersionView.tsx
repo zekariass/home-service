@@ -28,6 +28,8 @@ export interface PriceBookActions {
 }
 
 interface Market {
+  /** The market the page is rendered for; every form sends it back (actions.ts refuses another). */
+  readonly code: string;
   readonly name: string;
   readonly timeZone: string;
 }
@@ -147,7 +149,7 @@ function SubmitCard({
   const tested = run !== null && !("kind" in run) ? run : null;
   const own = tested === null ? null : ownResults(tested);
   const ownFailing = own !== null && own.passed < own.total;
-  const ref = { serviceCode: version.serviceCode, versionId: version.versionId, lockVersion: version.lockVersion };
+  const ref = { serviceCode: version.serviceCode, versionId: version.versionId, lockVersion: version.lockVersion, market: market.code };
   return (
     <>
       <div className={styles.card}>
@@ -200,7 +202,7 @@ function StatusCard({
 }) {
   const t = createTranslator(locale, "adminCatalogue");
   const allowed = priceBookActions(version, now);
-  const ref = { serviceCode: version.serviceCode, versionId: version.versionId, lockVersion: version.lockVersion };
+  const ref = { serviceCode: version.serviceCode, versionId: version.versionId, lockVersion: version.lockVersion, market: market.code };
   const block = decisionBlock(version, viewer);
   return (
     <div className={styles.card}>
@@ -292,6 +294,7 @@ export function PriceBookVersionView({
           serviceCode={service.code}
           versionId={version.versionId}
           lockVersion={version.lockVersion}
+          market={market.code}
           saved={version.content}
           initial={modelFromContent(version.content)}
           savedSummary={version.changeSummary ?? ""}
@@ -350,6 +353,7 @@ export function NewPriceBookView({
   locale,
   state,
   currency,
+  marketCode,
   now,
   actions,
   serviceCode,
@@ -357,6 +361,7 @@ export function NewPriceBookView({
   locale: Locale;
   state: NewPriceBookState;
   currency: string;
+  marketCode: string;
   now: Date;
   actions: Pick<PriceBookActions, "save">;
   serviceCode: string;
@@ -402,6 +407,7 @@ export function NewPriceBookView({
         serviceCode={service.code}
         versionId={null}
         lockVersion={null}
+        market={marketCode}
         saved={null}
         initial={startFrom === null ? blankDraft(currency, activeVariants(service)) : modelFromContent(startFrom.content)}
         savedSummary=""

@@ -29,6 +29,7 @@ export function ReviewView({
   state,
   viewer,
   timeZone,
+  marketCode,
   now,
   decide,
   serviceCode,
@@ -38,6 +39,7 @@ export function ReviewView({
   state: PriceBookVersionState;
   viewer: Viewer;
   timeZone: string;
+  marketCode: string;
   now: Date;
   decide: ServerAction;
   serviceCode: string;
@@ -147,6 +149,7 @@ export function ReviewView({
                 locale={locale}
                 serviceCode={service.code}
                 versionId={version.versionId}
+                market={marketCode}
                 reviewedSubmission={version.submissionId}
                 reviewedTestRun={tested?.fingerprint ?? null}
                 action={decide}

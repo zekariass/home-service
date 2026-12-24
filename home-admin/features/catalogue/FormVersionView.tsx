@@ -91,6 +91,7 @@ export function FormVersionView({
   state,
   abilities,
   timeZone,
+  marketCode,
   now,
   actions,
   serviceCode,
@@ -100,6 +101,7 @@ export function FormVersionView({
   state: FormVersionState;
   abilities: CatalogueAbilities;
   timeZone: string;
+  marketCode: string;
   now: Date;
   actions: FormActions;
   serviceCode: string;
@@ -153,6 +155,7 @@ export function FormVersionView({
               serviceCode={service.code}
               versionId={null}
               lockVersion={null}
+              market={marketCode}
               definition={version === null ? "" : JSON.stringify(version.definition, null, 2)}
               changeSummary=""
               action={actions.save}
@@ -172,7 +175,7 @@ export function FormVersionView({
 
   if (version === null) return null;
   const editable = version.status === "DRAFT" && abilities.manageForms;
-  const ref = { serviceCode: version.serviceCode, versionId: version.versionId, lockVersion: version.lockVersion };
+  const ref = { serviceCode: version.serviceCode, versionId: version.versionId, lockVersion: version.lockVersion, market: marketCode };
   return (
     <>
       <Breadcrumb locale={locale} service={service} current={t("form.crumb", { version: version.version })} />
@@ -199,6 +202,7 @@ export function FormVersionView({
               serviceCode={version.serviceCode}
               versionId={version.versionId}
               lockVersion={version.lockVersion}
+              market={marketCode}
               definition={JSON.stringify(version.definition, null, 2)}
               changeSummary={version.changeSummary ?? ""}
               action={actions.save}

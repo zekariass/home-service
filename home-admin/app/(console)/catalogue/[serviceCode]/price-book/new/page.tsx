@@ -22,6 +22,7 @@ export default async function NewPriceBookPage({ params }: PageProps<"/catalogue
       locale={locale}
       state={state}
       currency={context.market.currency}
+      marketCode={context.market.code}
       now={new Date()}
       actions={{ save: savePriceBookDraftAction }}
       serviceCode={serviceCode}

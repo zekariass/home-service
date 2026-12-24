@@ -1,13 +1,13 @@
 "use client";
 
 import { createTranslator, type Locale } from "@home-service/i18n";
-import { useActionState, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
-import { useAttemptKey, type ServerAction } from "./ActionForm";
+import { fieldsOf, RetryNotice, useAttempt, type ServerAction } from "./ActionForm";
 import type { InputError, PriceBookContent } from "./api";
 import styles from "./catalogue.module.css";
 import { canonicalJson } from "./diff";
-import { IDLE, type ActionOutcome } from "./outcome";
+import type { ActionOutcome } from "./outcome";
 import { PriceBookEditor } from "./PriceBookEditor";
 import { contentFromModel, modelFromContent, type PriceBookDraft } from "./price-book-model";
 import { TestRunView } from "./TestRunView";
@@ -33,6 +33,7 @@ export function DraftWorkspace({
   serviceCode,
   versionId,
   lockVersion,
+  market,
   saved,
   initial,
   savedSummary,
@@ -45,6 +46,8 @@ export function DraftWorkspace({
   serviceCode: string;
   versionId: string | null;
   lockVersion: number | null;
+  /** The market the page was rendered for; the server action refuses to act in another one. */
+  market: string;
   /** The saved content (null for a new draft). */
   saved: PriceBookContent | null;
   /** The model the editor starts from. */
@@ -61,8 +64,17 @@ export function DraftWorkspace({
   const [draft, setDraft] = useState<PriceBookDraft>(initial);
   const [summary, setSummary] = useState(savedSummary);
   const [localErrors, setLocalErrors] = useState<readonly InputError[]>([]);
-  const [outcome, dispatch, pending] = useActionState(saveAction, IDLE);
-  const attemptKey = useAttemptKey(outcome);
+  const { outcome, pending, frozen, send } = useAttempt(saveAction);
+  // When the page comes back with another saved version (someone else's change after a 409
+  // concurrent-change, or this save), the editor starts again from it: edits made against the
+  // old version are never sent with the new lockVersion. The outcome (the message) is kept.
+  const [base, setBase] = useState(lockVersion);
+  if (base !== lockVersion) {
+    setBase(lockVersion);
+    setDraft(initial);
+    setSummary(savedSummary);
+    setLocalErrors([]);
+  }
   const dirty = hasUnsavedChanges(draft, saved, savedSummary, summary);
   const errors: readonly InputError[] = [...localErrors, ...(outcome.status === "failed" ? outcome.errors : [])];
   const shown: ActionOutcome = localErrors.length > 0 ? { status: "failed", attempt: null, kind: "invalidForm", retryable: false, correlationId: null, errors: localErrors, testRun: null } : outcome;
@@ -74,6 +86,10 @@ export function DraftWorkspace({
       <form
         className={styles.main}
         action={(formData) => {
+          if (frozen) {
+            send([]);
+            return;
+          }
           const built = contentFromModel(draft);
           if (!built.ok) {
             setLocalErrors(built.errors);
@@ -81,13 +97,14 @@ export function DraftWorkspace({
           }
           setLocalErrors([]);
           formData.set("content", JSON.stringify(built.content));
-          formData.set("idempotencyKey", attemptKey());
-          dispatch(formData);
+          send(fieldsOf(formData));
         }}
       >
         <input type="hidden" name="serviceCode" value={serviceCode} />
+        <input type="hidden" name="market" value={market} />
         <input type="hidden" name="versionId" value={versionId ?? ""} />
         <input type="hidden" name="lockVersion" value={lockVersion ?? ""} />
+        <fieldset disabled={frozen} className={styles.contents}>
         <div className={styles.field}>
           <label htmlFor="change-summary" className="text-label-m">
             {t("editor.changeSummary")}
@@ -103,7 +120,11 @@ export function DraftWorkspace({
           <span className={`text-body-s ${styles.secondary}`}>{t("editor.changeSummaryHint")}</span>
         </div>
         <PriceBookEditor locale={locale} draft={draft} errors={errors} onChange={setDraft} serviceVariants={serviceVariants} />
+        </fieldset>
         <ProblemBanner locale={locale} outcome={shown} testRun={shown.status === "failed" && shown.testRun !== null ? <TestRunView locale={locale} run={shown.testRun} /> : undefined} />
+        {frozen ? (
+          <RetryNotice locale={locale} pending={pending} />
+        ) : (
         <div className={styles.buttonRow}>
           <button type="submit" className={`text-label-l ${styles.button}`} disabled={pending || (!dirty && versionId !== null)}>
             {versionId === null ? t("editor.create") : t("editor.save")}
@@ -114,6 +135,7 @@ export function DraftWorkspace({
             </span>
           ) : null}
         </div>
+        )}
       </form>
       </div>
       <aside className={styles.side}>

@@ -23,6 +23,7 @@ export default async function NewFormPage({ params }: PageProps<"/catalogue/[ser
       state={state}
       abilities={context.abilities}
       timeZone={context.market.timeZone}
+      marketCode={context.market.code}
       now={new Date()}
       actions={{ save: saveFormDraftAction, publish: publishFormVersionAction, discard: discardFormDraftAction }}
       serviceCode={serviceCode}

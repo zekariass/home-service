@@ -123,17 +123,30 @@ describe("Commands", () => {
     expect(calls[0].body).toEqual({ decision: "REJECT", reviewedSubmission: SUBMISSION_ID, reason: "Visit price not agreed (illustrative)" });
   });
 
-  it("maps 422 effective-time-passed and refuses an impossible time itself", async () => {
-    const { fetch, calls } = fakeFetch([
-      { method: "POST", path: `${PRICE_BOOK_PATH}/${V2_ID}/submission`, status: 422, body: { type: "urn:home-service:problem:effective-time-passed", status: 422 } },
+  it("maps 422 effective-time-passed on the checker's approval (pricing.yaml decideAdminPriceBookVersion)", async () => {
+    const { fetch } = fakeFetch([
+      { method: "POST", path: `${PRICE_BOOK_PATH}/${V2_ID}/decision`, status: 422, body: { type: "urn:home-service:problem:effective-time-passed", status: 422 } },
     ]);
     const api = createCatalogueApi({ baseUrl: BASE, market: "ET", fetch });
-    expect((await commands.submitPriceBookVersion(api, fields({ ...ref, effectiveFrom: "next week" }), "UTC")).outcome).toMatchObject({
-      kind: "invalidForm",
-      errors: [{ pointer: "/effectiveFrom", code: "invalid_time" }],
-    });
+    const approve = { serviceCode: SERVICE_CODE, versionId: V2_ID, idempotencyKey: KEY, decision: "APPROVE", reviewedSubmission: SUBMISSION_ID, reviewedTestRun: FINGERPRINT };
+    expect((await commands.decidePriceBookVersion(api, fields(approve))).outcome).toMatchObject({ kind: "effectiveTimePassed", retryable: false });
+  });
+
+  it("refuses a time that is not one, does not exist or occurs twice, before calling the API", async () => {
+    const { fetch, calls } = fakeFetch([]);
+    const api = createCatalogueApi({ baseUrl: BASE, market: "ET", fetch });
+    const cases: [string, string, string][] = [
+      ["next week", "UTC", "invalid_time"],
+      ["2026-03-08T02:30", "America/New_York", "nonexistent_time"],
+      ["2026-11-01T01:30", "America/New_York", "ambiguous_time"],
+    ];
+    for (const [effectiveFrom, zone, code] of cases) {
+      expect((await commands.submitPriceBookVersion(api, fields({ ...ref, effectiveFrom }), zone)).outcome).toMatchObject({
+        kind: "invalidForm",
+        errors: [{ pointer: "/effectiveFrom", code }],
+      });
+    }
     expect(calls).toHaveLength(0);
-    expect((await commands.submitPriceBookVersion(api, fields({ ...ref, effectiveFrom: "2020-01-01T09:00" }), "UTC")).outcome).toMatchObject({ kind: "effectiveTimePassed" });
   });
 
   it("cancels a scheduled version only with a reason", async () => {

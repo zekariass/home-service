@@ -23,6 +23,7 @@ export default async function ReviewPage({ params }: PageProps<"/catalogue/[serv
       state={state}
       viewer={context.viewer}
       timeZone={context.market.timeZone}
+      marketCode={context.market.code}
       now={new Date()}
       decide={decidePriceBookVersionAction}
       serviceCode={serviceCode}

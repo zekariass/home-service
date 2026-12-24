@@ -18,6 +18,7 @@ export default async function FormVersionPage({ params }: PageProps<"/catalogue/
       state={state}
       abilities={context.abilities}
       timeZone={context.market.timeZone}
+      marketCode={context.market.code}
       now={new Date()}
       actions={{ save: saveFormDraftAction, publish: publishFormVersionAction, discard: discardFormDraftAction }}
       serviceCode={serviceCode}

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { PERMISSIONS, catalogueAbilities, type Viewer } from "@/features/catalogue/access";
-import type { ServerAction } from "@/features/catalogue/ActionForm";
+import { RetryNotice, type ServerAction } from "@/features/catalogue/ActionForm";
 import { FormVersionView } from "@/features/catalogue/FormVersionView";
 import { IDLE, type ActionOutcome } from "@/features/catalogue/outcome";
 import { NewPriceBookView, PriceBookLoading, PriceBookVersionView } from "@/features/catalogue/PriceBookVersionView";
@@ -12,6 +12,8 @@ import { CatalogueLoading, ServicesView } from "@/features/catalogue/ServicesVie
 import { ServiceView } from "@/features/catalogue/ServiceView";
 import { TestRunView } from "@/features/catalogue/TestRunView";
 import { ProblemBanner } from "@/features/catalogue/ui";
+import { PriceBookEditor } from "@/features/catalogue/PriceBookEditor";
+import { blankDraft, emptyRule } from "@/features/catalogue/price-book-model";
 
 import { inEffect, MAKER_ID, pending, SERVICE_CODE, service, summary, testRun, V2_ID, version } from "./catalogue-fixtures";
 
@@ -19,7 +21,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined
 
 const action: ServerAction = async () => IDLE;
 const actions = { save: action, submit: action, withdraw: action, discard: action, cancel: action };
-const market = { name: "Ethiopia", timeZone: "Africa/Addis_Ababa" };
+const market = { code: "ET", name: "Ethiopia", timeZone: "Africa/Addis_Ababa" };
 const now = new Date("2027-01-25T00:00:00Z");
 
 const VIEW = [PERMISSIONS.viewServices, PERMISSIONS.viewPriceBooks];
@@ -124,6 +126,8 @@ describe("Price book draft", () => {
     expect(html).toContain("Sent and accepted offers keep their price");
     expect(button(html, "Request approval to publish")).not.toContain("disabled");
     expect(html).toContain('name="lockVersion" value="3"');
+    // Every form names the market the page was rendered for (actions.ts refuses another).
+    expect(html.match(/name="market" value="ET"/g)?.length).toBeGreaterThanOrEqual(3);
     expect(html).toContain("Sample prices");
   });
 
@@ -169,6 +173,7 @@ describe("Price book draft", () => {
         locale="en"
         state={{ kind: "loaded", service, versions: [summary(inEffect)], startFrom: inEffect }}
         currency="ETB"
+        marketCode="ET"
         now={now}
         actions={{ save: action }}
         serviceCode={SERVICE_CODE}
@@ -220,7 +225,7 @@ describe("Version awaiting approval", () => {
 describe("Checker's review", () => {
   const render = (viewer: Viewer, run = testRun()) =>
     renderToStaticMarkup(
-      <ReviewView locale="en" state={loadedVersion(pending, run)} viewer={viewer} timeZone={market.timeZone} now={now} decide={action} serviceCode={SERVICE_CODE} versionId={V2_ID} />,
+      <ReviewView locale="en" state={loadedVersion(pending, run)} viewer={viewer} timeZone={market.timeZone} marketCode="ET" now={now} decide={action} serviceCode={SERVICE_CODE} versionId={V2_ID} />,
     );
 
   it("shows the submission, the price changes and the comparison, and sends what was reviewed", () => {
@@ -232,6 +237,7 @@ describe("Checker's review", () => {
     expect(html).toContain(`name="reviewedTestRun" value="${testRun().fingerprint}"`);
     expect(button(html, "Approve and publish")).not.toContain("disabled");
     expect(button(html, "Reject with reason")).not.toContain("disabled");
+    expect(html).toContain('name="market" value="ET"');
   });
 
   it("disables the decision for the version's creator or editor", () => {
@@ -269,10 +275,10 @@ describe("Test run", () => {
 });
 
 describe("Problems", () => {
-  const failed = (kind: ProblemKind | "invalidForm", extra: Partial<ActionOutcome> = {}): ActionOutcome =>
+  const failed = (kind: ProblemKind | "invalidForm" | "marketChanged", extra: Partial<ActionOutcome> = {}): ActionOutcome =>
     ({ status: "failed", attempt: "k", kind, retryable: false, correlationId: "corr-p", errors: [], testRun: null, ...extra }) as ActionOutcome;
 
-  const titles: [ProblemKind, string][] = [
+  const titles: [ProblemKind | "marketChanged", string][] = [
     ["concurrentChange", "Someone else changed this version"],
     ["submissionChanged", "The request for approval changed since you reviewed it"],
     ["testRunChanged", "The test results changed since you reviewed them"],
@@ -283,12 +289,50 @@ describe("Problems", () => {
     ["openVersion", "Another version is already open"],
     ["idempotencyKeyReused", "This request was already sent with other details"],
     ["unavailable", "The service did not answer"],
+    ["marketChanged", "The market changed"],
   ];
 
   it.each(titles)("translates %s", (kind, title) => {
     const html = renderToStaticMarkup(<ProblemBanner locale="en" outcome={failed(kind)} />);
     expect(html).toContain(title);
     expect(html).toContain("Error reference corr-p");
+  });
+
+  it("words the decision's effective-time-passed for the checker, and a reused key without claiming nothing changed", () => {
+    const passed = renderToStaticMarkup(<ProblemBanner locale="en" outcome={failed("effectiveTimePassed")} />);
+    expect(passed).toContain("The maker must withdraw it and send it again with a new time.");
+    const reused = renderToStaticMarkup(<ProblemBanner locale="en" outcome={failed("idempotencyKeyReused")} />);
+    expect(reused).toContain("that earlier attempt may have gone through");
+    expect(reused).not.toContain("Nothing was changed");
+    expect(renderToStaticMarkup(<ProblemBanner locale="en" outcome={failed("marketChanged")} />)).toContain("Nothing was sent. Reload the page");
+  });
+
+  it("gives known field codes their own messages", () => {
+    const html = renderToStaticMarkup(
+      <ProblemBanner
+        locale="en"
+        outcome={failed("invalidInput", {
+          errors: [
+            { pointer: "/content/dimensions/rooms", code: "dimension_not_in_form" },
+            { pointer: "/definition/questions/1/showIf/question", code: "unknown_question" },
+            { pointer: "/effectiveFrom", code: "ambiguous_time" },
+            { pointer: "/effectiveFrom", code: "nonexistent_time" },
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain("does not give this pricing dimension");
+    expect(html).toContain("a question that does not come earlier in the form");
+    expect(html).toContain("occurs twice");
+    expect(html).toContain("the clocks skip it");
+    expect(html).not.toContain("Not accepted (");
+  });
+
+  it("explains a frozen retry and offers to send the same details again", () => {
+    const html = renderToStaticMarkup(<RetryNotice locale="en" pending={false} />);
+    expect(html).toContain("the details are kept as they were sent");
+    expect(button(html, "Try again")).not.toContain("disabled");
+    expect(renderToStaticMarkup(<RetryNotice locale="am" pending />)).toContain("እንደገና ይሞክሩ");
   });
 
   it("lists each refused field with its message", () => {
@@ -326,6 +370,7 @@ describe("Form version", () => {
         state={{ kind: "loaded", service, version: formVersion, versions: [] }}
         abilities={catalogueAbilities([PERMISSIONS.viewServices, PERMISSIONS.manageForms, PERMISSIONS.publishForms])}
         timeZone={market.timeZone}
+        marketCode="ET"
         now={now}
         actions={{ save: action, publish: action, discard: action }}
         serviceCode={SERVICE_CODE}
@@ -346,6 +391,7 @@ describe("Form version", () => {
         state={{ kind: "loaded", service, version: formVersion, versions: [] }}
         abilities={catalogueAbilities([PERMISSIONS.viewServices, PERMISSIONS.manageForms])}
         timeZone={market.timeZone}
+        marketCode="ET"
         now={now}
         actions={{ save: action, publish: action, discard: action }}
         serviceCode={SERVICE_CODE}
@@ -353,5 +399,16 @@ describe("Form version", () => {
       />,
     );
     expect(html).not.toContain("Publish form");
+  });
+});
+
+describe("Price book editor", () => {
+  it("offers no preselected tax inclusivity: the maker must choose", () => {
+    const draft = { ...blankDraft("ETB", ["regular"]), rules: [{ ...emptyRule("TAX"), code: "vat" }] };
+    const html = renderToStaticMarkup(<PriceBookEditor locale="en" draft={draft} errors={[]} onChange={() => undefined} serviceVariants={["regular"]} />);
+    const select = html.slice(html.indexOf(">Tax</label>"));
+    const options = select.slice(0, select.indexOf("</select>"));
+    expect(options).toMatch(/<option value="" selected="">Choose…<\/option>/);
+    expect(options).not.toMatch(/value="(true|false)" selected=""/);
   });
 });

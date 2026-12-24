@@ -124,4 +124,48 @@ describe("Price book editor model", () => {
     if (result.ok) return;
     expect(result.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "english_label_required" })]));
   });
+
+  it("never presets whether a tax is included in the price: the maker must choose", () => {
+    expect(emptyRule("TAX").inclusive).toBe("");
+    const model = modelFromContent(everyRule);
+    const tax = model.rules.findIndex((rule) => rule.type === "TAX");
+    const unchosen = { ...model, rules: model.rules.map((rule, index) => (index === tax ? { ...rule, inclusive: "" as const } : rule)) };
+    const result = contentFromModel(unchosen);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors).toContainEqual({ pointer: `/rules/${tax}/inclusive`, code: "required" });
+    const included = contentFromModel({ ...model, rules: model.rules.map((rule, index) => (index === tax ? { ...rule, inclusive: "true" as const } : rule)) });
+    expect(included.ok && included.content.rules[tax]).toMatchObject({ type: "TAX", inclusive: true });
+  });
+
+  it("keeps empty optional parts as saved, so an unchanged book keeps its content", () => {
+    const saved: PriceBookContent = {
+      ...content("350.00", "600.00"),
+      rules: [
+        { type: "BASE", code: "visit", labels: { en: "Visit (illustrative)" }, amount: "350.00", when: {} },
+        { type: "MINIMUM", code: "minimum", labels: { en: "Minimum (illustrative)" }, amount: "400.00", when: { conditions: [] } },
+        { type: "ROUNDING", code: "rounding", labels: { en: "Rounding (illustrative)" }, increment: "1", mode: "HALF_UP", lineMode: "HALF_UP" },
+      ],
+      testCases: [{ name: "two-bedrooms", input: { variant: "regular", dimensions: { bedrooms: 2 }, conditions: [] }, expected: { total: "600.00", lines: [] } }],
+    };
+    expect(build(modelFromContent(saved))).toEqual(saved);
+    // A new rule without conditions still gets no `when`.
+    const added = build({ ...modelFromContent(saved), rules: [...modelFromContent(saved).rules, { ...emptyRule("BASE"), code: "extra", labels: [{ language: "en", text: "Extra" }], amount: "1.00" }] });
+    expect(added.rules[3]).not.toHaveProperty("when");
+  });
+
+  it("treats keys such as constructor and __proto__ as plain keys", () => {
+    const model = modelFromContent(content("350.00", "600.00"));
+    const withKeys: PriceBookDraft = {
+      ...model,
+      dimensions: [...model.dimensions, { key: "constructor", kind: "CODES" }],
+      testCases: [{ ...model.testCases[0], dimensions: [...model.testCases[0].dimensions, { key: "constructor", value: "oven, fridge" }] }],
+    };
+    const built = build(withKeys);
+    expect(Object.hasOwn(built.dimensions, "constructor")).toBe(true);
+    expect(built.dimensions.constructor).toBe("CODES");
+    expect(built.testCases[0].input.dimensions.constructor).toEqual(["oven", "fridge"]);
+    const proto = contentFromModel({ ...model, dimensions: [{ key: "__proto__", kind: "COUNT" }] });
+    expect(proto.ok).toBe(false);
+  });
 });

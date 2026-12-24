@@ -294,13 +294,13 @@ function RuleEditor({
             <Choice
               locale={locale}
               label={t("editor.inclusive")}
-              value={String(rule.inclusive)}
+              value={rule.inclusive}
               options={[
                 { value: "false", label: t("editor.taxAdded") },
                 { value: "true", label: t("editor.taxIncluded") },
               ]}
-              onChange={(value) => set({ inclusive: value === "true" })}
-              errors={[]}
+              onChange={(value) => set({ inclusive: value === "true" ? "true" : value === "false" ? "false" : "" })}
+              errors={at("inclusive")}
             />
             <Choice locale={locale} label={t("editor.taxMode")} value={rule.mode} options={modes} onChange={(mode) => set({ mode })} errors={at("mode")} />
           </>

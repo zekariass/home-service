@@ -11,7 +11,8 @@ export type ActionOutcome =
   | {
       readonly status: "failed";
       readonly attempt: string | null;
-      readonly kind: ProblemKind | "invalidForm";
+      /** invalidForm: refused by the console itself; marketChanged: the page was for another market. */
+      readonly kind: ProblemKind | "invalidForm" | "marketChanged";
       /** Whether the same request may be sent again unchanged, with the same Idempotency-Key. */
       readonly retryable: boolean;
       readonly correlationId: string | null;
@@ -39,17 +40,32 @@ export function invalidFormOutcome(attempt: string | null, errors: readonly Inpu
   return { status: "failed", attempt, kind: "invalidForm", retryable: false, correlationId: null, errors, testRun: null };
 }
 
+/** One attempt at a user action: its Idempotency-Key and the form values it was sent with. */
+export interface Attempt {
+  readonly key: string;
+  readonly fields: readonly (readonly [string, string])[];
+}
+
 /**
- * The Idempotency-Key for the user's next attempt at an action (fulfilment.yaml IdempotencyKey:
- * "generated once per intended action and repeated on every retry of it"). After an answer that
- * may be retried unchanged (the API was unreachable or failed, or is still handling the first
- * attempt), the same key goes out again, so the API runs the action at most once. After any final
- * answer (success, or a refusal the API keeps for that key), the next attempt is a new action with
- * a new key: reusing the old one would replay that answer, or be refused as reused with another body.
+ * Whether the last attempt is owed a retry with the same key: its answer says the API may not
+ * have run it, or is still running it (unreachable, 5xx, 429, idempotency-request-in-progress).
+ * Its outcome is unknown, so while it is owed the form's values are frozen: a retry repeats the
+ * attempt exactly (fulfilment.yaml IdempotencyKey: "generated once per intended action and
+ * repeated on every retry of it"), and the API runs the action at most once. Edited values would
+ * either be refused (idempotency-key-reused) or, with a new key, be a second action next to an
+ * earlier one that may have gone through; so they cannot be sent until the page is reloaded.
  */
-export function nextAttemptKey(current: string, outcome: ActionOutcome, generate: () => string): string {
-  if (outcome.status === "idle") return current;
-  if (outcome.attempt !== current) return current;
-  if (outcome.status === "failed" && outcome.retryable) return current;
-  return generate();
+export function retryOwed(attempt: Attempt | null, outcome: ActionOutcome): boolean {
+  return attempt !== null && outcome.status === "failed" && outcome.retryable && outcome.attempt === attempt.key;
+}
+
+/**
+ * The next attempt when the user submits: the owed attempt again, unchanged (same key, same
+ * values, whatever the form now holds), or else a new action with a new key and the values
+ * submitted. After a final answer (success, or a refusal the API keeps for that key) the old key
+ * would replay that answer, or be refused as reused with another body.
+ */
+export function planAttempt(previous: Attempt | null, outcome: ActionOutcome, submitted: Attempt["fields"], generate: () => string): Attempt {
+  if (previous !== null && retryOwed(previous, outcome)) return previous;
+  return { key: generate(), fields: submitted };
 }

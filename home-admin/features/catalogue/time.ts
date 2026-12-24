@@ -30,20 +30,44 @@ function offsetAt(utcMillis: number, timeZone: string): number {
   return asUtc - utcMillis;
 }
 
+/** Why a typed wall-clock time has no single instant. */
+export type LocalTimeProblem = "invalid" | "nonexistent" | "ambiguous";
+
+export type LocalTimeResult = { readonly ok: true; readonly instant: string } | { readonly ok: false; readonly problem: LocalTimeProblem };
+
+const HOUR = 60 * 60 * 1000;
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
 /**
  * The UTC instant (ISO 8601, `Z`) of a wall-clock time typed in a `datetime-local` field, read in
- * the market's IANA time zone, or null if the text is not such a time or the time does not exist
- * there (skipped by a daylight-saving change). The engine's own time-zone data decides the offset.
+ * the market's IANA time zone. Refused: text that is not such a time (strictly: year 0100 to 9999,
+ * month 01 to 12, a day the month has, 00:00 to 23:59), a time that does not exist there (skipped
+ * by a daylight-saving change, `nonexistent`) and a time that occurs twice there (the hour repeated
+ * when clocks go back, `ambiguous`): the console never picks one of two instants for the maker.
+ * The engine's own time-zone data decides the offsets. A time zone changes its offset at most once
+ * within a day either side of the time, so the offsets a day before and a day after are the only
+ * candidates; each one that maps back to the typed wall clock is an instant it denotes.
  */
-export function zonedLocalToUtc(local: string, timeZone: string): string | null {
+export function localTimeToUtc(local: string, timeZone: string): LocalTimeResult {
   const match = LOCAL.exec(local.trim());
-  if (match === null) return null;
-  const [, year, month, day, hour, minute] = match.map(Number) as [number, number, number, number, number, number];
+  if (match === null) return { ok: false, problem: "invalid" };
+  const [year, month, day, hour, minute] = match.slice(1).map(Number) as [number, number, number, number, number];
+  if (year < 100 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) || hour > 23 || minute > 59) {
+    return { ok: false, problem: "invalid" };
+  }
   const wall = Date.UTC(year, month - 1, day, hour, minute);
-  if (new Date(wall).getUTCDate() !== day || hour > 23 || minute > 59) return null;
-  // Two passes find the offset in effect at the instant itself, not at the wall-clock guess.
-  let instant = wall - offsetAt(wall, timeZone);
-  instant = wall - offsetAt(instant, timeZone);
-  if (instant - wall + offsetAt(instant, timeZone) !== 0) return null;
-  return new Date(instant).toISOString().replace(".000Z", "Z");
+  const offsets = new Set([offsetAt(wall - 24 * HOUR, timeZone), offsetAt(wall + 24 * HOUR, timeZone)]);
+  const instants = [...offsets].map((offset) => wall - offset).filter((instant) => offsetAt(instant, timeZone) === wall - instant);
+  if (instants.length === 0) return { ok: false, problem: "nonexistent" };
+  if (instants.length > 1) return { ok: false, problem: "ambiguous" };
+  return { ok: true, instant: new Date(instants[0]).toISOString().replace(".000Z", "Z") };
+}
+
+/** The instant of a typed wall-clock time, or null when `localTimeToUtc` refuses it. */
+export function zonedLocalToUtc(local: string, timeZone: string): string | null {
+  const result = localTimeToUtc(local, timeZone);
+  return result.ok ? result.instant : null;
 }

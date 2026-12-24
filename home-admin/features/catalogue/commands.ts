@@ -1,14 +1,14 @@
 import type { CatalogueApi, InputError, PriceBookContent, FormDefinition } from "./api";
 import { IDEMPOTENCY_KEY } from "./api";
 import { failedOutcome, invalidFormOutcome, type ActionOutcome } from "./outcome";
-import { zonedLocalToUtc } from "./time";
+import { localTimeToUtc } from "./time";
 
 /*
  * The screen's mutations, from a submitted form to the API call (pricing.yaml, catalogue.yaml).
  * The server actions (app/(console)/catalogue/actions.ts) check the session and the permissions,
  * then run these. Every mutation sends the lockVersion the form was rendered with; those the
  * contract gives an Idempotency-Key send the key of the user's action, which the form keeps for a
- * retry (outcome.ts `nextAttemptKey`). Free texts are trimmed and left out when empty, as the
+ * retry (outcome.ts `planAttempt`). Free texts are trimmed and left out when empty, as the
  * contract's `minLength: 1` asks.
  */
 
@@ -63,9 +63,10 @@ function optionalText(fields: Fields, name: string, errors: InputError[], pointe
 function effectiveFrom(fields: Fields, timeZone: string, errors: InputError[]): string | undefined {
   const local = text(fields, "effectiveFrom");
   if (local.length === 0) return undefined;
-  const instant = zonedLocalToUtc(local, timeZone);
-  if (instant === null) errors.push({ pointer: "/effectiveFrom", code: "invalid_time" });
-  return instant ?? undefined;
+  const result = localTimeToUtc(local, timeZone);
+  if (result.ok) return result.instant;
+  errors.push({ pointer: "/effectiveFrom", code: `${result.problem}_time` });
+  return undefined;
 }
 
 function json<T>(fields: Fields, name: string, errors: InputError[], pointer: string): T | null {

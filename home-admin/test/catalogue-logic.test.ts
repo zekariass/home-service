@@ -5,9 +5,9 @@ import { problemFrom } from "@/features/catalogue/api";
 import { diffContent } from "@/features/catalogue/diff";
 import { madeVersionIds, rememberMadeVersion } from "@/features/catalogue/made-versions";
 import { formatDecimal, formatMoney } from "@/features/catalogue/money";
-import { failedOutcome, IDLE, invalidFormOutcome, nextAttemptKey, type ActionOutcome } from "@/features/catalogue/outcome";
+import { failedOutcome, IDLE, invalidFormOutcome, planAttempt, retryOwed, type ActionOutcome, type Attempt } from "@/features/catalogue/outcome";
 import { isRetryable, problemKind } from "@/features/catalogue/problems";
-import { formatInstant, zonedLocalToUtc } from "@/features/catalogue/time";
+import { formatInstant, localTimeToUtc, zonedLocalToUtc } from "@/features/catalogue/time";
 
 import { content, inEffect, MAKER_ID, pending, testRun, V1_ID, V2_ID, version } from "./catalogue-fixtures";
 
@@ -79,6 +79,20 @@ describe("Problem mapping", () => {
     expect(problem.testRun?.fingerprint).toBe(run.fingerprint);
   });
 
+  it("ignores a test run that does not have the contract's shape", () => {
+    const run = testRun("CHANGED");
+    const type = `${URN}price-test-cases-failed`;
+    const broken = [
+      { ...run, fingerprint: "not-a-fingerprint" },
+      { ...run, results: [{ ...run.results[0], expectedTotal: 650 }] },
+      { ...run, results: [{ ...run.results[0], outcome: "MAYBE" }] },
+      { ...run, results: [{ ...run.results[0], computed: { total: { amount: "650.00", currency: "ETB" }, lines: [{ rule: "visit" }] } }] },
+      { results: [] },
+      "a run",
+    ];
+    for (const testRun of broken) expect(problemFrom(422, { type, status: 422, testRun }).testRun).toBeNull();
+  });
+
   it("treats an unreachable API as unavailable", () => {
     expect(problemKind(problemFrom(null, null))).toBe("unavailable");
   });
@@ -96,28 +110,38 @@ describe("Problem mapping", () => {
 
 describe("Idempotency key per user action", () => {
   const generate = () => "new-key-0000000000000002";
-  const current = "key-0000000000000000001";
-  const failed = (status: number | null, type?: string): ActionOutcome =>
-    failedOutcome({ ok: false, problem: problemFrom(status, type === undefined ? null : { type }), correlationId: null }, current);
+  const sent: Attempt = { key: "key-0000000000000000001", fields: [["note", "Visit up (illustrative)"]] };
+  const edited: Attempt["fields"] = [["note", "Edited after the failure"]];
+  const failed = (status: number | null, type?: string, attempt: string | null = sent.key): ActionOutcome =>
+    failedOutcome({ ok: false, problem: problemFrom(status, type === undefined ? null : { type }), correlationId: null }, attempt);
 
-  it("keeps the first key before any answer", () => {
-    expect(nextAttemptKey(current, IDLE, generate)).toBe(current);
+  it("gives the first attempt a new key and the values submitted", () => {
+    expect(planAttempt(null, IDLE, edited, generate)).toEqual({ key: generate(), fields: edited });
   });
 
-  it("reuses the key when retrying after the API could not be reached or failed", () => {
-    expect(nextAttemptKey(current, failed(null), generate)).toBe(current);
-    expect(nextAttemptKey(current, failed(502), generate)).toBe(current);
-    expect(nextAttemptKey(current, failed(409, `${URN}idempotency-request-in-progress`), generate)).toBe(current);
+  it("repeats the attempt exactly, same key and same values, while its outcome is unknown", () => {
+    for (const outcome of [failed(null), failed(502), failed(429), failed(409, `${URN}idempotency-request-in-progress`)]) {
+      expect(retryOwed(sent, outcome)).toBe(true);
+      expect(planAttempt(sent, outcome, edited, generate)).toBe(sent);
+    }
   });
 
-  it("starts a new action with a new key after a final answer", () => {
-    expect(nextAttemptKey(current, { status: "done", attempt: current }, generate)).toBe(generate());
-    expect(nextAttemptKey(current, failed(409, `${URN}concurrent-change`), generate)).toBe(generate());
-    expect(nextAttemptKey(current, invalidFormOutcome(current), generate)).toBe(generate());
+  it("starts a new action with a new key and the new values after a final answer", () => {
+    for (const outcome of [
+      { status: "done", attempt: sent.key } as const,
+      failed(409, `${URN}concurrent-change`),
+      failed(422, `${URN}idempotency-key-reused`),
+      invalidFormOutcome(sent.key),
+    ]) {
+      expect(retryOwed(sent, outcome)).toBe(false);
+      expect(planAttempt(sent, outcome, edited, generate)).toEqual({ key: generate(), fields: edited });
+    }
   });
 
-  it("ignores an answer to another attempt", () => {
-    expect(nextAttemptKey(current, { status: "done", attempt: "other-000000000000000" }, generate)).toBe(current);
+  it("owes no retry for an answer to another attempt, or to one never sent", () => {
+    expect(retryOwed(sent, failed(null, undefined, "other-000000000000000"))).toBe(false);
+    expect(retryOwed(sent, failed(null, undefined, null))).toBe(false);
+    expect(retryOwed(null, failed(null))).toBe(false);
   });
 });
 
@@ -194,9 +218,29 @@ describe("Time", () => {
     expect(zonedLocalToUtc("2027-02-01T09:00", "UTC")).toBe("2027-02-01T09:00:00Z");
   });
 
-  it("refuses text that is not a time, and a time a daylight-saving change skips", () => {
-    expect(zonedLocalToUtc("tomorrow", "UTC")).toBeNull();
-    expect(zonedLocalToUtc("2027-03-28T02:30", "Europe/Berlin")).toBeNull();
+  it("reads a time just after a daylight-saving gap with the offset in effect then", () => {
+    // 03:30 EDT (UTC-4). Taking the offset at the wall clock read as UTC (EST) would give 08:30Z.
+    expect(zonedLocalToUtc("2026-03-08T03:30", "America/New_York")).toBe("2026-03-08T07:30:00Z");
+    expect(zonedLocalToUtc("2026-03-08T01:30", "America/New_York")).toBe("2026-03-08T06:30:00Z");
+  });
+
+  it("refuses a time that a daylight-saving change skips", () => {
+    expect(localTimeToUtc("2026-03-08T02:30", "America/New_York")).toEqual({ ok: false, problem: "nonexistent" });
+    expect(localTimeToUtc("2027-03-28T02:30", "Europe/Berlin")).toEqual({ ok: false, problem: "nonexistent" });
+  });
+
+  it("refuses a time that occurs twice when the clocks go back", () => {
+    expect(localTimeToUtc("2026-11-01T01:30", "America/New_York")).toEqual({ ok: false, problem: "ambiguous" });
+    expect(localTimeToUtc("2026-10-25T02:30", "Europe/Berlin")).toEqual({ ok: false, problem: "ambiguous" });
+    expect(zonedLocalToUtc("2026-10-25T03:30", "Europe/Berlin")).toBe("2026-10-25T02:30:00Z");
+  });
+
+  it("refuses text that is not a time, strictly", () => {
+    for (const text of ["tomorrow", "2027-00-10T09:00", "2027-13-10T09:00", "2027-02-29T09:00", "2027-04-31T09:00", "0099-01-01T09:00", "0000-01-01T09:00", "2027-02-01T24:00", "2027-02-01T09:60"]) {
+      expect(localTimeToUtc(text, "UTC"), text).toEqual({ ok: false, problem: "invalid" });
+    }
+    expect(zonedLocalToUtc("2028-02-29T09:00", "UTC")).toBe("2028-02-29T09:00:00Z");
+    expect(zonedLocalToUtc("0100-01-01T00:00", "UTC")).toBe("0100-01-01T00:00:00Z");
   });
 
   it("shows an instant in the market's zone, naming it", () => {
