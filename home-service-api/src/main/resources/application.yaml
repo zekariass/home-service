@@ -77,14 +77,15 @@ home-service:
     upload-url-expiry: 5m
     # A presigned upload never completed is purged after this.
     abandoned-upload-after: 1h
-    # OPEN-QUESTION (P0.16): illustrative retention periods, counted from upload. The real
+    # OPEN-QUESTION (P0.16, https://github.com/zekariass/home-service/pull/15): illustrative retention periods, counted from upload. The real
     # periods are per market under its data-protection law (Design §13.1, §15.5, §16), to be
     # confirmed by counsel, and may need to run from an event (for example a provider leaving).
     retention:
       normal: 1095d
       sensitive: 730d
       child-or-elderly: 365d
-    # Upload rules per purpose. Content types are detected from the bytes. Sizes are illustrative.
+    # Upload rules per purpose. Content types are detected from the bytes.
+    # OPEN-QUESTION (P0.16, https://github.com/zekariass/home-service/pull/15): sizes and accepted formats are illustrative.
     purposes:
       provider-identity-document:
         allowed-content-types: jpeg, png, pdf
@@ -98,7 +99,7 @@ home-service:
         allowed-content-types: jpeg, png, pdf
         max-size: 10MB
         minimum-classification: sensitive
-      # OPEN-QUESTION (P0.16): completion photos may show children or elderly people; the calling
+      # OPEN-QUESTION (P0.16, https://github.com/zekariass/home-service/pull/15): completion photos may show children or elderly people; the calling
       # module must then classify them child-or-elderly. Whether this should be enforced from the
       # service's safeguarding tier is not settled.
       completion-photo:
