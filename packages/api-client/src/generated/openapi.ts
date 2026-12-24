@@ -1076,6 +1076,1123 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/provider/application": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply to work as a provider
+         * @description Applies through the app (Design §7.3 step 1): creates the signed-in account's provider record, APPLICANT, with `applicationChannel` APP and the APPLICATION stage recorded PASSED. The phone number is the account's. The categories, zones and languages must be the market's (422). An account that already has a record, including one staff recorded and linked at sign-in (Q10), is answered with 409 `provider-state-conflict`, so a retry never creates a second record. Providers only (403 for customer and staff tokens): the signed-in provider's own record. OPEN-QUESTION (P1.B0-C, Q18): whether an applicant's date of birth is collected, to check a minimum working age, is a legal question the design does not settle. Placeholder: not collected by this contract. OPEN-QUESTION (P1.B0-C, Q10): how a record staff created (field agent, referral, walk-in) is linked to the provider account the person later signs in with is not settled. Placeholder: at sign-in, to the market's open record with the account's verified phone number; a recycled SIM could therefore claim someone else's record, so staff confirm the person at the screening call.
+         */
+        post: operations["submitMyProviderApplication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the signed-in provider's own record
+         * @description The provider's profile, pipeline progress while APPLICANT, skills, activated categories and checks (Design §7.2). 404 before the provider has applied. The photo URL is short-lived. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        get: operations["getMyProviderProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the signed-in provider's own profile
+         * @description Changes the fields sent and keeps the others (MyProviderProfileChanges, Q9). A field the provider may not change in the record's status is answered with 409 `provider-state-conflict`; `lockVersion` must be the record's current one (409 `concurrent-change` otherwise). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        patch: operations["updateMyProviderProfile"];
+        trace?: never;
+    };
+    "/api/v1/provider/profile/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start uploading a profile photo
+         * @description Issues a presigned upload for a new profile photo (JPEG or PNG; 422 for another type or a size beyond the storage limits). Upload it with the returned instruction, then complete it (`completeMyProviderPhotoUpload`). Only while APPLICANT (409 otherwise; Q16). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["requestMyProviderPhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/profile/photo/{fileId}/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish uploading a profile photo
+         * @description Checks the uploaded content (P0.16: detected type, size, SHA-256) and, if it passes, makes it the profile photo, replacing the previous one. Content that fails is deleted and answered with 422 (`upload_rejected`); a file never uploaded with 409. Repeating it for a photo already in use answers 200 with the same record. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["completeMyProviderPhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in provider's documents
+         * @description The provider's documents, newest first, with their review status and, after a rejection, `messageToProvider` (Design §7.2 "identity and document submission"). Never document numbers or reviewers. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        get: operations["listMyProviderDocuments"];
+        put?: never;
+        /**
+         * Start submitting a document
+         * @description Creates a document in AWAITING_FILES; add its files (`requestMyProviderDocumentFileUpload`), then submit it (`submitMyProviderDocument`). `documentNumber` is write-only for the provider (Q11). Not allowed once the record is APPLICATION_CLOSED or OFFBOARDED (409). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["createMyProviderDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/documents/{documentId}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start uploading a file of a document
+         * @description Issues a presigned upload for one file of the document, for example the front of an ID card; a document has at most 4 files, a limit of the API (Q5). Only while the document is AWAITING_FILES (409 otherwise). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["requestMyProviderDocumentFileUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/documents/{documentId}/files/{fileId}/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish uploading a file of a document
+         * @description Checks the uploaded content (P0.16) and, if it passes, makes the file AVAILABLE on the document. Content that fails is deleted, the file becomes REJECTED and the answer is 422 (`upload_rejected`). Repeating it for an AVAILABLE file answers 200 with the same document. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["completeMyProviderDocumentFileUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/documents/{documentId}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a document for review
+         * @description AWAITING_FILES to PENDING_REVIEW, once the document has at least one AVAILABLE file and the fields its kind needs (422 otherwise). Provider success reviews it in Admin. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["submitMyProviderDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the signed-in provider's availability
+         * @description The weekly pattern and the exceptions from today on (Design §7.2 "availability: weekly pattern, days off and leave requests"), in the provider's time zone. Leave is in `listMyLeaveRequests`. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        get: operations["getMyProviderAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/availability/weekly-pattern": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the weekly availability pattern
+         * @description Replaces the weekly pattern (WeeklyPatternInput, Q14). It applies from now on; work already committed is not changed. Not allowed once the record is APPLICATION_CLOSED or OFFBOARDED (409). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        put: operations["replaceMyWeeklyAvailability"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/availability/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a day off or a day with changed hours
+         * @description Adds one day that differs from the weekly pattern (AvailabilityExceptionInput, Q14). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["createMyAvailabilityException"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/availability/exceptions/{exceptionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                exceptionId: components["parameters"]["AvailabilityExceptionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a day off or a day with changed hours
+         * @description Removes an exception that has not passed (409 for a past date), so the weekly pattern applies that day again. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        delete: operations["deleteMyAvailabilityException"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/leave-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in provider's leave requests
+         * @description The provider's leave requests, newest first. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        get: operations["listMyLeaveRequests"];
+        put?: never;
+        /**
+         * Request leave
+         * @description Requests whole days of leave (LeaveRequestInput, Q13), REQUESTED until staff decide. Not idempotent yet (booking Q19): a retried call can create a second request, which the overlap check then refuses with 422. Not allowed unless the record is ACTIVE or SUSPENDED (409). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["createMyLeaveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/leave-requests/{leaveRequestId}/cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                leaveRequestId: components["parameters"]["LeaveRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a leave request
+         * @description To CANCELLED, from REQUESTED, or from APPROVED before `startsOn` (409 otherwise; Q13). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["cancelMyLeaveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List providers (staff)
+         * @description The market's providers, newest first: the provider list and, with `status=APPLICANT` and `stage`, one column of the pipeline board (P1.B2). The filters carry no personal data; to find a provider by phone number or name, use `searchAdminProviders`. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["listAdminProviders"];
+        put?: never;
+        /**
+         * Record an application (staff)
+         * @description Records an application that reached us through a field agent, a referral or a walk-in, or for someone who cannot use a smartphone (Design §7.1, §7.3 step 1): a record in APPLICANT with APPLICATION recorded PASSED. Another open record with the phone number is answered with 409 `provider-duplicate` (Q2). The person's provider account is linked when they first sign in to the provider app (Q10). Not idempotent yet (booking Q19), but the duplicate check stops a retry. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        post: operations["createAdminProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find providers by phone number or name (staff)
+         * @description For a provider who calls without their reference: the market's providers whose phone number is `phoneNumber`, or whose full name contains `name`, ordered like `listAdminProviders`. The data is in the body, not the query string, so it never reaches access logs, proxies or browser history; the server never logs it, the `nextCursor` never contains it, and clients must not put it in analytics or crash reports. No match gives an empty page, not 404. It changes nothing, so repeating it is safe. Every search is recorded in the AuditLog (who, when, how many were found) without the number or the name. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`. OPEN-QUESTION (P1.B0-C, Q21): what the audit entry keeps of the search is not settled (booking Q22 is the same question for customers). Placeholder: the phone number masked to its last two digits, and nothing of the name.
+         */
+        post: operations["searchAdminProviders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a provider record (staff)
+         * @description The provider record (Design §9.1: pipeline, verification, skills, coverage areas): profile, pipeline, checks, skills, category activations and coverage zones, never the home location's coordinates. Vetting stage records follow the withholding rules (file header). Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["getAdminProvider"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a provider record (staff)
+         * @description Changes the fields sent and keeps the others (AdminProviderChanges): profile, applied categories, preferred and coverage zones, and the home location. Coverage zones must be active zones of the market (422 `unknown_zone`). Not allowed once the record is APPLICATION_CLOSED or OFFBOARDED (409). Skills, stages, activations and status have their own operations. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        patch: operations["updateAdminProvider"];
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start uploading a provider photo (staff)
+         * @description As `requestMyProviderPhotoUpload`, for staff, in any status but APPLICATION_CLOSED and OFFBOARDED, for example a photo taken at a walk-in. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        post: operations["requestProviderPhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/photo/{fileId}/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish uploading a provider photo (staff)
+         * @description As `completeMyProviderPhotoUpload`, for staff. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        post: operations["completeProviderPhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/home-location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a provider's exact home location (staff)
+         * @description The coordinates of the home location (ProviderHomeLocation, Q12), for example to check a pin with the provider. Every call is recorded in the AuditLog as an access. 404 when none is recorded. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers` and `provider.view-home-location`.
+         */
+        get: operations["getProviderHomeLocation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/stage-outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the outcome of a pipeline stage (staff)
+         * @description Records PASSED or FAILED for a stage, with who and when (Design §7.3), following the stage outcome transitions of the file header (Q3): a retake or a correction replaces the stage's latest outcome, and the history keeps every one. The document stages pass only on a VERIFIED document of their kind (422). Allowed while the provider is APPLICANT, ACTIVE or SUSPENDED (409 otherwise). A FAILED check of an ACTIVE provider makes them ineligible for the services that need it, without changing their status. Vetting outcomes are recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, or for POLICE_CLEARANCE and HEALTH_CHECK `provider.manage-vetting` and `provider.view-vetting-details`. The response follows the withholding rules. OPEN-QUESTION (P1.B0-C, Q23): whether referees' names and contact details are stored for the reference checks is not settled (third parties' personal data). Placeholder: not stored; the outcome's note says how many were reached.
+         */
+        post: operations["recordProviderStageOutcome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record a provider's skills and certification levels (staff)
+         * @description Replaces the provider's skills (ProviderSkillsInput), for example after the skills assessment or a training sign-off (Design §7.3 step 3, §7.4). Skills and levels must be the market's (`getProviderRequirements`, 422 otherwise; Q7, Q8). Allowed while APPLICANT, ACTIVE or SUSPENDED (409 otherwise). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`.
+         */
+        put: operations["replaceProviderSkills"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/category-activations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate a provider for categories (staff)
+         * @description Activates the provider for the categories (Design §7.3 step 9). An APPLICANT becomes ACTIVE, with ACTIVATION recorded PASSED; an ACTIVE provider gains the categories. Each category must meet the activation requirements of the file header ("Activation and eligibility"): 422 with `stage_not_satisfied` or `skill_missing` at the category's pointer otherwise. A category already active is left as it is. Not allowed for SUSPENDED, OFFBOARDED or APPLICATION_CLOSED records (409). Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for a category with a service whose risk tier needs vetting approval (403 without it). The response follows the withholding rules.
+         */
+        post: operations["activateProviderCategories"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/category-activations/{categoryCode}/deactivation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                /**
+                 * @description The catalogue category's code.
+                 * @example cleaning
+                 */
+                categoryCode: components["parameters"]["CategoryCode"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivate a provider for a category (staff)
+         * @description Ends the provider's activation for the category, with an internal reason: they are no longer eligible for its services. Work already committed is not changed (P1.C0-C). A category the provider is not active for is answered with 409. The provider stays ACTIVE even with no active category. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`.
+         */
+        post: operations["deactivateProviderCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/suspension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend a provider (staff)
+         * @description ACTIVE to SUSPENDED, with an internal reason (Design §7.3 step 10): the provider is not eligible for any work while suspended. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`. OPEN-QUESTION (P1.B0-C, Q20): what happens to work already assigned or held for a suspended provider (release and reassign, or keep) is not settled; it is the assignment module's (P1.C0-C). Placeholder: this contract does not change it; the provider module publishes the status change as an event.
+         */
+        post: operations["suspendProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/reinstatement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reinstate a suspended provider (staff)
+         * @description SUSPENDED to ACTIVE, with an internal reason. Eligibility is checked per service as always, so a check that expired meanwhile still makes them ineligible (Q2). Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`.
+         */
+        post: operations["reinstateProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/offboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Offboard a provider (staff)
+         * @description ACTIVE or SUSPENDED to OFFBOARDED, final, with an internal reason (Design §7.3 step 10). The record and its documents are kept for their retention period (Q15); the provider's availability and leave can no longer change. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`. OPEN-QUESTION (P1.B0-C, Q15): how long provider records, documents and photos are kept after offboarding or a closed application, and whether the period runs from that event, is not settled (Design §13.1, §15.5, §19.7; P0.16's retention periods are illustrative and count from upload). Placeholder: P0.16's retention per file classification, and no deletion of the record by this contract.
+         */
+        post: operations["offboardProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/application-closure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close an application that does not proceed (staff)
+         * @description APPLICANT to APPLICATION_CLOSED, final (Q2), with an internal reason: the applicant withdrew, failed a stage or could not be reached. The person can apply again, as a new record. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`.
+         */
+        post: operations["closeProviderApplication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/eligibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Check whether a provider is eligible for a service (staff)
+         * @description Whether the provider record meets the service's requirements now, with every reason it does not (ProviderEligibility; Design §8.1: providers who fail a mandatory requirement are not assignable, and the reason is given). Coverage, distance and availability are the candidate search's (P1.C0-C). A service that is not active in the market is answered with 422. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["getProviderEligibility"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The market's provider requirements and skills (staff)
+         * @description The requirement sets per risk tier, the skills and their certification levels, and the expiry warning window (ProviderRequirements; Q4, Q6, Q7, Q8). Seeded configuration, read-only here. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["getProviderRequirements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a provider's documents (staff)
+         * @description Every document of the provider, newest first, superseded and rejected ones included, under the withholding rules (AdminProviderDocument). Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["listProviderDocuments"];
+        put?: never;
+        /**
+         * Start a document for a provider (staff)
+         * @description As `createMyProviderDocument`, for staff, for example a document brought to a walk-in interview and photographed there. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for POLICE_CLEARANCE and HEALTH_CERTIFICATE.
+         */
+        post: operations["createProviderDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The document review and expiry queues (staff)
+         * @description The market's provider documents for the work queues: by default those awaiting review, oldest submission first; with `expiresBefore`, verified documents expiring before that date, soonest first (Design §8.3 "expiring provider documents"). Vetting documents are left out without `provider.view-vetting-details` (withholding rules). Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["listAdminProviderDocuments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents/{documentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a provider document (staff)
+         * @description One document, under the withholding rules: a vetting document is answered with 404 for a caller without `provider.view-vetting-details`. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["getAdminProviderDocument"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents/{documentId}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start uploading a file of a document (staff)
+         * @description As `requestMyProviderDocumentFileUpload`, for staff. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for vetting documents.
+         */
+        post: operations["requestProviderDocumentFileUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents/{documentId}/files/{fileId}/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish uploading a file of a document (staff)
+         * @description As `completeMyProviderDocumentFileUpload`, for staff. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for vetting documents.
+         */
+        post: operations["completeProviderDocumentFileUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents/{documentId}/files/{fileId}/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a short-lived URL to view a document file (staff)
+         * @description Issues a signed URL to one AVAILABLE file (P0.16), valid for a few minutes (the storage's `download-url-expiry`). A POST because every request, granted or refused, is recorded as an access (P0.16's FileAccessRecorder, AuditLog). Each viewing asks for a new URL; never store one. A file that is not AVAILABLE is answered with 409. Staff, in the market named by `X-Market` (400 without the header): `provider.view-identity-documents` for identity documents, `provider.view-vetting-details` for vetting documents (a vetting document is 404 without it).
+         */
+        post: operations["createProviderDocumentFileDownloadUrl"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents/{documentId}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a document for review (staff)
+         * @description As `submitMyProviderDocument`, for a document staff started. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for vetting documents.
+         */
+        post: operations["submitProviderDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents/{documentId}/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify a document (staff)
+         * @description PENDING_REVIEW to VERIFIED, after staff checked the files (Design §7.3 step 4). An earlier VERIFIED document of the same kind becomes SUPERSEDED and its timers are cancelled. With an `expiresOn`, the expiry timers are scheduled (file header, "Document expiry"; a date already passed is answered with 422). Verifying does not record the stage outcome: do that with `recordProviderStageOutcome` naming this document. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents. OPEN-QUESTION (P1.B0-C, Q22): identity verification by eKYC against a national ID system "where available and permitted" (Design §7.3 step 4, §19.8) is not modelled. Placeholder: manual review of the uploaded files only.
+         */
+        post: operations["verifyProviderDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents/{documentId}/rejection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a document (staff)
+         * @description PENDING_REVIEW to REJECTED, with an internal reason and a message the provider sees in the app (and is notified of, communications module). The provider submits a new document. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents.
+         */
+        post: operations["rejectProviderDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents/{documentId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a document before review (staff)
+         * @description AWAITING_FILES or PENDING_REVIEW to WITHDRAWN, with an internal reason, for example a document started for the wrong provider. Its files are deleted from storage. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for vetting documents.
+         */
+        post: operations["withdrawProviderDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a provider's availability (staff)
+         * @description The weekly pattern and the exceptions from today on (AdminProviderAvailability), for the availability editor (P1.B2). Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["getProviderAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/availability/weekly-pattern": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a provider's weekly pattern (staff)
+         * @description As `replaceMyWeeklyAvailability`, for staff, for example for a provider without a smartphone (Design §7.1). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        put: operations["replaceProviderWeeklyAvailability"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/availability/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a day off or a day with changed hours (staff)
+         * @description As `createMyAvailabilityException`, for staff. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        post: operations["createProviderAvailabilityException"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/availability/exceptions/{exceptionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                exceptionId: components["parameters"]["AvailabilityExceptionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a day off or a day with changed hours (staff)
+         * @description As `deleteMyAvailabilityException`, for staff. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        delete: operations["deleteProviderAvailabilityException"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/availability/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A provider's availability, day by day (staff)
+         * @description The availability calendar for a range of days (AvailabilityCalendar, Design §8.6): when the provider is willing to work, before committed work is taken off (P1.C0-C). Empty days for an offboarded or closed record. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["getProviderAvailabilityCalendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/leave-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a provider's leave requests (staff)
+         * @description The provider's leave requests, newest first, in any status unless `status` is given. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["listProviderLeaveRequests"];
+        put?: never;
+        /**
+         * Record a leave request for a provider (staff)
+         * @description The provider asked by phone: the same request as `createMyLeaveRequest`, REQUESTED, with the staff user as who recorded it; approve it separately. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        post: operations["createProviderLeaveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-leave-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The leave request queue (staff)
+         * @description The market's leave requests, REQUESTED by default, the soonest `startsOn` first. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         */
+        get: operations["listAdminLeaveRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-leave-requests/{leaveRequestId}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                leaveRequestId: components["parameters"]["LeaveRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a leave request (staff)
+         * @description REQUESTED to APPROVED: the days are unavailable in the calendar. Work already committed in the period is not released by this (Q13; P1.C0-C). The provider is notified (communications module). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        post: operations["approveLeaveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-leave-requests/{leaveRequestId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                leaveRequestId: components["parameters"]["LeaveRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline a leave request (staff)
+         * @description REQUESTED to DECLINED, with `messageToProvider` saying why (400 without it). The provider is notified. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        post: operations["declineLeaveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-leave-requests/{leaveRequestId}/cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                leaveRequestId: components["parameters"]["LeaveRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a leave request (staff)
+         * @description To CANCELLED, from REQUESTED, or from APPROVED before `endsOn` has passed (409 otherwise), for example when the provider calls to cancel. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        post: operations["cancelProviderLeaveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2507,6 +3624,768 @@ export interface components {
             creditNotes: components["schemas"]["CreditNote"][];
             payments: components["schemas"]["InvoicePayment"][];
         };
+        /** @description The provider's full name as on their identity document, for staff. Personal data, never logged. OPEN-QUESTION (P1.B0-C, Q19): whether a market needs its names in parts (in Ethiopia a given name, father's name and grandfather's name) is not settled. Placeholder: one full name, and `firstName` separately. */
+        FullName: string;
+        /** @description The name customers see on a provider card (Design §4.2 "first name", §6.1). Personal data, never logged. */
+        FirstName: string;
+        /**
+         * @description A BCP 47 language the provider speaks, for example `am` (Design §8.1 language match).
+         * @example am
+         */
+        LanguageCode: string;
+        /** @description Years of relevant work experience the provider states (Design §7.2). */
+        YearsOfExperience: number;
+        /** @description A WGS 84 point in decimal degrees, the coordinates of a home location. Personal data: never logged, never shown to customers (Design §7.2). */
+        GeoPoint: {
+            latitude: number;
+            longitude: number;
+        };
+        /** @description An application from the provider app. The phone number is the signed-in account's. The home location is optional and never shown to customers. */
+        MyProviderApplicationInput: {
+            fullName: components["schemas"]["FullName"];
+            firstName: components["schemas"]["FirstName"];
+            languages: components["schemas"]["LanguageCode"][];
+            yearsOfExperience?: components["schemas"]["YearsOfExperience"];
+            appliedCategoryCodes: components["schemas"]["Code"][];
+            preferredZoneIds?: string[];
+            homeLocation?: components["schemas"]["GeoPoint"];
+        };
+        /**
+         * @description Where a provider record is in its own lifecycle (Q2). APPLICANT: in the recruitment pipeline. ACTIVE: activated for at least one category, and can be eligible for work. SUSPENDED: temporarily not eligible for any work, with a recorded reason. OFFBOARDED: left or was removed, with a recorded reason. APPLICATION_CLOSED: an applicant who did not proceed, with a recorded reason.
+         * @enum {string}
+         */
+        ProviderStatus: "APPLICANT" | "ACTIVE" | "SUSPENDED" | "OFFBOARDED" | "APPLICATION_CLOSED";
+        /**
+         * @description How the application reached us (Design §7.3 step 1).
+         * @enum {string}
+         */
+        ApplicationChannel: "APP" | "FIELD_AGENT" | "REFERRAL" | "WALK_IN";
+        /** @description The provider's profile photo (Design §7.2), with a short-lived signed URL to show it. The URL is a secret: never log or cache it beyond `urlExpiresAt`. OPEN-QUESTION (P1.B0-C, Q16): how the photo is classified (placeholder: NORMAL, as customers see it on provider cards) and who may replace it once the provider is active (placeholder: staff only) are not settled. P0.16 has no photo file purpose yet (Follow-ups). */
+        ProviderPhoto: {
+            /** Format: uuid */
+            fileId: string;
+            /** Format: uri */
+            url: string;
+            /** Format: date-time */
+            urlExpiresAt: string;
+        };
+        /**
+         * @description A certification level of a skill (Design §7.4 "for example Level 1, 2 and 3"), one of the skill's levels in the market's requirements (`getProviderRequirements`). Absent: not certified yet. The pay book's `certificationLevels` conditions match it (Design §7.5).
+         * @example level-1
+         */
+        CertificationLevelCode: string;
+        /** @description A skill the provider holds, as they see it. */
+        MyProviderSkill: {
+            code: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            certificationLevel?: components["schemas"]["CertificationLevelCode"];
+        };
+        /**
+         * @description The recruitment and vetting stages of Design §7.3, steps 1 to 9, in their order. Step 10 (ongoing work: expiry tracking, re-verification, reviews, suspension and offboarding) is the ACTIVE provider's record itself. The stages a provider needs depend on the risk tiers of the categories they apply for (Q4); POLICE_CLEARANCE and HEALTH_CHECK are the vetting stages, behind `provider.view-vetting-details`.
+         * @enum {string}
+         */
+        PipelineStage: "APPLICATION" | "SCREENING_CALL" | "INTERVIEW_AND_SKILLS_ASSESSMENT" | "IDENTITY_AND_DOCUMENT_VERIFICATION" | "REFERENCE_CHECKS" | "POLICE_CLEARANCE" | "HEALTH_CHECK" | "TRAINING" | "ACTIVATION";
+        /** @description A stage as the provider sees it: done or not. OPEN-QUESTION (P1.B0-C, Q17): how a provider learns that a stage failed is not settled. Placeholder: the app shows a failed stage as not completed, and staff tell the provider (contact panel); outcomes, notes and who recorded them are never shown. */
+        MyApplicationStage: {
+            stage: components["schemas"]["PipelineStage"];
+            completed: boolean;
+        };
+        /** @description The stages the provider needs, in order, for the provider app's progress screen. */
+        MyApplicationProgress: {
+            currentStage?: components["schemas"]["PipelineStage"];
+            stages: components["schemas"]["MyApplicationStage"][];
+        };
+        /** @description Whether a check that the market's requirement sets name (a stage, Q4) is satisfied now: PASSED, and the document behind it not expired. NOT_SATISFIED never says whether the check failed or was not done yet. Badges show only satisfied checks (Design §12.1). */
+        ProviderCheckStatus: {
+            stage: components["schemas"]["PipelineStage"];
+            /** @enum {string} */
+            state: "SATISFIED" | "NOT_SATISFIED";
+            /**
+             * Format: date
+             * @description For a satisfied check backed by a document with an expiry: its `expiresOn`, the last day it is valid.
+             */
+            validUntil?: string;
+        };
+        /** @description The signed-in provider's own record (Design §7.2). It has no staff-only fields: no stage outcomes or notes, no reasons, no staff IDs. Unlike staff, the provider sees their own exact home location. */
+        MyProviderProfile: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["ProviderStatus"];
+            applicationChannel: components["schemas"]["ApplicationChannel"];
+            fullName: components["schemas"]["FullName"];
+            firstName: components["schemas"]["FirstName"];
+            phoneNumber: components["schemas"]["PhoneNumber"];
+            languages: components["schemas"]["LanguageCode"][];
+            yearsOfExperience?: components["schemas"]["YearsOfExperience"];
+            photo?: components["schemas"]["ProviderPhoto"];
+            appliedCategoryCodes: components["schemas"]["Code"][];
+            preferredZoneIds: string[];
+            /** @description The zones staff set; the provider cannot change them. */
+            coverageZoneIds: string[];
+            homeLocation?: components["schemas"]["GeoPoint"];
+            /** Format: uuid */
+            homeZoneId?: string;
+            skills: components["schemas"]["MyProviderSkill"][];
+            /** @description The categories the provider is activated for now. */
+            activeCategoryCodes: components["schemas"]["Code"][];
+            /** @description The pipeline progress, while the provider is APPLICANT. */
+            application?: components["schemas"]["MyApplicationProgress"];
+            /** @description The checks the provider needs (as AdminProvider.checks), so the app can show what is valid and until when. */
+            checks: components["schemas"]["ProviderCheckStatus"][];
+            /** Format: date-time */
+            createdAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description The provider's own changes. A field that is sent replaces the current value; a field that is left out is unchanged; `yearsOfExperience` and `homeLocation` are removed with null. OPEN-QUESTION (P1.B0-C, Q9): what a provider may change themselves, and what needs staff, is not settled. Placeholder: `languages`, `preferredZoneIds` and `homeLocation` any time before APPLICATION_CLOSED or OFFBOARDED; `fullName`, `firstName`, `yearsOfExperience` and `appliedCategoryCodes` only while APPLICANT (409 `provider-state-conflict` otherwise; staff change them later); coverage zones, skills, levels, stages and documents never (staff, or through document review); the phone number through identity. */
+        MyProviderProfileChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            fullName?: components["schemas"]["FullName"];
+            firstName?: components["schemas"]["FirstName"];
+            languages?: components["schemas"]["LanguageCode"][];
+            yearsOfExperience?: components["schemas"]["YearsOfExperience"] | null;
+            appliedCategoryCodes?: components["schemas"]["Code"][];
+            preferredZoneIds?: string[];
+            homeLocation?: components["schemas"]["GeoPoint"] | null;
+        };
+        /**
+         * @description The media type of the file to upload. It is only checked against the type detected from the bytes (P0.16): a mismatch is rejected. Photos take JPEG and PNG.
+         * @enum {string}
+         */
+        UploadContentType: "image/jpeg" | "image/png" | "application/pdf";
+        /** @description What the client states about a file before uploading it (P0.16). There is no file name: names often hold personal data. Size and type limits are the storage configuration's per file purpose (P0.16, illustrative); a file beyond them is answered with 422 (`file_too_large`, `content_type_not_allowed`). */
+        FileUploadRequest: {
+            contentType: components["schemas"]["UploadContentType"];
+            sizeBytes: number;
+            /** @description The SHA-256 of the file, hexadecimal; the upload URL is bound to it. */
+            sha256: string;
+        };
+        /**
+         * @description PENDING: the upload URL was issued, the content not checked yet. AVAILABLE: the content passed the checks. REJECTED: it failed them and was deleted (upload a new file).
+         * @enum {string}
+         */
+        DocumentFileStatus: "PENDING" | "AVAILABLE" | "REJECTED";
+        /** @description A file of a document or a photo, without its storage key or a name. */
+        DocumentFile: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["DocumentFileStatus"];
+            contentType?: components["schemas"]["UploadContentType"];
+            sizeBytes?: number;
+            /** Format: date-time */
+            uploadedAt?: string;
+        };
+        /** @description A presigned upload: send the file with an HTTP PUT to `url`, with exactly `headers`, before `expiresAt`. The URL is a secret: never log it. The file is not usable until the upload is completed (the `completion` operation), which checks its content. */
+        UploadInstruction: {
+            /** @enum {string} */
+            method: "PUT";
+            /** Format: uri */
+            url: string;
+            /** @description Headers covered by the signature; the upload fails if any is missing or different. */
+            headers: {
+                [key: string]: string[];
+            };
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        FileUpload: {
+            file: components["schemas"]["DocumentFile"];
+            upload: components["schemas"]["UploadInstruction"];
+        };
+        /**
+         * @description The documents of Design §7.2 and §7.3, matching P0.16's file purposes: an identity document (§13.2: Fayda, kebele ID, passport, driving licence; the type is `idTypeCode`), a police clearance and a health certificate. POLICE_CLEARANCE and HEALTH_CERTIFICATE are vetting documents. OPEN-QUESTION (P1.B0-C, Q5): which document types each market needs is not settled. Placeholder: these three kinds everywhere, the identity document's type from the market's ID types, references checked by phone without a document (Q23), and at most 4 files per document (front, back and extra pages), a limit of the API.
+         * @enum {string}
+         */
+        ProviderDocumentKind: "IDENTITY_DOCUMENT" | "POLICE_CLEARANCE" | "HEALTH_CERTIFICATE";
+        /**
+         * @description Where a document is in its review (file header, "Provider document").
+         * @enum {string}
+         */
+        ProviderDocumentStatus: "AWAITING_FILES" | "PENDING_REVIEW" | "VERIFIED" | "REJECTED" | "EXPIRED" | "SUPERSEDED" | "WITHDRAWN";
+        /** @description One of the provider's own documents, as the provider app shows it: never the document number, the reviewer or internal notes, only `messageToProvider` after a rejection. OPEN-QUESTION (P1.B0-C, Q24): whether a provider can download their own document files again is not settled. Placeholder: no; they have the originals. */
+        MyProviderDocument: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ProviderDocumentKind"];
+            idTypeCode?: string;
+            /** Format: date */
+            issuedOn?: string;
+            /** Format: date */
+            expiresOn?: string;
+            status: components["schemas"]["ProviderDocumentStatus"];
+            files: components["schemas"]["DocumentFile"][];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            /** Format: date-time */
+            reviewedAt?: string;
+            messageToProvider?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        MyProviderDocumentList: {
+            /** @description Newest first. */
+            items: components["schemas"]["MyProviderDocument"][];
+        };
+        /** @description The number printed on the document. Sensitive: shown only to staff with the permission for the document's kind, never logged, and never returned to the provider app. OPEN-QUESTION (P1.B0-C, Q11): whether document numbers are stored at all (data minimisation; eKYC, Q22, might need them) and how they are validated per ID type are not settled. Placeholder: optional, stored, no format check, write-only for providers. */
+        DocumentNumber: string;
+        /** @description A new document, before its files. `idTypeCode` is required for IDENTITY_DOCUMENT and not allowed otherwise (422). Dates are local dates as printed on the document. Whether a kind needs `expiresOn` is part of Q5; placeholder: optional, and staff set it at verification when the document shows one. */
+        ProviderDocumentInput: {
+            kind: components["schemas"]["ProviderDocumentKind"];
+            /** @description One of the market's ID types (`listIdTypes`), for example `FAYDA`. */
+            idTypeCode?: string;
+            documentNumber?: components["schemas"]["DocumentNumber"];
+            /** Format: date */
+            issuedOn?: string;
+            /** Format: date */
+            expiresOn?: string;
+        };
+        /** @description A time range on a weekday, every week. */
+        WeeklySlot: {
+            day: components["schemas"]["Weekday"];
+            startTime: components["schemas"]["TimeOfDay"];
+            endTime: components["schemas"]["TimeOfDay"];
+        };
+        /**
+         * @description DAY_OFF: not available that day (Design §7.2 "days off"). CHANGED_HOURS: available that day exactly in `slots`, instead of the weekly pattern.
+         * @enum {string}
+         */
+        AvailabilityExceptionKind: "DAY_OFF" | "CHANGED_HOURS";
+        /** @description A time range on one local day, `startTime` before `endTime`. Availability across midnight (live-in placements, Phase 2) is not modelled yet. */
+        TimeSlot: {
+            startTime: components["schemas"]["TimeOfDay"];
+            endTime: components["schemas"]["TimeOfDay"];
+        };
+        MyAvailabilityException: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            date: string;
+            kind: components["schemas"]["AvailabilityExceptionKind"];
+            slots?: components["schemas"]["TimeSlot"][];
+        };
+        /** @description The provider's own availability, as in AdminProviderAvailability without staff IDs. */
+        MyProviderAvailability: {
+            /**
+             * @description IANA time zone.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            weeklyPattern: components["schemas"]["WeeklySlot"][];
+            exceptions: components["schemas"]["MyAvailabilityException"][];
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description The weekly pattern, replacing the current one: when the provider is willing to work, in their time zone (Design §7.2, §8.6). Slots of one day must not overlap (422). At most 35 slots (5 a day), a limit of the API. OPEN-QUESTION (P1.B0-C, Q14): maximum working hours and rest rules (Design §7.5, §12.3: "configurable by market and service") are not configured. Placeholder: the pattern is accepted as given, and shift limits are checked by assignment when work is offered. Whether a change affects work already committed is P1.C0-C's (placeholder: it does not). */
+        WeeklyPatternInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            slots: components["schemas"]["WeeklySlot"][];
+        };
+        /** @description One day that differs from the weekly pattern. `slots` is required for CHANGED_HOURS and not allowed for DAY_OFF (422). A date in the past, or one that already has an exception, is answered with 422. At most 5 slots, a limit of the API. Several days off in a row are leave (`createMyLeaveRequest`) when the provider needs approval. OPEN-QUESTION (P1.B0-C, Q14): whether a day off needs notice or approval is not settled. Placeholder: none; it applies at once, and work already committed that day is P1.C0-C's. */
+        AvailabilityExceptionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: date */
+            date: string;
+            kind: components["schemas"]["AvailabilityExceptionKind"];
+            slots?: components["schemas"]["TimeSlot"][];
+        };
+        /**
+         * @description Where a leave request is (file header, "Leave request").
+         * @enum {string}
+         */
+        LeaveRequestStatus: "REQUESTED" | "APPROVED" | "DECLINED" | "CANCELLED";
+        MyLeaveRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            startsOn: string;
+            /** Format: date */
+            endsOn: string;
+            status: components["schemas"]["LeaveRequestStatus"];
+            note?: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            messageToProvider?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        MyLeaveRequestPage: {
+            items: components["schemas"]["MyLeaveRequest"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description Whole days of leave, `startsOn` to `endsOn` inclusive, local dates in the provider's time zone. Answered with 422 when `endsOn` is before `startsOn`, `startsOn` has passed, or the days overlap another REQUESTED or APPROVED leave. OPEN-QUESTION (P1.B0-C, Q13): leave rules depend on the employment model (Design §4.2, §19.1, decision D1): leave types and entitlements, half days, notice, whether leave is paid, cancelling approved leave, and what happens to work already committed in the period. Placeholder: whole days, no types or entitlements, staff approval, the provider may cancel before it starts, and approving it does not release committed work (P1.C0-C). */
+        LeaveRequestInput: {
+            /** Format: date */
+            startsOn: string;
+            /** Format: date */
+            endsOn: string;
+            /** @description Optional, shown to staff. Never health details: a reason is not needed (Q13). */
+            note?: string;
+        };
+        /** @description A provider in a staff list. No phone number, photo or location. */
+        AdminProviderSummary: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["ProviderStatus"];
+            currentStage?: components["schemas"]["PipelineStage"];
+            fullName: components["schemas"]["FullName"];
+            firstName: components["schemas"]["FirstName"];
+            applicationChannel: components["schemas"]["ApplicationChannel"];
+            appliedCategoryCodes: components["schemas"]["Code"][];
+            activeCategoryCodes: components["schemas"]["Code"][];
+            /** Format: uuid */
+            homeZoneId?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        AdminProviderPage: {
+            items: components["schemas"]["AdminProviderSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
+         * @description How an application staff record reached us.
+         * @enum {string}
+         */
+        AssistedApplicationChannel: "FIELD_AGENT" | "REFERRAL" | "WALK_IN";
+        /** @description An application staff record: from a field agent, a referral or a walk-in (Design §7.3 step 1), or for a provider who cannot use a smartphone (§7.1 fallbacks). */
+        AdminProviderInput: {
+            applicationChannel: components["schemas"]["AssistedApplicationChannel"];
+            fullName: components["schemas"]["FullName"];
+            firstName: components["schemas"]["FirstName"];
+            phoneNumber: components["schemas"]["PhoneNumber"];
+            languages?: components["schemas"]["LanguageCode"][];
+            yearsOfExperience?: components["schemas"]["YearsOfExperience"];
+            appliedCategoryCodes: components["schemas"]["Code"][];
+            preferredZoneIds?: string[];
+            homeLocation?: components["schemas"]["GeoPoint"];
+            /** @description Internal, for example which field agent met the applicant; never personal data. */
+            note?: string;
+        };
+        /** @description Who did something. `staffId` only for STAFF. */
+        ProviderActor: {
+            /** @enum {string} */
+            type: "PROVIDER" | "STAFF" | "SYSTEM";
+            /** Format: uuid */
+            staffId?: string;
+        };
+        /** @description A skill the provider holds, as staff see it, with the certification level reached (Design §7.2, §7.4) and who recorded it. */
+        ProviderSkill: {
+            code: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            certificationLevel?: components["schemas"]["CertificationLevelCode"];
+            recordedBy: components["schemas"]["ProviderActor"];
+            /** Format: date-time */
+            recordedAt: string;
+        };
+        /** @description A category the provider is or was activated for (Design §7.3 step 9). `active` is false once deactivated; activating it again starts a new entry. */
+        CategoryActivation: {
+            categoryCode: components["schemas"]["Code"];
+            active: boolean;
+            activatedBy: components["schemas"]["ProviderActor"];
+            /** Format: date-time */
+            activatedAt: string;
+            deactivatedBy?: components["schemas"]["ProviderActor"];
+            /** Format: date-time */
+            deactivatedAt?: string;
+            /** @description Internal. */
+            deactivationReason?: string;
+        };
+        /** @enum {string} */
+        StageOutcome: "PASSED" | "FAILED";
+        /** @description The latest outcome of a pipeline stage, with who recorded it and when (Design §7.3). Earlier outcomes are in the record's history. Stages never recorded are not listed. */
+        AdminStageRecord: {
+            stage: components["schemas"]["PipelineStage"];
+            outcome: components["schemas"]["StageOutcome"];
+            recordedBy: components["schemas"]["ProviderActor"];
+            /** Format: date-time */
+            recordedAt: string;
+            /**
+             * Format: uuid
+             * @description The verified document the outcome is based on, for the document stages.
+             */
+            documentId?: string;
+            /** @description Internal, for example what the screening call covered. Never health details, ID numbers or referees' contact details. */
+            note?: string;
+        };
+        AdminPipeline: {
+            /** @description The earliest stage the applicant still needs that is not PASSED (Q3); absent once the provider is activated, and for closed applications. */
+            currentStage?: components["schemas"]["PipelineStage"];
+            /** @description The recorded stages in pipeline order. POLICE_CLEARANCE and HEALTH_CHECK are left out for callers without `provider.view-vetting-details` (listed in `withheld`). */
+            stages: components["schemas"]["AdminStageRecord"][];
+        };
+        /**
+         * @description A section left out of the response because the caller lacks its permission. VETTING_DETAILS (`provider.view-vetting-details`): the POLICE_CLEARANCE and HEALTH_CHECK stage records, and documents of kinds POLICE_CLEARANCE and HEALTH_CERTIFICATE. IDENTITY_DOCUMENT_NUMBERS (`provider.view-identity-documents`): `documentNumber` of identity documents.
+         * @enum {string}
+         */
+        WithheldSection: "VETTING_DETAILS" | "IDENTITY_DOCUMENT_NUMBERS";
+        /** @description Every section this response leaves out for the caller, whatever the record holds. Absent when nothing is withheld. */
+        Withheld: components["schemas"]["WithheldSection"][];
+        /** @description A provider record as staff see it (Design §7.2, §7.3, §9.1). Never includes the home location's coordinates (`getProviderHomeLocation`) or documents (`listProviderDocuments`). Withholding follows the module's rules (file header): vetting stage records are left out without `provider.view-vetting-details`, and every response that includes them is recorded in the AuditLog as an access. */
+        AdminProvider: {
+            /** Format: uuid */
+            id: string;
+            /** @description The provider's reference in the market, for example `PV-3K7M-9Q2D`. */
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["ProviderStatus"];
+            /** @description The internal reason of the last suspension, reinstatement, offboarding or closure. Never shown to the provider. */
+            statusReason?: string;
+            /** Format: date-time */
+            statusChangedAt: string;
+            applicationChannel: components["schemas"]["ApplicationChannel"];
+            /**
+             * Format: uuid
+             * @description The provider account (identity) the record is linked to, once the person has signed in to the provider app (Q10). Absent until then.
+             */
+            accountId?: string;
+            fullName: components["schemas"]["FullName"];
+            firstName: components["schemas"]["FirstName"];
+            phoneNumber: components["schemas"]["PhoneNumber"];
+            languages: components["schemas"]["LanguageCode"][];
+            yearsOfExperience?: components["schemas"]["YearsOfExperience"];
+            photo?: components["schemas"]["ProviderPhoto"];
+            /** @description The categories the provider applied to work in; they decide the stages needed. */
+            appliedCategoryCodes: components["schemas"]["Code"][];
+            /** @description The work areas the provider prefers (Design §7.2), as they stated them. */
+            preferredZoneIds: string[];
+            /** @description The coverage zones staff set for the provider: the area assignment checks an address against (Design §8.1 "coverage area"). */
+            coverageZoneIds: string[];
+            /** @description Whether a home location is recorded (its coordinates are not in the record). */
+            hasHomeLocation: boolean;
+            /**
+             * Format: uuid
+             * @description The coverage zone the home location falls in. Absent when it falls in none.
+             */
+            homeZoneId?: string;
+            skills: components["schemas"]["ProviderSkill"][];
+            categoryActivations: components["schemas"]["CategoryActivation"][];
+            pipeline: components["schemas"]["AdminPipeline"];
+            /** @description The checks the provider needs, in pipeline order: every stage the market's requirement sets name for the risk tiers of the services in the provider's applied and activated categories. */
+            checks: components["schemas"]["ProviderCheckStatus"][];
+            withheld?: components["schemas"]["Withheld"];
+            /** Format: date-time */
+            createdAt: string;
+            createdBy?: components["schemas"]["ProviderActor"];
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description The record's optimistic-lock version. Every change of the record bumps it, including stage outcomes, skills, activations and status changes, but not its documents, availability or leave requests, which have their own. */
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description A search by phone number or name (`searchAdminProviders`), at least one of them. Both are personal data: never logged, kept in the AuditLog only as Q21 says. */
+        AdminProviderSearch: {
+            phoneNumber?: components["schemas"]["PhoneNumber"];
+            /** @description Part of the full name, matched case-insensitively. */
+            name?: string;
+            /** @description Only providers in one of these statuses. Absent means every status. */
+            status?: components["schemas"]["ProviderStatus"][];
+            /** @description The most items to return (default 50). */
+            limit?: number;
+            /** @description The `nextCursor` of the previous page, sent with the same search. */
+            cursor?: string;
+        } | unknown | unknown;
+        /** @description Staff changes to a record. A field that is sent replaces the current value; a field that is left out is unchanged; `yearsOfExperience` and `homeLocation` are removed with null. `phoneNumber` can be changed only while no account is linked (409 otherwise): once the person has signed in, their number is their account's, changed through identity with step-up (Design §15.10, Q10). */
+        AdminProviderChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, kept in the history; required once the provider is ACTIVE (400 without it). Internal; never include personal data. */
+            reason?: string;
+            fullName?: components["schemas"]["FullName"];
+            firstName?: components["schemas"]["FirstName"];
+            phoneNumber?: components["schemas"]["PhoneNumber"];
+            languages?: components["schemas"]["LanguageCode"][];
+            yearsOfExperience?: components["schemas"]["YearsOfExperience"] | null;
+            appliedCategoryCodes?: components["schemas"]["Code"][];
+            preferredZoneIds?: string[];
+            coverageZoneIds?: string[];
+            /** @description Sets or removes the home location. Writing it does not need `provider.view-home-location`, and the response never shows it. */
+            homeLocation?: components["schemas"]["GeoPoint"] | null;
+        };
+        /** @description The exact home location (Design §7.2: used for distance, never shown to customers), for staff with `provider.view-home-location`; every read is recorded in the AuditLog. OPEN-QUESTION (P1.B0-C, Q12): who may see exact coordinates, and whether assignment may use a coarser point, are not settled. Placeholder: staff with the permission, through this read only; the provider sees their own; distance is computed in the backend (P1.C1) and only the approximate distance is ever shown. */
+        ProviderHomeLocation: {
+            location: components["schemas"]["GeoPoint"];
+            /**
+             * Format: uuid
+             * @description The coverage zone it falls in. Absent when none.
+             */
+            zoneId?: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /**
+         * @description The stages staff record; APPLICATION and ACTIVATION are recorded by the system.
+         * @enum {string}
+         */
+        RecordableStage: "SCREENING_CALL" | "INTERVIEW_AND_SKILLS_ASSESSMENT" | "IDENTITY_AND_DOCUMENT_VERIFICATION" | "REFERENCE_CHECKS" | "POLICE_CLEARANCE" | "HEALTH_CHECK" | "TRAINING";
+        StageOutcomeInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            stage: components["schemas"]["RecordableStage"];
+            outcome: components["schemas"]["StageOutcome"];
+            /**
+             * Format: uuid
+             * @description Required to pass IDENTITY_AND_DOCUMENT_VERIFICATION, POLICE_CLEARANCE and HEALTH_CHECK: the provider's VERIFIED document of kind IDENTITY_DOCUMENT, POLICE_CLEARANCE or HEALTH_CERTIFICATE (422 `document_not_verified` at `/documentId` otherwise). Not allowed for the other stages.
+             */
+            documentId?: string;
+            /** @description Internal. Required when recording FAILED, and when replacing an earlier outcome (400 without it). Never health details, ID numbers or referees' contact details. */
+            note?: string;
+        };
+        ProviderSkillInput: {
+            code: components["schemas"]["Code"];
+            certificationLevel?: components["schemas"]["CertificationLevelCode"];
+        };
+        /** @description The provider's complete set of skills, replacing the current one. A skill whose level is unchanged keeps its `recordedBy` and `recordedAt`. */
+        ProviderSkillsInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            skills: components["schemas"]["ProviderSkillInput"][];
+            /** @description How the skills were assessed. Internal; never include personal data. */
+            note?: string;
+        };
+        CategoryActivationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            categoryCodes: components["schemas"]["Code"][];
+            /** @description Internal; never include personal data. */
+            note?: string;
+        };
+        /** @description A staff action on a provider record that needs a reason. */
+        ProviderActionReason: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, kept in the history. Internal: never shown to the provider, never personal data or health details. */
+            reason: string;
+        };
+        /**
+         * @description Why a provider is not eligible. PROVIDER_NOT_ACTIVE: the status is not ACTIVE. CATEGORY_NOT_ACTIVATED: not activated for the service's category. SKILL_MISSING: no skill of the category (Q8). CHECK_NOT_SATISFIED: a stage the service's risk tier requires is not satisfied (`stage` says which; never whether it failed, was not done or expired).
+         * @enum {string}
+         */
+        ProviderEligibilityReasonCode: "PROVIDER_NOT_ACTIVE" | "CATEGORY_NOT_ACTIVATED" | "SKILL_MISSING" | "CHECK_NOT_SATISFIED";
+        ProviderEligibilityReason: {
+            code: components["schemas"]["ProviderEligibilityReasonCode"];
+            stage?: components["schemas"]["PipelineStage"];
+            categoryCode?: components["schemas"]["Code"];
+        };
+        /** @description Whether the provider record meets a service's requirements now (file header, "Activation and eligibility"): every reason is listed, not only the first. Coverage, distance, availability, holds and workload are not part of it (P1.C0-C). */
+        ProviderEligibility: {
+            /** Format: uuid */
+            providerId: string;
+            serviceCode: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            riskTierCode: components["schemas"]["Code"];
+            eligible: boolean;
+            /** @description Empty when eligible. */
+            reasons: components["schemas"]["ProviderEligibilityReason"][];
+            /**
+             * Format: date
+             * @description When eligible: the earliest `validUntil` of the checks it rests on, the last day it holds unless a newer document is verified. Absent when nothing expires.
+             */
+            eligibleUntil?: string;
+            /** Format: date-time */
+            checkedAt: string;
+        };
+        /** @description The checks a risk tier requires in the market (Design §3.2, §13.1, Q4). */
+        RiskTierRequirement: {
+            riskTierCode: components["schemas"]["Code"];
+            /** @description The stages that must be satisfied, in pipeline order. */
+            requiredStages: components["schemas"]["RecordableStage"][];
+            /** @description Whether activating a category with a service of this tier needs `provider.manage-vetting` (enhanced-tier approvals, Design §9.2). */
+            vettingApprovalRequired: boolean;
+            /** @description True while the requirement set is a placeholder, not confirmed for the market. */
+            illustrative: boolean;
+        };
+        CertificationLevel: {
+            code: components["schemas"]["CertificationLevelCode"];
+            names: components["schemas"]["LocalizedNames"];
+        };
+        /** @description A skill the market recognises, in the category it qualifies for (Q8), with its certification levels from lowest to highest (Q7). */
+        SkillDefinition: {
+            code: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            names: components["schemas"]["LocalizedNames"];
+            certificationLevels: components["schemas"]["CertificationLevel"][];
+            illustrative: boolean;
+        };
+        /** @description The market's provider configuration, seeded by migration (AGENTS.md, seed data): requirement sets per risk tier, skills and their certification levels, and the expiry warning window. OPEN-QUESTION (P1.B0-C, Q7): the certification levels of each skill, and whether a service needs a minimum level, are not settled (Design §7.4 says only "for example Level 1, 2 and 3", which "can change eligibility"). Placeholder: ILLUSTRATIVE `level-1` to `level-3` per skill, and no minimum level for eligibility. OPEN-QUESTION (P1.B0-C, Q8): the skill vocabulary, and which skills a service needs, are not configured anywhere (the pay book matches skill codes such as `cleaner`, the catalogue has none). Placeholder: ILLUSTRATIVE skills per market, each qualifying for one category, and a provider needs any skill of the service's category. */
+        ProviderRequirements: {
+            /** @description Days before a document's `expiresOn` that it enters the expiring queue and the provider is warned (Q6; 30 from Plan P1.B1 and Design §8.3). */
+            documentExpiryWarningDays: number;
+            /** @description True while the window is the plan's value, not confirmed for the market. */
+            documentExpiryWarningDaysIllustrative: boolean;
+            riskTiers: components["schemas"]["RiskTierRequirement"][];
+            skills: components["schemas"]["SkillDefinition"][];
+        };
+        /** @description A provider's document as staff see it. Documents of kinds POLICE_CLEARANCE and HEALTH_CERTIFICATE exist for staff only with `provider.view-vetting-details`; `documentNumber` of an identity document is left out without `provider.view-identity-documents` (`withheld` says so). Every response that includes a document number or a vetting document is recorded in the AuditLog as an access. Files are fetched one at a time with `createProviderDocumentFileDownloadUrl`. */
+        AdminProviderDocument: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            providerReference: components["schemas"]["Reference"];
+            kind: components["schemas"]["ProviderDocumentKind"];
+            idTypeCode?: string;
+            documentNumber?: components["schemas"]["DocumentNumber"];
+            /** Format: date */
+            issuedOn?: string;
+            /**
+             * Format: date
+             * @description The last day the document is valid (Q6).
+             */
+            expiresOn?: string;
+            status: components["schemas"]["ProviderDocumentStatus"];
+            /** @description In upload order. REJECTED files stay listed, without content. */
+            files: components["schemas"]["DocumentFile"][];
+            createdBy: components["schemas"]["ProviderActor"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            reviewedBy?: components["schemas"]["ProviderActor"];
+            /** Format: date-time */
+            reviewedAt?: string;
+            /** @description Internal note of the verification or reason of the rejection or withdrawal. */
+            reviewNote?: string;
+            /** @description What the provider was told about a rejection. */
+            messageToProvider?: string;
+            /**
+             * Format: date-time
+             * @description When the expiry warning is (or was) due, for a VERIFIED document with an expiry.
+             */
+            expiryWarningAt?: string;
+            withheld?: components["schemas"]["Withheld"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminProviderDocumentList: {
+            /** @description Newest first. */
+            items: components["schemas"]["AdminProviderDocument"][];
+            withheld?: components["schemas"]["Withheld"];
+        };
+        AdminProviderDocumentPage: {
+            items: components["schemas"]["AdminProviderDocument"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+            withheld?: components["schemas"]["Withheld"];
+        };
+        /** @description A short-lived signed URL to one file (P0.16, Design §16). A secret: never log, cache or share it; it stops working at `expiresAt`. */
+        DownloadUrl: {
+            /** Format: uri */
+            url: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        /** @description Staff confirm the document is genuine and readable, and the dates as printed on it; a date sent replaces the one entered at upload. */
+        DocumentVerificationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: date */
+            issuedOn?: string;
+            /** Format: date */
+            expiresOn?: string;
+            /** @description Internal; never health details or the document's number. */
+            note?: string;
+        };
+        DocumentRejectionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Internal, kept in the history; never health details or the document's number. */
+            reason: string;
+            /** @description What the provider is told, for example that the photo is unreadable. */
+            messageToProvider: string;
+        };
+        AdminAvailabilityException: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            date: string;
+            kind: components["schemas"]["AvailabilityExceptionKind"];
+            slots?: components["schemas"]["TimeSlot"][];
+            createdBy: components["schemas"]["ProviderActor"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description The provider's availability as staff see it: the weekly pattern and the exceptions from today on, in `timeZone` (the provider's city). Approved leave is in the leave requests; `getProviderAvailabilityCalendar` combines them. */
+        AdminProviderAvailability: {
+            /** Format: uuid */
+            providerId: string;
+            /**
+             * @description IANA time zone.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            weeklyPattern: components["schemas"]["WeeklySlot"][];
+            /** @description From today on, by date. */
+            exceptions: components["schemas"]["AdminAvailabilityException"][];
+            /** Format: date-time */
+            updatedAt: string;
+            updatedBy?: components["schemas"]["ProviderActor"];
+            /** @description The availability's own optimistic-lock version: every change of the pattern or the exceptions bumps it. */
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /**
+         * @description What decided the day: the weekly pattern, a CHANGED_HOURS exception, a DAY_OFF exception or approved leave (which wins over everything).
+         * @enum {string}
+         */
+        AvailabilityDaySource: "WEEKLY_PATTERN" | "CHANGED_HOURS" | "DAY_OFF" | "LEAVE";
+        AvailabilityWindow: {
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+        };
+        AvailabilityDay: {
+            /** Format: date */
+            date: string;
+            source: components["schemas"]["AvailabilityDaySource"];
+            /** @description The times the provider is willing to work that day, as instants. Empty when none. */
+            windows: components["schemas"]["AvailabilityWindow"][];
+        };
+        /** @description When the provider is willing to work, day by day: the weekly pattern, with exceptions and approved leave applied (Design §8.6, "one availability source"). Committed occurrences, holds and travel buffers are the assignment module's (P1.C0-C), which subtracts them from this; assignment, binding prices and offer building read this calendar, never their own copy. OPEN-QUESTION (P1.B0-C, Q14): whether public holidays change a provider's availability is not settled. Placeholder: no; providers add a day off. */
+        AvailabilityCalendar: {
+            /** Format: uuid */
+            providerId: string;
+            /** @description IANA time zone. */
+            timeZone: string;
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            days: components["schemas"]["AvailabilityDay"][];
+        };
+        AdminLeaveRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            providerReference: components["schemas"]["Reference"];
+            /** Format: date */
+            startsOn: string;
+            /** Format: date */
+            endsOn: string;
+            status: components["schemas"]["LeaveRequestStatus"];
+            /** @description The provider's note, if any. */
+            note?: string;
+            requestedBy: components["schemas"]["ProviderActor"];
+            /** Format: date-time */
+            requestedAt: string;
+            decidedBy?: components["schemas"]["ProviderActor"];
+            /**
+             * Format: date-time
+             * @description When it was approved, declined or cancelled.
+             */
+            decidedAt?: string;
+            /** @description Internal. */
+            decisionNote?: string;
+            messageToProvider?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminLeaveRequestPage: {
+            items: components["schemas"]["AdminLeaveRequest"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        LeaveDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Internal, kept in the history; never health details. */
+            note?: string;
+            /** @description What the provider is told, for example why the leave was declined. */
+            messageToProvider?: string;
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -2684,6 +4563,40 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 409, with one of three problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:provider-state-conflict`: the record's current state does not allow this, for example suspending an applicant or changing an offboarded record; retrying does not help. `urn:home-service:problem:provider-duplicate`: another open provider record of the market has this phone number (Q2); find it with `searchAdminProviders`. */
+        ProviderConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Well-formed, but not acceptable: for example a category, zone, skill or ID type the market does not have, overlapping slots, a stage that needs a verified document, or uploaded content that failed the storage checks. `errors` says what, with a stable code per item. */
+        ProviderInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Unprocessable Content",
+                 *       "status": 422,
+                 *       "detail": "The activation requirements are not met.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+                 *       "errors": [
+                 *         {
+                 *           "pointer": "/categoryCodes/0",
+                 *           "code": "stage_not_satisfied"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -2720,6 +4633,54 @@ export interface components {
          * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
          */
         InvoiceId: string;
+        /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+        FileId: string;
+        DocumentId: string;
+        AvailabilityExceptionId: string;
+        /** @description The availability's `lockVersion` as read (409 `concurrent-change` if it is stale). A number, never personal data. */
+        AvailabilityLockVersion: components["schemas"]["LockVersion"];
+        LeaveRequestId: string;
+        /** @description Only providers in one of these statuses. Default: APPLICANT, ACTIVE and SUSPENDED. */
+        ProviderStatusFilter: components["schemas"]["ProviderStatus"][];
+        /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). */
+        PipelineStageFilter: components["schemas"]["PipelineStage"];
+        /** @description Only providers activated for this category, or applying for it. */
+        ActivatedCategoryFilter: components["schemas"]["Code"];
+        /** @description Only providers who hold this skill. */
+        SkillFilter: components["schemas"]["Code"];
+        /** @description Only providers whose coverage zones include this zone. */
+        CoverageZoneFilter: string;
+        /** @description Only the provider with this reference, as read out on the phone (Design §15.9). */
+        ProviderReferenceFilter: components["schemas"]["Reference"];
+        ProviderId: string;
+        /**
+         * @description The catalogue category's code.
+         * @example cleaning
+         */
+        CategoryCode: components["schemas"]["Code"];
+        /**
+         * @description The service to check the provider against.
+         * @example house-cleaning
+         */
+        EligibilityServiceCode: components["schemas"]["Code"];
+        /** @description Only documents in one of these statuses. Default: PENDING_REVIEW (the review queue), or VERIFIED when `expiresBefore` is given (the expiring queue). */
+        DocumentStatusFilter: components["schemas"]["ProviderDocumentStatus"][];
+        /** @description Only documents of this kind. POLICE_CLEARANCE and HEALTH_CERTIFICATE need `provider.view-vetting-details` (403 without it, the same body as every refusal). */
+        DocumentKindFilter: components["schemas"]["ProviderDocumentKind"];
+        /** @description Only documents whose `expiresOn` is before this date (local date in the market), soonest first: the "expiring provider documents" queue of Design §8.3. Admin sends today plus the market's `documentExpiryWarningDays`. */
+        ExpiresBeforeFilter: string;
+        /**
+         * @description The first local date of the calendar, in the provider's time zone.
+         * @example 2027-01-11
+         */
+        CalendarFrom: string;
+        /**
+         * @description The last local date, inclusive: at most 34 days after `from` (35 days in all), a limit of the API, not a business rule. A longer range, or one ending before `from`, is answered with 400.
+         * @example 2027-01-17
+         */
+        CalendarTo: string;
+        /** @description Only leave requests in one of these statuses (the queue defaults to REQUESTED). */
+        LeaveStatusFilter: components["schemas"]["LeaveRequestStatus"][];
     };
     requestBodies: never;
     headers: {
@@ -2733,6 +4694,8 @@ export interface components {
          * @example 60
          */
         RetryAfter: number;
+        /** @description `no-store`: the response holds a signed URL or exact coordinates, which no browser, proxy or app cache may keep. */
+        NoStore: "no-store";
     };
     pathItems: never;
 }
@@ -5253,6 +7216,2161 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    submitMyProviderApplication: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyProviderApplicationInput"];
+            };
+        };
+        responses: {
+            /** @description The new provider record. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    getMyProviderProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateMyProviderProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyProviderProfileChanges"];
+            };
+        };
+        responses: {
+            /** @description The changed record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    requestMyProviderPhotoUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description The pending file and where to upload it. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    completeMyProviderPhotoUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The record with the new photo. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    listMyProviderDocuments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's documents. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderDocumentList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMyProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderDocumentInput"];
+            };
+        };
+        responses: {
+            /** @description The new document. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    requestMyProviderDocumentFileUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description The pending file and where to upload it. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    completeMyProviderDocumentFileUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document with the file. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    submitMyProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The submitted document. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    getMyProviderAvailability: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The availability. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderAvailability"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceMyWeeklyAvailability: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WeeklyPatternInput"];
+            };
+        };
+        responses: {
+            /** @description The availability. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderAvailability"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    createMyAvailabilityException: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityExceptionInput"];
+            };
+        };
+        responses: {
+            /** @description The availability, with the exception. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderAvailability"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    deleteMyAvailabilityException: {
+        parameters: {
+            query: {
+                /** @description The availability's `lockVersion` as read (409 `concurrent-change` if it is stale). A number, never personal data. */
+                lockVersion: components["parameters"]["AvailabilityLockVersion"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                exceptionId: components["parameters"]["AvailabilityExceptionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The availability, without the exception. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderAvailability"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    listMyLeaveRequests: {
+        parameters: {
+            query?: {
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of leave requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyLeaveRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMyLeaveRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The leave request. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyLeaveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    cancelMyLeaveRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                leaveRequestId: components["parameters"]["LeaveRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The cancelled leave request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyLeaveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    listAdminProviders: {
+        parameters: {
+            query?: {
+                /** @description Only providers in one of these statuses. Default: APPLICANT, ACTIVE and SUSPENDED. */
+                status?: components["parameters"]["ProviderStatusFilter"];
+                /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). */
+                stage?: components["parameters"]["PipelineStageFilter"];
+                /** @description Only providers activated for this category, or applying for it. */
+                categoryCode?: components["parameters"]["ActivatedCategoryFilter"];
+                /** @description Only providers who hold this skill. */
+                skill?: components["parameters"]["SkillFilter"];
+                /** @description Only providers whose coverage zones include this zone. */
+                zoneId?: components["parameters"]["CoverageZoneFilter"];
+                /** @description Only the provider with this reference, as read out on the phone (Design §15.9). */
+                reference?: components["parameters"]["ProviderReferenceFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of providers. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAdminProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminProviderInput"];
+            };
+        };
+        responses: {
+            /** @description The new provider record. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    searchAdminProviders: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminProviderSearch"];
+            };
+        };
+        responses: {
+            /** @description A page of matching providers. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAdminProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminProviderChanges"];
+            };
+        };
+        responses: {
+            /** @description The changed record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    requestProviderPhotoUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description The pending file and where to upload it. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    completeProviderPhotoUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The record with the new photo. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    getProviderHomeLocation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The home location. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderHomeLocation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    recordProviderStageOutcome: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StageOutcomeInput"];
+            };
+        };
+        responses: {
+            /** @description The record with the outcome. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    replaceProviderSkills: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderSkillsInput"];
+            };
+        };
+        responses: {
+            /** @description The record with the skills. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    activateProviderCategories: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryActivationInput"];
+            };
+        };
+        responses: {
+            /** @description The record with the activations. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    deactivateProviderCategory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                /**
+                 * @description The catalogue category's code.
+                 * @example cleaning
+                 */
+                categoryCode: components["parameters"]["CategoryCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 9,
+                 *       "reason": "Asked to stop taking cleaning work."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ProviderActionReason"];
+            };
+        };
+        responses: {
+            /** @description The record with the activation ended. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    suspendProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 9,
+                 *       "reason": "Suspended while a quality complaint is investigated."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ProviderActionReason"];
+            };
+        };
+        responses: {
+            /** @description The suspended record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    reinstateProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 10,
+                 *       "reason": "Complaint resolved in the provider's favour."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ProviderActionReason"];
+            };
+        };
+        responses: {
+            /** @description The active record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    offboardProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 13,
+                 *       "reason": "Left to work in another city."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ProviderActionReason"];
+            };
+        };
+        responses: {
+            /** @description The offboarded record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    closeProviderApplication: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "reason": "The applicant decided not to continue."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ProviderActionReason"];
+            };
+        };
+        responses: {
+            /** @description The closed record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProvider"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    getProviderEligibility: {
+        parameters: {
+            query: {
+                /**
+                 * @description The service to check the provider against.
+                 * @example house-cleaning
+                 */
+                serviceCode: components["parameters"]["EligibilityServiceCode"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The eligibility. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderEligibility"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    getProviderRequirements: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requirements. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderRequirements"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listProviderDocuments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's documents. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocumentList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderDocumentInput"];
+            };
+        };
+        responses: {
+            /** @description The new document. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    listAdminProviderDocuments: {
+        parameters: {
+            query?: {
+                /** @description Only documents in one of these statuses. Default: PENDING_REVIEW (the review queue), or VERIFIED when `expiresBefore` is given (the expiring queue). */
+                status?: components["parameters"]["DocumentStatusFilter"];
+                /** @description Only documents of this kind. POLICE_CLEARANCE and HEALTH_CERTIFICATE need `provider.view-vetting-details` (403 without it, the same body as every refusal). */
+                kind?: components["parameters"]["DocumentKindFilter"];
+                /** @description Only documents whose `expiresOn` is before this date (local date in the market), soonest first: the "expiring provider documents" queue of Design §8.3. Admin sends today plus the market's `documentExpiryWarningDays`. */
+                expiresBefore?: components["parameters"]["ExpiresBeforeFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the queue. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocumentPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    requestProviderDocumentFileUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description The pending file and where to upload it. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    completeProviderDocumentFileUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The document with the file. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    createProviderDocumentFileDownloadUrl: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+                /** @description The file's ID, from the upload (`FileUpload.file.id`). */
+                fileId: components["parameters"]["FileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signed URL. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadUrl"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    submitProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The submitted document. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    verifyProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentVerificationInput"];
+            };
+        };
+        responses: {
+            /** @description The verified document. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    rejectProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentRejectionInput"];
+            };
+        };
+        responses: {
+            /** @description The rejected document. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    withdrawProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "reason": "Started for the wrong applicant."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ProviderActionReason"];
+            };
+        };
+        responses: {
+            /** @description The withdrawn document. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    getProviderAvailability: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The availability. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderAvailability"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceProviderWeeklyAvailability: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WeeklyPatternInput"];
+            };
+        };
+        responses: {
+            /** @description The availability. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderAvailability"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    createProviderAvailabilityException: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityExceptionInput"];
+            };
+        };
+        responses: {
+            /** @description The availability, with the exception. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderAvailability"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    deleteProviderAvailabilityException: {
+        parameters: {
+            query: {
+                /** @description The availability's `lockVersion` as read (409 `concurrent-change` if it is stale). A number, never personal data. */
+                lockVersion: components["parameters"]["AvailabilityLockVersion"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                exceptionId: components["parameters"]["AvailabilityExceptionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The availability, without the exception. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderAvailability"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    getProviderAvailabilityCalendar: {
+        parameters: {
+            query: {
+                /**
+                 * @description The first local date of the calendar, in the provider's time zone.
+                 * @example 2027-01-11
+                 */
+                from: components["parameters"]["CalendarFrom"];
+                /**
+                 * @description The last local date, inclusive: at most 34 days after `from` (35 days in all), a limit of the API, not a business rule. A longer range, or one ending before `from`, is answered with 400.
+                 * @example 2027-01-17
+                 */
+                to: components["parameters"]["CalendarTo"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The calendar. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailabilityCalendar"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listProviderLeaveRequests: {
+        parameters: {
+            query?: {
+                /** @description Only leave requests in one of these statuses (the queue defaults to REQUESTED). */
+                status?: components["parameters"]["LeaveStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of leave requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLeaveRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createProviderLeaveRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The leave request. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLeaveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    listAdminLeaveRequests: {
+        parameters: {
+            query?: {
+                /** @description Only leave requests in one of these statuses (the queue defaults to REQUESTED). */
+                status?: components["parameters"]["LeaveStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the queue. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLeaveRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    approveLeaveRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                leaveRequestId: components["parameters"]["LeaveRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The approved leave request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLeaveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    declineLeaveRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                leaveRequestId: components["parameters"]["LeaveRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "note": "Recurring plans in the zone have no cover that week.",
+                 *       "messageToProvider": "We cannot cover your regular visits that week. Please call us to agree other dates."
+                 *     }
+                 */
+                "application/json": components["schemas"]["LeaveDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The declined leave request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLeaveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
+    cancelProviderLeaveRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                leaveRequestId: components["parameters"]["LeaveRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "note": "The provider called to cancel."
+                 *     }
+                 */
+                "application/json": components["schemas"]["LeaveDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The cancelled leave request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLeaveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
         };
     };
 }
