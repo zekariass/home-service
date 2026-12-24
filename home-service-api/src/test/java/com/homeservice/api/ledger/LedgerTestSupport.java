@@ -1,6 +1,8 @@
 package com.homeservice.api.ledger;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -11,6 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -65,6 +68,46 @@ final class LedgerTestSupport {
 		catch (RuntimeException failure) {
 			return failure;
 		}
+	}
+
+	/**
+	 * Inserts a ledger transaction header directly, as a bug or a manual change might, and returns
+	 * nothing useful: callers expect the database to refuse it or to check it at commit.
+	 */
+	static int insertHeader(JdbcClient jdbc, UUID id, UUID marketId, String currency, String rule, String sourceKey,
+			@Nullable UUID earningId, @Nullable UUID reversesTransactionId) {
+		return jdbc.sql("""
+				insert into ledger_transactions (id, market_id, source_key, posting_rule, reference_type, reference_id,
+				  currency, earning_id, reverses_transaction_id, actor_type, actor_id, posted_at)
+				values (:id, :marketId, :sourceKey, :rule, 'test.manual', :referenceId, :currency, :earningId,
+				  :reversesTransactionId, 'STAFF', 'staff-test', :postedAt)""")
+			.param("id", id)
+			.param("marketId", marketId)
+			.param("sourceKey", sourceKey)
+			.param("rule", rule)
+			.param("referenceId", UuidV7.next())
+			.param("currency", currency)
+			.param("earningId", earningId)
+			.param("reversesTransactionId", reversesTransactionId)
+			.param("postedAt", OffsetDateTime.parse("2026-12-20T10:00:00Z"))
+			.update();
+	}
+
+	/** Inserts one entry directly. */
+	static int insertEntry(JdbcClient jdbc, UUID marketId, UUID transactionId, int lineNo, UUID accountId, String side,
+			String amount, String currency) {
+		return jdbc.sql("""
+				insert into ledger_entries (id, market_id, transaction_id, line_no, account_id, side, amount, currency)
+				values (:id, :marketId, :transactionId, :lineNo, :accountId, :side, :amount, :currency)""")
+			.param("id", UuidV7.next())
+			.param("marketId", marketId)
+			.param("transactionId", transactionId)
+			.param("lineNo", lineNo)
+			.param("accountId", accountId)
+			.param("side", side)
+			.param("amount", new BigDecimal(amount))
+			.param("currency", currency)
+			.update();
 	}
 
 	/** Every message in the cause chain, so a test can find the database's error under Spring's wrappers. */

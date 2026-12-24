@@ -29,4 +29,13 @@ public record ProviderBalancesView(UUID providerId, String currency, Money pendi
 		Objects.requireNonNull(tips, "tips");
 	}
 
+	/**
+	 * For logs and messages: the currency only, never the provider's ID or the balances (personal
+	 * financial data must not reach logs).
+	 */
+	@Override
+	public String toString() {
+		return "ProviderBalancesView[currency=" + this.currency + "]";
+	}
+
 }

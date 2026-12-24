@@ -46,6 +46,16 @@ public record EarningView(UUID id, String sourceKey, UUID providerId, LedgerRefe
 		Objects.requireNonNull(updatedAt, "updatedAt");
 	}
 
+	/**
+	 * For logs and messages: its ID, reference, status, currency and version, never the provider's ID or amounts (personal financial
+	 * data must not reach logs).
+	 */
+	@Override
+	public String toString() {
+		return "EarningView[id=" + this.id + ", reference=" + this.reference + ", status=" + this.status + ", currency="
+				+ currency() + ", version=" + this.version + "]";
+	}
+
 	/** The currency of its amounts. */
 	public String currency() {
 		return this.gross.currency();

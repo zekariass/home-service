@@ -427,6 +427,20 @@ class LedgerIntegrationTest {
 	}
 
 	@Test
+	void theDatabaseRefusesAReversalInAnotherCurrencyThanTheTransactionItReverses() {
+		LedgerTransactionView original = inEthiopia(() -> this.ledger.recordPaymentReceived(payment(), etb("6.00"), GATEWAY));
+		UUID transactionId = UuidV7.next();
+
+		Throwable failure = catchThrowable(() -> LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> LedgerTestSupport.insertHeader(this.jdbc, transactionId, ETHIOPIA, "UGX", "reversal",
+						"manual-test:" + transactionId, null, original.id())));
+
+		assertThat(messages(failure))
+			.contains("ledger transaction " + transactionId + " is not in the currency of the transaction it reverses");
+		assertThat(rowCount(transactionId)).isZero();
+	}
+
+	@Test
 	void onlyStaffOrTheSystemMayReverseATransaction() {
 		LedgerTransactionView original = inEthiopia(() -> this.ledger.recordPaymentReceived(payment(), etb("9.00"), GATEWAY));
 

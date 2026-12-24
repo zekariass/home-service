@@ -20,4 +20,14 @@ public record EarningTransitionOutcome(EarningView earning, TransitionResult<Ear
 		Objects.requireNonNull(posting, "posting");
 	}
 
+	/**
+	 * For logs and messages: the earning's ID and status, the transition and the posting's ID, never
+	 * the provider's ID or amounts (personal financial data must not reach logs).
+	 */
+	@Override
+	public String toString() {
+		return "EarningTransitionOutcome[earning=" + this.earning + ", transition=" + this.transition.from() + " --"
+				+ this.transition.event() + "--> " + this.transition.to() + ", posting=" + this.posting.id() + "]";
+	}
+
 }

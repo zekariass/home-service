@@ -376,6 +376,63 @@ class EarningsIntegrationTest {
 	}
 
 	@Test
+	void theDatabaseRefusesToReverseAnEarningsTransactionDirectly() {
+		EarningView earning = record(UuidV7.next(), "93.00");
+		LedgerTransactionView accrual = postings(earning.id()).getFirst();
+		UUID transactionId = UuidV7.next();
+
+		Throwable failure = catchThrowable(() -> LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> LedgerTestSupport.insertHeader(this.jdbc, transactionId, ETHIOPIA, "ETB", "reversal",
+						"manual-test:" + transactionId, null, accrual.id())));
+
+		assertThat(messages(failure)).contains(
+				"ledger transaction " + transactionId + " would reverse a transaction of an earning; reverse the earning");
+		assertThat(postings(earning.id())).hasSize(1);
+	}
+
+	@Test
+	void theDatabaseRefusesATransactionInAnotherCurrencyThanItsEarning() {
+		EarningView earning = record(UuidV7.next(), "94.00");
+		UUID transactionId = UuidV7.next();
+
+		Throwable failure = catchThrowable(() -> LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> LedgerTestSupport.insertHeader(this.jdbc, transactionId, ETHIOPIA, "UGX", "earning-released",
+						"manual-test:" + transactionId, earning.id(), null)));
+
+		assertThat(messages(failure)).contains("ledger transaction " + transactionId + " is not in its earning's currency");
+		assertThat(postings(earning.id())).hasSize(1);
+	}
+
+	/**
+	 * A posting with the right source key committed earlier, by another database transaction,
+	 * does not satisfy a later status change: the change must post its own transaction.
+	 */
+	@Test
+	void aPostingCommittedEarlierDoesNotCountForALaterStatusChange() {
+		UUID provider = UuidV7.next();
+		EarningView earning = record(provider, "96.00");
+		UUID preInserted = UuidV7.next();
+		UUID pending = accountId(LedgerAccount.provider(PROVIDER_PAYABLES_PENDING, provider, "ETB"));
+		UUID available = accountIdCreatedOnce(LedgerAccount.provider(PROVIDER_PAYABLES_AVAILABLE, provider, "ETB"));
+		String key = "earning-released:ledger.earning:" + earning.id() + ":" + (earning.version() + 1);
+		LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA, () -> {
+			LedgerTestSupport.insertHeader(this.jdbc, preInserted, ETHIOPIA, "ETB", "earning-released", key,
+					earning.id(), null);
+			LedgerTestSupport.insertEntry(this.jdbc, ETHIOPIA, preInserted, 1, pending, "DEBIT", "96.00", "ETB");
+			return LedgerTestSupport.insertEntry(this.jdbc, ETHIOPIA, preInserted, 2, available, "CREDIT", "96.00",
+					"ETB");
+		});
+
+		Throwable changed = catchThrowable(() -> LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> this.jdbc.sql("update ledger_earnings set status = 'AVAILABLE', version = version + 1 where id = :id")
+					.param("id", earning.id())
+					.update()));
+
+		assertThat(messages(changed)).contains("earning " + earning.id() + " changed to AVAILABLE without its ledger transaction");
+		assertThat(statusOf(earning.id())).isEqualTo(EarningStatus.PENDING);
+	}
+
+	@Test
 	void theDatabaseRefusesEarningAmountsFinerThanTheCurrency() {
 		UUID earningId = UuidV7.next();
 
@@ -470,6 +527,24 @@ class EarningsIntegrationTest {
 			.param("net", new BigDecimal(net))
 			.param("at", at)
 			.update();
+	}
+
+	private UUID accountId(LedgerAccount account) {
+		return this.jdbc.sql("""
+				select id from ledger_accounts
+				where market_id = :marketId and account_type = :type and currency = :currency and holder_id = :holderId""")
+			.param("marketId", ETHIOPIA)
+			.param("type", account.type().name())
+			.param("currency", account.currency())
+			.param("holderId", account.providerId())
+			.query((rs, rowNum) -> rs.getObject("id", UUID.class))
+			.single();
+	}
+
+	/** An account that has no entries yet, created through the ledger's own repository. */
+	private UUID accountIdCreatedOnce(LedgerAccount account) {
+		return LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> this.ledgerRepository.accountId(ETHIOPIA, account, this.clock.instant()));
 	}
 
 	private long earningRows(UUID id) {

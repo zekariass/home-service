@@ -43,6 +43,9 @@
 -- Like the administration module's append-only tables, a future retention or backfill job that
 -- must change rows has to run as the table owner with ALTER TABLE ... DISABLE TRIGGER inside its
 -- own reviewed migration. Flyway clean (tests and local resets only) drops the tables.
+-- A data-only pg_restore or bulk backfill of these tables needs --disable-triggers (as a superuser):
+-- the checks below refuse entries outside the database transaction that created their ledger
+-- transaction, and earning rows without a posting from the same database transaction.
 --
 -- Amounts are numeric(19,4), like every money column, with one currency column per row because
 -- all amounts of a row share it.
@@ -390,23 +393,40 @@ CREATE TRIGGER ledger_earnings_guarded
     BEFORE UPDATE OR DELETE ON ledger_earnings
     FOR EACH ROW EXECUTE FUNCTION ledger_earnings_guard_change();
 
--- At commit: a new earning has its accrual, and each status change its ledger transaction (source
--- key ending in :<new version>, see PostingRules), so the earning's state and its money move
--- together.
+-- At commit: a new earning has its accrual, and each status change the ledger transaction of its
+-- posting rule (source key <rule>:ledger.earning:<id>:<new version>, see PostingRules), both posted
+-- by this same database transaction, so the earning's state and its money move together. A
+-- matching transaction committed earlier (for example a pre-inserted key) does not count.
 CREATE FUNCTION ledger_earnings_require_posting() RETURNS trigger
     LANGUAGE plpgsql
 AS $$
+DECLARE
+    expected_rule text;
 BEGIN
     IF TG_OP = 'INSERT' THEN
         IF NOT EXISTS (SELECT 1 FROM ledger_transactions
                        WHERE earning_id = NEW.id AND market_id = NEW.market_id
-                         AND posting_rule = 'earning-accrued') THEN
+                         AND posting_rule = 'earning-accrued'
+                         AND source_key = 'earning-accrued:ledger.earning:' || NEW.id::text
+                         AND created_txid = pg_current_xact_id()) THEN
             RAISE EXCEPTION 'earning % was recorded without its accrual in the ledger', NEW.id
                 USING ERRCODE = 'check_violation';
         END IF;
-    ELSIF NOT EXISTS (SELECT 1 FROM ledger_transactions
-                      WHERE earning_id = NEW.id AND market_id = NEW.market_id
-                        AND source_key LIKE '%:ledger.earning:' || NEW.id::text || ':' || NEW.version::text) THEN
+        RETURN NULL;
+    END IF;
+    expected_rule := CASE
+        WHEN OLD.status = 'PENDING' AND NEW.status = 'AVAILABLE' THEN 'earning-released'
+        WHEN OLD.status = 'AVAILABLE' AND NEW.status = 'IN_PAYOUT' THEN 'earning-added-to-payout'
+        WHEN OLD.status = 'IN_PAYOUT' AND NEW.status = 'AVAILABLE' THEN 'earning-payout-failed'
+        WHEN OLD.status = 'IN_PAYOUT' AND NEW.status = 'PAID' THEN 'earning-paid'
+        WHEN NEW.status = 'REVERSED' THEN 'earning-reversed'
+    END;
+    IF expected_rule IS NULL OR NOT EXISTS (
+            SELECT 1 FROM ledger_transactions
+            WHERE earning_id = NEW.id AND market_id = NEW.market_id
+              AND posting_rule = expected_rule
+              AND source_key = expected_rule || ':ledger.earning:' || NEW.id::text || ':' || NEW.version::text
+              AND created_txid = pg_current_xact_id()) THEN
         RAISE EXCEPTION 'earning % changed to % without its ledger transaction', NEW.id, NEW.status
             USING ERRCODE = 'check_violation';
     END IF;

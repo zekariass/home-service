@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.money.Money;
+import com.homeservice.api.shared.statemachine.Actor;
 
 /**
  * The double-entry rules every posting obeys before anything reaches the database: it balances,
@@ -92,6 +94,35 @@ class PostingTests {
 					PostingLine.credit(pending, etb("731.20")))))
 			.withMessageNotContaining("731")
 			.withMessageNotContaining(provider.toString());
+	}
+
+	@Test
+	void viewsPrintIdsStatusAndCurrencyButNeverProviderIdsOrAmounts() {
+		EarningView earning = PostingRulesTests.earning(EarningStatus.PENDING, "731.25", "14.63");
+		NewEarning request = new NewEarning("assignment:" + UuidV7.next() + ":pay", earning.providerId(),
+				earning.reference(), null, etb("731.25"), Instant.parse("2026-12-20T10:00:00Z"));
+		ProviderBalancesView balances = new ProviderBalancesView(earning.providerId(), "ETB", etb("731.25"),
+				etb("0"), etb("0"), etb("0"));
+		LedgerTransactionView posting = new LedgerTransactionView(UuidV7.next(), "key", "earning-released",
+				earning.reference(), "ETB", earning.id(), null, Actor.system("test"), null, null,
+				Instant.parse("2026-12-20T10:00:00Z"), List.of());
+		EarningTransitionOutcome outcome = new EarningTransitionOutcome(earning,
+				EarningTransitions.TABLE.apply(EarningStatus.PENDING, EarningEvent.RELEASE, Actor.system("test"),
+						new EarningContext(Instant.parse("2026-12-20T10:00:00Z"), Instant.parse("2026-12-20T10:00:00Z"),
+								null)),
+				posting);
+
+		assertThat(earning.toString()).contains(earning.id().toString(), "PENDING", "ETB");
+		assertThat(request.toString()).contains(request.sourceKey(), "ETB");
+		assertThat(balances).hasToString("ProviderBalancesView[currency=ETB]");
+		assertThat(outcome.toString()).contains(earning.id().toString(), "PENDING --RELEASE--> AVAILABLE",
+				posting.id().toString());
+		for (Object view : List.of(earning, request, balances, outcome)) {
+			assertThat(view.toString()).as(view.getClass().getSimpleName())
+				.doesNotContain(earning.providerId().toString())
+				.doesNotContain("731")
+				.doesNotContain("14.63");
+		}
 	}
 
 	@Test
