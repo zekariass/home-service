@@ -18,7 +18,9 @@
  * example when the payment is reversed. A fired timer is done: a new deadline gets a new key.
  * <p>
  * <b>Handling.</b> Register a {@link com.homeservice.api.shared.timers.TimerHandler} bean per
- * action. The handler runs inside the transaction that marks the timer fired, so its database
+ * action. The handler runs in the timer's market (the market scope current when it was
+ * scheduled, entered before the handler's transaction starts, as AGENTS.md section 6 requires;
+ * none for a platform-wide timer), inside the transaction that marks the timer fired, so its database
  * changes and the "fired" mark commit together, exactly once, even with several API instances. If
  * it throws, everything it did is rolled back and the timer is retried with backoff, then marked
  * {@code DEAD} after the configured number of attempts. A handler must therefore:

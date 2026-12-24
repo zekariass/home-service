@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.RowMapper;
@@ -18,6 +19,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import com.homeservice.api.shared.market.MarketScope;
 
 /**
  * A table of work items processed exactly once by a cluster of workers. The table has the columns
@@ -57,9 +60,20 @@ public final class DurableWorkQueue<T> {
 	 * @param doneStatus status of items processed successfully
 	 * @param deadStatus status of items that ran out of attempts
 	 * @param doneAtColumn column set to the time the item was done
+	 * @param marketColumn the item's market ({@code null} for platform-wide work), entered with
+	 *     {@link MarketScope} before the work's transaction starts
 	 */
 	public record Definition(String table, String keyColumn, String pendingStatus, String doneStatus,
-			String deadStatus, String doneAtColumn) {
+			String deadStatus, String doneAtColumn, String marketColumn) {
+	}
+
+	/**
+	 * An item leased to a worker.
+	 *
+	 * @param id the item
+	 * @param marketId its market, or {@code null} for platform-wide work
+	 */
+	public record Claim(UUID id, @Nullable UUID marketId) {
 	}
 
 	/** What {@link #execute} did with an item. */
@@ -107,7 +121,7 @@ public final class DurableWorkQueue<T> {
 	 * Leases up to {@code limit} due, unclaimed items whose key is one of {@code keys} to
 	 * {@code workerId} until now plus {@code lease}, and returns their IDs.
 	 */
-	public List<UUID> claim(String workerId, Collection<String> keys, int limit, Duration lease) {
+	public List<Claim> claim(String workerId, Collection<String> keys, int limit, Duration lease) {
 		if (keys.isEmpty() || limit < 1) {
 			return List.of();
 		}
@@ -127,9 +141,9 @@ public final class DurableWorkQueue<T> {
 				UPDATE %1$s AS item SET locked_by = :worker, locked_until = :leaseUntil
 				FROM candidates
 				WHERE item.id = candidates.id
-				RETURNING item.id
-				""".formatted(definition.table(), definition.keyColumn());
-		List<UUID> claimed = transactions.execute(status -> {
+				RETURNING item.id, item.%3$s AS market_id
+				""".formatted(definition.table(), definition.keyColumn(), definition.marketColumn());
+		List<Claim> claimed = transactions.execute(status -> {
 			Instant now = clock.instant();
 			return jdbc.sql(sql)
 				.param("worker", workerId)
@@ -138,7 +152,7 @@ public final class DurableWorkQueue<T> {
 				.param("now", timestamp(now))
 				.param("keys", List.copyOf(keys))
 				.param("limit", limit)
-				.query(UUID.class)
+				.query((rs, rowNum) -> new Claim(rs.getObject("id", UUID.class), rs.getObject("market_id", UUID.class)))
 				.list();
 		});
 		return claimed == null ? List.of() : claimed;
@@ -147,11 +161,24 @@ public final class DurableWorkQueue<T> {
 	/**
 	 * Runs {@code work} on the item in one transaction and marks it done, or records the failure.
 	 * The transaction is limited to {@code timeout}, which should be shorter than the claim's lease.
-	 * If it is not, and the lease runs out while the work is still running, another worker may
-	 * claim the item; its own execution then waits for this transaction's row lock and skips the
-	 * item once this one has marked it done.
+	 * <p>
+	 * The item's market, if it has one, is entered with {@link MarketScope} first, so the work's
+	 * transaction (and every JPA query in it) is scoped to that market (AGENTS.md section 6).
+	 * <p>
+	 * While the work runs, its transaction holds the item's row lock, so other workers' claims skip
+	 * the item even after the lease has run out. If this worker instead stalls between claiming and
+	 * executing, and another worker takes the item over and completes it, this execution finds it
+	 * done and skips it.
 	 */
-	public Outcome execute(UUID id, Consumer<T> work, RetryPolicy retryPolicy, Duration timeout) {
+	public Outcome execute(Claim claim, Consumer<T> work, RetryPolicy retryPolicy, Duration timeout) {
+		UUID marketId = claim.marketId();
+		if (marketId == null) {
+			return execute(claim.id(), work, retryPolicy, timeout);
+		}
+		return MarketScope.call(marketId, () -> execute(claim.id(), work, retryPolicy, timeout));
+	}
+
+	private Outcome execute(UUID id, Consumer<T> work, RetryPolicy retryPolicy, Duration timeout) {
 		String lockSql = """
 				SELECT * FROM %s WHERE id = :id AND status = :pending AND next_attempt_at <= :now FOR UPDATE
 				""".formatted(definition.table());

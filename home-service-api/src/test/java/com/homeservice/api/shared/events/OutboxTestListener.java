@@ -1,6 +1,7 @@
 package com.homeservice.api.shared.events;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -8,6 +9,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import com.homeservice.api.shared.market.MarketScope;
 
 /**
  * Listens to {@link OutboxTestEvent}s the way another module does, and records what happened.
@@ -30,6 +34,10 @@ public class OutboxTestListener {
 
 	private final Map<UUID, AtomicInteger> failuresToSimulate = new ConcurrentHashMap<>();
 
+	private final Map<UUID, Optional<UUID>> marketAtDelivery = new ConcurrentHashMap<>();
+
+	private final Map<UUID, Boolean> transactionAtDelivery = new ConcurrentHashMap<>();
+
 	OutboxTestListener(ProcessedEvents processedEvents, JdbcClient jdbc) {
 		this.processedEvents = processedEvents;
 		this.jdbc = jdbc;
@@ -38,6 +46,8 @@ public class OutboxTestListener {
 	@ApplicationModuleListener
 	void on(OutboxTestEvent event) {
 		deliveries.computeIfAbsent(event.eventId(), id -> new AtomicInteger()).incrementAndGet();
+		marketAtDelivery.put(event.eventId(), MarketScope.current());
+		transactionAtDelivery.put(event.eventId(), TransactionSynchronizationManager.isActualTransactionActive());
 		// This runs on another thread and connection, so it sees only committed data: the
 		// publication row is visible only if the publishing transaction has committed.
 		committedAtDelivery.put(event.eventId(), publicationRows(event.eventId()) > 0);
@@ -51,6 +61,14 @@ public class OutboxTestListener {
 
 	void failNextDeliveries(UUID eventId, int times) {
 		failuresToSimulate.put(eventId, new AtomicInteger(times));
+	}
+
+	Optional<UUID> marketAtDelivery(UUID eventId) {
+		return marketAtDelivery.getOrDefault(eventId, Optional.empty());
+	}
+
+	boolean transactionAtDelivery(UUID eventId) {
+		return transactionAtDelivery.getOrDefault(eventId, false);
 	}
 
 	int deliveries(UUID eventId) {

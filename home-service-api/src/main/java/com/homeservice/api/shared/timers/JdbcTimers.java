@@ -13,6 +13,9 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
+
 import tools.jackson.databind.json.JsonMapper;
 
 /** {@link Timers} on the {@code shared_timer} table. */
@@ -44,13 +47,12 @@ class JdbcTimers implements Timers {
 			throw new IllegalArgumentException("timer payload is larger than " + maxPayloadBytes + " bytes");
 		}
 		Instant now = clock.instant();
-		// TEMPORARY: random UUIDs until P0.05 adds the shared UUIDv7 generator (AGENTS.md section 7).
-		UUID id = UUID.randomUUID();
+		UUID id = UuidV7.next();
 		Optional<UUID> inserted = jdbc.sql("""
-				INSERT INTO shared_timer (id, target_type, target_id, action, payload, idempotency_key, due_at,
-				  status, attempts, next_attempt_at, created_at)
-				VALUES (:id, :targetType, :targetId, :action, CAST(:payload AS jsonb), :idempotencyKey, :dueAt,
-				  'SCHEDULED', 0, :dueAt, :now)
+				INSERT INTO shared_timer (id, target_type, target_id, action, market_id, payload, idempotency_key,
+				  due_at, status, attempts, next_attempt_at, created_at)
+				VALUES (:id, :targetType, :targetId, :action, :marketId, CAST(:payload AS jsonb), :idempotencyKey,
+				  :dueAt, 'SCHEDULED', 0, :dueAt, :now)
 				ON CONFLICT (idempotency_key) DO NOTHING
 				RETURNING id
 				""")
@@ -58,6 +60,7 @@ class JdbcTimers implements Timers {
 			.param("targetType", request.target().type())
 			.param("targetId", request.target().id())
 			.param("action", request.action())
+			.param("marketId", MarketScope.current().orElse(null))
 			.param("payload", payload)
 			.param("idempotencyKey", request.idempotencyKey())
 			.param("dueAt", timestamp(request.dueAt()))

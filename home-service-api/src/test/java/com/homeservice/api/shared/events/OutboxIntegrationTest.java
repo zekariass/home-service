@@ -14,6 +14,8 @@ import org.springframework.modulith.events.FailedEventPublications;
 import org.springframework.modulith.events.ResubmissionOptions;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
 
 /**
  * The transactional outbox (Design §15.8): events are stored with the publishing transaction,
@@ -49,6 +51,26 @@ class OutboxIntegrationTest {
 		assertThat(listener.committedAtDelivery(event.eventId()))
 			.as("the listener ran only after the publishing transaction committed")
 			.isTrue();
+	}
+
+	@Test
+	void listenerRunsInTheEventsMarketInsideItsTransaction() {
+		UUID market = UuidV7.next();
+		OutboxTestEvent scoped = OutboxTestEvent.inMarket(market);
+		OutboxTestEvent platformWide = OutboxTestEvent.create();
+
+		// Published from a request in another market: the listener follows the event, not the publisher.
+		MarketScope.run(UuidV7.next(), () -> publisher.publish(scoped));
+		publisher.publish(platformWide);
+
+		await().atMost(TIMEOUT).untilAsserted(() -> {
+			assertThat(status(scoped.eventId())).isEqualTo("COMPLETED");
+			assertThat(status(platformWide.eventId())).isEqualTo("COMPLETED");
+		});
+		// The scope was entered before the listener's transaction; entering it inside would have thrown.
+		assertThat(listener.marketAtDelivery(scoped.eventId())).contains(market);
+		assertThat(listener.transactionAtDelivery(scoped.eventId())).isTrue();
+		assertThat(listener.marketAtDelivery(platformWide.eventId())).isEmpty();
 	}
 
 	@Test

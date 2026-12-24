@@ -137,13 +137,14 @@ public final class QueueWorker<T> {
 	 * the worker thread calls it repeatedly while it is running.
 	 */
 	public int pollOnce() {
-		List<UUID> claimed = queue.claim(settings.workerId(), keys, settings.batchSize(), settings.lease());
-		for (UUID id : claimed) {
+		List<DurableWorkQueue.Claim> claimed = queue.claim(settings.workerId(), keys, settings.batchSize(),
+				settings.lease());
+		for (DurableWorkQueue.Claim claim : claimed) {
 			if (stopping || Thread.currentThread().isInterrupted()) {
 				// The rest stay claimed until stop() releases them.
 				break;
 			}
-			queue.execute(id, work, settings.retryPolicy(), settings.executionTimeout());
+			queue.execute(claim, work, settings.retryPolicy(), settings.executionTimeout());
 		}
 		return claimed.size();
 	}

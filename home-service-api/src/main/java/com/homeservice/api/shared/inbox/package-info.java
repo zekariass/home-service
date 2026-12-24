@@ -19,7 +19,8 @@
  * the webhook is stored.
  * <p>
  * <b>Processing.</b> Register one {@link com.homeservice.api.shared.inbox.WebhookHandler} bean per
- * source. It runs inside the transaction that marks the message processed, so its database
+ * source. It runs in the message's market (entered before its transaction starts), inside the
+ * transaction that marks the message processed, so its database
  * changes commit exactly once; if it throws, they roll back and the message is retried with
  * backoff, then marked {@code DEAD} after the configured number of attempts. Handlers must
  * tolerate events arriving out of order and late.

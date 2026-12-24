@@ -28,7 +28,7 @@ final class WebhookRowMapper implements RowMapper<WebhookMessage> {
 	@Override
 	public WebhookMessage mapRow(ResultSet rs, int rowNum) throws SQLException {
 		return new WebhookMessage(rs.getObject("id", UUID.class), rs.getString("source"),
-				rs.getString("external_event_id"), jsonMapper.readValue(rs.getString("headers"), HEADERS_TYPE),
+				rs.getString("external_event_id"), rs.getObject("market_id", UUID.class), jsonMapper.readValue(rs.getString("headers"), HEADERS_TYPE),
 				rs.getString("payload"), instant(rs, "received_at"), WebhookStatus.valueOf(rs.getString("status")),
 				rs.getInt("attempts"), rs.getString("last_error"), nullableInstant(rs, "processed_at"));
 	}

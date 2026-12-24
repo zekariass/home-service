@@ -8,6 +8,9 @@ CREATE TABLE shared_webhook_inbox
     source            TEXT                     NOT NULL,
     -- The sender's own ID for the event, used to detect duplicates.
     external_event_id TEXT                     NOT NULL,
+    -- The market the webhook belongs to, as the gateway adapter resolved it (for example from the
+    -- endpoint or the credentials that verified it). The handler runs in it. NULL if unknown.
+    market_id         UUID,
     -- Selected request headers, after redaction.
     headers           JSONB                    NOT NULL DEFAULT '{}'::jsonb,
     -- The request body as received, after redaction.

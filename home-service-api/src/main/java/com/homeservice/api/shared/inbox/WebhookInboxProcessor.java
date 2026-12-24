@@ -19,7 +19,7 @@ class WebhookInboxProcessor implements SmartLifecycle {
 
 	static final DurableWorkQueue.Definition TABLE = new DurableWorkQueue.Definition("shared_webhook_inbox",
 			"source", WebhookStatus.RECEIVED.name(), WebhookStatus.PROCESSED.name(), WebhookStatus.DEAD.name(),
-			"processed_at");
+			"processed_at", "market_id");
 
 	private final QueueWorker<WebhookMessage> worker;
 

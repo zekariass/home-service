@@ -18,7 +18,7 @@ import com.homeservice.api.shared.work.QueueWorker;
 class TimerScheduler implements SmartLifecycle {
 
 	static final DurableWorkQueue.Definition TABLE = new DurableWorkQueue.Definition("shared_timer", "action",
-			TimerStatus.SCHEDULED.name(), TimerStatus.FIRED.name(), TimerStatus.DEAD.name(), "fired_at");
+			TimerStatus.SCHEDULED.name(), TimerStatus.FIRED.name(), TimerStatus.DEAD.name(), "fired_at", "market_id");
 
 	private final QueueWorker<Timer> worker;
 

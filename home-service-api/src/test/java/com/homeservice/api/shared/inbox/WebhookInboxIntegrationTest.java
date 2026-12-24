@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -27,6 +28,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.work.DurableWorkQueue;
 import com.homeservice.api.shared.work.QueueWorker;
 import com.homeservice.api.shared.work.RetryPolicy;
@@ -190,6 +193,24 @@ class WebhookInboxIntegrationTest {
 			assertThat(message.payload()).isEqualTo("{\"amount\":\"100\"}");
 			assertThat(message.headers()).containsEntry("x-gateway-signature", "fake-signature");
 		});
+	}
+
+	@Test
+	void handlerRunsInTheWebhooksMarket() {
+		UUID market = UuidV7.next();
+		UUID scopedAtStore = UuidV7.next();
+		inbox.store(new InboundWebhook(source, "evt-market", Map.of(), "{}", market));
+		MarketScope.run(scopedAtStore, () -> inbox.store(webhook("evt-scope", "{}")));
+		inbox.store(webhook("evt-no-market", "{}"));
+		Map<String, Optional<UUID>> marketAtProcessing = new ConcurrentHashMap<>();
+		processor("instance-a", fastRetries(),
+				message -> marketAtProcessing.put(message.externalEventId(), MarketScope.current()))
+			.processWaitingMessages();
+
+		assertThat(marketAtProcessing).containsEntry("evt-market", Optional.of(market))
+			.containsEntry("evt-scope", Optional.of(scopedAtStore))
+			.containsEntry("evt-no-market", Optional.empty());
+		assertThat(inbox.find(source, "evt-market").orElseThrow().marketId()).isEqualTo(market);
 	}
 
 	@Test

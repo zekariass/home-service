@@ -9,7 +9,7 @@
  * @Transactional
  * public void accept(OfferId id) {
  *     // ... change state ...
- *     events.publishEvent(new OfferAccepted(UUID.randomUUID(), id.value()));
+ *     events.publishEvent(new OfferAccepted(UuidV7.next(), MarketScope.require(), id.value()));
  * }
  * }</pre>
  * Spring Modulith's event publication registry writes one row per event and listener to
@@ -19,7 +19,9 @@
  * backoff until the listener succeeds or the attempts run out (status {@code ABANDONED}).
  * <p>
  * <b>Listening.</b> Another module listens with {@code @ApplicationModuleListener} (asynchronous,
- * after commit, in its own transaction). The publication is marked complete in that transaction,
+ * after commit, in its own transaction). The listener runs in the event's
+ * {@link com.homeservice.api.shared.events.DomainEvent#marketId() market}, entered before that
+ * transaction starts, so its JPA queries are scoped as usual. The publication is marked complete in that transaction,
  * so a listener that throws is retried later. Because delivery is at least once, every listener
  * records its work through {@link com.homeservice.api.shared.events.ProcessedEvents}:
  * <pre>{@code

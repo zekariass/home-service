@@ -11,7 +11,7 @@ public interface WebhookRedactor {
 	/** The source whose webhooks this redactor handles. */
 	String source();
 
-	/** Returns the webhook to store. Must keep the source and external event ID unchanged. */
+	/** Returns the webhook to store. Must keep the source, external event ID and market unchanged. */
 	InboundWebhook redact(InboundWebhook webhook);
 
 }

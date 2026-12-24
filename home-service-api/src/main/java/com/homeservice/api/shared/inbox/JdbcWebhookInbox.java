@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -20,6 +21,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
+
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -57,19 +61,19 @@ class JdbcWebhookInbox implements WebhookInbox {
 		String payloadSha256 = sha256(webhook.payload());
 		InboundWebhook redacted = redact(webhook);
 		Instant now = clock.instant();
-		// TEMPORARY: random UUIDs until P0.05 adds the shared UUIDv7 generator (AGENTS.md section 7).
-		UUID id = UUID.randomUUID();
+		UUID id = UuidV7.next();
 		Optional<UUID> inserted = jdbc.sql("""
-				INSERT INTO shared_webhook_inbox (id, source, external_event_id, headers, payload, payload_sha256,
-				  received_at, status, attempts, next_attempt_at)
-				VALUES (:id, :source, :externalEventId, CAST(:headers AS jsonb), :payload, :payloadSha256, :now,
-				  'RECEIVED', 0, :now)
+				INSERT INTO shared_webhook_inbox (id, source, external_event_id, market_id, headers, payload,
+				  payload_sha256, received_at, status, attempts, next_attempt_at)
+				VALUES (:id, :source, :externalEventId, :marketId, CAST(:headers AS jsonb), :payload, :payloadSha256,
+				  :now, 'RECEIVED', 0, :now)
 				ON CONFLICT (source, external_event_id) DO NOTHING
 				RETURNING id
 				""")
 			.param("id", id)
 			.param("source", redacted.source())
 			.param("externalEventId", redacted.externalEventId())
+			.param("marketId", redacted.marketId() != null ? redacted.marketId() : MarketScope.current().orElse(null))
 			.param("headers", jsonMapper.writeValueAsString(redacted.headers()))
 			.param("payload", redacted.payload())
 			.param("payloadSha256", payloadSha256)
@@ -139,9 +143,10 @@ class JdbcWebhookInbox implements WebhookInbox {
 			}
 		}
 		if (!redacted.source().equals(webhook.source())
-				|| !redacted.externalEventId().equals(webhook.externalEventId())) {
+				|| !redacted.externalEventId().equals(webhook.externalEventId())
+				|| !Objects.equals(redacted.marketId(), webhook.marketId())) {
 			throw new IllegalStateException("A WebhookRedactor for '" + webhook.source()
-					+ "' changed the source or external event ID");
+					+ "' changed the source, external event ID or market");
 		}
 		return redacted;
 	}

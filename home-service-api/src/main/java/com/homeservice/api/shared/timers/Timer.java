@@ -12,6 +12,8 @@ import org.jspecify.annotations.Nullable;
  * @param id the timer's ID
  * @param target the record it is about
  * @param action the handler it runs
+ * @param marketId the market the handler runs in: the current market when it was scheduled, or
+ *     {@code null} for a platform-wide timer
  * @param payload the handler's data
  * @param idempotencyKey the key it was scheduled with, if any
  * @param dueAt when it was due
@@ -23,7 +25,7 @@ import org.jspecify.annotations.Nullable;
  * @param firedAt when the handler succeeded
  * @param cancelledAt when it was cancelled
  */
-public record Timer(UUID id, TimerTarget target, String action, Map<String, String> payload,
+public record Timer(UUID id, TimerTarget target, String action, @Nullable UUID marketId, Map<String, String> payload,
 		@Nullable String idempotencyKey, Instant dueAt, TimerStatus status, int attempts, Instant nextAttemptAt,
 		@Nullable String lastError, Instant createdAt, @Nullable Instant firedAt, @Nullable Instant cancelledAt) {
 

@@ -3,10 +3,12 @@ package com.homeservice.api.shared.events;
 import java.time.Clock;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Role;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.modulith.events.CompletedEventPublications;
 import org.springframework.modulith.events.FailedEventPublications;
@@ -25,6 +27,13 @@ import io.micrometer.core.instrument.MeterRegistry;
 @EnableScheduling
 @EnableConfigurationProperties(EventsProperties.class)
 class EventsConfiguration {
+
+	/** Static and infrastructure-role, so every auto-proxy creator applies it to listener beans. */
+	@Bean
+	@Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+	static EventMarketScopeAdvisor eventMarketScopeAdvisor() {
+		return new EventMarketScopeAdvisor();
+	}
 
 	@Bean
 	JdbcProcessedEvents processedEvents(JdbcClient jdbc, Clock clock) {

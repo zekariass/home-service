@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,9 +31,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.work.DurableWorkQueue;
 import com.homeservice.api.shared.work.QueueWorker;
 import com.homeservice.api.shared.work.RetryPolicy;
@@ -98,6 +102,27 @@ class TimersIntegrationTest {
 	}
 
 	@Test
+	void handlerRunsInTheMarketTheTimerWasScheduledIn() {
+		UUID market = UuidV7.next();
+		UUID scoped = MarketScope.call(market, () -> timers.schedule(request(clock.instant())).id());
+		UUID platformWide = timers.schedule(request(clock.instant())).id();
+		Map<UUID, Optional<UUID>> marketAtFiring = new ConcurrentHashMap<>();
+		Map<UUID, Boolean> transactionActive = new ConcurrentHashMap<>();
+		TimerScheduler scheduler = scheduler("instance-a", defaultRetries(), timer -> {
+			marketAtFiring.put(timer.id(), MarketScope.current());
+			transactionActive.put(timer.id(), TransactionSynchronizationManager.isActualTransactionActive());
+		});
+
+		scheduler.fireDueTimers();
+
+		assertThat(timers.find(scoped).orElseThrow().marketId()).isEqualTo(market);
+		assertThat(timers.find(platformWide).orElseThrow().marketId()).isNull();
+		assertThat(marketAtFiring).containsEntry(scoped, Optional.of(market))
+			.containsEntry(platformWide, Optional.empty());
+		assertThat(transactionActive).containsEntry(scoped, true);
+	}
+
+	@Test
 	void timerDoesNotFireBeforeItIsDue() {
 		UUID id = timers.schedule(request(clock.instant().plus(Duration.ofHours(1)))).id();
 		TimerScheduler scheduler = scheduler("instance-a", defaultRetries(), this::count);
@@ -152,7 +177,7 @@ class TimersIntegrationTest {
 		List<UUID> ids = scheduleDueTimers(40);
 		String workerId = QueueWorker.newWorkerId("instance-a");
 
-		List<UUID> claimed = timerQueue.claim(workerId, Set.of(action), 5, Duration.ofMinutes(1));
+		List<UUID> claimed = ids(timerQueue.claim(workerId, Set.of(action), 5, Duration.ofMinutes(1)));
 
 		assertThat(claimed).hasSize(5).isSubsetOf(ids);
 		assertThat(jdbc.sql("SELECT count(*) FROM shared_timer WHERE locked_by = :worker")
@@ -184,9 +209,9 @@ class TimersIntegrationTest {
 			assertThat(locked.await(20, TimeUnit.SECONDS)).isTrue();
 
 			// This claim must skip the locked rows, not wait for them.
-			List<UUID> claimed = assertTimeoutPreemptively(Duration.ofSeconds(5),
+			List<UUID> claimed = ids(assertTimeoutPreemptively(Duration.ofSeconds(5),
 					() -> timerQueue.claim(QueueWorker.newWorkerId("instance-b"), Set.of(action), 10,
-							Duration.ofMinutes(1)));
+							Duration.ofMinutes(1))));
 
 			assertThat(heldByOther).hasSize(5);
 			assertThat(claimed).hasSize(5).doesNotContainAnyElementsOf(heldByOther);
@@ -249,7 +274,9 @@ class TimersIntegrationTest {
 		UUID id = timers.schedule(request(clock.instant())).id();
 		String stalledWorker = QueueWorker.newWorkerId("instance-a");
 		// Instance A claims and then stalls (a long GC pause) before executing; its lease runs out.
-		assertThat(timerQueue.claim(stalledWorker, Set.of(action), 1, Duration.ofSeconds(1))).containsExactly(id);
+		List<DurableWorkQueue.Claim> stalledClaim = timerQueue.claim(stalledWorker, Set.of(action), 1,
+				Duration.ofSeconds(1));
+		assertThat(ids(stalledClaim)).containsExactly(id);
 		await().atMost(TIMEOUT).until(() -> !leaseUntil(id).isAfter(clock.instant()));
 
 		TimerScheduler second = scheduler("instance-b", defaultRetries(), this::count);
@@ -257,7 +284,8 @@ class TimersIntegrationTest {
 		assertThat(status(id)).isEqualTo(TimerStatus.FIRED);
 
 		// A wakes up and executes what it claimed: it must see the timer fired and skip it.
-		DurableWorkQueue.Outcome late = timerQueue.execute(id, this::count, defaultRetries(), Duration.ofSeconds(30));
+		DurableWorkQueue.Outcome late = timerQueue.execute(stalledClaim.getFirst(), this::count, defaultRetries(),
+				Duration.ofSeconds(30));
 
 		assertThat(late).isEqualTo(DurableWorkQueue.Outcome.SKIPPED);
 		assertThat(firings.get(id)).hasValue(1);
@@ -575,6 +603,10 @@ class TimersIntegrationTest {
 			.param("until", SqlTimestamps.timestamp(until))
 			.param("id", id)
 			.update();
+	}
+
+	private static List<UUID> ids(List<DurableWorkQueue.Claim> claims) {
+		return claims.stream().map(DurableWorkQueue.Claim::id).toList();
 	}
 
 	private Instant leaseUntil(UUID id) {

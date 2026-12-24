@@ -29,7 +29,7 @@ final class TimerRowMapper implements RowMapper<Timer> {
 	public Timer mapRow(ResultSet rs, int rowNum) throws SQLException {
 		return new Timer(rs.getObject("id", UUID.class),
 				TimerTarget.of(rs.getString("target_type"), rs.getObject("target_id", UUID.class)),
-				rs.getString("action"), jsonMapper.readValue(rs.getString("payload"), PAYLOAD_TYPE),
+				rs.getString("action"), rs.getObject("market_id", UUID.class), jsonMapper.readValue(rs.getString("payload"), PAYLOAD_TYPE),
 				rs.getString("idempotency_key"), instant(rs, "due_at"), TimerStatus.valueOf(rs.getString("status")),
 				rs.getInt("attempts"), instant(rs, "next_attempt_at"), rs.getString("last_error"),
 				instant(rs, "created_at"), nullableInstant(rs, "fired_at"), nullableInstant(rs, "cancelled_at"));

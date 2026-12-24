@@ -7,7 +7,9 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A timer to schedule.
+ * A timer to schedule. It belongs to the current market ({@code MarketScope}) when it is
+ * scheduled, and its handler runs in that market; scheduled outside a market scope, it is
+ * platform-wide.
  *
  * @param target the record the timer is about
  * @param action the {@link TimerHandler#action()} to run, for example {@code booking.offer.expire}
