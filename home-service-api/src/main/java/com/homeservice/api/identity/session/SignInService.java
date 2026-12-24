@@ -32,16 +32,25 @@ public class SignInService {
 
 	private final SessionService sessions;
 
-	SignInService(OtpService otp, UserAccountRepository accounts, SessionService sessions) {
+	private final SignInPhoneNumbers phoneNumbers;
+
+	SignInService(OtpService otp, UserAccountRepository accounts, SessionService sessions,
+			SignInPhoneNumbers phoneNumbers) {
 		this.otp = otp;
 		this.accounts = accounts;
 		this.sessions = sessions;
+		this.phoneNumbers = phoneNumbers;
 	}
 
-	/** Sends a sign-in code. The answer does not depend on whether the phone has an account. */
+	/**
+	 * Sends a sign-in code. The answer does not depend on whether the phone has an account.
+	 * @throws com.homeservice.api.markets.InvalidPhoneNumberException (400) if it is not a valid phone number
+	 * @throws PhoneNumberNotAcceptedException (400) if the number may not sign in
+	 */
 	public IssuedChallenge requestSignIn(String phoneNumber, AccountType accountType, @Nullable String language,
 			String clientAddress) {
-		return otp.request(phoneNumber, accountType, Purpose.SIGN_IN, null, language, clientAddress);
+		return otp.request(phoneNumbers.accept(phoneNumber), accountType, Purpose.SIGN_IN, null, language,
+				clientAddress);
 	}
 
 	/**

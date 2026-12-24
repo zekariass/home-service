@@ -160,6 +160,12 @@ home-service:
       max-sends-per-client: 50
       client-send-window: 10m
       hash-key: ${IDENTITY_OTP_HASH_KEY:}
+    # OPEN-QUESTION: https://github.com/zekariass/home-service/issues/16 (question 7).
+    # Illustrative: which valid numbers may sign in. Codes go by SMS, so only lines that can
+    # receive one; foreign numbers are allowed for diaspora customers (Design §6.9).
+    sign-in-phones:
+      accepted-kinds: mobile, fixed-line-or-mobile
+      accept-other-countries: true
     tokens:
       issuer: home-service-api
       access-token-lifetime: 10m

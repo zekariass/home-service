@@ -2,9 +2,12 @@ package com.homeservice.api.identity.config;
 
 import java.time.Duration;
 import java.util.Objects;
+import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import com.homeservice.api.markets.PhoneNumberKind;
 
 /**
  * Settings of the identity module, {@code home-service.identity} in {@code application.yaml}.
@@ -17,9 +20,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * Only for the local and test profiles; refused in staging and prod.
  */
 @ConfigurationProperties("home-service.identity")
-public record IdentityProperties(boolean generateMissingSecrets, Otp otp, Tokens tokens, StepUp stepUp) {
+public record IdentityProperties(boolean generateMissingSecrets, Otp otp, SignInPhones signInPhones, Tokens tokens,
+		StepUp stepUp) {
 
 	public IdentityProperties {
+		Objects.requireNonNull(signInPhones, "home-service.identity.sign-in-phones");
 		Objects.requireNonNull(otp, "home-service.identity.otp");
 		Objects.requireNonNull(tokens, "home-service.identity.tokens");
 		Objects.requireNonNull(stepUp, "home-service.identity.step-up");
@@ -103,6 +108,26 @@ public record IdentityProperties(boolean generateMissingSecrets, Otp otp, Tokens
 				throw new IllegalArgumentException(
 						"home-service.identity.tokens.refresh-token-lifetime must not exceed session-lifetime");
 			}
+		}
+
+	}
+
+	/**
+	 * Which valid phone numbers may sign in.
+	 * <p>
+	 * OPEN-QUESTION: https://github.com/zekariass/home-service/issues/16 (question 7). The design
+	 * has diaspora customers (§6.9) but does not say whether they sign in with a foreign number,
+	 * or which kinds of line may receive codes. Both settings are illustrative.
+	 * @param acceptedKinds the kinds of line a sign-in code may be sent to; codes go by SMS
+	 * @param acceptOtherCountries whether a number of another country than the market may sign in
+	 */
+	public record SignInPhones(Set<PhoneNumberKind> acceptedKinds, boolean acceptOtherCountries) {
+
+		public SignInPhones {
+			if (acceptedKinds == null || acceptedKinds.isEmpty()) {
+				throw new IllegalArgumentException("home-service.identity.sign-in-phones.accepted-kinds must not be empty");
+			}
+			acceptedKinds = Set.copyOf(acceptedKinds);
 		}
 
 	}

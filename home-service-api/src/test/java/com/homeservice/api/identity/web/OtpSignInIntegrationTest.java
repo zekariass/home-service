@@ -290,6 +290,22 @@ class OtpSignInIntegrationTest {
 	}
 
 	@Test
+	void onlyValidNumbersThatCanReceiveTheCodeMaySignIn() {
+		Answer invalid = api.requestCode("+251100000000", "CUSTOMER");
+		assertThat(invalid.status()).isEqualTo(400);
+		assertThat(invalid.json()).containsEntry("detail", "Not a valid phone number.");
+
+		Answer fixedLine = api.requestCode("+251111000101", "CUSTOMER");
+		assertThat(fixedLine.status()).isEqualTo(400);
+		assertThat(fixedLine.json()).containsEntry("detail", "This phone number cannot be used to sign in.");
+
+		Answer foreignMobile = api.requestCode("+256712000101", "CUSTOMER");
+		assertThat(foreignMobile.status()).isEqualTo(202);
+		assertThat(data.jdbc().queryForList("select phone_number from otp_challenges", String.class))
+			.containsExactly("+256712000101");
+	}
+
+	@Test
 	void phoneNumbersCodesAndTokensNeverReachTheLogs(CapturedOutput output) {
 		String phone = "+251900000177";
 		Answer challenge = api.requestCode(phone, "CUSTOMER");

@@ -27,7 +27,8 @@ paths:
         is created when the code is verified. Requesting a new code makes earlier codes for the same
         phone invalid. Sending is rate-limited per phone and per client, and a phone locked after too
         many wrong codes gets no new code until the lock ends (429 with `Retry-After`). Requires the
-        `X-Market` header.
+        `X-Market` header. The number must be valid by the market's numbering plan and of a kind
+        that can receive the code (400 otherwise).
       security: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
