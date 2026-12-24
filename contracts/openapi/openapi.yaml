@@ -136,6 +136,8 @@ paths:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1invoices~1%7BinvoiceId%7D'
   /api/v1/provider/application:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1provider~1application'
+  /api/v1/provider/account-link:
+    $ref: './modules/provider.yaml#/paths/~1api~1v1~1provider~1account-link'
   /api/v1/provider/profile:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1provider~1profile'
   /api/v1/provider/profile/photo:
@@ -150,6 +152,8 @@ paths:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1provider~1documents~1%7BdocumentId%7D~1files~1%7BfileId%7D~1completion'
   /api/v1/provider/documents/{documentId}/submission:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1provider~1documents~1%7BdocumentId%7D~1submission'
+  /api/v1/provider/documents/{documentId}/withdrawal:
+    $ref: './modules/provider.yaml#/paths/~1api~1v1~1provider~1documents~1%7BdocumentId%7D~1withdrawal'
   /api/v1/provider/availability:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1provider~1availability'
   /api/v1/provider/availability/weekly-pattern:
@@ -172,6 +176,8 @@ paths:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1photo'
   /api/v1/admin/providers/{providerId}/photo/{fileId}/completion:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1photo~1%7BfileId%7D~1completion'
+  /api/v1/admin/providers/{providerId}/account-link-code:
+    $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1account-link-code'
   /api/v1/admin/providers/{providerId}/home-location:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1home-location'
   /api/v1/admin/providers/{providerId}/stage-outcomes:
@@ -214,6 +220,8 @@ paths:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1provider-documents~1%7BdocumentId%7D~1rejection'
   /api/v1/admin/provider-documents/{documentId}/withdrawal:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1provider-documents~1%7BdocumentId%7D~1withdrawal'
+  /api/v1/admin/provider-documents/{documentId}/revocation:
+    $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1provider-documents~1%7BdocumentId%7D~1revocation'
   /api/v1/admin/providers/{providerId}/availability:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1availability'
   /api/v1/admin/providers/{providerId}/availability/weekly-pattern:

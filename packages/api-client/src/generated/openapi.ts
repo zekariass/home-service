@@ -1087,9 +1087,29 @@ export interface paths {
         put?: never;
         /**
          * Apply to work as a provider
-         * @description Applies through the app (Design §7.3 step 1): creates the signed-in account's provider record, APPLICANT, with `applicationChannel` APP and the APPLICATION stage recorded PASSED. The phone number is the account's. The categories, zones and languages must be the market's (422). An account that already has a record, including one staff recorded and linked at sign-in (Q10), is answered with 409 `provider-state-conflict`, so a retry never creates a second record. Providers only (403 for customer and staff tokens): the signed-in provider's own record. OPEN-QUESTION (P1.B0-C, Q18): whether an applicant's date of birth is collected, to check a minimum working age, is a legal question the design does not settle. Placeholder: not collected by this contract. OPEN-QUESTION (P1.B0-C, Q10): how a record staff created (field agent, referral, walk-in) is linked to the provider account the person later signs in with is not settled. Placeholder: at sign-in, to the market's open record with the account's verified phone number; a recycled SIM could therefore claim someone else's record, so staff confirm the person at the screening call.
+         * @description Applies through the app (Design §7.3 step 1): creates the signed-in account's provider record, APPLICANT, with `applicationChannel` APP and the APPLICATION stage recorded PASSED. The phone number is the account's. The categories, zones and languages must be the market's (422). It is answered with 409 `provider-state-conflict`, with one generic body that never says what exists, when the account already has an open record (not APPLICATION_CLOSED or OFFBOARDED), so a retry never creates a second record, and when another open record of the market has the account's phone number, for example one staff recorded: that record is never linked or shown here, and the person asks staff for a link code (`linkMyProviderAccount`, Q10). An account whose records are all closed or offboarded can apply again, as a new record (Q2). Providers only (403 for customer and staff tokens): the signed-in provider's own record. OPEN-QUESTION (P1.B0-C, Q18): whether an applicant's date of birth is collected, to check a minimum working age, is a legal question the design does not settle. Placeholder: not collected by this contract.
          */
         post: operations["submitMyProviderApplication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/account-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link the signed-in account to a record staff created
+         * @description Links the signed-in provider account to a record staff created (field agent, referral, walk-in), with the one-time link code staff gave the person (`createProviderAccountLinkCode`). It links only when the code is the record's current one, unused and not expired, the record is open and has no account, and the record's phone number is the account's verified one; anything else is answered with 422 `invalid_link_code`, with one body whatever was wrong, so it never says whether a record exists. The code is then used up. An account that already has an open record is answered with 409. Attempts are limited per account and per record (429 with `Retry-After`); a record's code stops working after too many wrong attempts, and staff issue a new one. Recorded in the AuditLog. Providers only (403 for customer and staff tokens): the signed-in provider's own record. OPEN-QUESTION (P1.B0-C, Q10): how a record staff created is linked to the provider account the person later signs in with is not settled. Linking by phone number alone would hand a recycled SIM's new holder the earlier person's record, home location and documents. Placeholder: only with a link code staff issue after confirming the person (in person, or on a call to the record's number); single use; valid for `provider.account-link-code-validity`, a per-market configuration value labelled illustrative; until linked, the provider surface answers 404 for the record and shows none of it.
+         */
+        post: operations["linkMyProviderAccount"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1105,7 +1125,7 @@ export interface paths {
         };
         /**
          * Get the signed-in provider's own record
-         * @description The provider's profile, pipeline progress while APPLICANT, skills, activated categories and checks (Design §7.2). 404 before the provider has applied. The photo URL is short-lived. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         * @description The provider's profile, pipeline progress while APPLICANT, skills, activated categories and checks (Design §7.2). 404 before the account has applied or been linked to a record (Q10). The photo URL is short-lived. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
          */
         get: operations["getMyProviderProfile"];
         put?: never;
@@ -1154,7 +1174,7 @@ export interface paths {
         put?: never;
         /**
          * Finish uploading a profile photo
-         * @description Checks the uploaded content (P0.16: detected type, size, SHA-256) and, if it passes, makes it the profile photo, replacing the previous one. Content that fails is deleted and answered with 422 (`upload_rejected`); a file never uploaded with 409. Repeating it for a photo already in use answers 200 with the same record. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         * @description Checks the uploaded content (P0.16: detected type, size, SHA-256) and, if it passes, makes it the profile photo, replacing the previous one. `fileId` must be a photo upload of this record (`requestMyProviderPhotoUpload`); any other file, a document file included, is answered with 404. The status rule of the request is checked again here: once the record is no longer APPLICANT, the completion is answered with 409 and the upload is discarded (Q16). Content that fails is deleted and answered with 422 (`upload_rejected`); a file never uploaded with 409. Repeating it for a photo already in use answers 200 with the same record. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
          */
         post: operations["completeMyProviderPhotoUpload"];
         delete?: never;
@@ -1178,7 +1198,7 @@ export interface paths {
         put?: never;
         /**
          * Start submitting a document
-         * @description Creates a document in AWAITING_FILES; add its files (`requestMyProviderDocumentFileUpload`), then submit it (`submitMyProviderDocument`). `documentNumber` is write-only for the provider (Q11). Not allowed once the record is APPLICATION_CLOSED or OFFBOARDED (409). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         * @description Creates a document in AWAITING_FILES; add its files (`requestMyProviderDocumentFileUpload`), then submit it (`submitMyProviderDocument`). `documentNumber` is write-only for the provider (Q11). Not idempotent yet (booking Q19): a retried call can create a second document, which the provider withdraws (`withdrawMyProviderDocument`). Not allowed once the record is APPLICATION_CLOSED or OFFBOARDED (409). See Q27 for police clearance and health certificates. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
          */
         post: operations["createMyProviderDocument"];
         delete?: never;
@@ -1200,7 +1220,7 @@ export interface paths {
         put?: never;
         /**
          * Start uploading a file of a document
-         * @description Issues a presigned upload for one file of the document, for example the front of an ID card; a document has at most 4 files, a limit of the API (Q5). Only while the document is AWAITING_FILES (409 otherwise). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         * @description Issues a presigned upload for one file of the document, for example the front of an ID card; a document has at most 4 files that are PENDING or AVAILABLE, a limit of the API (Q5), and REJECTED files do not count. Only while the document is AWAITING_FILES (409 otherwise). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
          */
         post: operations["requestMyProviderDocumentFileUpload"];
         delete?: never;
@@ -1224,7 +1244,7 @@ export interface paths {
         put?: never;
         /**
          * Finish uploading a file of a document
-         * @description Checks the uploaded content (P0.16) and, if it passes, makes the file AVAILABLE on the document. Content that fails is deleted, the file becomes REJECTED and the answer is 422 (`upload_rejected`). Repeating it for an AVAILABLE file answers 200 with the same document. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         * @description Checks the uploaded content (P0.16) and, if it passes, makes the file AVAILABLE on the document. `fileId` must be one of this document's files (404 otherwise). Only while the document is AWAITING_FILES: once it is submitted, verified or in any other status, the completion is answered with 409 `provider-state-conflict` and the uploaded content is discarded, so no file is added to a document after review began. Content that fails is deleted, the file becomes REJECTED and the answer is 422 (`upload_rejected`). Repeating it for an AVAILABLE file answers 200 with the same document. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
          */
         post: operations["completeMyProviderDocumentFileUpload"];
         delete?: never;
@@ -1246,9 +1266,31 @@ export interface paths {
         put?: never;
         /**
          * Submit a document for review
-         * @description AWAITING_FILES to PENDING_REVIEW, once the document has at least one AVAILABLE file and the fields its kind needs (422 otherwise). Provider success reviews it in Admin. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         * @description AWAITING_FILES to PENDING_REVIEW, once the document has at least one AVAILABLE file and the fields its kind needs (422 otherwise). While any of its files is PENDING (requested, not completed) with an upload URL that has not expired, it is answered with 422 `file_pending`: complete that upload first, or wait until the URL expires. PENDING files whose URL has expired are discarded at submission, and nothing can complete them afterwards. Provider success reviews it in Admin. Providers only (403 for customer and staff tokens): the signed-in provider's own record.
          */
         post: operations["submitMyProviderDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/documents/{documentId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a document not yet submitted
+         * @description AWAITING_FILES to WITHDRAWN, for a document started by mistake or whose uploads keep failing; its files are deleted from storage and it no longer counts as open. A document already submitted is withdrawn only by staff (409). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         */
+        post: operations["withdrawMyProviderDocument"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1398,7 +1440,7 @@ export interface paths {
         put?: never;
         /**
          * Record an application (staff)
-         * @description Records an application that reached us through a field agent, a referral or a walk-in, or for someone who cannot use a smartphone (Design §7.1, §7.3 step 1): a record in APPLICANT with APPLICATION recorded PASSED. Another open record with the phone number is answered with 409 `provider-duplicate` (Q2). The person's provider account is linked when they first sign in to the provider app (Q10). Not idempotent yet (booking Q19), but the duplicate check stops a retry. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         * @description Records an application that reached us through a field agent, a referral or a walk-in, or for someone who cannot use a smartphone (Design §7.1, §7.3 step 1): a record in APPLICANT with APPLICATION recorded PASSED. Another open record with the phone number is answered with 409 `provider-duplicate` (Q2). No provider account is linked: if the person later uses the provider app, staff issue a link code (`createProviderAccountLinkCode`, Q10). Not idempotent yet (booking Q19), but the duplicate check stops a retry. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
          */
         post: operations["createAdminProvider"];
         delete?: never;
@@ -1490,9 +1532,31 @@ export interface paths {
         put?: never;
         /**
          * Finish uploading a provider photo (staff)
-         * @description As `completeMyProviderPhotoUpload`, for staff. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         * @description As `completeMyProviderPhotoUpload`, for staff: `fileId` must be a photo upload of this provider record (`requestProviderPhotoUpload`), otherwise 404, and the status rule of the request is checked again (409 once the record is APPLICATION_CLOSED or OFFBOARDED). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
          */
         post: operations["completeProviderPhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/account-link-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a one-time code to link a provider account (staff)
+         * @description Issues a one-time code with which the person links their provider account to this record (`linkMyProviderAccount`, Q10), after staff have confirmed who they are, in person or on a call to the record's phone number. Only for an open record with no linked account (409 otherwise). Issuing a code invalidates the record's earlier one, and so does changing the record's phone number. The code is a secret: staff give it only to the person, and it is never logged or kept in clear (only a hash is stored); the response is its only copy. Recorded in the AuditLog, without the code. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         */
+        post: operations["createProviderAccountLinkCode"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1534,7 +1598,7 @@ export interface paths {
         put?: never;
         /**
          * Record the outcome of a pipeline stage (staff)
-         * @description Records PASSED or FAILED for a stage, with who and when (Design §7.3), following the stage outcome transitions of the file header (Q3): a retake or a correction replaces the stage's latest outcome, and the history keeps every one. The document stages pass only on a VERIFIED document of their kind (422). Allowed while the provider is APPLICANT, ACTIVE or SUSPENDED (409 otherwise). A FAILED check of an ACTIVE provider makes them ineligible for the services that need it, without changing their status. Vetting outcomes are recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, or for POLICE_CLEARANCE and HEALTH_CHECK `provider.manage-vetting` and `provider.view-vetting-details`. The response follows the withholding rules. OPEN-QUESTION (P1.B0-C, Q23): whether referees' names and contact details are stored for the reference checks is not settled (third parties' personal data). Placeholder: not stored; the outcome's note says how many were reached.
+         * @description Records PASSED or FAILED for a stage, with who and when (Design §7.3), following the stage outcome transitions of the file header (Q3): a retake or a correction replaces the stage's latest outcome, and the history keeps every one. A FAILED outcome needs a `note` (400 without it); replacing an earlier outcome also needs one (422 `note_required`). The document stages pass only on the provider's VERIFIED document of their kind, checked under the provider lock (422 `document_not_verified`); its `expiresOn` is stored as the stage's `validUntil`. Recording the stage again on a newer document moves the check onto it, and the earlier document's timers are cancelled once no stage rests on it (file header, "Document expiry"). Allowed while the provider is APPLICANT, ACTIVE or SUSPENDED (409 otherwise). A FAILED check of an ACTIVE provider makes them ineligible for the services that need it, without changing their status, and publishes `ProviderCheckChanged` (Q26). Vetting outcomes are recorded in the AuditLog, and are subject to Q27. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, or for POLICE_CLEARANCE and HEALTH_CHECK `provider.manage-vetting` and `provider.view-vetting-details`. The response follows the withholding rules. OPEN-QUESTION (P1.B0-C, Q23): whether referees' names and contact details are stored for the reference checks is not settled (third parties' personal data). Placeholder: not stored; the outcome's note says how many were reached.
          */
         post: operations["recordProviderStageOutcome"];
         delete?: never;
@@ -1605,7 +1669,7 @@ export interface paths {
         put?: never;
         /**
          * Deactivate a provider for a category (staff)
-         * @description Ends the provider's activation for the category, with an internal reason: they are no longer eligible for its services. Work already committed is not changed (P1.C0-C). A category the provider is not active for is answered with 409. The provider stays ACTIVE even with no active category. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`.
+         * @description Ends the provider's activation for the category, with an internal reason: they are no longer eligible for its services, and `ProviderCategoryDeactivated` is published. Work already committed is not changed by this module (P1.C0-C). A category the provider is not active for is answered with 409. Deactivating the last category leaves the provider ACTIVE but eligible for nothing until a category is activated again (Q2). Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`.
          */
         post: operations["deactivateProviderCategory"];
         delete?: never;
@@ -1671,7 +1735,7 @@ export interface paths {
         put?: never;
         /**
          * Offboard a provider (staff)
-         * @description ACTIVE or SUSPENDED to OFFBOARDED, final, with an internal reason (Design §7.3 step 10). The record and its documents are kept for their retention period (Q15); the provider's availability and leave can no longer change. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`. OPEN-QUESTION (P1.B0-C, Q15): how long provider records, documents and photos are kept after offboarding or a closed application, and whether the period runs from that event, is not settled (Design §13.1, §15.5, §19.7; P0.16's retention periods are illustrative and count from upload). Placeholder: P0.16's retention per file classification, and no deletion of the record by this contract.
+         * @description ACTIVE or SUSPENDED to OFFBOARDED, final, with an internal reason (Design §7.3 step 10). The record and its documents are kept for their retention period (Q15); the provider's availability and leave can no longer change. In the same transaction the system withdraws the record's AWAITING_FILES and PENDING_REVIEW documents, cancels its REQUESTED leave and its APPROVED leave that has not started, cancels every document timer of the record and invalidates an unused link code (file header, Q2). Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`. OPEN-QUESTION (P1.B0-C, Q15): how long provider records, documents and photos are kept after offboarding or a closed application, and whether the period runs from that event, is not settled (Design §13.1, §15.5, §19.7; P0.16's retention periods are illustrative and count from upload). Placeholder: P0.16's retention per file classification, and no deletion of the record by this contract.
          */
         post: operations["offboardProvider"];
         delete?: never;
@@ -1693,7 +1757,7 @@ export interface paths {
         put?: never;
         /**
          * Close an application that does not proceed (staff)
-         * @description APPLICANT to APPLICATION_CLOSED, final (Q2), with an internal reason: the applicant withdrew, failed a stage or could not be reached. The person can apply again, as a new record. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`.
+         * @description APPLICANT to APPLICATION_CLOSED, final (Q2), with an internal reason: the applicant withdrew, failed a stage or could not be reached. The person can apply again, as a new record. Open documents, leave, document timers and an unused link code are handled as in `offboardProvider`. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`.
          */
         post: operations["closeProviderApplication"];
         delete?: never;
@@ -1713,7 +1777,7 @@ export interface paths {
         };
         /**
          * Check whether a provider is eligible for a service (staff)
-         * @description Whether the provider record meets the service's requirements now, with every reason it does not (ProviderEligibility; Design §8.1: providers who fail a mandatory requirement are not assignable, and the reason is given). Coverage, distance and availability are the candidate search's (P1.C0-C). A service that is not active in the market is answered with 422. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
+         * @description Whether the provider record meets the service's requirements now, with every reason it does not (ProviderEligibility; Design §8.1: providers who fail a mandatory requirement are not assignable, and the reason is given). Coverage, distance and availability are the candidate search's (P1.C0-C). A service that is not active in the market is answered with 422. Vetting checks follow the withholding rules (Q25): for a caller without `provider.view-vetting-details`, a CHECK_NOT_SATISFIED reason they cause has no `stage`, and `eligibleUntil` is left out when the service needs one. Staff, in the market named by `X-Market` (400 without the header): `provider.view-providers`.
          */
         get: operations["getProviderEligibility"];
         put?: never;
@@ -1761,7 +1825,7 @@ export interface paths {
         put?: never;
         /**
          * Start a document for a provider (staff)
-         * @description As `createMyProviderDocument`, for staff, for example a document brought to a walk-in interview and photographed there. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for POLICE_CLEARANCE and HEALTH_CERTIFICATE.
+         * @description As `createMyProviderDocument`, for staff, for example a document brought to a walk-in interview and photographed there. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`; for POLICE_CLEARANCE and HEALTH_CERTIFICATE `provider.manage-vetting` and `provider.view-vetting-details` instead.
          */
         post: operations["createProviderDocument"];
         delete?: never;
@@ -1825,7 +1889,7 @@ export interface paths {
         put?: never;
         /**
          * Start uploading a file of a document (staff)
-         * @description As `requestMyProviderDocumentFileUpload`, for staff. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for vetting documents.
+         * @description As `requestMyProviderDocumentFileUpload`, for staff: only while the document is AWAITING_FILES (409 otherwise). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission).
          */
         post: operations["requestProviderDocumentFileUpload"];
         delete?: never;
@@ -1849,7 +1913,7 @@ export interface paths {
         put?: never;
         /**
          * Finish uploading a file of a document (staff)
-         * @description As `completeMyProviderDocumentFileUpload`, for staff. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for vetting documents.
+         * @description As `completeMyProviderDocumentFileUpload`, for staff: `fileId` must be one of this document's files (404 otherwise), and only while the document is AWAITING_FILES (409 otherwise, and the uploaded content is discarded). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission).
          */
         post: operations["completeProviderDocumentFileUpload"];
         delete?: never;
@@ -1873,7 +1937,7 @@ export interface paths {
         put?: never;
         /**
          * Get a short-lived URL to view a document file (staff)
-         * @description Issues a signed URL to one AVAILABLE file (P0.16), valid for a few minutes (the storage's `download-url-expiry`). A POST because every request, granted or refused, is recorded as an access (P0.16's FileAccessRecorder, AuditLog). Each viewing asks for a new URL; never store one. A file that is not AVAILABLE is answered with 409. Staff, in the market named by `X-Market` (400 without the header): `provider.view-identity-documents` for identity documents, `provider.view-vetting-details` for vetting documents (a vetting document is 404 without it).
+         * @description Issues a signed URL to one AVAILABLE file (P0.16), valid for a few minutes (the storage's `download-url-expiry`). A POST because every request, granted or refused, is recorded as an access (P0.16's FileAccessRecorder, AuditLog). Each viewing asks for a new URL; never store one. `fileId` must be one of this document's files (404 otherwise); a file that is not AVAILABLE is answered with 409. Staff, in the market named by `X-Market` (400 without the header): `provider.view-identity-documents` for identity documents, `provider.view-vetting-details` for vetting documents (a vetting document is 404 without it).
          */
         post: operations["createProviderDocumentFileDownloadUrl"];
         delete?: never;
@@ -1895,7 +1959,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a document for review (staff)
-         * @description As `submitMyProviderDocument`, for a document staff started. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for vetting documents.
+         * @description As `submitMyProviderDocument`, for staff, with the same guards (at least one AVAILABLE file, 422 `file_pending` while an upload is open). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission).
          */
         post: operations["submitProviderDocument"];
         delete?: never;
@@ -1917,7 +1981,7 @@ export interface paths {
         put?: never;
         /**
          * Verify a document (staff)
-         * @description PENDING_REVIEW to VERIFIED, after staff checked the files (Design §7.3 step 4). An earlier VERIFIED document of the same kind becomes SUPERSEDED and its timers are cancelled. With an `expiresOn`, the expiry timers are scheduled (file header, "Document expiry"; a date already passed is answered with 422). Verifying does not record the stage outcome: do that with `recordProviderStageOutcome` naming this document. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents. OPEN-QUESTION (P1.B0-C, Q22): identity verification by eKYC against a national ID system "where available and permitted" (Design §7.3 step 4, §19.8) is not modelled. Placeholder: manual review of the uploaded files only.
+         * @description PENDING_REVIEW to VERIFIED, after staff checked the files (Design §7.3 step 4). It runs under the provider lock (file header), so two verifications for one provider never overlap. When the provider has another VERIFIED document of the same kind, the one with the later `expiresOn` is kept (Q6): that one becomes SUPERSEDED, and verifying a document that expires earlier than it is answered with 409 `provider-state-conflict` (reject or withdraw it instead). With an `expiresOn`, the expiry timers are scheduled (file header, "Document expiry"; a date already passed is answered with 422); a superseded document keeps its timers while a stage rests on it. Verifying does not record the stage outcome or move a PASSED stage: the stage keeps resting on the document it was recorded with, and its `validUntil`, until staff record it again with `recordProviderStageOutcome` naming this document. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` and `provider.view-identity-documents` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission). OPEN-QUESTION (P1.B0-C, Q22): identity verification by eKYC against a national ID system "where available and permitted" (Design §7.3 step 4, §19.8) is not modelled. Placeholder: manual review of the uploaded files only.
          */
         post: operations["verifyProviderDocument"];
         delete?: never;
@@ -1939,7 +2003,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a document (staff)
-         * @description PENDING_REVIEW to REJECTED, with an internal reason and a message the provider sees in the app (and is notified of, communications module). The provider submits a new document. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents.
+         * @description PENDING_REVIEW to REJECTED, with an internal reason and a message the provider sees in the app (and is notified of, communications module). The provider submits a new document. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` and `provider.view-identity-documents` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission).
          */
         post: operations["rejectProviderDocument"];
         delete?: never;
@@ -1961,9 +2025,31 @@ export interface paths {
         put?: never;
         /**
          * Withdraw a document before review (staff)
-         * @description AWAITING_FILES or PENDING_REVIEW to WITHDRAWN, with an internal reason, for example a document started for the wrong provider. Its files are deleted from storage. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, and `provider.manage-vetting` for vetting documents.
+         * @description AWAITING_FILES or PENDING_REVIEW to WITHDRAWN, with an internal reason, for example a document started for the wrong provider. Its files are deleted from storage. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission).
          */
         post: operations["withdrawProviderDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-documents/{documentId}/revocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a verified document (staff)
+         * @description VERIFIED to REVOKED, final, with an internal reason: for example the document proved forged, or its issuer recalled it. At once, every stage that rests on it is no longer satisfied (file header, "Activation and eligibility"), so the provider is ineligible for the services that need it, and `ProviderCheckChanged` is published (Q26); its timers are cancelled, and it can never back a stage again. The stage outcome is not changed: staff record FAILED, or a newer document, separately. Runs under the provider lock. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` and `provider.view-identity-documents` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission).
+         */
+        post: operations["revokeProviderDocument"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2140,7 +2226,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a leave request (staff)
-         * @description REQUESTED to APPROVED: the days are unavailable in the calendar. Work already committed in the period is not released by this (Q13; P1.C0-C). The provider is notified (communications module). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         * @description REQUESTED to APPROVED: the days are unavailable in the calendar. A request whose `startsOn` has passed can no longer be approved (409); it stays REQUESTED until it is declined or cancelled (Q13). Work already committed in the period is not released by this (Q13; P1.C0-C). The provider is notified (communications module). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
          */
         post: operations["approveLeaveRequest"];
         delete?: never;
@@ -2162,7 +2248,7 @@ export interface paths {
         put?: never;
         /**
          * Decline a leave request (staff)
-         * @description REQUESTED to DECLINED, with `messageToProvider` saying why (400 without it). The provider is notified. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         * @description REQUESTED to DECLINED, with `messageToProvider` saying why (LeaveDeclineInput; 400 without it). The provider is notified. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
          */
         post: operations["declineLeaveRequest"];
         delete?: never;
@@ -3635,7 +3721,7 @@ export interface components {
         LanguageCode: string;
         /** @description Years of relevant work experience the provider states (Design §7.2). */
         YearsOfExperience: number;
-        /** @description A WGS 84 point in decimal degrees, the coordinates of a home location. Personal data: never logged, never shown to customers (Design §7.2). */
+        /** @description A WGS 84 point in decimal degrees, the coordinates of a home location. The server keeps at most 6 decimal places (about 0.1 m) and rounds anything finer (Q12). Personal data: never logged, never shown to customers (Design §7.2). */
         GeoPoint: {
             latitude: number;
             longitude: number;
@@ -3651,7 +3737,7 @@ export interface components {
             homeLocation?: components["schemas"]["GeoPoint"];
         };
         /**
-         * @description Where a provider record is in its own lifecycle (Q2). APPLICANT: in the recruitment pipeline. ACTIVE: activated for at least one category, and can be eligible for work. SUSPENDED: temporarily not eligible for any work, with a recorded reason. OFFBOARDED: left or was removed, with a recorded reason. APPLICATION_CLOSED: an applicant who did not proceed, with a recorded reason.
+         * @description Where a provider record is in its own lifecycle (Q2). APPLICANT: in the recruitment pipeline. ACTIVE: was activated; eligible only for the categories currently active, so possibly for none (Q2). SUSPENDED: temporarily not eligible for any work, with a recorded reason. OFFBOARDED: left or was removed, with a recorded reason. APPLICATION_CLOSED: an applicant who did not proceed, with a recorded reason.
          * @enum {string}
          */
         ProviderStatus: "APPLICANT" | "ACTIVE" | "SUSPENDED" | "OFFBOARDED" | "APPLICATION_CLOSED";
@@ -3695,18 +3781,18 @@ export interface components {
             currentStage?: components["schemas"]["PipelineStage"];
             stages: components["schemas"]["MyApplicationStage"][];
         };
-        /** @description Whether a check that the market's requirement sets name (a stage, Q4) is satisfied now: PASSED, and the document behind it not expired. NOT_SATISFIED never says whether the check failed or was not done yet. Badges show only satisfied checks (Design §12.1). */
+        /** @description Whether a check that the market's requirement sets name (a stage, Q4) is satisfied now: its latest outcome is PASSED, its `validUntil` (if any) is today or later in the market's time zone, and the document it rests on is not REVOKED (file header, "Activation and eligibility"). NOT_SATISFIED never says whether the check failed, was not done, expired or was revoked. Badges show only satisfied checks (Design §12.1). POLICE_CLEARANCE and HEALTH_CHECK are shown to staff only with `provider.view-vetting-details` (Q25). */
         ProviderCheckStatus: {
             stage: components["schemas"]["PipelineStage"];
             /** @enum {string} */
             state: "SATISFIED" | "NOT_SATISFIED";
             /**
              * Format: date
-             * @description For a satisfied check backed by a document with an expiry: its `expiresOn`, the last day it is valid.
+             * @description For a satisfied check resting on a document with an expiry: the stage's `validUntil`, the last day it is satisfied.
              */
             validUntil?: string;
         };
-        /** @description The signed-in provider's own record (Design §7.2). It has no staff-only fields: no stage outcomes or notes, no reasons, no staff IDs. Unlike staff, the provider sees their own exact home location. */
+        /** @description The signed-in provider's own record (Design §7.2). It has no staff-only fields: no stage outcomes or notes, no reasons, no staff IDs. Unlike staff, the provider sees their own exact home location. A record staff created is returned only once the account is linked to it with a link code (Q10); before that the provider surface answers 404 and shows none of it. */
         MyProviderProfile: {
             /** Format: uuid */
             id: string;
@@ -3737,6 +3823,12 @@ export interface components {
             createdAt: string;
             lockVersion: components["schemas"]["LockVersion"];
         };
+        /** @description Eight characters of the Crockford base-32 alphabet, random, single use, read out or written down for the person; entered without regard to case. */
+        AccountLinkCode: string;
+        /** @description The one-time link code staff gave the person (Q10). A secret, never logged. */
+        ProviderAccountLinkInput: {
+            code: components["schemas"]["AccountLinkCode"];
+        };
         /** @description The provider's own changes. A field that is sent replaces the current value; a field that is left out is unchanged; `yearsOfExperience` and `homeLocation` are removed with null. OPEN-QUESTION (P1.B0-C, Q9): what a provider may change themselves, and what needs staff, is not settled. Placeholder: `languages`, `preferredZoneIds` and `homeLocation` any time before APPLICATION_CLOSED or OFFBOARDED; `fullName`, `firstName`, `yearsOfExperience` and `appliedCategoryCodes` only while APPLICANT (409 `provider-state-conflict` otherwise; staff change them later); coverage zones, skills, levels, stages and documents never (staff, or through document review); the phone number through identity. */
         MyProviderProfileChanges: {
             lockVersion: components["schemas"]["LockVersion"];
@@ -3756,6 +3848,7 @@ export interface components {
         /** @description What the client states about a file before uploading it (P0.16). There is no file name: names often hold personal data. Size and type limits are the storage configuration's per file purpose (P0.16, illustrative); a file beyond them is answered with 422 (`file_too_large`, `content_type_not_allowed`). */
         FileUploadRequest: {
             contentType: components["schemas"]["UploadContentType"];
+            /** @description At most 10 MiB, P0.16's illustrative per-purpose limit, so clients fail fast; a purpose with a lower configured limit answers 422 `file_too_large`. */
             sizeBytes: number;
             /** @description The SHA-256 of the file, hexadecimal; the upload URL is bound to it. */
             sha256: string;
@@ -3793,15 +3886,15 @@ export interface components {
             upload: components["schemas"]["UploadInstruction"];
         };
         /**
-         * @description The documents of Design §7.2 and §7.3, matching P0.16's file purposes: an identity document (§13.2: Fayda, kebele ID, passport, driving licence; the type is `idTypeCode`), a police clearance and a health certificate. POLICE_CLEARANCE and HEALTH_CERTIFICATE are vetting documents. OPEN-QUESTION (P1.B0-C, Q5): which document types each market needs is not settled. Placeholder: these three kinds everywhere, the identity document's type from the market's ID types, references checked by phone without a document (Q23), and at most 4 files per document (front, back and extra pages), a limit of the API.
+         * @description The documents of Design §7.2 and §7.3, matching P0.16's file purposes: an identity document (§13.2: Fayda, kebele ID, passport, driving licence; the type is `idTypeCode`), a police clearance and a health certificate. POLICE_CLEARANCE and HEALTH_CERTIFICATE are vetting documents; consent to process them is Q27 (file header). OPEN-QUESTION (P1.B0-C, Q5): which document types each market needs is not settled. Placeholder: these three kinds everywhere, the identity document's type from the market's ID types, references checked by phone without a document (Q23), and at most 4 files per document (front, back and extra pages), a limit of the API.
          * @enum {string}
          */
         ProviderDocumentKind: "IDENTITY_DOCUMENT" | "POLICE_CLEARANCE" | "HEALTH_CERTIFICATE";
         /**
-         * @description Where a document is in its review (file header, "Provider document").
+         * @description Where a document is in its review (file header, "Provider document"). REVOKED: verified once, then found invalid by staff (for example forged); final, and it never backs a stage again.
          * @enum {string}
          */
-        ProviderDocumentStatus: "AWAITING_FILES" | "PENDING_REVIEW" | "VERIFIED" | "REJECTED" | "EXPIRED" | "SUPERSEDED" | "WITHDRAWN";
+        ProviderDocumentStatus: "AWAITING_FILES" | "PENDING_REVIEW" | "VERIFIED" | "REJECTED" | "EXPIRED" | "SUPERSEDED" | "WITHDRAWN" | "REVOKED";
         /** @description One of the provider's own documents, as the provider app shows it: never the document number, the reviewer or internal notes, only `messageToProvider` after a rejection. OPEN-QUESTION (P1.B0-C, Q24): whether a provider can download their own document files again is not settled. Placeholder: no; they have the originals. */
         MyProviderDocument: {
             /** Format: uuid */
@@ -3813,6 +3906,7 @@ export interface components {
             /** Format: date */
             expiresOn?: string;
             status: components["schemas"]["ProviderDocumentStatus"];
+            /** @description As `AdminProviderDocument.files`. */
             files: components["schemas"]["DocumentFile"][];
             /** Format: date-time */
             createdAt: string;
@@ -3829,7 +3923,7 @@ export interface components {
         };
         /** @description The number printed on the document. Sensitive: shown only to staff with the permission for the document's kind, never logged, and never returned to the provider app. OPEN-QUESTION (P1.B0-C, Q11): whether document numbers are stored at all (data minimisation; eKYC, Q22, might need them) and how they are validated per ID type are not settled. Placeholder: optional, stored, no format check, write-only for providers. */
         DocumentNumber: string;
-        /** @description A new document, before its files. `idTypeCode` is required for IDENTITY_DOCUMENT and not allowed otherwise (422). Dates are local dates as printed on the document. Whether a kind needs `expiresOn` is part of Q5; placeholder: optional, and staff set it at verification when the document shows one. */
+        /** @description A new document, before its files. `idTypeCode` is required for IDENTITY_DOCUMENT and not allowed otherwise (400, in the schema); a code that is not one of the market's ID types is 422. Dates are local dates as printed on the document. Whether a kind needs `expiresOn` is part of Q5; placeholder: optional, and staff set it at verification when the document shows one. */
         ProviderDocumentInput: {
             kind: components["schemas"]["ProviderDocumentKind"];
             /** @description One of the market's ID types (`listIdTypes`), for example `FAYDA`. */
@@ -3882,7 +3976,7 @@ export interface components {
             lockVersion: components["schemas"]["LockVersion"];
             slots: components["schemas"]["WeeklySlot"][];
         };
-        /** @description One day that differs from the weekly pattern. `slots` is required for CHANGED_HOURS and not allowed for DAY_OFF (422). A date in the past, or one that already has an exception, is answered with 422. At most 5 slots, a limit of the API. Several days off in a row are leave (`createMyLeaveRequest`) when the provider needs approval. OPEN-QUESTION (P1.B0-C, Q14): whether a day off needs notice or approval is not settled. Placeholder: none; it applies at once, and work already committed that day is P1.C0-C's. */
+        /** @description One day that differs from the weekly pattern. `slots` is required for CHANGED_HOURS and not allowed for DAY_OFF (400, in the schema). A date in the past, or one that already has an exception, is answered with 422. At most 5 slots, a limit of the API. Several days off in a row are leave (`createMyLeaveRequest`) when the provider needs approval. OPEN-QUESTION (P1.B0-C, Q14): whether a day off needs notice or approval is not settled. Placeholder: none; it applies at once, and work already committed that day is P1.C0-C's. */
         AvailabilityExceptionInput: {
             lockVersion: components["schemas"]["LockVersion"];
             /** Format: date */
@@ -3931,6 +4025,7 @@ export interface components {
             id: string;
             reference: components["schemas"]["Reference"];
             status: components["schemas"]["ProviderStatus"];
+            /** @description As `AdminPipeline.currentStage`, under the same withholding rule (Q25). */
             currentStage?: components["schemas"]["PipelineStage"];
             fullName: components["schemas"]["FullName"];
             firstName: components["schemas"]["FirstName"];
@@ -3963,7 +4058,7 @@ export interface components {
             appliedCategoryCodes: components["schemas"]["Code"][];
             preferredZoneIds?: string[];
             homeLocation?: components["schemas"]["GeoPoint"];
-            /** @description Internal, for example which field agent met the applicant; never personal data. */
+            /** @description Internal, for example the field-agent reference or the recruitment event; never personal data, a field agent's name included. */
             note?: string;
         };
         /** @description Who did something. `staffId` only for STAFF. */
@@ -4006,20 +4101,25 @@ export interface components {
             recordedAt: string;
             /**
              * Format: uuid
-             * @description The verified document the outcome is based on, for the document stages.
+             * @description The document the outcome rests on, for the document stages: VERIFIED when recorded. It stays the stage's document, even if it is superseded later, until the stage is recorded again.
              */
             documentId?: string;
+            /**
+             * Format: date
+             * @description The `expiresOn` of the document at recording, stored with the outcome: the last day the stage is satisfied. Absent when the document has no expiry, and for other stages.
+             */
+            validUntil?: string;
             /** @description Internal, for example what the screening call covered. Never health details, ID numbers or referees' contact details. */
             note?: string;
         };
         AdminPipeline: {
-            /** @description The earliest stage the applicant still needs that is not PASSED (Q3); absent once the provider is activated, and for closed applications. */
+            /** @description The earliest stage the applicant still needs that is not PASSED (Q3); absent once the provider is activated, and for closed applications. Left out when it is POLICE_CLEARANCE or HEALTH_CHECK and the caller lacks `provider.view-vetting-details` (Q25). */
             currentStage?: components["schemas"]["PipelineStage"];
             /** @description The recorded stages in pipeline order. POLICE_CLEARANCE and HEALTH_CHECK are left out for callers without `provider.view-vetting-details` (listed in `withheld`). */
             stages: components["schemas"]["AdminStageRecord"][];
         };
         /**
-         * @description A section left out of the response because the caller lacks its permission. VETTING_DETAILS (`provider.view-vetting-details`): the POLICE_CLEARANCE and HEALTH_CHECK stage records, and documents of kinds POLICE_CLEARANCE and HEALTH_CERTIFICATE. IDENTITY_DOCUMENT_NUMBERS (`provider.view-identity-documents`): `documentNumber` of identity documents.
+         * @description A section left out of the response because the caller lacks its permission. VETTING_DETAILS (`provider.view-vetting-details`): the POLICE_CLEARANCE and HEALTH_CHECK stage records and checks, a `currentStage` that is one of them, their `stage` in eligibility reasons and an `eligibleUntil` that depends on them, and documents of kinds POLICE_CLEARANCE and HEALTH_CERTIFICATE (Q25). IDENTITY_DOCUMENT_NUMBERS (`provider.view-identity-documents`): `documentNumber` of identity documents.
          * @enum {string}
          */
         WithheldSection: "VETTING_DETAILS" | "IDENTITY_DOCUMENT_NUMBERS";
@@ -4039,9 +4139,14 @@ export interface components {
             applicationChannel: components["schemas"]["ApplicationChannel"];
             /**
              * Format: uuid
-             * @description The provider account (identity) the record is linked to, once the person has signed in to the provider app (Q10). Absent until then.
+             * @description The provider account (identity) the record is linked to: the account that applied in the app, or the one that entered a link code staff issued (Q10). Never linked by phone number alone. Absent until then.
              */
             accountId?: string;
+            /**
+             * Format: date-time
+             * @description When an unused account link code issued for the record expires (`createProviderAccountLinkCode`). Absent when there is none. Never the code.
+             */
+            accountLinkCodeExpiresAt?: string;
             fullName: components["schemas"]["FullName"];
             firstName: components["schemas"]["FirstName"];
             phoneNumber: components["schemas"]["PhoneNumber"];
@@ -4064,7 +4169,7 @@ export interface components {
             skills: components["schemas"]["ProviderSkill"][];
             categoryActivations: components["schemas"]["CategoryActivation"][];
             pipeline: components["schemas"]["AdminPipeline"];
-            /** @description The checks the provider needs, in pipeline order: every stage the market's requirement sets name for the risk tiers of the services in the provider's applied and activated categories. */
+            /** @description The checks the provider needs, in pipeline order: every stage the market's requirement sets name for the risk tiers of the services in the provider's applied and activated categories. POLICE_CLEARANCE and HEALTH_CHECK are left out for callers without `provider.view-vetting-details` (listed in `withheld`, Q25). */
             checks: components["schemas"]["ProviderCheckStatus"][];
             withheld?: components["schemas"]["Withheld"];
             /** Format: date-time */
@@ -4087,10 +4192,10 @@ export interface components {
             /** @description The `nextCursor` of the previous page, sent with the same search. */
             cursor?: string;
         } | unknown | unknown;
-        /** @description Staff changes to a record. A field that is sent replaces the current value; a field that is left out is unchanged; `yearsOfExperience` and `homeLocation` are removed with null. `phoneNumber` can be changed only while no account is linked (409 otherwise): once the person has signed in, their number is their account's, changed through identity with step-up (Design §15.10, Q10). */
+        /** @description Staff changes to a record. A field that is sent replaces the current value; a field that is left out is unchanged; `yearsOfExperience` and `homeLocation` are removed with null. `phoneNumber` can be changed only while no account is linked (409 otherwise): once the record is linked, its number is the account's, changed through identity with step-up (Design §15.10, Q10). Changing it invalidates an unused account link code. */
         AdminProviderChanges: {
             lockVersion: components["schemas"]["LockVersion"];
-            /** @description Why, kept in the history; required once the provider is ACTIVE (400 without it). Internal; never include personal data. */
+            /** @description Why, kept in the history; required once the provider is ACTIVE (422 `reason_required` without it, as it depends on the record's state). Internal; never include personal data. */
             reason?: string;
             fullName?: components["schemas"]["FullName"];
             firstName?: components["schemas"]["FirstName"];
@@ -4102,6 +4207,15 @@ export interface components {
             coverageZoneIds?: string[];
             /** @description Sets or removes the home location. Writing it does not need `provider.view-home-location`, and the response never shows it. */
             homeLocation?: components["schemas"]["GeoPoint"] | null;
+        };
+        /** @description A one-time account link code (Q10), shown once to the staff user to give to the person. Never logged, cached or stored in clear. */
+        ProviderAccountLinkCode: {
+            code: components["schemas"]["AccountLinkCode"];
+            /**
+             * Format: date-time
+             * @description When it stops working: issue time plus `provider.account-link-code-validity`, a per-market configuration value labelled illustrative (Q10).
+             */
+            expiresAt: string;
         };
         /** @description The exact home location (Design §7.2: used for distance, never shown to customers), for staff with `provider.view-home-location`; every read is recorded in the AuditLog. OPEN-QUESTION (P1.B0-C, Q12): who may see exact coordinates, and whether assignment may use a coarser point, are not settled. Placeholder: staff with the permission, through this read only; the provider sees their own; distance is computed in the backend (P1.C1) and only the approximate distance is ever shown. */
         ProviderHomeLocation: {
@@ -4119,18 +4233,19 @@ export interface components {
          * @enum {string}
          */
         RecordableStage: "SCREENING_CALL" | "INTERVIEW_AND_SKILLS_ASSESSMENT" | "IDENTITY_AND_DOCUMENT_VERIFICATION" | "REFERENCE_CHECKS" | "POLICE_CLEARANCE" | "HEALTH_CHECK" | "TRAINING";
+        /** @description The rules that depend only on the body are in the schema (400): FAILED needs `note`; passing IDENTITY_AND_DOCUMENT_VERIFICATION, POLICE_CLEARANCE or HEALTH_CHECK needs `documentId`; the other stages take none. A note to replace an earlier outcome is a rule of the record's state (422 `note_required`). */
         StageOutcomeInput: {
             lockVersion: components["schemas"]["LockVersion"];
             stage: components["schemas"]["RecordableStage"];
             outcome: components["schemas"]["StageOutcome"];
             /**
              * Format: uuid
-             * @description Required to pass IDENTITY_AND_DOCUMENT_VERIFICATION, POLICE_CLEARANCE and HEALTH_CHECK: the provider's VERIFIED document of kind IDENTITY_DOCUMENT, POLICE_CLEARANCE or HEALTH_CERTIFICATE (422 `document_not_verified` at `/documentId` otherwise). Not allowed for the other stages.
+             * @description Required to pass IDENTITY_AND_DOCUMENT_VERIFICATION, POLICE_CLEARANCE and HEALTH_CHECK: the provider's VERIFIED document of kind IDENTITY_DOCUMENT, POLICE_CLEARANCE or HEALTH_CERTIFICATE, checked under the provider lock (422 `document_not_verified` at `/documentId` otherwise). Not allowed for the other stages.
              */
             documentId?: string;
-            /** @description Internal. Required when recording FAILED, and when replacing an earlier outcome (400 without it). Never health details, ID numbers or referees' contact details. */
+            /** @description Internal. Required when recording FAILED (400 without it) and when replacing an earlier outcome (422 `note_required`). Never health details, ID numbers or referees' contact details. */
             note?: string;
-        };
+        } & (unknown & unknown & unknown);
         ProviderSkillInput: {
             code: components["schemas"]["Code"];
             certificationLevel?: components["schemas"]["CertificationLevelCode"];
@@ -4155,12 +4270,13 @@ export interface components {
             reason: string;
         };
         /**
-         * @description Why a provider is not eligible. PROVIDER_NOT_ACTIVE: the status is not ACTIVE. CATEGORY_NOT_ACTIVATED: not activated for the service's category. SKILL_MISSING: no skill of the category (Q8). CHECK_NOT_SATISFIED: a stage the service's risk tier requires is not satisfied (`stage` says which; never whether it failed, was not done or expired).
+         * @description Why a provider is not eligible. PROVIDER_NOT_ACTIVE: the status is not ACTIVE. CATEGORY_NOT_ACTIVATED: not activated for the service's category. SKILL_MISSING: no skill of the category (Q8). CHECK_NOT_SATISFIED: a stage the service's risk tier requires is not satisfied (`stage` says which, unless it is withheld from the caller, Q25; never whether it failed, was not done, expired or was revoked).
          * @enum {string}
          */
         ProviderEligibilityReasonCode: "PROVIDER_NOT_ACTIVE" | "CATEGORY_NOT_ACTIVATED" | "SKILL_MISSING" | "CHECK_NOT_SATISFIED";
         ProviderEligibilityReason: {
             code: components["schemas"]["ProviderEligibilityReasonCode"];
+            /** @description For CHECK_NOT_SATISFIED, which check. Left out for POLICE_CLEARANCE and HEALTH_CHECK when the caller lacks `provider.view-vetting-details` (Q25). */
             stage?: components["schemas"]["PipelineStage"];
             categoryCode?: components["schemas"]["Code"];
         };
@@ -4176,11 +4292,12 @@ export interface components {
             reasons: components["schemas"]["ProviderEligibilityReason"][];
             /**
              * Format: date
-             * @description When eligible: the earliest `validUntil` of the checks it rests on, the last day it holds unless a newer document is verified. Absent when nothing expires.
+             * @description When eligible: the earliest `validUntil` of the checks it rests on, as recorded now, the last day it holds; it moves only when a stage is recorded again (on a newer document) and ends early if a document is revoked. Absent when nothing expires, and for a caller without `provider.view-vetting-details` when a vetting check applies (Q25).
              */
             eligibleUntil?: string;
             /** Format: date-time */
             checkedAt: string;
+            withheld?: components["schemas"]["Withheld"];
         };
         /** @description The checks a risk tier requires in the market (Design §3.2, §13.1, Q4). */
         RiskTierRequirement: {
@@ -4231,7 +4348,7 @@ export interface components {
              */
             expiresOn?: string;
             status: components["schemas"]["ProviderDocumentStatus"];
-            /** @description In upload order. REJECTED files stay listed, without content. */
+            /** @description In upload order. At most 4 are PENDING or AVAILABLE (Q5); REJECTED files stay listed, without content, and do not count. */
             files: components["schemas"]["DocumentFile"][];
             createdBy: components["schemas"]["ProviderActor"];
             /** Format: date-time */
@@ -4241,7 +4358,7 @@ export interface components {
             reviewedBy?: components["schemas"]["ProviderActor"];
             /** Format: date-time */
             reviewedAt?: string;
-            /** @description Internal note of the verification or reason of the rejection or withdrawal. */
+            /** @description Internal note of the verification, or the reason of the rejection, withdrawal or revocation (`reviewedBy` and `reviewedAt` are then of that decision). */
             reviewNote?: string;
             /** @description What the provider was told about a rejection. */
             messageToProvider?: string;
@@ -4385,6 +4502,14 @@ export interface components {
             note?: string;
             /** @description What the provider is told, for example why the leave was declined. */
             messageToProvider?: string;
+        };
+        /** @description A decline always tells the provider why. */
+        LeaveDeclineInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Internal, kept in the history; never health details. */
+            note?: string;
+            /** @description What the provider is told about why the leave was declined. */
+            messageToProvider: string;
         };
     };
     responses: {
@@ -4642,7 +4767,7 @@ export interface components {
         LeaveRequestId: string;
         /** @description Only providers in one of these statuses. Default: APPLICANT, ACTIVE and SUSPENDED. */
         ProviderStatusFilter: components["schemas"]["ProviderStatus"][];
-        /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). */
+        /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). POLICE_CLEARANCE and HEALTH_CHECK need `provider.view-vetting-details` (403 without it, the same body as every refusal; Q25). */
         PipelineStageFilter: components["schemas"]["PipelineStage"];
         /** @description Only providers activated for this category, or applying for it. */
         ActivatedCategoryFilter: components["schemas"]["Code"];
@@ -7240,6 +7365,7 @@ export interface operations {
             201: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -7251,6 +7377,43 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["ProviderConflict"];
             422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    linkMyProviderAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderAccountLinkInput"];
+            };
+        };
+        responses: {
+            /** @description The linked provider record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ProviderConflict"];
+            422: components["responses"]["ProviderInvalidInput"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getMyProviderProfile: {
@@ -7578,6 +7741,48 @@ export interface operations {
             422: components["responses"]["ProviderInvalidInput"];
         };
     };
+    withdrawMyProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The withdrawn document. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
     getMyProviderAvailability: {
         parameters: {
             query?: never;
@@ -7834,7 +8039,7 @@ export interface operations {
             query?: {
                 /** @description Only providers in one of these statuses. Default: APPLICANT, ACTIVE and SUSPENDED. */
                 status?: components["parameters"]["ProviderStatusFilter"];
-                /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). */
+                /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). POLICE_CLEARANCE and HEALTH_CHECK need `provider.view-vetting-details` (403 without it, the same body as every refusal; Q25). */
                 stage?: components["parameters"]["PipelineStageFilter"];
                 /** @description Only providers activated for this category, or applying for it. */
                 categoryCode?: components["parameters"]["ActivatedCategoryFilter"];
@@ -7897,6 +8102,7 @@ export interface operations {
             201: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -8089,6 +8295,40 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["ProviderConflict"];
             422: components["responses"]["ProviderInvalidInput"];
+        };
+    };
+    createProviderAccountLinkCode: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code and when it expires. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderAccountLinkCode"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
         };
     };
     getProviderHomeLocation: {
@@ -8948,6 +9188,49 @@ export interface operations {
             409: components["responses"]["ProviderConflict"];
         };
     };
+    revokeProviderDocument: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "reason": "The issuer confirmed the certificate was not issued by them."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ProviderActionReason"];
+            };
+        };
+        responses: {
+            /** @description The revoked document. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderDocument"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProviderConflict"];
+        };
+    };
     getProviderAvailability: {
         parameters: {
             query?: never;
@@ -9309,7 +9592,7 @@ export interface operations {
                  *       "messageToProvider": "We cannot cover your regular visits that week. Please call us to agree other dates."
                  *     }
                  */
-                "application/json": components["schemas"]["LeaveDecisionInput"];
+                "application/json": components["schemas"]["LeaveDeclineInput"];
             };
         };
         responses: {
