@@ -39,7 +39,7 @@ public record PaymentToAllocate(UUID paymentId, Money amount, List<Share> shares
 			sum = sum.plus(share.amount());
 		}
 		if (!sum.equals(amount)) {
-			// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open question 7): what
+			// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 7): what
 			// happens to an unallocated remainder (overpayment) is not decided; it is refused.
 			throw new IllegalArgumentException("The shares must add up to the whole payment");
 		}

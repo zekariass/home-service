@@ -69,7 +69,7 @@ import com.homeservice.api.shared.timers.Timers;
  * <p>
  * <b>Ledger.</b> Nothing here posts to the ledger. The ledger has no receivable account (P0.27) and
  * its revenue treatment is an open question; the payment module posts {@code payment-received}
- * when a payment succeeds (OPEN-QUESTION https://github.com/zekariass/home-service/pull/34, open
+ * when a payment succeeds (OPEN-QUESTION https://github.com/zekariass/home-service/pull/39, open
  * question 8).
  * <p>
  * <b>Market scope.</b> Every method works in the caller's {@link MarketScope} and never enters one;
@@ -240,7 +240,7 @@ public class InvoiceService {
 	 * owes, gets the next number of the market's credit-note series, and is audited. An unpaid
 	 * invoice credited in full becomes void; one with nothing left owed after a payment becomes paid.
 	 * <p>
-	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open questions 5 and 6):
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open questions 5 and 6):
 	 * whether credit notes above a threshold need maker-checker approval (Design §9.2 names refunds
 	 * above a threshold) is not decided; built without approval, for staff and the system only. A
 	 * credit note on a paid invoice leaves a negative balance, money owed back to the customer; how it
@@ -290,7 +290,7 @@ public class InvoiceService {
 	/**
 	 * Writes off an overdue invoice as uncollectable. Staff only, audited.
 	 * <p>
-	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open question 9): whether a
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 9): whether a
 	 * write-off needs maker-checker approval, and what happens to a payment that arrives later.
 	 * @param reason why, kept in the history (never personal data)
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if it is not
@@ -355,7 +355,7 @@ public class InvoiceService {
 						"An invoice " + invoice.getStatus() + " takes no payment");
 			}
 			sameCurrency(invoice, share.amount());
-			// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open question 7):
+			// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 7):
 			// business accounts (Design §6.10) may pay invoices of several payers; built: one payer.
 			if (!invoice.getPayerCustomerId().equals(payer)) {
 				throw new BillingRefusedException(BillingRefusedException.Reason.DIFFERENT_PAYERS,

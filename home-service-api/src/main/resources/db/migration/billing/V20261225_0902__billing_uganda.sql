@@ -1,7 +1,7 @@
 -- Uganda's invoice and credit-note number series (Plan P0.26, Design §10.11, §13.3).
 --
 -- ILLUSTRATIVE (Design §5.2): the prefixes and widths below only make the mechanism usable.
--- OPEN-QUESTION (Plan decision D6, https://github.com/zekariass/home-service/pull/34): the numbering
+-- OPEN-QUESTION (Plan decision D6, https://github.com/zekariass/home-service/pull/39): the numbering
 -- format, gap rules, whether a series restarts each fiscal year, and the e-invoicing format are
 -- decided with a tax advisor before live invoices (milestone M4). A change is a new migration that
 -- updates these rows forward (numbers already issued are never renumbered).

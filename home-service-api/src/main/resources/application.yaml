@@ -261,7 +261,7 @@ home-service:
     # How long an extension waits for the customer's decision.
     extension-response-window: 30m
   # Billing: invoices and credit notes (billing module, Design §6.3, §10.11). Every value here is required.
-  # OPEN-QUESTION (P0.26, https://github.com/zekariass/home-service/pull/34, open questions 1 to 3): all of
+  # OPEN-QUESTION (P0.26, https://github.com/zekariass/home-service/pull/39, open questions 1 to 3): all of
   # them are ILLUSTRATIVE. The design asks for configurable reminders before each cycle's payment is due
   # and a grace period (§6.3), and gives four-week cycles only as an example (§4.1); it sets no values.
   # Invoice numbering is per market, in the billing migrations (decision D6).

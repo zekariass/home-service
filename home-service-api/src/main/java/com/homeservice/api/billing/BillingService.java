@@ -63,7 +63,7 @@ import com.homeservice.api.shared.timers.Timers;
  * (its {@code CONFIRM_PAYMENT}, or {@code START_TRIAL} for a placement), as the agreement's
  * transition table expects ({@code AgreementActivation}).
  * <p>
- * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open question 3): changes after a
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 3): changes after a
  * period is invoiced (a skipped or rescheduled visit, a pause, a scope change, a placement ending
  * mid-month) are not reflected in issued invoices; credit notes or additional invoices correct them
  * by the policies (P1.R1). Whether a placement's last month is pro-rated is not decided (built: a
@@ -186,7 +186,7 @@ public class BillingService {
 	 * Confirms the agreement's first payment when its first invoice (period 0) is paid. Does nothing
 	 * for any other invoice, or for an agreement that is no longer awaiting payment.
 	 * <p>
-	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open question 10): built on
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 10): built on
 	 * the first invoice paid in full; whether a part payment, or a later invoice, may confirm it is
 	 * not decided.
 	 */

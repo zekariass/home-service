@@ -102,7 +102,7 @@ final class BillingPeriods {
 	 * When an invoice issued at {@code issuedAt} is due: {@code paymentTerms} after it is issued, or
 	 * when the service it charges starts if that is sooner, but never before it is issued.
 	 * <p>
-	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open question 2): due-date
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 2): due-date
 	 * terms are not in the design. Built: payment before the service starts (Design §10.1: the
 	 * customer pays, then the order is confirmed and delivered), within illustrative payment terms.
 	 * @param serviceStart when the first visit or shift it charges starts; {@code null} for a charge

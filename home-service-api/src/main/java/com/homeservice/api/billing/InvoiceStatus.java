@@ -4,7 +4,7 @@ package com.homeservice.api.billing;
  * Where an invoice is in its own lifecycle (Design §8.5). Changed only through the invoice's
  * transition table ({@code InvoiceLifecycle}); see {@link InvoiceEvent}.
  * <p>
- * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open question 4): the design
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 4): the design
  * names the statuses but not when an invoice is "due" rather than "overdue". Built: an issued
  * invoice becomes {@link #DUE} on its due date and {@link #OVERDUE} when the grace period after it
  * ends, so the grace period of Design §6.3 is the time an invoice spends due.

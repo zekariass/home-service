@@ -45,7 +45,7 @@ $$;
 -- row locked (SELECT ... FOR UPDATE), so a transaction that rolls back gives its number back and
 -- concurrent issues wait for each other. Drafts never get a number.
 -- The format (prefix plus a zero-padded sequence) is per market, seeded per market below.
--- OPEN-QUESTION (Plan decision D6, https://github.com/zekariass/home-service/pull/34): the numbering
+-- OPEN-QUESTION (Plan decision D6, https://github.com/zekariass/home-service/pull/39): the numbering
 -- format, gap rules, whether series restart each fiscal year and the e-invoicing format are
 -- confirmed with a tax advisor. Seeded values are illustrative.
 CREATE TABLE billing_number_series (

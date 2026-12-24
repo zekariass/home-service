@@ -30,7 +30,7 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * Settling, voiding and writing off cancel the invoice's reminder, due and overdue timers
  * (Plan P0.26: "a reminder timer ... is cancelled when the invoice is paid").
  * <p>
- * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/34, open questions 4, 5 and 9):
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open questions 4, 5 and 9):
  * an invoice credited in full with nothing paid is built as void, and one settled partly by credit
  * and partly by payment as paid; writing off is built for staff only, without maker-checker
  * approval, from overdue only; what happens to a payment that arrives after a write-off, and to a
