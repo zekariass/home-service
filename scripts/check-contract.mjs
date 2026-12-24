@@ -17,15 +17,24 @@
 //   - Removing an operation, or deprecating it, without a sunset date at least the deprecation window
 //     ahead (x-sunset on the operation; DEPRECATION_DAYS below). Removing an operation after its
 //     sunset date is not breaking.
-// The base's contracts/ folder is copied out of git into a temporary folder, so the module files
-// that the root file references, and the JSON Schemas outside contracts/openapi/ that modules refer
-// to (contracts/forms/), resolve on every operating system.
+// Operations marked `x-implementation: planned` (README.md, "API contract") are left out on both
+// sides, because no deployed API serves them and no released client calls them yet: changing or
+// removing a planned operation is not breaking, removing the marker (the backend task implementing
+// it) adds an operation, and marking an implemented operation as planned removes one, which is
+// breaking. They are removed from copies of both contracts before oasdiff compares them; oasdiff's
+// own --filter-extension is not enough, because it still reports a removed path whose operations
+// were all planned.
+// The contracts/ folder is copied out of git for the base, and out of the working tree for the
+// working tree, into temporary folders, so the module files that the root file references, and
+// the JSON Schemas outside contracts/openapi/ that modules refer to (contracts/forms/), resolve on
+// every operating system.
 // Exit codes: 0 fine, 1 breaking change without a version bump, 2 cannot compare (for example an
 // unknown base ref, oasdiff not installed, or a contract that does not load).
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const CONTRACT_ROOT = 'contracts/openapi/';
@@ -36,6 +45,12 @@ export const CONTRACT_ROOT = 'contracts/openapi/';
 export const CONTRACTS = 'contracts/';
 export const ROOT_FILE = `${CONTRACT_ROOT}openapi.yaml`;
 export const DEFAULT_BASE_REF = 'origin/main';
+
+/** The vendor extension that marks a contract operation as not implemented yet (README.md, "API contract"). */
+export const PLANNED_EXTENSION = 'x-implementation';
+export const PLANNED = 'planned';
+
+const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
 
 // OPEN-QUESTION (https://github.com/zekariass/home-service/pull/18): the minimum time between
 // deprecating an operation and removing it is the owner's decision; mobile apps stay installed for
@@ -70,6 +85,54 @@ export function exportContract(commit, cwd, target) {
   return files;
 }
 
+/** Every file under `folder`/`subfolder`, relative to `folder`, with forward slashes. */
+function listFiles(folder, subfolder) {
+  return readdirSync(join(folder, subfolder), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/'));
+}
+
+/** The `yaml` package that `npm --prefix contracts ci` installed. */
+export function loadYaml() {
+  const require = createRequire(new URL('../contracts/package.json', import.meta.url));
+  try {
+    return require('yaml');
+  } catch {
+    throw new Error('the yaml package is not installed: run `npm --prefix contracts ci` first.');
+  }
+}
+
+/**
+ * Removes every operation marked `x-implementation: planned` from the contract files under `folder`
+ * (paths relative to it), in place, and returns the removed operations as "GET /path (file)".
+ * A file without the marker is not parsed, so the yaml package is needed only when one has it.
+ */
+export function removePlannedOperations(folder, files, yaml = loadYaml) {
+  const removed = [];
+  for (const file of files) {
+    if (!file.startsWith(CONTRACT_ROOT) || !/\.ya?ml$/.test(file)) continue;
+    const path = join(folder, file);
+    const text = readFileSync(path, 'utf8');
+    if (!text.includes(PLANNED_EXTENSION)) continue;
+    const YAML = yaml();
+    const document = YAML.parseDocument(text);
+    const paths = document.get('paths');
+    if (!YAML.isMap(paths)) continue;
+    for (const { key, value: item } of paths.items) {
+      if (!YAML.isMap(item)) continue;
+      for (const method of HTTP_METHODS) {
+        const operation = item.get(method);
+        if (YAML.isMap(operation) && operation.get(PLANNED_EXTENSION) === PLANNED) {
+          item.delete(method);
+          removed.push(`${method.toUpperCase()} ${YAML.isScalar(key) ? key.value : key} (${file})`);
+        }
+      }
+    }
+    writeFileSync(path, document.toString());
+  }
+  return removed;
+}
+
 /**
  * Runs the check in the git repository at `cwd` and returns the exit code.
  * The options default to the real process, so tests can pass their own.
@@ -79,6 +142,7 @@ export function run({
   env = process.env,
   cwd = fileURLToPath(new URL('..', import.meta.url)),
   oasdiff = runOasdiff,
+  yaml = loadYaml,
   log = console.log,
   error = console.error,
 } = {}) {
@@ -101,15 +165,35 @@ export function run({
 
   const workspace = mkdtempSync(join(tmpdir(), 'check-contract-'));
   try {
-    const files = exportContract(mergeBase, cwd, workspace);
+    const base = join(workspace, 'base');
+    const head = join(workspace, 'head');
+    const files = exportContract(mergeBase, cwd, base);
     if (!files.includes(ROOT_FILE)) {
       log(`check-contract: OK, ${baseRef} has no ${ROOT_FILE} yet, so nothing can break.`);
       return 0;
     }
+    cpSync(join(cwd, CONTRACTS), join(head, CONTRACTS), {
+      recursive: true,
+      filter: (source) => !/[\\/](node_modules|dist)([\\/]|$)/.test(relative(cwd, source)),
+    });
+
+    let planned;
+    try {
+      planned = {
+        base: removePlannedOperations(base, files, yaml),
+        head: removePlannedOperations(head, listFiles(head, CONTRACT_ROOT), yaml),
+      };
+    } catch (failure) {
+      error(`check-contract: cannot read the planned operations: ${failure.message}`);
+      return 2;
+    }
+    if (planned.head.length > 0) {
+      log(`check-contract: not compared, because they are planned (x-implementation: planned): ${planned.head.join(', ')}`);
+    }
 
     const result = oasdiff(
       [
-        'breaking', join(workspace, ROOT_FILE), join(cwd, ROOT_FILE),
+        'breaking', join(base, ROOT_FILE), join(head, ROOT_FILE),
         '--fail-on', 'MISSING-VERSION-BUMP',
         '--deprecation-days-stable', String(DEPRECATION_DAYS.stable),
         '--deprecation-days-beta', String(DEPRECATION_DAYS.beta),

@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
-import { DEPRECATION_DAYS, ROOT_FILE, run, runOasdiff } from './check-contract.mjs';
+import { DEPRECATION_DAYS, ROOT_FILE, removePlannedOperations, run, runOasdiff } from './check-contract.mjs';
 
 const OASDIFF_INSTALLED = existsSync(
   fileURLToPath(new URL('../contracts/node_modules/@oasdiff/oasdiff/bin/oasdiff.js', import.meta.url)),
@@ -54,6 +54,56 @@ components:
         name:
           type: string${extra}
 `;
+
+describe('removePlannedOperations', WITH_OASDIFF, () => {
+  let folder;
+  before(() => {
+    folder = mkdtempSync(join(tmpdir(), 'planned-operations-'));
+  });
+  after(() => rmSync(folder, { recursive: true, force: true }));
+
+  test('removes only operations marked x-implementation: planned, keeping the rest of the file', () => {
+    const file = 'contracts/openapi/modules/things.yaml';
+    mkdirSync(dirname(join(folder, file)), { recursive: true });
+    writeFileSync(join(folder, file), `# Kept comment
+paths:
+  /things:
+    parameters:
+      - name: q
+        in: query
+    get:
+      operationId: listThings
+      x-implementation: planned
+    post:
+      operationId: createThing
+  /things/{id}:
+    delete:
+      operationId: deleteThing
+      x-implementation: planned
+    put:
+      operationId: replaceThing
+      x-implementation: something-else
+`);
+    writeFileSync(join(folder, 'contracts/openapi/notes.txt'), 'x-implementation: planned');
+    // Only the contract's own YAML files are read, not, for example, contracts/forms/.
+    mkdirSync(join(folder, 'contracts/forms'), { recursive: true });
+    writeFileSync(join(folder, 'contracts/forms/other.yaml'), 'paths:\n  /x:\n    get:\n      x-implementation: planned\n');
+    const removed = removePlannedOperations(folder, [file, 'contracts/openapi/notes.txt', 'contracts/forms/other.yaml']);
+    assert.deepEqual(removed, [`GET /things (${file})`, `DELETE /things/{id} (${file})`]);
+    const text = readFileSync(join(folder, file), 'utf8');
+    assert.match(text, /^# Kept comment/);
+    assert.match(text, /operationId: createThing/);
+    assert.match(text, /name: q/);
+    assert.match(text, /operationId: replaceThing/, 'only the value planned marks an operation; the lint rejects others');
+    assert.doesNotMatch(text, /listThings|deleteThing/);
+  });
+
+  test('does not parse a file without the marker', () => {
+    writeFileSync(join(folder, 'contracts/openapi/plain.yaml'), 'paths: {}\n');
+    const yaml = () => assert.fail('parsed a file without the marker');
+    assert.deepEqual(removePlannedOperations(folder, ['contracts/openapi/plain.yaml'], yaml), []);
+  });
+});
 
 describe('run, against a temporary git repository', () => {
   let repo;
@@ -100,10 +150,12 @@ describe('run, against a temporary git repository', () => {
   test('passes the base contract and the working tree to oasdiff, failing only on a missing version bump', () => {
     const calls = [];
     let exported;
+    let copied;
     const oasdiff = (args, options) => {
       calls.push({ args, options });
       // The base copy keeps the folder layout, so the root file's module references resolve.
       exported = readFileSync(join(dirname(args[1]), 'modules', 'things.yaml'), 'utf8');
+      copied = readFileSync(join(dirname(args[2]), 'modules', 'things.yaml'), 'utf8');
       return { status: 0, stdout: 'No changes detected\n', stderr: '' };
     };
     const { code, output } = runIn([], oasdiff);
@@ -112,7 +164,9 @@ describe('run, against a temporary git repository', () => {
     const [command, base, head, ...flags] = calls[0].args;
     assert.equal(command, 'breaking');
     assert.notEqual(base, join(repo, ROOT_FILE));
-    assert.equal(head, join(repo, ROOT_FILE));
+    // The working tree's contract is compared from a copy, from which planned operations are removed.
+    assert.notEqual(head, join(repo, ROOT_FILE));
+    assert.equal(copied, thingsModule());
     const flag = (name) => flags[flags.indexOf(name) + 1];
     assert.equal(flag('--fail-on'), 'MISSING-VERSION-BUMP');
     assert.equal(flag('--deprecation-days-stable'), String(DEPRECATION_DAYS.stable));
@@ -121,6 +175,7 @@ describe('run, against a temporary git repository', () => {
     assert.equal(exported, thingsModule());
     assert.match(output, /OK compared with origin\/main/);
     assert.equal(existsSync(dirname(dirname(dirname(base)))), false, 'the temporary base copy is removed');
+    assert.equal(existsSync(dirname(dirname(dirname(head)))), false, 'the temporary working-tree copy is removed');
   });
 
   test('compares with the merge base, not with later commits on the base ref', () => {
@@ -185,6 +240,20 @@ describe('run, against a temporary git repository', () => {
     const { code, output } = runIn(['origin/does-not-exist'], fakeOasdiff({ status: 0 }));
     assert.equal(code, 2, output);
     assert.match(output, /cannot compare with base ref "origin\/does-not-exist"/);
+  });
+
+  test('exits 2 when a contract has planned operations and the yaml package is missing', () => {
+    write(MODULE_FILE, thingsModule({ operation: '\n      x-implementation: planned' }));
+    const calls = [];
+    const output = [];
+    const code = run({
+      args: [], env: {}, cwd: repo, oasdiff: fakeOasdiff({ status: 0 }, calls),
+      yaml: () => { throw new Error('the yaml package is not installed'); },
+      log: (line) => output.push(line), error: (line) => output.push(line),
+    });
+    assert.equal(code, 2, output.join('\n'));
+    assert.equal(calls.length, 0);
+    assert.match(output.join('\n'), /cannot read the planned operations: the yaml package is not installed/);
   });
 
   describe('with oasdiff', WITH_OASDIFF, () => {
@@ -273,6 +342,56 @@ describe('run, against a temporary git repository', () => {
       write(MODULE_FILE, thingsModule({ operation: `\n      deprecated: true\n      x-sunset: '${daysFromNow(DEPRECATION_DAYS.stable + 10)}'` }));
       const { code, output } = runIn([]);
       assert.equal(code, 0, output);
+    });
+
+    describe('planned operations (x-implementation: planned)', () => {
+      const PLANNED = '\n      x-implementation: planned';
+      /** Runs `change` on a branch whose base contract marks listThings as planned. */
+      const fromPlannedBase = (change) => {
+        git('switch', '-q', '-c', 'planned', 'main');
+        try {
+          write(MODULE_FILE, thingsModule({ operation: PLANNED }));
+          git('commit', '-q', '-am', 'plan the operation');
+          change();
+          return runIn(['planned']);
+        } finally {
+          git('switch', '-q', '--force', 'main');
+          git('branch', '-q', '-D', 'planned');
+        }
+      };
+
+      test('passes a change to a planned operation that would break an implemented one', () => {
+        const result = fromPlannedBase(() => write(MODULE_FILE, thingsModule({ required: '[id]', operationId: 'findThings', operation: PLANNED })));
+        assert.equal(result.code, 0, result.output);
+        assert.doesNotMatch(result.output, /response-property-became-optional|api-operation-id-removed/);
+      });
+
+      test('passes removing a planned operation, because nothing implements it', () => {
+        const result = fromPlannedBase(() => write(ROOT_FILE, root('0.1.0').replace(/paths:[\s\S]*/, 'paths: {}\n')));
+        assert.equal(result.code, 0, result.output);
+      });
+
+      test('passes removing the marker once the operation is implemented', () => {
+        const result = fromPlannedBase(() => write(MODULE_FILE, thingsModule()));
+        assert.equal(result.code, 0, result.output);
+      });
+
+      test('compares the operation again once the marker is gone', () => {
+        const result = fromPlannedBase(() => {
+          write(MODULE_FILE, thingsModule());
+          git('commit', '-q', '-am', 'implement the operation');
+          write(MODULE_FILE, thingsModule({ required: '[id]' }));
+        });
+        assert.equal(result.code, 1, result.output);
+        assert.match(result.output, /response-property-became-optional/);
+      });
+
+      test('fails marking an implemented operation as planned, which removes it, without a version bump', () => {
+        write(MODULE_FILE, thingsModule({ operation: PLANNED }));
+        const { code, output } = runIn([]);
+        assert.equal(code, 1, output);
+        assert.match(output, /api-path-removed-without-deprecation|api-removed-without-deprecation/);
+      });
     });
 
     test('fails removing a deprecated operation before its sunset date, and passes it after', () => {

@@ -51,6 +51,11 @@ import com.homeservice.api.OpenApiContract.Node;
  * annotations ({@code @NotNull}, {@code @NotBlank}, {@code @Size}, {@code @Min}, {@code @Max},
  * {@code @Pattern}), which springdoc reads.
  * <p>
+ * <b>Planned operations</b>, marked {@code x-implementation: planned} in the contract, are in the
+ * contract before they are implemented (Plan §1.4: the contract merges first, and frontends build
+ * against its mock). One that is not implemented is not a difference. One that is implemented is,
+ * so that the task implementing it removes the marker; its facts are compared as usual.
+ * <p>
  * <b>External JSON Schemas</b> are opaque: where the contract refers to a schema in a file outside
  * the root document's folder ({@code contracts/openapi/}), such as
  * {@code contracts/forms/form-definition.schema.json}, only whether the value is there is compared
@@ -101,6 +106,8 @@ public final class OpenApiSurface {
 
 	private final SortedMap<String, SortedMap<String, String>> operations = new TreeMap<>();
 
+	private final Set<String> planned = new TreeSet<>();
+
 	private OpenApiSurface(OpenApiContract document, boolean documentNullMarked) {
 		this.document = document;
 		this.documentNullMarked = documentNullMarked;
@@ -131,8 +138,13 @@ public final class OpenApiSurface {
 			for (String method : item.node().keySet()) {
 				if (OpenApiContract.HTTP_METHODS.contains(method)) {
 					SortedMap<String, String> facts = new TreeMap<>();
-					surface.describe(item, item.child(method), ignoredParameters, facts);
-					surface.operations.put(method.toUpperCase(Locale.ROOT) + " " + path, facts);
+					Node operation = item.child(method);
+					String name = method.toUpperCase(Locale.ROOT) + " " + path;
+					surface.describe(item, operation, ignoredParameters, facts);
+					surface.operations.put(name, facts);
+					if (OpenApiContract.isPlanned(operation)) {
+						surface.planned.add(name);
+					}
 				}
 			}
 		});
@@ -150,6 +162,11 @@ public final class OpenApiSurface {
 		return operations.keySet();
 	}
 
+	/** The operations marked {@code x-implementation: planned}. */
+	public Set<String> planned() {
+		return planned;
+	}
+
 	/** The facts of one operation, by name, for example {@code "parameter path code" -> "string"}. */
 	public SortedMap<String, String> facts(String operation) {
 		return operations.getOrDefault(operation, new TreeMap<>());
@@ -164,9 +181,16 @@ public final class OpenApiSurface {
 		Set<String> operations = new TreeSet<>(contract.operations());
 		operations.addAll(implementation.operations());
 		for (String operation : operations) {
+			boolean planned = contract.planned.contains(operation);
 			if (!implementation.operations.containsKey(operation)) {
-				differences.add(operation + ": in the contract, but not implemented");
+				if (!planned) {
+					differences.add(operation + ": in the contract, but not implemented");
+				}
 				continue;
+			}
+			if (planned) {
+				differences.add(operation + ": implemented, but marked " + OpenApiContract.IMPLEMENTATION + ": "
+						+ OpenApiContract.PLANNED + " in the contract (remove the marker)");
 			}
 			if (!contract.operations.containsKey(operation)) {
 				differences.add(operation + ": implemented, but not in the contract");

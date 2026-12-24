@@ -66,6 +66,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Widget'
+    # Planned: in the contract, not implemented yet, which the check allows.
+    put:
+      operationId: replaceWidget
+      summary: Replace a widget
+      x-implementation: planned
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewWidget'
+      responses:
+        '200':
+          description: The widget.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
     delete:
       operationId: deleteWidget
       summary: Delete a widget

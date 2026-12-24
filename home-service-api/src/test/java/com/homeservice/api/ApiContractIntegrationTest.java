@@ -25,7 +25,9 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The implemented API matches the OpenAPI contract in {@code contracts/openapi/} (Plan §1.4,
  * P0.06): changing a controller without changing the contract fails this test, and so does a
- * contract operation that is not implemented.
+ * contract operation that is not implemented, unless the contract marks it
+ * {@code x-implementation: planned}. Implementing a planned operation fails it too, until the
+ * marker is removed.
  * <p>
  * springdoc (a test-scope dependency) derives an OpenAPI document from the running application's
  * controllers and response types, and {@link OpenApiSurface} compares what the code determines
@@ -59,8 +61,15 @@ class ApiContractIntegrationTest {
 			.forEach(pattern -> info.getMethodsCondition().getMethods()
 				.forEach(method -> implemented.add(method.name() + " " + pattern))));
 
+		Set<String> planned = contract.plannedOperations();
+		Set<String> expected = new TreeSet<>(contract.operations());
+		expected.removeAll(planned);
+
 		assertThat(implemented).isNotEmpty();
-		assertThat(implemented).containsExactlyInAnyOrderElementsOf(contract.operations());
+		assertThat(implemented)
+			.as("Implemented operations that the contract marks x-implementation: planned; remove the marker")
+			.doesNotContainAnyElementsOf(planned);
+		assertThat(implemented).containsExactlyInAnyOrderElementsOf(expected);
 	}
 
 	@Test

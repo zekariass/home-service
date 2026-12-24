@@ -33,6 +33,25 @@ rules:
   operation-4xx-problem-details-rfc7807: error
   paths-kebab-case: error
   no-path-trailing-slash: error
+  # `x-implementation: planned` marks an operation that is in the contract but not implemented yet
+  # (README.md, "API contract"). The contract test and the breaking-change check read it per
+  # operation, so it goes on operations only, and `planned` is its only value. Planned operations
+  # are linted like any other.
+  rule/x-implementation-is-planned:
+    subject:
+      type: Operation
+      property: x-implementation
+    assertions:
+      enum: [planned]
+    message: '`x-implementation` has one value, `planned`; remove it once the operation is implemented.'
+    severity: error
+  rule/x-implementation-on-operations-only:
+    subject:
+      type: PathItem
+    assertions:
+      disallowed: [x-implementation]
+    message: 'Mark each operation `x-implementation: planned`, not the path item.'
+    severity: error
 
   # Identity and access (P0.12) adds the security schemes. Until then no operation can declare
   # any, and the temporary security configuration denies everything not marked public in the

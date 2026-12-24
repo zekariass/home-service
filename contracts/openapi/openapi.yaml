@@ -6,6 +6,12 @@
 # modules/shared.yaml.
 #
 # Path references use JSON pointers: "/" is escaped as "~1" and "{" "}" as "%7B" "%7D".
+#
+# An operation marked `x-implementation: planned` is in the contract but not implemented yet: a
+# contract task merges before its backend task (Plan §1.4), and the mock server serves it so
+# frontends can build against it. The contract test skips it while it is not implemented and fails
+# once it is, so the backend task removes the marker. The breaking-change check leaves planned
+# operations out. Details: README.md, "API contract".
 openapi: 3.1.1
 info:
   title: home-service API

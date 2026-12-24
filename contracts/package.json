@@ -10,7 +10,8 @@
   "devDependencies": {
     "@oasdiff/oasdiff": "1.46.0",
     "@redocly/cli": "2.98.0",
-    "@stoplight/prism-cli": "5.14.2"
+    "@stoplight/prism-cli": "5.14.2",
+    "yaml": "2.9.1"
   },
   "overrides": {
     "@stoplight/prism-core": "5.8.0",
