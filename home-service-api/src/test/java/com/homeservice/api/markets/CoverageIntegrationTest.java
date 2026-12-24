@@ -58,6 +58,17 @@ class CoverageIntegrationTest {
 	}
 
 	@Test
+	void zonesHaveASameMarketKeyForCompositeForeignKeys() {
+		String definition = jdbc
+			.sql("select pg_get_constraintdef(oid) from pg_constraint"
+					+ " where conrelid = 'coverage_zones'::regclass and conname = 'coverage_zones_id_market_id_key'")
+			.query(String.class)
+			.single();
+
+		assertThat(definition).isEqualTo("UNIQUE (id, market_id)");
+	}
+
+	@Test
 	void aPointInsideAZonePolygonResolvesToThatZone() {
 		CoverageZoneView zone = MarketScope.call(ETHIOPIA, () -> coverage.findCoveringZone(IN_BOLE)).orElseThrow();
 
