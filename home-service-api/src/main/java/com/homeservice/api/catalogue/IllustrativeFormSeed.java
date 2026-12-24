@@ -35,6 +35,9 @@ import tools.jackson.databind.json.JsonMapper;
  * status history and audit entries; a SQL seed migration could not, so the catalogue seed
  * migration creates the services and this class their forms. Instances starting together are
  * safe: the second one's draft is refused as a conflict (or by a unique constraint) and skipped.
+ * Such a refusal counts as a concurrent publication only if the service has a form version
+ * afterwards; otherwise the seed itself is broken (for example a foreign-key or check failure),
+ * and the exception is rethrown so start-up reports it.
  * <p>
  * Only with {@code home-service.catalogue.illustrative-forms.enabled=true}, which the local and
  * test profiles set: staging and production never publish sample forms. The sample forms' bounds
@@ -100,7 +103,8 @@ class IllustrativeFormSeed {
 		}
 	}
 
-	private void publish(String marketCode, String serviceCode, JsonNode definition) {
+	/** Publishes one form, in the caller's market scope. Package-private for tests. */
+	void publish(String marketCode, String serviceCode, JsonNode definition) {
 		try {
 			transactions.executeWithoutResult(status -> {
 				ServiceView service;
@@ -121,9 +125,18 @@ class IllustrativeFormSeed {
 			});
 		}
 		catch (ConfigVersionConflictException | DataIntegrityViolationException ex) {
+			if (!hasFormVersion(serviceCode)) {
+				// Nobody else published it: the refusal is the seed's own failure, not a race.
+				throw ex;
+			}
 			log.info("The illustrative form of {} in {} is being published by another instance", serviceCode,
 					marketCode);
 		}
+	}
+
+	/** Whether the service has any form version now, read in a new transaction after the refused one. */
+	private boolean hasFormVersion(String serviceCode) {
+		return Boolean.TRUE.equals(transactions.execute(status -> !forms.history(serviceCode).isEmpty()));
 	}
 
 	private static String describe(Resource resource) {

@@ -49,7 +49,9 @@ public enum AnswerErrorCode {
 
 	/**
 	 * A text contains a control character other than tab, line feed and carriage return, or an
-	 * unpaired UTF-16 surrogate: neither can be stored as JSON text in PostgreSQL.
+	 * unpaired UTF-16 surrogate. PostgreSQL {@code jsonb} cannot store U+0000 or an unpaired
+	 * surrogate; the other control characters could be stored as escapes, but have no place in an
+	 * answer.
 	 */
 	INVALID_TEXT,
 
