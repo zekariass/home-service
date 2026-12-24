@@ -32,7 +32,8 @@ export function readApiConfig(
   if (raw === undefined || raw === '') {
     return { ok: false, reason: 'missing-base-url' };
   }
-  const match = /^(https?):\/\/[^/\s?#]+(\/[^\s?#]*)?$/.exec(raw);
+  // No user:password@ in the authority: EXPO_PUBLIC_ values are readable by anyone with the app.
+  const match = /^(https?):\/\/[^/\s?#@]+(\/[^\s?#@]*)?$/.exec(raw);
   if (match === null) {
     return { ok: false, reason: 'invalid-base-url' };
   }

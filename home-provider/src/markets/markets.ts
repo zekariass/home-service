@@ -41,8 +41,8 @@ export const marketsResource: CachedResource<MarketList> = {
 
 export const MARKETS_CACHE_KEY = 'active';
 
-export function fetchMarkets(api: ApiClient): Promise<MarketList> {
-  return api.get('/api/v1/markets');
+export function fetchMarkets(api: ApiClient, signal?: AbortSignal): Promise<MarketList> {
+  return api.get('/api/v1/markets', { signal });
 }
 
 /**

@@ -31,10 +31,13 @@ export default function RootLayout() {
   const [boot, setBoot] = useState<Boot | null>(null);
 
   useEffect(() => {
-    const { preferences, sessions } = services;
+    const { preferences, sessions, sessionWipe } = services;
+    // A sign-out wipe that did not finish runs first, before any screen can read the cache.
+    // While it still fails, no session loads.
+    const loadSession = async () => ((await sessionWipe.completePending()) ? sessions.load() : null);
     void Promise.all([
       loadLocale(preferences),
-      sessions.load().catch(() => null),
+      loadSession().catch(() => null),
     ]).then(([locale, session]) => setBoot({ locale, session }), () => setBoot({ locale: DEFAULT_LOCALE, session: null }));
   }, [services]);
 

@@ -32,7 +32,10 @@ export default function MarketScreen() {
   const router = useRouter();
   const { api, apiConfig } = useServices();
   const network = useNetworkStatus();
-  const fetch = useCallback(() => (api === null ? Promise.reject(new ApiNotConfiguredError()) : fetchMarkets(api)), [api]);
+  const fetch = useCallback(
+    (signal: AbortSignal) => (api === null ? Promise.reject(new ApiNotConfiguredError()) : fetchMarkets(api, signal)),
+    [api],
+  );
   const { state, reload } = useCachedResource(marketsResource, MARKETS_CACHE_KEY, api === null ? null : fetch, network);
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
 

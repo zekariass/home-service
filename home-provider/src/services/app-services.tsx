@@ -7,6 +7,7 @@ import type { OfflineCache } from '@/cache/offline-cache';
 import type { ApiConfigResult } from '@/config/api-config';
 import type { PreferenceStore } from '@/preferences/preferences';
 import type { SessionStore } from '@/session/session-store';
+import type { SessionWipe } from '@/session/session-wipe';
 
 export interface AppServices {
   /** Null when the build has no usable API address; `apiConfig` says why. */
@@ -15,6 +16,8 @@ export interface AppServices {
   readonly cache: OfflineCache;
   readonly sessions: SessionStore;
   readonly preferences: PreferenceStore;
+  /** What sign-out removes; retried at start-up when it could not finish. */
+  readonly sessionWipe: SessionWipe;
   readonly now: () => Date;
 }
 

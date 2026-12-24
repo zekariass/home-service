@@ -8,6 +8,7 @@ import { Pressable, View } from 'react-native';
 
 import { AppText } from './app-text';
 import { Icon, type IconName } from './icon';
+import { componentSize } from './metrics';
 
 /** Button, Large: 48 px minimum height (the touch target). Primary or Tertiary (text). */
 export function Button({
@@ -70,7 +71,7 @@ export function RootAppBar({ title }: { readonly title: string }) {
   return (
     <View
       style={{
-        height: 56,
+        height: componentSize.appBarHeight,
         paddingHorizontal: space[16],
         flexDirection: 'row',
         alignItems: 'center',
@@ -89,7 +90,7 @@ export function BackAppBar({ title, backLabel, onBack }: { readonly title: strin
   return (
     <View
       style={{
-        height: 56,
+        height: componentSize.appBarHeight,
         paddingHorizontal: space[4],
         flexDirection: 'row',
         alignItems: 'center',
@@ -174,8 +175,8 @@ export function EmptyState({
     <View style={{ alignItems: 'center', gap: space[12], padding: space[24], alignSelf: 'stretch' }}>
       <View
         style={{
-          width: 72,
-          height: 72,
+          width: componentSize.emptyIllustration,
+          height: componentSize.emptyIllustration,
           borderRadius: radius.full,
           backgroundColor: color.bg.brandSubtle,
           alignItems: 'center',
@@ -214,9 +215,9 @@ export function ErrorState({
       <View style={{ alignItems: 'center', gap: space[12], paddingVertical: space[8] }}>
         <View
           style={{
-            width: 80,
-            height: 80,
-            borderRadius: 40,
+            width: componentSize.errorIllustration,
+            height: componentSize.errorIllustration,
+            borderRadius: radius.full,
             backgroundColor: color.bg.dangerSubtle,
             alignItems: 'center',
             justifyContent: 'center',
@@ -278,8 +279,8 @@ export function OptionCard({
       }}>
       <View
         style={{
-          width: 40,
-          height: 40,
+          width: componentSize.optionIconTile,
+          height: componentSize.optionIconTile,
           borderRadius: radius.md,
           backgroundColor: selected ? color.bg.surface : color.bg.brandSubtle,
           alignItems: 'center',
@@ -298,8 +299,8 @@ export function OptionCard({
       {selected ? (
         <View
           style={{
-            width: 24,
-            height: 24,
+            width: componentSize.radio,
+            height: componentSize.radio,
             borderRadius: radius.full,
             backgroundColor: color.bg.brand,
             alignItems: 'center',
@@ -310,8 +311,8 @@ export function OptionCard({
       ) : (
         <View
           style={{
-            width: 24,
-            height: 24,
+            width: componentSize.radio,
+            height: componentSize.radio,
             borderRadius: radius.full,
             borderWidth: 1.5,
             borderColor: color.border.strong,

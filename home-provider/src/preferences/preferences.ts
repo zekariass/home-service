@@ -4,6 +4,7 @@ import { isLocale, type Locale } from '@home-service/i18n';
 export interface PreferenceStore {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
 }
 
 /** Amharic first (Design §7.1): the app starts in Amharic until the provider picks English. */
@@ -33,5 +34,9 @@ export class MemoryPreferenceStore implements PreferenceStore {
 
   async set(key: string, value: string): Promise<void> {
     this.values.set(key, value);
+  }
+
+  async delete(key: string): Promise<void> {
+    this.values.delete(key);
   }
 }

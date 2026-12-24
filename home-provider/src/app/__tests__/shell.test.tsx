@@ -5,6 +5,7 @@ import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-li
 
 import type { NetworkStatus } from '@/network/network-status';
 import { SESSION_KEY } from '@/session/session-store';
+import { WIPE_PENDING_KEY } from '@/session/session-wipe';
 import { createTestServices, jsonResponse, testMarkets, type TestServices } from '@/test/test-services';
 
 let mockServices: TestServices;
@@ -95,6 +96,43 @@ describe('provider app shell', () => {
     expect(mockServices.secureStore.values.has(SESSION_KEY)).toBe(false);
     expect(mockServices.store.rows.size).toBe(0);
     expect(mockServices.cipher.destroyed).toBe(1);
+  });
+
+  it('sign-out still wipes the cache and signs out when removing the session fails', async () => {
+    await signInPlaceholder();
+    await mockServices.cache.write({ name: 'jobDetails', version: 1, maxAgeMs: 60_000 }, 'JB-0001', { fake: true });
+    jest.spyOn(mockServices.secureStore, 'delete').mockRejectedValueOnce(new Error('keystore unavailable'));
+    await renderRouter('./src/app', { initialUrl: '/profile' });
+
+    await fireEvent.press(await screen.findByTestId('sign-out'));
+
+    expect(await screen.findByText('ከእኛ ጋር ይሥሩ')).toBeOnTheScreen();
+    expect(mockServices.store.rows.size).toBe(0);
+    expect(mockServices.cipher.destroyed).toBe(1);
+    // The session record could not be removed: the wipe stays pending for the next start.
+    expect(mockServices.preferenceStore.values.get(WIPE_PENDING_KEY)).toBe('true');
+  });
+
+  it('start-up finishes a sign-out wipe that did not complete, before the session loads', async () => {
+    await signInPlaceholder();
+    await mockServices.cache.write({ name: 'jobDetails', version: 1, maxAgeMs: 60_000 }, 'JB-0001', { fake: true });
+    await mockServices.preferenceStore.set(WIPE_PENDING_KEY, 'true');
+    await renderRouter('./src/app', { initialUrl: '/' });
+
+    expect(await screen.findByText('ከእኛ ጋር ይሥሩ')).toBeOnTheScreen();
+    expect(mockServices.secureStore.values.has(SESSION_KEY)).toBe(false);
+    expect(mockServices.store.rows.size).toBe(0);
+    expect(mockServices.preferenceStore.values.has(WIPE_PENDING_KEY)).toBe(false);
+  });
+
+  it('start-up loads no session while a pending wipe still cannot finish', async () => {
+    await signInPlaceholder();
+    await mockServices.preferenceStore.set(WIPE_PENDING_KEY, 'true');
+    jest.spyOn(mockServices.secureStore, 'delete').mockRejectedValue(new Error('keystore unavailable'));
+    await renderRouter('./src/app', { initialUrl: '/' });
+
+    expect(await screen.findByText('ከእኛ ጋር ይሥሩ')).toBeOnTheScreen();
+    expect(screen.queryByText('እስካሁን ሥራ የለም')).toBeNull();
   });
 
   it('market screen: loads the markets from the API and saves them for offline use', async () => {

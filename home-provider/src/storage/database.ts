@@ -117,4 +117,9 @@ export class SqlitePreferenceStore implements PreferenceStore {
       value,
     );
   }
+
+  async delete(key: string): Promise<void> {
+    const db = await this.database();
+    await db.runAsync('DELETE FROM preferences WHERE key = ?', key);
+  }
 }

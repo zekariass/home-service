@@ -21,6 +21,9 @@ describe('readApiConfig', () => {
     ['   ', 'missing-base-url'],
     ['api.example.test', 'invalid-base-url'],
     ['https://api.example.test?x=1', 'invalid-base-url'],
+    // EXPO_PUBLIC_ values are public: no credentials in the address.
+    ['https://user:pass@api.example.test', 'invalid-base-url'],
+    ['https://token@api.example.test', 'invalid-base-url'],
   ])('rejects the base URL %j', (baseUrl, reason) => {
     expect(readApiConfig({ baseUrl, market: undefined }, true)).toEqual({ ok: false, reason });
   });

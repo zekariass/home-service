@@ -31,57 +31,89 @@ export class ApiNotConfiguredError extends Error {
 /**
  * Loads one resource: calls `onUpdate` with the saved copy (if any), then with the fresh value
  * or the failure. `fetch` is null when the API is not configured.
+ *
+ * The request is aborted, and nothing more is shown or saved, when `signal` aborts (the screen
+ * went away) or the cache is cleared (sign-out): data loaded for one session never reaches the
+ * next one.
  */
 export async function loadCachedResource<T>(options: {
   readonly cache: OfflineCache;
   readonly resource: CachedResource<T>;
   readonly key: string;
-  readonly fetch: (() => Promise<T>) | null;
+  readonly fetch: ((signal: AbortSignal) => Promise<T>) | null;
   readonly networkStatus: NetworkStatus;
   readonly now: () => Date;
   readonly onUpdate: (state: ResourceState<T>) => void;
+  readonly signal?: AbortSignal;
 }): Promise<void> {
-  const { cache, resource, key, onUpdate } = options;
-  let saved = null;
-  try {
-    saved = await cache.read(resource, key);
-  } catch {
-    saved = null; // A broken cache must not stop the app from loading fresh data.
+  const { cache, resource, key } = options;
+  const epoch = cache.epoch;
+  const clearSignal = cache.clearSignal;
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  options.signal?.addEventListener('abort', stop);
+  clearSignal.addEventListener('abort', stop);
+  if (options.signal?.aborted === true || clearSignal.aborted) {
+    controller.abort();
   }
-  if (saved !== null) {
-    onUpdate({ status: 'ready', data: saved.value, storedAt: saved.storedAt, fromCache: true });
-    if (options.networkStatus === 'offline') {
-      return; // Nothing to gain from a request; the effect runs again when back online.
+  const onUpdate = (state: ResourceState<T>) => {
+    if (!controller.signal.aborted) {
+      options.onUpdate(state);
     }
-  }
-  if (options.fetch === null) {
-    if (saved === null) {
-      onUpdate({ status: 'error', error: new ApiNotConfiguredError() });
-    }
-    return;
-  }
+  };
   try {
-    const value = await options.fetch();
+    let saved = null;
+    try {
+      saved = await cache.read(resource, key);
+    } catch {
+      saved = null; // A broken cache must not stop the app from loading fresh data.
+    }
+    if (controller.signal.aborted) {
+      return;
+    }
+    if (saved !== null) {
+      onUpdate({ status: 'ready', data: saved.value, storedAt: saved.storedAt, fromCache: true });
+      if (options.networkStatus === 'offline') {
+        return; // Nothing to gain from a request; the effect runs again when back online.
+      }
+    }
+    if (options.fetch === null) {
+      if (saved === null) {
+        onUpdate({ status: 'error', error: new ApiNotConfiguredError() });
+      }
+      return;
+    }
+    let value: T;
+    try {
+      value = await options.fetch(controller.signal);
+    } catch (error) {
+      onUpdate(
+        saved === null
+          ? { status: 'error', error }
+          : { status: 'ready', data: saved.value, storedAt: saved.storedAt, fromCache: true, refreshError: error },
+      );
+      return;
+    }
+    if (controller.signal.aborted) {
+      return; // Signed out or gone while the request ran: neither shown nor saved.
+    }
     const storedAt = options.now();
     try {
-      await cache.write(resource, key, value);
+      await cache.write(resource, key, value, { epoch });
     } catch {
       // Not saved for offline use this time; still show it.
     }
     onUpdate({ status: 'ready', data: value, storedAt, fromCache: false });
-  } catch (error) {
-    onUpdate(
-      saved === null
-        ? { status: 'error', error }
-        : { status: 'ready', data: saved.value, storedAt: saved.storedAt, fromCache: true, refreshError: error },
-    );
+  } finally {
+    options.signal?.removeEventListener('abort', stop);
+    clearSignal.removeEventListener('abort', stop);
   }
 }
 
 export function useCachedResource<T>(
   resource: CachedResource<T>,
   key: string,
-  fetch: (() => Promise<T>) | null,
+  fetch: ((signal: AbortSignal) => Promise<T>) | null,
   networkStatus: NetworkStatus,
 ): { readonly state: ResourceState<T>; readonly reload: () => void } {
   const { cache, now } = useServices();
@@ -90,7 +122,7 @@ export function useCachedResource<T>(
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     void loadCachedResource({
       cache,
       resource,
@@ -98,15 +130,10 @@ export function useCachedResource<T>(
       fetch,
       networkStatus,
       now,
-      onUpdate: (next) => {
-        if (active) {
-          setState(next);
-        }
-      },
+      signal: controller.signal,
+      onUpdate: setState,
     });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [cache, resource, key, fetch, networkStatus, now, attempt]);
 
   return { state, reload };

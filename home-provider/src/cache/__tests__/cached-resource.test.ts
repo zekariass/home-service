@@ -9,7 +9,7 @@ const resource: CachedResource<{ readonly n: number }> = { name: 'thing', versio
 const t0 = new Date('2026-12-24T05:00:00Z');
 const t1 = new Date('2026-12-24T05:00:30Z');
 
-async function run(cache: OfflineCache, fetch: (() => Promise<{ n: number }>) | null, networkStatus: NetworkStatus = 'online') {
+async function run(cache: OfflineCache, fetch: ((signal: AbortSignal) => Promise<{ n: number }>) | null, networkStatus: NetworkStatus = 'online') {
   const updates: ResourceState<{ n: number }>[] = [];
   await loadCachedResource({ cache, resource, key: 'k', fetch, networkStatus, now: () => t1, onUpdate: (s) => updates.push(s) });
   return updates;
@@ -73,5 +73,66 @@ describe('loadCachedResource', () => {
 
     expect(update.status).toBe('error');
     expect(update.status === 'error' && update.error).toBeInstanceOf(ApiNotConfiguredError);
+  });
+
+  describe('a refresh still running when the session ends', () => {
+    function pendingFetch() {
+      let resolve: (value: { n: number }) => void = () => undefined;
+      let received: AbortSignal | undefined;
+      const fetch = (signal: AbortSignal) =>
+        new Promise<{ n: number }>((done) => {
+          received = signal;
+          resolve = done;
+        });
+      return { fetch, resolve: (value: { n: number }) => resolve(value), signal: () => received };
+    }
+
+    it('sign-out (clear) aborts it, and its answer is neither saved nor shown', async () => {
+      const cache = newCache();
+      const pending = pendingFetch();
+      const updates: ResourceState<{ n: number }>[] = [];
+      const loading = loadCachedResource({
+        cache,
+        resource,
+        key: 'k',
+        fetch: pending.fetch,
+        networkStatus: 'online',
+        now: () => t1,
+        onUpdate: (state) => updates.push(state),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0)); // the request is on the network
+
+      await cache.clear();
+      pending.resolve({ n: 1 }); // the answer arrives after sign-out
+      await loading;
+
+      expect(pending.signal()?.aborted).toBe(true);
+      expect(updates).toEqual([]);
+      expect(await cache.read(resource, 'k')).toBeNull();
+    });
+
+    it('leaving the screen aborts it, and its answer is not saved', async () => {
+      const cache = newCache();
+      const pending = pendingFetch();
+      const screen = new AbortController();
+      const loading = loadCachedResource({
+        cache,
+        resource,
+        key: 'k',
+        fetch: pending.fetch,
+        networkStatus: 'online',
+        now: () => t1,
+        onUpdate: () => undefined,
+        signal: screen.signal,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      screen.abort();
+      pending.resolve({ n: 1 });
+      await loading;
+
+      expect(pending.signal()?.aborted).toBe(true);
+      expect(await cache.read(resource, 'k')).toBeNull();
+    });
   });
 });

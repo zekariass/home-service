@@ -1,5 +1,5 @@
 import { MemoryCacheStore } from '@/cache/memory-store';
-import { CACHE_SCHEMA_VERSION, OfflineCache, type CachedResource } from '@/cache/offline-cache';
+import { CACHE_SCHEMA_VERSION, CacheClearError, OfflineCache, type CachedResource } from '@/cache/offline-cache';
 import { TestCipher } from '@/test/test-services';
 
 interface JobDetail {
@@ -103,5 +103,143 @@ describe('OfflineCache', () => {
     expect(await cache.read(jobDetails, 'JB-0001')).toBeNull();
     expect(store.rows.size).toBe(0);
     expect(store.version).toBe(CACHE_SCHEMA_VERSION);
+  });
+
+  describe('payloads are bound to their row (associated data)', () => {
+    it('a payload moved to another key is a miss, and is deleted', async () => {
+      const { cache, store } = setUp();
+      await cache.write(jobDetails, 'JB-0001', job);
+      const row = (await store.get('jobDetails', 'JB-0001'))!;
+
+      await store.put({ ...row, key: 'JB-0002' });
+
+      expect(await cache.read(jobDetails, 'JB-0002')).toBeNull();
+      expect(await store.get('jobDetails', 'JB-0002')).toBeNull();
+    });
+
+    it('a payload moved to another resource is a miss', async () => {
+      const { cache, store } = setUp();
+      const other: CachedResource<JobDetail> = { ...jobDetails, name: 'otherJobs' };
+      await cache.write(jobDetails, 'JB-0001', job);
+      const row = (await store.get('jobDetails', 'JB-0001'))!;
+
+      await store.put({ ...row, resource: 'otherJobs' });
+
+      expect(await cache.read(other, 'JB-0001')).toBeNull();
+    });
+
+    it('a row whose stored time was moved forward (to escape expiry) is a miss', async () => {
+      const { cache, store, advance } = setUp();
+      await cache.write(jobDetails, 'JB-0001', job);
+      const row = (await store.get('jobDetails', 'JB-0001'))!;
+      advance(60_001);
+
+      await store.put({ ...row, storedAt: row.storedAt + 60_001 });
+
+      expect(await cache.read(jobDetails, 'JB-0001')).toBeNull();
+    });
+
+    it('a row whose version was edited to the current one is a miss', async () => {
+      const { cache, store } = setUp();
+      await cache.write({ ...jobDetails, version: 1 }, 'JB-0001', job);
+      const row = (await store.get('jobDetails', 'JB-0001'))!;
+
+      await store.put({ ...row, version: jobDetails.version });
+
+      expect(await cache.read(jobDetails, 'JB-0001')).toBeNull();
+    });
+  });
+
+  describe('clear() during sign-out', () => {
+    it('drops a write that started before clear(): nothing of the old session lands in the next', async () => {
+      const { cache, store } = setUp();
+      const epoch = cache.epoch; // read before the request, as loadCachedResource does
+
+      await cache.clear();
+
+      expect(await cache.write(jobDetails, 'JB-0001', job, { epoch })).toBe(false);
+      expect(store.rows.size).toBe(0);
+    });
+
+    it('drops a write whose encryption was still running when clear() started', async () => {
+      const { cache, store, cipher } = setUp();
+      let finishEncrypt: () => void = () => undefined;
+      const encrypt = cipher.encrypt.bind(cipher);
+      jest.spyOn(cipher, 'encrypt').mockImplementationOnce(async (plaintext, associatedData) => {
+        await new Promise<void>((resolve) => (finishEncrypt = resolve));
+        return encrypt(plaintext, associatedData);
+      });
+
+      const writing = cache.write(jobDetails, 'JB-0001', job);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await cache.clear();
+      finishEncrypt();
+
+      expect(await writing).toBe(false);
+      expect(store.rows.size).toBe(0);
+    });
+
+    it('aborts the clear signal, and hands out a fresh one for the next session', async () => {
+      const { cache } = setUp();
+      const before = cache.clearSignal;
+
+      await cache.clear();
+
+      expect(before.aborted).toBe(true);
+      expect(cache.clearSignal.aborted).toBe(false);
+    });
+
+    it('destroys the key before deleting the rows', async () => {
+      const { cache, store, cipher } = setUp();
+      const steps: string[] = [];
+      jest.spyOn(cipher, 'destroyKey').mockImplementation(async () => void steps.push('key'));
+      jest.spyOn(store, 'deleteAll').mockImplementation(async () => void steps.push('rows'));
+
+      await cache.clear();
+
+      expect(steps).toEqual(['key', 'rows']);
+    });
+
+    it('still destroys the key when the database fails, and reports the failure', async () => {
+      const { cache, store, cipher } = setUp();
+      await cache.write(jobDetails, 'JB-0001', job);
+      jest.spyOn(store, 'deleteAll').mockRejectedValue(new Error('disk I/O error'));
+
+      await expect(cache.clear()).rejects.toBeInstanceOf(CacheClearError);
+
+      expect(cipher.destroyed).toBe(1);
+      // The row is still there, but it can no longer be read.
+      expect(store.rows.size).toBe(1);
+      expect(await cache.read(jobDetails, 'JB-0001')).toBeNull();
+    });
+
+    it('still deletes the rows when the key cannot be destroyed, and reports the failure', async () => {
+      const { cache, store, cipher } = setUp();
+      await cache.write(jobDetails, 'JB-0001', job);
+      jest.spyOn(cipher, 'destroyKey').mockRejectedValue(new Error('keystore unavailable'));
+
+      await expect(cache.clear()).rejects.toBeInstanceOf(CacheClearError);
+
+      expect(store.rows.size).toBe(0);
+    });
+
+    it('still runs when the cache could never be opened', async () => {
+      const { cache, store, cipher } = setUp();
+      jest.spyOn(store, 'schemaVersion').mockRejectedValue(new Error('database is locked'));
+
+      await cache.clear();
+
+      expect(cipher.destroyed).toBe(1);
+    });
+  });
+
+  it('retries opening after a failed open instead of failing for the rest of the app run', async () => {
+    const { cache, store } = setUp();
+    jest.spyOn(store, 'schemaVersion').mockRejectedValueOnce(new Error('database is locked'));
+
+    await expect(cache.read(jobDetails, 'JB-0001')).rejects.toThrow('database is locked');
+
+    await cache.write(jobDetails, 'JB-0001', job);
+    expect((await cache.read(jobDetails, 'JB-0001'))?.value).toEqual(job);
   });
 });

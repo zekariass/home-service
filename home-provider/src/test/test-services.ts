@@ -7,24 +7,34 @@ import { MemoryPreferenceStore } from '@/preferences/preferences';
 import type { AppServices } from '@/services/app-services';
 import { MemorySecureStore } from '@/session/secure-store';
 import { SessionStore } from '@/session/session-store';
+import { SessionWipe } from '@/session/session-wipe';
+
+/** A short, stable digest of a string, so a test payload names its associated data without containing it. */
+function digest(text: string): string {
+  let hash = 5381;
+  for (const char of text) {
+    hash = ((hash * 33) ^ (char.codePointAt(0) ?? 0)) >>> 0;
+  }
+  return hash.toString(36);
+}
 
 /**
- * A stand-in for AES-GCM: reversible, keyed, and never stores the plaintext as it is. A payload
- * written under one key does not decrypt under the next, as with the real cipher.
+ * A stand-in for AES-GCM: reversible, keyed, bound to its associated data, and never stores the
+ * plaintext as it is. A payload written under one key, or for another row, does not decrypt.
  */
 export class TestCipher implements CacheCipher {
   keyGeneration = 1;
   destroyed = 0;
 
-  async encrypt(plaintext: string): Promise<string> {
+  async encrypt(plaintext: string, associatedData: string): Promise<string> {
     const reversed = Array.from(plaintext).reverse().join('');
-    return `k${this.keyGeneration}:${encodeURIComponent(reversed)}`;
+    return `k${this.keyGeneration}:${digest(associatedData)}:${encodeURIComponent(reversed)}`;
   }
 
-  async decrypt(payload: string): Promise<string> {
-    const prefix = `k${this.keyGeneration}:`;
+  async decrypt(payload: string, associatedData: string): Promise<string> {
+    const prefix = `k${this.keyGeneration}:${digest(associatedData)}:`;
     if (!payload.startsWith(prefix)) {
-      throw new Error('Wrong key');
+      throw new Error('Wrong key or associated data');
     }
     return Array.from(decodeURIComponent(payload.slice(prefix.length))).reverse().join('');
   }
@@ -82,14 +92,17 @@ export function createTestServices(
     ok: true,
     config: { baseUrl: 'https://api.example.test', market: 'ET' },
   };
+  const cache = new OfflineCache({ store, cipher, now });
+  const sessions = new SessionStore(secureStore, options.isDevelopment ?? true, now);
   return {
     api: apiConfig.ok
       ? createApiClient({ config: apiConfig.config, fetch: fetch as unknown as typeof globalThis.fetch, sleep: async () => undefined })
       : null,
     apiConfig,
-    cache: new OfflineCache({ store, cipher, now }),
-    sessions: new SessionStore(secureStore, options.isDevelopment ?? true, now),
+    cache,
+    sessions,
     preferences: preferenceStore,
+    sessionWipe: new SessionWipe({ sessions, cache, preferences: preferenceStore }),
     now,
     store,
     cipher,

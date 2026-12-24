@@ -1,12 +1,13 @@
 // Bottom navigation (Figma Components, "Bottom navigation"; Handoff, "Navigation map"):
 // Jobs, Schedule, Earnings, Training, Profile. SOS is not a tab; it lives on every job screen
 // (P1.K2). Each item shows an icon and a label, so the active tab is never colour alone.
-import { color, radius, space } from '@home-service/design-tokens';
+import { color, radius, size, space } from '@home-service/design-tokens';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { Pressable, View } from 'react-native';
 
 import { AppText } from './app-text';
 import { Icon, type IconName } from './icon';
+import { componentSize } from './metrics';
 
 /** The icon of each tab route, by route name. */
 export const tabIcons: Readonly<Record<string, IconName>> = {
@@ -28,7 +29,7 @@ export function BottomNavigation({ state, descriptors, emitter, navigateToTab, i
         paddingHorizontal: space[8],
         paddingBottom: insets.bottom,
       }}>
-      <View style={{ height: 64, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+      <View style={{ height: componentSize.bottomNavigationHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         {state.routes.map((route, index) => {
           const focused = index === state.index;
           const { options } = descriptors[route.key];
@@ -48,7 +49,7 @@ export function BottomNavigation({ state, descriptors, emitter, navigateToTab, i
               accessibilityLabel={label}
               testID={options.tabBarButtonTestID}
               onPress={onPress}
-              style={{ width: 68, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: space[4] }}>
+              style={{ width: componentSize.bottomNavigationItemWidth, minHeight: size.touchMin, alignItems: 'center', justifyContent: 'center', gap: space[4] }}>
               <View
                 style={{
                   paddingHorizontal: space[16],

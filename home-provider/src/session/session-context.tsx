@@ -6,9 +6,15 @@ import type { Session } from './session-store';
 
 interface SessionContextValue {
   readonly session: Session | null;
-  /** Development builds only: starts the placeholder session (see session-store.ts). */
-  readonly startPlaceholderSession: () => Promise<void>;
-  /** Ends the session and wipes the offline cache with its key. The language stays. */
+  /**
+   * Development builds only: starts the placeholder session (see session-store.ts). Resolves
+   * false, and starts nothing, while the previous session's wipe cannot finish.
+   */
+  readonly startPlaceholderSession: () => Promise<boolean>;
+  /**
+   * Ends the session and wipes the offline cache with its key (session-wipe.ts). The language
+   * stays. Never rejects: a wipe that fails is retried at start-up and before the next session.
+   */
   readonly signOut: () => Promise<void>;
 }
 
@@ -23,20 +29,25 @@ export function SessionProvider({
   readonly onSessionChange: (session: Session | null) => void;
   readonly children: ReactNode;
 }) {
-  const { sessions, cache } = useServices();
+  const { sessions, sessionWipe } = useServices();
 
   const startPlaceholderSession = useCallback(async () => {
-    onSessionChange(await sessions.startDevelopmentPlaceholder());
-  }, [sessions, onSessionChange]);
+    try {
+      // Nothing of a previous session may be readable in the next one.
+      if (!(await sessionWipe.completePending())) {
+        return false;
+      }
+      onSessionChange(await sessions.startDevelopmentPlaceholder());
+      return true;
+    } catch {
+      return false;
+    }
+  }, [sessions, sessionWipe, onSessionChange]);
 
   const signOut = useCallback(async () => {
-    try {
-      await sessions.clear();
-      await cache.clear();
-    } finally {
-      onSessionChange(null);
-    }
-  }, [sessions, cache, onSessionChange]);
+    await sessionWipe.run();
+    onSessionChange(null);
+  }, [sessionWipe, onSessionChange]);
 
   const value = useMemo(
     () => ({ session, startPlaceholderSession, signOut }),
