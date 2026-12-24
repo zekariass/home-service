@@ -23,6 +23,10 @@ final class PolicyTerms {
 
 	/**
 	 * A policy's currency and its rounding rule for percentages.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, open question 2; Design
+	 * §10.6): there is no market rounding configuration yet, so each policy states its own rounding
+	 * mode and step as required content, and nothing in code picks a default.
 	 *
 	 * @param currency the ISO 4217 code of its fixed amounts and of the prices it is evaluated
 	 * against
@@ -107,7 +111,12 @@ final class PolicyTerms {
 
 		}
 
-		/** A fixed fee in the policy's currency. */
+		/**
+		 * A fixed fee in the policy's currency.
+		 * <p>
+		 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, open question 3): whether
+		 * a fixed fee may exceed the price is not decided; it is returned as configured, uncapped.
+		 */
 		record Fixed(BigDecimal amount) implements Charge {
 
 			public Fixed {

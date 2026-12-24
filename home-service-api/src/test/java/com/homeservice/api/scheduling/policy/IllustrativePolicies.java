@@ -7,8 +7,9 @@ import com.homeservice.api.shared.money.CurrencyDefinition;
  * Policy content for tests. <b>Every value here is illustrative</b>, chosen to exercise the rules,
  * and none of it is a business decision (Design §5.2, AGENTS.md rule 3).
  * <p>
- * OPEN-QUESTION (P0.22 PR, Plan §3 decision D7): the real cancellation, rescheduling, refund,
- * overtime and replacement values for the launch services. When D7 is decided they are published
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, open question 1; Plan §3
+ * decision D7): the real cancellation, rescheduling, refund, overtime and replacement values for
+ * the launch services. When D7 is decided they are published
  * as configuration through Admin or the Market Pack seed (P1.L6), never written into code.
  */
 final class IllustrativePolicies {

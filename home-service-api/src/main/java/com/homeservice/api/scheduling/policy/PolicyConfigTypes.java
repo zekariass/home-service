@@ -14,8 +14,9 @@ import com.homeservice.api.administration.versioning.ConfigType.PublishApproval;
  * Every policy version needs maker-checker approval before it is published: a policy decides what
  * a customer is charged or refunded, like the pricing changes and refunds of Design §9.2.
  * <p>
- * OPEN-QUESTION (P0.22 PR, Plan §3 decision D7): the thresholds, percentages, fees, trial length
- * and replacement time of the launch services are not decided. This code holds none of them: a
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/27, open question 1; Plan §3
+ * decision D7): the thresholds, percentages, fees, trial length and replacement time of the
+ * launch services are not decided. This code holds none of them: a
  * market has no policy until one is published, and the tests use values labelled illustrative.
  */
 @Configuration(proxyBeanMethods = false)
