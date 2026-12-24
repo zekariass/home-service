@@ -27,11 +27,15 @@
 # PRICE TEST CASES (Design §5.6). A test case is a named sample input (a variant, pricing-dimension
 # values and conditions) with the total it must give, and optionally its lines. A version keeps 1 to
 # the backend's maximum of them. Running the test cases (`runAdminPriceTestCases`) prices each case
-# of the version, and, when the price book has a published version other than this one, each case of
-# the latest such version too: a case of that version that the tested version removes, gives another
-# input under the same name, can no longer price, or prices differently is a failure. Those failures
-# are exactly the price changes the version makes to what the published version's cases cover. A run
-# is computed on request and never stored; its `fingerprint` identifies its outcome.
+# of the version, and, when the price book has a version it supersedes, each case of that version
+# too: a case of that version that the tested version removes, gives another input under the same
+# name, can no longer price, or prices differently is a failure. Those failures are exactly the price
+# changes the version makes to what the superseded version's cases cover. The version a version
+# SUPERSEDES is the published version that would be in effect at the tested version's effective time
+# (the time the maker asked for, or now when none was asked or the version is a draft), not simply the
+# latest published one: with version 2 scheduled for February and version 3 asked for March, version
+# 3's run compares against version 2. A run is computed on request and never stored; its
+# `fingerprint` identifies its outcome.
 # OPEN-QUESTION (P0.29b, Q3): what a test case is, beyond P0.23's format, is not settled by the design:
 # whether expected lines are required, how many cases a service must keep, and whether the market or
 # the service sets a minimum set (for example one per variant). Placeholder: P0.23's rule, at least
@@ -39,54 +43,97 @@
 #
 # MAKER-CHECKER PUBLICATION (Design §5.6, §9.2: "pricing changes" are maker-checker actions;
 # AGENTS.md: audit high-impact administrative and financial actions). Every price book version is
-# published through approval, never directly:
+# published through approval, never directly, and decided through ONE channel, this module's
+# `decideAdminPriceBookVersion`:
 # 1. The maker sends a DRAFT for approval (`submitAdminPriceBookVersion`, with its lockVersion). The
 #    backend runs the test cases first and refuses a version whose OWN cases fail (422
 #    `price-test-cases-failed`, with the run), so its expectations describe its own prices. The
-#    version is frozen (PENDING_APPROVAL), and the backend records an approval request in the
-#    identity module (ApprovalService, `identity.yaml`): action `pricing.publish-price-book`,
+#    version is frozen (PENDING_APPROVAL). The backend also records a mirror of it in the identity
+#    module's approval queue (ApprovalService, `identity.yaml`): action `pricing.publish-price-book`,
 #    subject type `pricing.price-book-version`, subject ID the version's ID, required permission
-#    `pricing.approve-price-books`. It appears in the checker's `listPendingApprovals`.
+#    `pricing.approve-price-books`, marked OWNER-DECIDED (below). It appears in the checker's
+#    `listPendingApprovals`. Until a checker decides, the maker can withdraw it to DRAFT
+#    (`withdrawAdminPriceBookVersion`).
 # 2. The checker runs the test cases (`runAdminPriceTestCases`), reviews every result, the failures
 #    of the superseded version's cases being the price changes they approve, and decides
-#    (`decideAdminPriceBookVersion`). Approving sends the `fingerprint` of the run they reviewed: if
-#    the run now comes out differently (the published version it supersedes changed, or the
-#    catalogue or the form did), it is answered with 409 `price-test-run-changed`, and the checker
-#    runs and reviews it again. Approving publishes the version, in effect from the time the maker
-#    asked for, or from the approval if that time has passed or none was asked. Rejecting needs a
-#    reason and leaves the version REJECTED (a new draft can start from it).
+#    (`decideAdminPriceBookVersion`). Approving sends the `fingerprint` of the run they reviewed. The
+#    fingerprint covers the tested version and its content hash, the superseded version and every
+#    result with its prices, so if the results, the tested content or the superseded version now
+#    differ (for example another version was published, or the version was edited and sent again
+#    since the run), it is answered with 409 `price-test-run-changed`, and the checker runs and
+#    reviews it again. A book that no longer matches the catalogue or the form in effect at its
+#    effective time is checked separately and answered with 422. Approving publishes the version, in
+#    effect from the time the maker asked for, or from the approval if none was asked. Rejecting needs
+#    a reason and leaves the version REJECTED (a new draft can start from it).
 # The checker holds `pricing.approve-price-books` in the market and is not a maker of the version:
-# not its creator, an editor or its submitter (403 otherwise, whatever permissions they hold). The
-# submission and the decision are recorded in the version's status history and in the AuditLog
-# (`config.version.submitted`, `config.version.approved` or `config.version.rejected`), each with the
-# run's summary (its fingerprint and how many cases passed, never prices), and the identity approval
-# request records the decision, all in the same transaction as the status change. Of two checkers
-# deciding at once, one wins and the other gets 409.
+# not its creator, any editor or its submitter (403 otherwise, whatever permissions they hold). This
+# is pricing's own check over every maker of the configuration version (P0.23's guard
+# `approver-is-not-maker`), not identity's, which knows only the submitter. The submission, a
+# withdrawal and the decision are recorded in the version's status history and in the AuditLog
+# (`config.version.submitted`, `config.version.withdrawn`, `config.version.approved` or
+# `config.version.rejected`), and the identity request is updated to match, all in the same
+# transaction as the status change. Each audit entry carries the version's `contentHash`, its
+# version number, its (requested) effectiveFrom and its submitter, and the reason carries the run's
+# summary (its fingerprint, how many cases passed and which did not, by name and outcome). The prices
+# themselves are traceable through the immutable versions the entry names, bound by the content hash
+# in the tamper-evident chain. Of two checkers deciding at once, one wins and the other gets 409.
 # OPEN-QUESTION (P0.29b, Q2): who may approve is open beyond "a second staff member holding the
 # permission": whether every price book version needs approval, or only one whose run has failures
 # (Design §5.6 reads "blocks publishing on an unexpected difference, unless a maker-checker approves
 # it"; P0.23's placeholder Q5 makes every version need approval, which this contract keeps); whether
 # approval needs a fresh step-up verification (placeholder: no); and whether there is a threshold
 # above which a second approver or another role is needed (placeholder: none).
-# OPEN-QUESTION (P0.29b, Q4): identity's generic `decideApproval` cannot carry the reviewed test run.
-# Placeholder: a price book approval request is decided only here; identity's `decideApproval`
-# answers 409 for action `pricing.publish-price-book` (a change of the identity module's behaviour,
-# Follow-ups). Options: this placeholder; let `decideApproval` carry a module-defined payload; or
-# let pricing listen to identity's decision and approve without a reviewed run (which Design §5.6's
-# "unexpected difference" makes unsafe).
+# Q4, ONE DECISION CHANNEL (decided; an option stays open for the owner). identity's generic
+# `decideApproval` cannot carry the reviewed test run, and its maker check knows only the submitter,
+# so it must never decide a price book version:
+# - When pricing records the identity approval request it marks it owner-decided: a generic flag
+#   stored on the request (for example `NewApprovalRequest.decidedBy = OWNING_MODULE`) that says only
+#   the module that requested it may decide or withdraw it. identity's `decideApproval` answers 409
+#   for every such request, whatever its action, so identity never needs pricing's action names.
+#   That identity change (its contract and ApprovalService, with a test) is a prerequisite of
+#   implementing these operations, in the same backend task, so no price book request is ever
+#   recorded in identity without it.
+# - The pricing configuration version is the authoritative record; the identity request is a mirror
+#   that pricing decides or withdraws in the same transaction as the version's status change. If they
+#   ever disagree (an identity request decided or withdrawn while the version is still
+#   PENDING_APPROVAL, or still pending after the version left it), the version wins, and an audited
+#   reconciliation repairs the identity request from it (a backend follow-up describes it).
+# - OPEN-QUESTION (P0.29b, Q4), an option for the owner: P0.23's maker-checker in ConfigVersions
+#   (with ConfigApprovalAuthority) alone may suffice, so that the identity request becomes only a
+#   queue entry for the checker's inbox, or is not recorded at all.
+# OPEN-QUESTION (P0.29b, Q7): for financial traceability (Design §9.2, §15.5), should the audit entry
+# of an approval also keep the before-and-after prices of the test cases the version changes, or are
+# the content hash and the immutable versions enough? Placeholder: the content hash, the versions and
+# the run's summary. Prices are not personal data, so this is a question of audit completeness, not
+# of privacy.
+# OPEN-QUESTION (P0.29b, Q8): whether a version awaiting approval expires, and after how long, is the
+# owner's to decide. Placeholder: it never expires; its maker withdraws it, or a checker rejects it.
+# Meanwhile it blocks other changes to the price book (at most one open version).
+#
+# SCHEDULING. OPEN-QUESTION (P0.29b, Q5; see `submitAdminPriceBookVersion`): a version may be asked
+# to take effect at a future time. Placeholder rules, the conservative choice wherever the design is
+# silent:
+# - Approval after the requested time has passed is refused with 422 `effective-time-passed`,
+#   instead of publishing at a time nobody asked for; the maker withdraws the version and sends it
+#   again with a new time.
+# - A version may not take effect before a version that is already scheduled (published, not yet in
+#   effect): submission and approval refuse it with 422 (pointer `/effectiveFrom`). To replace a
+#   scheduled version, cancel it first (`cancelAdminPriceBookVersion`, which archives it).
 #
 # FORM REFERENCE (P0.21). A price book's dimensions must be dimensions of the service's form version
 # in effect when the price book version takes effect, with the same kind and codes, set by a question
 # that is not marked sensitive. Each version shows that form version (`formVersion`), and submission
 # and approval refuse a book that does not match it (422 with each problem's pointer), so no rule can
-# silently never apply.
+# silently never apply. The catalogue in turn refuses to publish a form that no longer gives the
+# dimensions of a price book version in effect or scheduled (catalogue.yaml, Q6).
 #
-# CONCURRENCY AND RETRIES. Edits, submission and discard carry the `lockVersion` the editor read (a
-# stale one is 409 `concurrent-change`); the decision is guarded by the reviewed run's fingerprint and
-# the version's status. A price book has at most one open version (DRAFT or PENDING_APPROVAL):
-# another one is 409 `config-version-conflict`. Creating, submitting, deciding and discarding carry
-# an `Idempotency-Key` (fulfilment.yaml's IdempotencyKey): a retry with the same key, path and body
-# gets the first answer again.
+# CONCURRENCY AND RETRIES. Edits, submission, withdrawal, cancellation and discard carry the
+# `lockVersion` the editor read (a stale one is 409 `concurrent-change`); the decision is guarded by
+# the reviewed run's fingerprint and the version's status. A price book has at most one open version
+# (DRAFT or PENDING_APPROVAL): another one is 409 `config-version-conflict`. Creating, submitting,
+# withdrawing, deciding, cancelling and discarding carry an `Idempotency-Key` (fulfilment.yaml's
+# IdempotencyKey; it moves to shared.yaml in a follow-up). It is required, so Admin sends one with
+# every such request: a retry with the same key, path and body gets the first answer again.
 openapi: 3.1.1
 info:
   title: home-service pricing module
@@ -196,7 +243,6 @@ paths:
                 variants: [regular, deep]
                 dimensions:
                   bedrooms: COUNT
-                  hours: COUNT
                 rules:
                   - type: BASE
                     code: visit
@@ -212,7 +258,7 @@ paths:
                   - type: ROUNDING
                     code: rounding
                     labels:
-                      en: Rounding
+                      en: Rounding (illustrative)
                     increment: '1'
                     mode: HALF_UP
                     lineMode: HALF_UP
@@ -223,7 +269,7 @@ paths:
                       dimensions:
                         bedrooms: 2
                     expected:
-                      total: '650.00'
+                      total: '600.00'
       responses:
         '201':
           description: The new draft.
@@ -242,7 +288,7 @@ paths:
                 lockVersion: 0
                 inEffect: false
                 changeSummary: Visit up by ETB 50.00 (illustrative)
-                contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
+                contentHash: 3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d
                 createdAt: '2027-01-20T08:00:00Z'
                 updatedAt: '2027-01-20T08:00:00Z'
                 formVersion:
@@ -269,7 +315,7 @@ paths:
                     - type: ROUNDING
                       code: rounding
                       labels:
-                        en: Rounding
+                        en: Rounding (illustrative)
                       increment: '1'
                       mode: HALF_UP
                       lineMode: HALF_UP
@@ -280,7 +326,7 @@ paths:
                         dimensions:
                           bedrooms: 2
                       expected:
-                        total: '650.00'
+                        total: '600.00'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -372,7 +418,7 @@ paths:
                     - type: ROUNDING
                       code: rounding
                       labels:
-                        en: Rounding
+                        en: Rounding (illustrative)
                       increment: '1'
                       mode: HALF_UP
                       lineMode: HALF_UP
@@ -429,20 +475,27 @@ paths:
                     labels:
                       en: Visit (illustrative)
                     amount: '350.00'
+                  - type: PER_UNIT
+                    code: bedrooms
+                    labels:
+                      en: Per bedroom (illustrative)
+                    dimension: bedrooms
+                    rate: '150.00'
                   - type: ROUNDING
                     code: rounding
                     labels:
-                      en: Rounding
+                      en: Rounding (illustrative)
                     increment: '1'
                     mode: HALF_UP
                     lineMode: HALF_UP
                 testCases:
-                  - name: any-home
+                  - name: two-bedrooms
                     input:
                       variant: regular
-                      dimensions: {}
+                      dimensions:
+                        bedrooms: 2
                     expected:
-                      total: '350.00'
+                      total: '650.00'
       responses:
         '200':
           description: The draft, with its new lockVersion.
@@ -461,7 +514,7 @@ paths:
                 lockVersion: 1
                 inEffect: false
                 changeSummary: Visit up by ETB 50.00 (illustrative)
-                contentHash: 3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d
+                contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
                 createdAt: '2027-01-20T08:00:00Z'
                 updatedAt: '2027-01-20T08:30:00Z'
                 formVersion:
@@ -479,20 +532,27 @@ paths:
                       labels:
                         en: Visit (illustrative)
                       amount: '350.00'
+                    - type: PER_UNIT
+                      code: bedrooms
+                      labels:
+                        en: Per bedroom (illustrative)
+                      dimension: bedrooms
+                      rate: '150.00'
                     - type: ROUNDING
                       code: rounding
                       labels:
-                        en: Rounding
+                        en: Rounding (illustrative)
                       increment: '1'
                       mode: HALF_UP
                       lineMode: HALF_UP
                   testCases:
-                    - name: any-home
+                    - name: two-bedrooms
                       input:
                         variant: regular
-                        dimensions: {}
+                        dimensions:
+                          bedrooms: 2
                       expected:
-                        total: '350.00'
+                        total: '650.00'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -515,8 +575,8 @@ paths:
       summary: Run the price test cases against a version
       description: >-
         Staff: runs the price test cases against a version in any status (see the file header):
-        its own cases and, when the price book has a published version other than this one, every
-        case of the latest such version. Each result shows the expected total, the computed price
+        its own cases and, when there is one, every case of the version it supersedes (the published
+        version that would be in effect at its effective time). Each result shows the expected total, the computed price
         with its lines (when the case could be priced) and whether it passed. The run is computed
         now and not stored; it changes nothing, so it needs no Idempotency-Key. Its `fingerprint` is
         what the checker approves with. Staff only, with `pricing.view-price-books` in the market
@@ -721,15 +781,21 @@ paths:
         approval if it is left out (see the file header). The backend runs the test cases first: if
         one of the version's own cases fails, nothing changes and it is answered with 422
         `price-test-cases-failed`, with the run. A book that no longer matches the catalogue or the
-        form in effect at that time is answered with 422 and each problem. On success the version is
-        PENDING_APPROVAL and frozen, its approval request is recorded (identity), and the submission
-        is in the status history and the AuditLog with the run's summary. A stale `lockVersion` is
-        answered with 409 `concurrent-change`, and a version that is not a draft with 409
-        `config-version-state-conflict`. Staff only, with `pricing.manage-price-books` and
-        `pricing.view-price-books` in the market named by `X-Market` (403 otherwise).
+        form in effect at that time is answered with 422 and each problem, and so is an
+        `effectiveFrom` in the past or before a version that is already scheduled (pointer
+        `/effectiveFrom`; cancel the scheduled version first). On success the version is
+        PENDING_APPROVAL and frozen, its owner-decided mirror is recorded in identity's approval
+        queue (file header, Q4), and the submission is in the status history and the AuditLog with
+        the run's summary. A stale `lockVersion` is answered with 409 `concurrent-change`, and a
+        version that is not a draft with 409 `config-version-state-conflict`. Staff only, with
+        `pricing.manage-price-books` and `pricing.view-price-books` in the market named by
+        `X-Market` (403 otherwise).
         OPEN-QUESTION (P0.29b, Q5): whether a maker may schedule a price change for later, and how far
         ahead, is not settled (Design §5.6: "publishing makes it active from a set time"). Placeholder:
-        any future time; offers and agreements already made keep their price snapshots.
+        any future time, not before a version already scheduled; offers and agreements already made
+        keep their price snapshots. If the approval comes after the requested time, it is refused
+        with 422 `effective-time-passed` and the maker reschedules (withdraws the version and sends it
+        again): the conservative choice, instead of publishing at a time nobody asked for.
       x-implementation: planned
       security:
         - bearerAuth: []
@@ -766,7 +832,7 @@ paths:
                 inEffect: false
                 requestedEffectiveFrom: '2027-02-01T21:00:00Z'
                 changeSummary: Visit up by ETB 50.00 (illustrative)
-                contentHash: 3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d
+                contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
                 createdAt: '2027-01-20T08:00:00Z'
                 updatedAt: '2027-01-20T09:00:00Z'
                 formVersion:
@@ -794,20 +860,27 @@ paths:
                       labels:
                         en: Visit (illustrative)
                       amount: '350.00'
+                    - type: PER_UNIT
+                      code: bedrooms
+                      labels:
+                        en: Per bedroom (illustrative)
+                      dimension: bedrooms
+                      rate: '150.00'
                     - type: ROUNDING
                       code: rounding
                       labels:
-                        en: Rounding
+                        en: Rounding (illustrative)
                       increment: '1'
                       mode: HALF_UP
                       lineMode: HALF_UP
                   testCases:
-                    - name: any-home
+                    - name: two-bedrooms
                       input:
                         variant: regular
-                        dimensions: {}
+                        dimensions:
+                          bedrooms: 2
                       expected:
-                        total: '350.00'
+                        total: '650.00'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -829,16 +902,23 @@ paths:
       tags: [pricing]
       summary: Approve or reject a price book version awaiting approval
       description: >-
-        Staff, the checker: decides a PENDING_APPROVAL version (see the file header). APPROVE needs
-        `reviewedTestRun`, the fingerprint of the run they reviewed, and publishes the version: from
-        then on new prices come from it, and the version it supersedes stays readable. A run that now
-        comes out differently is answered with 409 `price-test-run-changed` (run and review again),
-        and a book that no longer matches the catalogue or the form with 422. REJECT needs a `reason`
-        and leaves the version REJECTED. The decision is recorded on the identity approval request,
-        in the status history and in the AuditLog, with the run's summary. A version that is not
-        awaiting approval is answered with 409 `config-version-state-conflict`. Staff only, with
-        `pricing.approve-price-books` and `pricing.view-price-books` in the market named by
-        `X-Market`, and never a maker of the version (403 otherwise).
+        Staff, the checker: decides a PENDING_APPROVAL version (see the file header). This is the
+        only way a price book version is decided: identity's `decideApproval` refuses its mirrored
+        request (409, Q4). APPROVE needs `reviewedTestRun`, the fingerprint of the run they reviewed,
+        and publishes the version: from its effective time new prices come from it, and the version
+        it supersedes stays readable. When the results, the tested content or the superseded version
+        now differ from the reviewed run, it is answered with 409 `price-test-run-changed` (run and
+        review again). Separately, a book that no longer matches the catalogue or the form in effect
+        at its effective time is answered with 422 and each problem, an approval after the requested
+        effective time with 422 `effective-time-passed` (the maker reschedules; Q5), and a version
+        that would take effect before one already scheduled with 422 (pointer `/effectiveFrom`).
+        REJECT needs a `reason` and leaves the version REJECTED. The decision is recorded on the
+        identity request, in the status history and in the AuditLog (with the version's
+        contentHash, number, requested effectiveFrom and submitter, and the run's summary in the
+        reason). A version that is not awaiting approval is answered with 409
+        `config-version-state-conflict`. Staff only, with `pricing.approve-price-books` and
+        `pricing.view-price-books` in the market named by `X-Market`, and never a maker of the
+        version: its creator, an editor or its submitter (403 otherwise).
       x-implementation: planned
       security:
         - bearerAuth: []
@@ -884,7 +964,7 @@ paths:
                 effectiveFrom: '2027-02-01T21:00:00Z'
                 requestedEffectiveFrom: '2027-02-01T21:00:00Z'
                 changeSummary: Visit up by ETB 50.00 (illustrative)
-                contentHash: 3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d
+                contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
                 createdAt: '2027-01-20T08:00:00Z'
                 updatedAt: '2027-01-21T07:00:00Z'
                 formVersion:
@@ -915,20 +995,27 @@ paths:
                       labels:
                         en: Visit (illustrative)
                       amount: '350.00'
+                    - type: PER_UNIT
+                      code: bedrooms
+                      labels:
+                        en: Per bedroom (illustrative)
+                      dimension: bedrooms
+                      rate: '150.00'
                     - type: ROUNDING
                       code: rounding
                       labels:
-                        en: Rounding
+                        en: Rounding (illustrative)
                       increment: '1'
                       mode: HALF_UP
                       lineMode: HALF_UP
                   testCases:
-                    - name: any-home
+                    - name: two-bedrooms
                       input:
                         variant: regular
-                        dimensions: {}
+                        dimensions:
+                          bedrooms: 2
                       expected:
-                        total: '350.00'
+                        total: '650.00'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -953,7 +1040,8 @@ paths:
         Staff: abandons a DRAFT version, with the `lockVersion` they read; it stays readable as
         DISCARDED, and a new draft can be started. A stale `lockVersion` is answered with 409
         `concurrent-change`, and a version that is not a draft with 409
-        `config-version-state-conflict` (a version awaiting approval is withdrawn by rejecting it).
+        `config-version-state-conflict` (a version awaiting approval is first withdrawn to DRAFT,
+        `withdrawAdminPriceBookVersion`).
         Staff only, with `pricing.manage-price-books` and `pricing.view-price-books` in the market
         named by `X-Market` (403 otherwise).
       x-implementation: planned
@@ -990,33 +1078,268 @@ paths:
                 lockVersion: 1
                 inEffect: false
                 changeSummary: Visit up by ETB 50.00 (illustrative)
-                contentHash: 3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d
+                contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
                 createdAt: '2027-01-20T08:00:00Z'
                 updatedAt: '2027-01-20T10:00:00Z'
                 content:
                   currency: ETB
                   variants: [regular, deep]
-                  dimensions: {}
+                  dimensions:
+                    bedrooms: COUNT
                   rules:
                     - type: BASE
                       code: visit
                       labels:
                         en: Visit (illustrative)
                       amount: '350.00'
+                    - type: PER_UNIT
+                      code: bedrooms
+                      labels:
+                        en: Per bedroom (illustrative)
+                      dimension: bedrooms
+                      rate: '150.00'
                     - type: ROUNDING
                       code: rounding
                       labels:
-                        en: Rounding
+                        en: Rounding (illustrative)
                       increment: '1'
                       mode: HALF_UP
                       lineMode: HALF_UP
                   testCases:
-                    - name: any-home
+                    - name: two-bedrooms
                       input:
                         variant: regular
-                        dimensions: {}
+                        dimensions:
+                          bedrooms: 2
                       expected:
-                        total: '350.00'
+                        total: '650.00'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PricingConflict'
+        '422':
+          $ref: '#/components/responses/PricingInvalidInput'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/withdrawal:
+    parameters:
+      - $ref: './catalogue.yaml#/components/parameters/ServiceCode'
+      - $ref: '#/components/parameters/PriceBookVersionId'
+    post:
+      operationId: withdrawAdminPriceBookVersion
+      tags: [pricing]
+      summary: Withdraw a version awaiting approval back to draft
+      description: >-
+        Staff, usually the maker: takes a PENDING_APPROVAL version back to DRAFT before a checker
+        decides it, with the `lockVersion` they read, for example to correct a mistake or to
+        reschedule it (Q5). It can then be edited and sent again; a new submission runs the test
+        cases again and records a new approval request. The mirrored identity request is withdrawn
+        in the same transaction, so it leaves the checkers' queue. The withdrawal is recorded in the
+        status history and the AuditLog (`config.version.withdrawn`, with the version's contentHash
+        and number). A stale `lockVersion` is answered with 409 `concurrent-change`, and a version
+        that is not awaiting approval (already decided, for example) with 409
+        `config-version-state-conflict`. Staff only, with `pricing.manage-price-books` and
+        `pricing.view-price-books` in the market named by `X-Market` (403 otherwise).
+        OPEN-QUESTION (P0.29b, Q8): whether a version awaiting approval expires, and after how long,
+        is the owner's to decide. Placeholder: it never expires.
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPriceBookWithdrawal'
+            example:
+              lockVersion: 1
+              reason: The visit increase should start in March (illustrative).
+      responses:
+        '200':
+          description: The version, a draft again, with its new lockVersion.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPriceBookVersion'
+              example:
+                serviceCode: house-cleaning
+                version: 2
+                versionId: 01a2b100-0000-7000-8000-000000000002
+                status: DRAFT
+                lockVersion: 2
+                inEffect: false
+                changeSummary: Visit up by ETB 50.00 (illustrative)
+                contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
+                createdAt: '2027-01-20T08:00:00Z'
+                updatedAt: '2027-01-20T11:00:00Z'
+                formVersion:
+                  serviceCode: house-cleaning
+                  version: 1
+                  versionId: 01a2a96c-a780-7101-8000-000000000001
+                content:
+                  currency: ETB
+                  variants: [regular, deep]
+                  dimensions:
+                    bedrooms: COUNT
+                  rules:
+                    - type: BASE
+                      code: visit
+                      labels:
+                        en: Visit (illustrative)
+                      amount: '350.00'
+                    - type: PER_UNIT
+                      code: bedrooms
+                      labels:
+                        en: Per bedroom (illustrative)
+                      dimension: bedrooms
+                      rate: '150.00'
+                    - type: ROUNDING
+                      code: rounding
+                      labels:
+                        en: Rounding (illustrative)
+                      increment: '1'
+                      mode: HALF_UP
+                      lineMode: HALF_UP
+                  testCases:
+                    - name: two-bedrooms
+                      input:
+                        variant: regular
+                        dimensions:
+                          bedrooms: 2
+                      expected:
+                        total: '650.00'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PricingConflict'
+        '422':
+          $ref: '#/components/responses/PricingInvalidInput'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/cancellation:
+    parameters:
+      - $ref: './catalogue.yaml#/components/parameters/ServiceCode'
+      - $ref: '#/components/parameters/PriceBookVersionId'
+    post:
+      operationId: cancelAdminPriceBookVersion
+      tags: [pricing]
+      summary: Cancel a scheduled price book version before it takes effect
+      description: >-
+        Staff: cancels a PUBLISHED version that is not in effect yet (its `effectiveFrom` is in the
+        future), with the `lockVersion` they read. It becomes ARCHIVED, keeps the effective time it
+        was scheduled for, never takes effect, and stays readable; prices go on coming from the
+        version in effect. A version in effect, or one that has been in effect, is answered with 409
+        `config-version-state-conflict`, and a stale `lockVersion` with 409 `concurrent-change`. The
+        cancellation is recorded in the status history and the AuditLog (`config.version.archived`,
+        with the version's contentHash and number, and the `reason`). Staff only, with
+        `pricing.manage-price-books` and `pricing.view-price-books` in the market named by
+        `X-Market` (403 otherwise).
+        OPEN-QUESTION (P0.29b, Q9): whether cancelling a scheduled price change needs a checker too
+        (Design §9.2 names pricing changes as maker-checker actions; a cancellation keeps the prices
+        that are in effect). Placeholder: no checker, one holder of `pricing.manage-price-books`.
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPriceBookCancellation'
+            example:
+              lockVersion: 1
+              reason: The February increase is postponed (illustrative).
+      responses:
+        '200':
+          description: The cancelled version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPriceBookVersion'
+              example:
+                serviceCode: house-cleaning
+                version: 2
+                versionId: 01a2b100-0000-7000-8000-000000000002
+                status: ARCHIVED
+                lockVersion: 2
+                inEffect: false
+                effectiveFrom: '2027-02-01T21:00:00Z'
+                requestedEffectiveFrom: '2027-02-01T21:00:00Z'
+                changeSummary: Visit up by ETB 50.00 (illustrative)
+                contentHash: 7c211433f02071597741e6ff5a8ea34789abd437c211433f02071597741e6ff5
+                createdAt: '2027-01-20T08:00:00Z'
+                updatedAt: '2027-01-25T08:00:00Z'
+                formVersion:
+                  serviceCode: house-cleaning
+                  version: 1
+                  versionId: 01a2a96c-a780-7101-8000-000000000001
+                approval:
+                  id: 01a2b100-0000-7000-8000-0000000000a2
+                  action: pricing.publish-price-book
+                  subjectType: pricing.price-book-version
+                  subjectId: 01a2b100-0000-7000-8000-000000000002
+                  summary: Price book house-cleaning version 2 (illustrative example)
+                  requiredPermission: pricing.approve-price-books
+                  status: APPROVED
+                  makerId: 01a2b100-0000-7000-8000-00000000ad01
+                  requestedAt: '2027-01-20T09:00:00Z'
+                  checkerId: 01a2b100-0000-7000-8000-00000000ad02
+                  decidedAt: '2027-01-21T07:00:00Z'
+                  decisionReason: The change to two-bedrooms is the intended visit increase.
+                content:
+                  currency: ETB
+                  variants: [regular, deep]
+                  dimensions:
+                    bedrooms: COUNT
+                  rules:
+                    - type: BASE
+                      code: visit
+                      labels:
+                        en: Visit (illustrative)
+                      amount: '350.00'
+                    - type: PER_UNIT
+                      code: bedrooms
+                      labels:
+                        en: Per bedroom (illustrative)
+                      dimension: bedrooms
+                      rate: '150.00'
+                    - type: ROUNDING
+                      code: rounding
+                      labels:
+                        en: Rounding (illustrative)
+                      increment: '1'
+                      mode: HALF_UP
+                      lineMode: HALF_UP
+                  testCases:
+                    - name: two-bedrooms
+                      input:
+                        variant: regular
+                        dimensions:
+                          bedrooms: 2
+                      expected:
+                        total: '650.00'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1044,15 +1367,46 @@ components:
     Fingerprint:
       type: string
       description: >-
-        Identifies a test run's outcome: the tested and superseded versions and every result with
-        the prices it gave (SHA-256, lower-case hex).
+        Identifies a test run's outcome (SHA-256, lower-case hex) over the tested version and its
+        content hash, the superseded version, and every result with the prices it gave. Because it
+        includes the content hash, it is the guarantee against a change between the test run and
+        the decision: if the version's content was edited (after a withdrawal), another version was
+        published, or any result or price came out differently, the fingerprint differs and the
+        approval is refused with 409 `price-test-run-changed`.
       pattern: '^[0-9a-f]{64}$'
     DecimalAmount:
       type: string
       description: >-
-        An amount inside a price book: a decimal string in the book's currency, with no more decimal
-        places than the currency has (ETB 2, UGX 0), never a JSON number.
-      pattern: '^[0-9]+(\.[0-9]+)?$'
+        An amount inside a price book: a non-negative decimal string in the book's currency, at most
+        15 integer digits and 4 decimal places, never a JSON number. The backend also checks that it
+        is aligned to the currency's exponent, with no more decimal places than the currency has (ETB
+        2, UGX 0; so no ETB 10.005 and no UGX 0.5), which the schema cannot express: a misaligned
+        amount is answered with 422 and its pointer. Charges, minimums, rates per unit, fixed
+        surcharges and discounts, tier amounts and rounding increments must also be greater than
+        zero.
+      pattern: '^[0-9]{1,15}(\.[0-9]{1,4})?$'
+    SignedDecimalAmount:
+      type: string
+      description: >-
+        An expected line amount in a price test case: like DecimalAmount (aligned to the currency's
+        exponent, which the backend checks) but signed, because DISCOUNT lines are negative, for
+        example '-50.00'.
+      pattern: '^-?[0-9]{1,15}(\.[0-9]{1,4})?$'
+    Percent:
+      type: string
+      description: >-
+        A percentage as a decimal string, for example '15' or '7.5', with at most 4 decimal places:
+        from 0 to 100 for a TAX rate, greater than 0 up to 100 for a SURCHARGE or DISCOUNT (the
+        backend checks the range). These bounds are technical, not business values.
+      pattern: '^[0-9]{1,3}(\.[0-9]{1,4})?$'
+    PriceRoundingMode:
+      type: string
+      description: A rounding mode, as Java's RoundingMode without UNNECESSARY (pricing's PriceBookReader).
+      enum: [UP, DOWN, CEILING, FLOOR, HALF_UP, HALF_DOWN, HALF_EVEN]
+    PriceDimensionKey:
+      type: string
+      description: A pricing dimension's key, or a code of a CODE or CODES dimension, as in the form definition format.
+      pattern: '^[a-z][a-z0-9_]{0,39}$'
     AdminPriceBookContent:
       type: object
       description: >-
@@ -1075,11 +1429,13 @@ components:
         variants:
           type: array
           minItems: 1
+          maxItems: 50
           items:
             $ref: './catalogue.yaml#/components/schemas/Code'
         dimensions:
           type: object
           description: The pricing dimensions the book reads, by key, with their kind.
+          maxProperties: 50
           propertyNames:
             pattern: '^[a-z][a-z0-9_]{0,39}$'
           additionalProperties:
@@ -1088,46 +1444,243 @@ components:
         rules:
           type: array
           minItems: 1
+          maxItems: 100
           items:
             $ref: '#/components/schemas/AdminPriceRule'
         testCases:
           type: array
           minItems: 1
+          maxItems: 100
           items:
             $ref: '#/components/schemas/AdminPriceTestCase'
     AdminPriceRule:
+      description: >-
+        One rule, one of the fixed rule types (pricing's PriceBookReader, which accepts exactly
+        these properties for each type and refuses any other with its pointer). Every rule has a
+        type, a code (lower-case words joined by hyphens, at most 60 characters, unique in the book)
+        and labels by language code. BASE and MINIMUM: `amount`. PER_UNIT: `dimension` (COUNT or
+        CODES) and `rate` per unit. TIERED: `dimension` (COUNT), `mode` and `tiers`. SURCHARGE and
+        DISCOUNT: either `percent` or `amount`. ROUNDING: `increment`, `mode` and `lineMode`. TAX:
+        `rate` (a percentage), `inclusive` and `mode`. A charge, minimum, surcharge or discount may
+        have `when`. Every amount is a DecimalAmount string in the book's currency, which the
+        backend checks against the currency's exponent.
+      oneOf:
+        - $ref: '#/components/schemas/AdminPriceRuleFixedAmount'
+        - $ref: '#/components/schemas/AdminPriceRulePerUnit'
+        - $ref: '#/components/schemas/AdminPriceRuleTiered'
+        - $ref: '#/components/schemas/AdminPriceRuleAdjustment'
+        - $ref: '#/components/schemas/AdminPriceRuleRounding'
+        - $ref: '#/components/schemas/AdminPriceRuleTax'
+    AdminPriceRuleFixedAmount:
       type: object
       description: >-
-        One rule. Every rule has a type, a code (lower-case words joined by hyphens, unique in the
-        book) and labels by language code (English required; in an active market only its
-        languages). The other properties depend on the type: BASE and MINIMUM `amount`; PER_UNIT
-        `dimension` and `rate`; TIERED `dimension`, `mode` (FLAT, PER_UNIT or GRADUATED) and `tiers`
-        (each `upTo` and `amount`, the last without `upTo`); SURCHARGE and DISCOUNT `amount` or
-        `percent`; ROUNDING `increment`, `mode` and `lineMode`; TAX `rate`, `inclusive` and `mode`.
-        A charge, minimum, surcharge or discount may have `when`: the `variants`, `conditions` and
-        dimension tests (`equals`, `in`, `includes`, `atLeast`, `atMost`) that must all hold for it
-        to apply. Amounts are DecimalAmount strings. The backend refuses anything else, with the
-        pointer to it.
-      required: [type, code, labels]
-      additionalProperties: true
+        BASE: a fixed charge. MINIMUM: the least the price comes to before surcharges and discounts.
+      required: [type, code, labels, amount]
+      additionalProperties: false
       properties:
         type:
-          $ref: './booking.yaml#/components/schemas/PriceRuleType'
+          type: string
+          enum: [BASE, MINIMUM]
         code:
           $ref: './catalogue.yaml#/components/schemas/Code'
         labels:
-          type: object
-          description: The rule's text by language code (two or three lower-case letters), shown on the price breakdown.
-          propertyNames:
-            pattern: '^[a-z]{2,3}$'
+          $ref: '#/components/schemas/AdminPriceRuleLabels'
+        amount:
+          $ref: '#/components/schemas/DecimalAmount'
+        when:
+          $ref: '#/components/schemas/AdminPriceRuleWhen'
+    AdminPriceRulePerUnit:
+      type: object
+      description: >-
+        PER_UNIT: `rate` for each unit of a COUNT dimension, or for each code of a CODES dimension.
+      required: [type, code, labels, dimension, rate]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          const: PER_UNIT
+        code:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        labels:
+          $ref: '#/components/schemas/AdminPriceRuleLabels'
+        dimension:
+          $ref: '#/components/schemas/PriceDimensionKey'
+        rate:
+          $ref: '#/components/schemas/DecimalAmount'
+        when:
+          $ref: '#/components/schemas/AdminPriceRuleWhen'
+    AdminPriceRuleTiered:
+      type: object
+      description: >-
+        TIERED: an amount by the tier a COUNT dimension's value falls in. FLAT: the tier's amount, whatever the count within it. VOLUME: the count times the per-unit amount of the tier the count falls in. GRADUATED: each unit at the per-unit amount of the tier that unit falls in.
+      required: [type, code, labels, dimension, mode, tiers]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          const: TIERED
+        code:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        labels:
+          $ref: '#/components/schemas/AdminPriceRuleLabels'
+        dimension:
+          $ref: '#/components/schemas/PriceDimensionKey'
+        mode:
+          type: string
+          enum: [FLAT, VOLUME, GRADUATED]
+        tiers:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: >-
+            In increasing order. Each tier covers counts up to and including `upTo`, above the
+            previous tier's; the last tier has no `upTo` and covers every higher count.
+          items:
+            type: object
+            required: [amount]
+            additionalProperties: false
+            properties:
+              upTo:
+                type: integer
+                minimum: 1
+              amount:
+                $ref: '#/components/schemas/DecimalAmount'
+        when:
+          $ref: '#/components/schemas/AdminPriceRuleWhen'
+    AdminPriceRuleAdjustment:
+      type: object
+      description: >-
+        SURCHARGE or DISCOUNT: a percentage of the price so far, or a fixed amount; exactly one of `percent` and `amount`.
+      required: [type, code, labels]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [SURCHARGE, DISCOUNT]
+        code:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        labels:
+          $ref: '#/components/schemas/AdminPriceRuleLabels'
+        percent:
+          $ref: '#/components/schemas/Percent'
+        amount:
+          $ref: '#/components/schemas/DecimalAmount'
+        when:
+          $ref: '#/components/schemas/AdminPriceRuleWhen'
+      oneOf:
+        - required: [percent]
           properties:
-            en:
-              type: string
-              minLength: 1
-          additionalProperties:
-            type: string
-            minLength: 1
-          required: [en]
+            percent:
+              $ref: '#/components/schemas/Percent'
+        - required: [amount]
+          properties:
+            amount:
+              $ref: '#/components/schemas/DecimalAmount'
+    AdminPriceRuleRounding:
+      type: object
+      description: >-
+        ROUNDING, exactly one per book: the customer-facing rounding of the total to `increment` (no finer than the currency's minor unit) with `mode`, and of each line with `lineMode`.
+      required: [type, code, labels, increment, mode, lineMode]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          const: ROUNDING
+        code:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        labels:
+          $ref: '#/components/schemas/AdminPriceRuleLabels'
+        increment:
+          $ref: '#/components/schemas/DecimalAmount'
+        mode:
+          $ref: '#/components/schemas/PriceRoundingMode'
+        lineMode:
+          $ref: '#/components/schemas/PriceRoundingMode'
+    AdminPriceRuleTax:
+      type: object
+      description: >-
+        TAX: `rate` percent, added to the price (`inclusive` false) or contained in it (true), rounded with `mode`. Every tax of a book is inclusive or every tax exclusive, and at most one is inclusive.
+      required: [type, code, labels, rate, inclusive, mode]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          const: TAX
+        code:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        labels:
+          $ref: '#/components/schemas/AdminPriceRuleLabels'
+        rate:
+          $ref: '#/components/schemas/Percent'
+        inclusive:
+          type: boolean
+        mode:
+          $ref: '#/components/schemas/PriceRoundingMode'
+    AdminPriceRuleLabels:
+      type: object
+      description: The rule's text by language code (two or three lower-case letters), shown on the price breakdown. English is required; in an active market only its languages.
+      maxProperties: 10
+      propertyNames:
+        pattern: '^[a-z]{2,3}$'
+      properties:
+        en:
+          type: string
+          minLength: 1
+          maxLength: 200
+      additionalProperties:
+        type: string
+        minLength: 1
+        maxLength: 200
+      required: [en]
+    AdminPriceRuleWhen:
+      type: object
+      description: >-
+        When a charge, minimum, surcharge or discount applies; every part given must hold. Absent,
+        it always applies.
+      additionalProperties: false
+      properties:
+        variants:
+          type: array
+          minItems: 1
+          items:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+        conditions:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: './booking.yaml#/components/schemas/PriceCondition'
+        dimensions:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdminPriceDimensionTest'
+    AdminPriceDimensionTest:
+      type: object
+      description: >-
+        A test of one dimension, by its kind: CODE `equals` (a code) or `in` (codes); FLAG `equals`
+        (true or false); COUNT `equals`, or `atLeast` and/or `atMost` (whole numbers); CODES
+        `includes` (a code). The backend refuses any other combination, with its pointer.
+      required: [dimension]
+      additionalProperties: false
+      properties:
+        dimension:
+          $ref: '#/components/schemas/PriceDimensionKey'
+        equals:
+          oneOf:
+            - type: integer
+            - type: boolean
+            - $ref: '#/components/schemas/PriceDimensionKey'
+        in:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/PriceDimensionKey'
+        includes:
+          $ref: '#/components/schemas/PriceDimensionKey'
+        atLeast:
+          type: integer
+        atMost:
+          type: integer
     AdminPriceInput:
       type: object
       description: >-
@@ -1159,15 +1712,16 @@ components:
     AdminPriceTestCase:
       type: object
       description: >-
-        A price test case (Design §5.6): a name unique in the version, a sample input, and the
-        total it must give, optionally with its lines (each line's rule code and amount).
+        A price test case (Design §5.6): a name unique in the version (lower-case words joined by
+        hyphens, at most 60 characters), a sample input, and the total it must give, optionally with
+        its lines (each line's rule code and its signed amount: a DISCOUNT line is negative).
       required: [name, input, expected]
       additionalProperties: false
       properties:
         name:
           type: string
           pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
-          maxLength: 80
+          maxLength: 60
         input:
           $ref: '#/components/schemas/AdminPriceInput'
         expected:
@@ -1185,9 +1739,10 @@ components:
                 additionalProperties: false
                 properties:
                   rule:
-                    type: string
+                    description: The code of one of the book's rules.
+                    $ref: './catalogue.yaml#/components/schemas/Code'
                   amount:
-                    $ref: '#/components/schemas/DecimalAmount'
+                    $ref: '#/components/schemas/SignedDecimalAmount'
     AdminPriceBookVersionSummary:
       type: object
       description: >-
@@ -1235,8 +1790,10 @@ components:
           format: date-time
         approval:
           description: >-
-            Its maker-checker approval request (identity), once it was sent for approval. Absent for
-            a draft.
+            The owner-decided mirror of its approval in identity's approval queue (file header,
+            Q4), once it was sent for approval: a record for the checker's inbox, decided only
+            through `decideAdminPriceBookVersion`. The version's own status is authoritative. Absent
+            for a draft, also after a withdrawal.
           $ref: './identity.yaml#/components/schemas/Approval'
     AdminPriceBookVersionList:
       type: object
@@ -1294,17 +1851,20 @@ components:
           format: date-time
         approval:
           description: >-
-            Its maker-checker approval request (identity), once it was sent for approval. Absent for
-            a draft.
+            The owner-decided mirror of its approval in identity's approval queue (file header,
+            Q4), once it was sent for approval: a record for the checker's inbox, decided only
+            through `decideAdminPriceBookVersion`. The version's own status is authoritative. Absent
+            for a draft, also after a withdrawal.
           $ref: './identity.yaml#/components/schemas/Approval'
         content:
           $ref: '#/components/schemas/AdminPriceBookContent'
         formVersion:
           description: >-
             The service's form version (P0.21) whose pricing dimensions this version's are checked
-            against: the one in effect at its effective time, or now for a version not yet
-            published. Absent when the service has no form in effect then, which submission refuses
-            for a book with dimensions.
+            against: the one in effect at the version's effective time. That is its `effectiveFrom`
+            once published; for a version awaiting approval, the time the maker asked for
+            (`requestedEffectiveFrom`), or now if none; for a draft, now. Absent when the service
+            has no form in effect then, which submission refuses for a book with dimensions.
           $ref: './catalogue.yaml#/components/schemas/AdminFormVersionRef'
     AdminPriceBookDraftInput:
       type: object
@@ -1385,6 +1945,30 @@ components:
           minLength: 1
           maxLength: 500
           description: Why, for the status history. Never personal data.
+    AdminPriceBookWithdrawal:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, for the status history and the AuditLog. Never personal data.
+    AdminPriceBookCancellation:
+      type: object
+      required: [lockVersion, reason]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, for the status history and the AuditLog. Never personal data.
     AdminPriceQuote:
       type: object
       description: >-
@@ -1438,7 +2022,8 @@ components:
         results first, then the superseded version's. `passed` is true when every result passed,
         `ownTestCasesPassed` when every result of the tested version's own cases did (which
         submission requires). `summary` is the line the status history and the AuditLog record: the
-        fingerprint and how many passed, never prices.
+        fingerprint, how many passed, and the cases that did not, by name and outcome. It has no
+        amounts; the prices are in the immutable versions it names (open question Q7).
       required: [tested, contentHash, fingerprint, passed, ownTestCasesPassed, summary, results]
       additionalProperties: false
       properties:
@@ -1449,7 +2034,10 @@ components:
           description: The tested content's hash.
           pattern: '^[0-9a-f]{64}$'
         supersedes:
-          description: The latest published version other than the tested one, whose cases were also run. Absent when there is none.
+          description: >-
+            The version the tested one supersedes, whose cases were also run: the published version
+            that would be in effect at the tested version's effective time (see the file header).
+            Absent when there is none.
           $ref: './booking.yaml#/components/schemas/PriceBookVersionRef'
         fingerprint:
           $ref: '#/components/schemas/Fingerprint'
@@ -1476,6 +2064,18 @@ components:
               const: urn:home-service:problem:price-test-cases-failed
             testRun:
               $ref: '#/components/schemas/AdminPriceTestRun'
+    EffectiveTimePassedProblem:
+      description: >-
+        The problem for an approval that comes after the effective time the maker asked for
+        (shared Problem, no `errors`): the version is not published, and the maker withdraws it
+        and sends it again with a new time (Q5).
+      allOf:
+        - $ref: './shared.yaml#/components/schemas/Problem'
+        - type: object
+          required: [type]
+          properties:
+            type:
+              const: urn:home-service:problem:effective-time-passed
   responses:
     PricingConflict:
       description: >-
@@ -1515,12 +2115,15 @@ components:
               $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
     PricingInvalidInput:
       description: >-
-        422, one of three bodies. Well-formed but not acceptable, with the list of what is wrong
+        422, one of four bodies. Well-formed but not acceptable, with the list of what is wrong
         (booking's InvalidInputProblem, with `errors`): for example price book content the backend
-        refuses (each problem with its JSON pointer into `content`), a variant the service does not
-        have, a dimension the form does not give, an input the version cannot price, or an
-        `effectiveFrom` in the past. Or `urn:home-service:problem:price-test-cases-failed`, with the
-        test run: the version's own test cases do not all pass. Or
+        refuses (each problem with its JSON pointer into `content`, an amount not aligned to the
+        currency's exponent included), a variant the service does not have, a dimension the form in
+        effect at the version's effective time does not give, an input the version cannot price,
+        or an `effectiveFrom` in the past or before a version that is already scheduled. Or
+        `urn:home-service:problem:price-test-cases-failed`, with the test run: the version's own
+        test cases do not all pass. Or `urn:home-service:problem:effective-time-passed` (a plain
+        Problem): the approval comes after the effective time the maker asked for. Or
         `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without `errors`): this
         Idempotency-Key was used with another path or body.
       headers:
@@ -1532,6 +2135,7 @@ components:
             oneOf:
               - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
               - $ref: '#/components/schemas/PriceTestCasesFailedProblem'
+              - $ref: '#/components/schemas/EffectiveTimePassedProblem'
               - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
           examples:
             invalidInput:
@@ -1557,22 +2161,25 @@ components:
                     key: house-cleaning
                     version: 2
                   contentHash: 3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d
+                  supersedes:
+                    key: house-cleaning
+                    version: 1
                   fingerprint: fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9
                   passed: false
                   ownTestCasesPassed: false
-                  summary: 'Price test run fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9: 0 of 1 passed; not passed: pricing.price-book/house-cleaning/2#any-home CHANGED'
+                  summary: 'Price test run fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9: 0 of 2 passed; not passed: pricing.price-book/house-cleaning/2#two-bedrooms CHANGED, pricing.price-book/house-cleaning/1#two-bedrooms CHANGED'
                   results:
                     - definedIn:
                         key: house-cleaning
                         version: 2
-                      name: any-home
+                      name: two-bedrooms
                       outcome: CHANGED
                       expectedTotal:
-                        amount: '340.00'
+                        amount: '600.00'
                         currency: ETB
                       computed:
                         total:
-                          amount: '350.00'
+                          amount: '650.00'
                           currency: ETB
                         lines:
                           - rule: visit
@@ -1584,5 +2191,61 @@ components:
                               amount: '350.00'
                               currency: ETB
                             informational: false
+                          - rule: bedrooms
+                            type: PER_UNIT
+                            labels:
+                              - language: en
+                                name: Per bedroom (illustrative)
+                            quantity: 2
+                            unitAmount:
+                              amount: '150.00'
+                              currency: ETB
+                            amount:
+                              amount: '300.00'
+                              currency: ETB
+                            informational: false
+                    - definedIn:
+                        key: house-cleaning
+                        version: 1
+                      name: two-bedrooms
+                      outcome: CHANGED
+                      expectedTotal:
+                        amount: '600.00'
+                        currency: ETB
+                      computed:
+                        total:
+                          amount: '650.00'
+                          currency: ETB
+                        lines:
+                          - rule: visit
+                            type: BASE
+                            labels:
+                              - language: en
+                                name: Visit (illustrative)
+                            amount:
+                              amount: '350.00'
+                              currency: ETB
+                            informational: false
+                          - rule: bedrooms
+                            type: PER_UNIT
+                            labels:
+                              - language: en
+                                name: Per bedroom (illustrative)
+                            quantity: 2
+                            unitAmount:
+                              amount: '150.00'
+                              currency: ETB
+                            amount:
+                              amount: '300.00'
+                              currency: ETB
+                            informational: false
+            effectiveTimePassed:
+              summary: The approval comes after the requested effective time
+              value:
+                type: urn:home-service:problem:effective-time-passed
+                title: Effective time passed
+                status: 422
+                detail: The time this version was to take effect has passed. Withdraw it and send it again with a new time.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
             idempotencyKeyReused:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'

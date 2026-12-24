@@ -16,8 +16,9 @@
 #   the codes `catalogue.view-services`, `catalogue.manage-forms` and `catalogue.publish-forms`
 #   are proposed here.
 #   Changes to a form version carry its `lockVersion` (a stale one is a 409 `concurrent-change`),
-#   creating and publishing carry an `Idempotency-Key` (fulfilment.yaml's IdempotencyKey: a retry
-#   with the same key, path and body gets the first answer again), and every status change is
+#   creating, publishing and discarding carry a required `Idempotency-Key` (fulfilment.yaml's
+#   IdempotencyKey: a retry with the same key, path and body gets the first answer again), and
+#   every status change is
 #   recorded in the status history, publication also in the AuditLog. The service records
 #   themselves (texts, variants, scope, zones) are still changed through the module's Java API.
 openapi: 3.1.1
@@ -766,13 +767,24 @@ paths:
         it. Publication is recorded in the status history and the AuditLog
         (`config.version.published`). A stale `lockVersion` is answered with 409
         `concurrent-change`, a version that is not a draft with 409 `config-version-state-conflict`,
-        and an `effectiveFrom` in the past with 422. Staff only, with `catalogue.publish-forms` and
-        `catalogue.view-services` in the market named by `X-Market` (403 otherwise).
+        and an `effectiveFrom` in the past with 422. A form that no longer gives the pricing
+        dimensions of a price book version in effect or scheduled at or after its effective time,
+        with the same kind and codes and from a question that is not marked sensitive, is refused
+        with 422, with each problem's pointer into the definition (code
+        `dimension_used_by_price_book`): change the price book first. The catalogue cannot depend on
+        pricing, so it asks through a check it publishes and pricing implements (an SPI; a backend
+        follow-up). Staff only, with `catalogue.publish-forms` and `catalogue.view-services` in the
+        market named by `X-Market` (403 otherwise).
         OPEN-QUESTION (P0.29b, Q6): Design §9.2 makes pricing changes maker-checker actions but does
         not name form changes, and P0.21 publishes a form directly. Placeholder: a direct
-        publication by a holder of `catalogue.publish-forms`. A form change can change a price only
-        through its pricing dimensions, and a price book whose dimensions the new form no longer
-        gives is refused when it is approved (pricing).
+        publication by a holder of `catalogue.publish-forms`. Caveat for the owner: a form change can
+        change prices already in effect without any price approval, because a price book reads the
+        form's pricing dimensions: the new form can set a dimension from another question, or drop a
+        code of a CODES dimension (for example `laundry`, so its charge never applies again). The
+        price test cases are written in dimensions, so they do not show it. The refusal above only
+        stops a form that no longer gives a book's dimensions; it does not stop a change in how the
+        form sets them. Whether form publication needs maker-checker approval too is the owner's
+        to decide.
       x-implementation: planned
       security:
         - bearerAuth: []
@@ -811,6 +823,92 @@ paths:
                 contentHash: 0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9
                 createdAt: '2027-01-05T08:00:00Z'
                 updatedAt: '2027-01-05T11:00:00Z'
+                definition:
+                  questions:
+                    - id: bedrooms
+                      type: number
+                      required: true
+                      min: 0
+                      max: 10
+                      unit: room
+                      dimension: bedrooms
+                  ui:
+                    sections:
+                      - id: home
+                        title:
+                          en:
+                            text: Your home
+                        questions: [bedrooms]
+                    questions:
+                      bedrooms:
+                        label:
+                          en:
+                            text: Bedrooms
+                        widget: stepper
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CatalogueAdminConflict'
+        '422':
+          $ref: '#/components/responses/CatalogueAdminInvalidInput'
+  /api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}/discard:
+    parameters:
+      - $ref: '#/components/parameters/ServiceCode'
+      - $ref: '#/components/parameters/FormVersionId'
+    post:
+      operationId: discardAdminServiceFormDraft
+      tags: [catalogue]
+      summary: Abandon a draft form version
+      description: >-
+        Staff: abandons a DRAFT form version, with the `lockVersion` they read; it stays readable
+        as DISCARDED, and a new draft can be started (a form has at most one open version). The
+        discard is recorded in the status history. A stale `lockVersion` is answered with 409
+        `concurrent-change`, and a version that is not a draft with 409
+        `config-version-state-conflict`. Staff only, with `catalogue.manage-forms` and
+        `catalogue.view-services` in the market named by `X-Market` (403 otherwise).
+      x-implementation: planned
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminServiceFormDiscard'
+            example:
+              lockVersion: 4
+              reason: Started from the wrong version.
+      responses:
+        '200':
+          description: The discarded version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceFormVersion'
+              example:
+                serviceCode: house-cleaning
+                version: 2
+                versionId: 01a2a96c-a780-7101-8000-000000000002
+                status: DISCARDED
+                lockVersion: 5
+                inEffect: false
+                changeSummary: Adds a question about pets
+                contentHash: 0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9
+                createdAt: '2027-01-05T08:00:00Z'
+                updatedAt: '2027-01-05T12:00:00Z'
                 definition:
                   questions:
                     - id: bedrooms
@@ -1366,6 +1464,18 @@ components:
           minLength: 1
           maxLength: 500
           description: Why, for the status history and the AuditLog. Never personal data.
+    AdminServiceFormDiscard:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, for the status history. Never personal data.
   responses:
     CatalogueAdminConflict:
       description: >-
@@ -1396,8 +1506,9 @@ components:
       description: >-
         422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
         (booking's InvalidInputProblem, with `errors`): for example a form definition the backend
-        refuses (each problem with its JSON pointer into the definition) or an `effectiveFrom` in
-        the past. Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without
+        refuses (each problem with its JSON pointer into the definition), a definition that no
+        longer gives the dimensions of a price book version in effect or scheduled
+        (`dimension_used_by_price_book`), or an `effectiveFrom` in the past. Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without
         `errors`): this Idempotency-Key was used with another path or body.
       headers:
         X-Correlation-Id:

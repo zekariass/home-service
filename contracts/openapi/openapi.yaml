@@ -100,6 +100,8 @@ paths:
     $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1admin~1catalogue~1services~1%7BserviceCode%7D~1form-versions~1%7BversionId%7D'
   /api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}/publication:
     $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1admin~1catalogue~1services~1%7BserviceCode%7D~1form-versions~1%7BversionId%7D~1publication'
+  /api/v1/admin/catalogue/services/{serviceCode}/form-versions/{versionId}/discard:
+    $ref: './modules/catalogue.yaml#/paths/~1api~1v1~1admin~1catalogue~1services~1%7BserviceCode%7D~1form-versions~1%7BversionId%7D~1discard'
   /api/v1/admin/pricing/price-books/{serviceCode}/versions:
     $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions'
   /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}:
@@ -114,6 +116,10 @@ paths:
     $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D~1decision'
   /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/discard:
     $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D~1discard'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/withdrawal:
+    $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D~1withdrawal'
+  /api/v1/admin/pricing/price-books/{serviceCode}/versions/{versionId}/cancellation:
+    $ref: './modules/pricing.yaml#/paths/~1api~1v1~1admin~1pricing~1price-books~1%7BserviceCode%7D~1versions~1%7BversionId%7D~1cancellation'
   /api/v1/requests:
     $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests'
   /api/v1/requests/{requestId}:
