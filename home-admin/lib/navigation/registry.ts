@@ -13,7 +13,7 @@ import { navigationEntry, type NavigationEntry } from "./entry";
  * selected market; the page itself checks the same permission (see lib/navigation/access.ts).
  */
 export const navigationRegistry: readonly NavigationEntry[] = [
-  // OPEN-QUESTION (__P008_PR__): the identity module names
+  // OPEN-QUESTION (https://github.com/zekariass/home-service/pull/47): the identity module names
   // no market-configuration permission yet and seeds no roles. GET /api/v1/markets is public
   // reference data, so this read-only list needs none for now; the Market Pack screens that edit
   // configuration will need one.
