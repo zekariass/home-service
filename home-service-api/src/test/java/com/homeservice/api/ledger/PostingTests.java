@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 
@@ -98,14 +99,20 @@ class PostingTests {
 
 	@Test
 	void viewsPrintIdsStatusAndCurrencyButNeverProviderIdsOrAmounts() {
-		EarningView earning = PostingRulesTests.earning(EarningStatus.PENDING, "731.25", "14.63");
-		NewEarning request = new NewEarning("assignment:" + UuidV7.next() + ":pay", earning.providerId(),
-				earning.reference(), null, etb("731.25"), Instant.parse("2026-12-20T10:00:00Z"));
+		// Fixed IDs that contain the amounts' digits ("731", "1463", "71662"), so the check below must
+		// tell an amount from the same digits inside a printed ID. Random IDs made it flaky.
+		Instant at = Instant.parse("2026-12-20T10:00:00Z");
+		EarningView earning = new EarningView(UUID.fromString("01937310-7310-7731-8731-731025731463"),
+				"test:01937310-1463-7146-8716-716620731025", UUID.fromString("01937310-7162-7731-8146-731071662146"),
+				LedgerReference.of("scheduling.occurrence", UUID.fromString("01937310-7312-7146-8716-146373107316")),
+				"pay-rule-v1", EarningStatus.PENDING, etb("731.25"), etb("14.63"), etb("716.62"), at, at, 1, at, at);
+		NewEarning request = new NewEarning("assignment:01937310-7313-7731-8146-716627310731:pay",
+				earning.providerId(), earning.reference(), null, etb("731.25"), at);
 		ProviderBalancesView balances = new ProviderBalancesView(earning.providerId(), "ETB", etb("731.25"),
-				etb("0"), etb("0"), etb("0"));
-		LedgerTransactionView posting = new LedgerTransactionView(UuidV7.next(), "key", "earning-released",
-				earning.reference(), "ETB", earning.id(), null, Actor.system("test"), null, null,
-				Instant.parse("2026-12-20T10:00:00Z"), List.of());
+				etb("14.63"), etb("716.62"), etb("0"));
+		LedgerTransactionView posting = new LedgerTransactionView(UUID.fromString("01937310-7314-7731-8716-731251463716"),
+				"key", "earning-released", earning.reference(), "ETB", earning.id(), null, Actor.system("test"), null,
+				null, at, List.of());
 		EarningTransitionOutcome outcome = new EarningTransitionOutcome(earning,
 				EarningTransitions.TABLE.apply(EarningStatus.PENDING, EarningEvent.RELEASE, Actor.system("test"),
 						new EarningContext(Instant.parse("2026-12-20T10:00:00Z"), Instant.parse("2026-12-20T10:00:00Z"),
@@ -120,9 +127,31 @@ class PostingTests {
 		for (Object view : List.of(earning, request, balances, outcome)) {
 			assertThat(view.toString()).as(view.getClass().getSimpleName())
 				.doesNotContain(earning.providerId().toString())
-				.doesNotContain("731")
-				.doesNotContain("14.63");
+				.doesNotContainPattern(amount("731.25"))
+				.doesNotContainPattern(amount("14.63"))
+				.doesNotContainPattern(amount("716.62"));
 		}
+	}
+
+	@Test
+	void anAmountIsFoundAsANumberButNotAsDigitsInsideAnId() {
+		assertThat("EarningView[gross=ETB 731.2500]").containsPattern(amount("731.25"));
+		assertThat("gross=731").containsPattern(amount("731.25"));
+		assertThat("-731.25").containsPattern(amount("731.25"));
+		assertThat("id=01937310-7310-7731-8731-731025731463").doesNotContainPattern(amount("731.25"));
+		assertThat("id=01937310-1463-7146-8716-716620731025").doesNotContainPattern(amount("14.63"))
+			.doesNotContainPattern(amount("716.62"));
+	}
+
+	/**
+	 * A number in printed text that shows the amount: its whole part, optionally followed by its
+	 * decimals (with trailing zeros), not touching other letters or digits. A UUID's groups are 4, 8
+	 * or 12 hex digits, so its digits never form such a number while the whole part has another length.
+	 */
+	private static Pattern amount(String amount) {
+		String[] parts = amount.split("\\.");
+		String number = Pattern.quote(parts[0]) + "(?:\\." + Pattern.quote(parts[1]) + "0*)?";
+		return Pattern.compile("(?<![0-9A-Za-z])" + number + "(?![0-9A-Za-z])");
 	}
 
 	@Test

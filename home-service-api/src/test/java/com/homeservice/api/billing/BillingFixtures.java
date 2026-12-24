@@ -1,5 +1,8 @@
 package com.homeservice.api.billing;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -65,6 +68,9 @@ public final class BillingFixtures {
 
 	/** Illustrative monthly fee of a placement. */
 	public static final Money MONTHLY_FEE = Money.of("9000.00", "ETB");
+
+	/** How long the clean-up waits for the event listeners of a test's records to finish. */
+	private static final Duration LISTENERS_TIMEOUT = Duration.ofSeconds(30);
 
 	private final AgreementService agreements;
 
@@ -142,8 +148,15 @@ public final class BillingFixtures {
 	 * Deletes the agreements the test made with their rows, and every timer of them, of their
 	 * billing schedules and of their invoices, so no timer fires in a later test. Invoices, credit
 	 * notes, payment allocations and billing schedules stay (the first three cannot be deleted).
+	 * <p>
+	 * First it waits for the asynchronous listeners of every event about these agreements and
+	 * their invoices to finish. A test can end while one still runs: settling an invoice makes
+	 * {@code InvoiceTimerCancellation} cancel its timers and {@code AgreementActivation} confirm the
+	 * agreement after the commit. Deleting their rows meanwhile deadlocked on the timer rows, or
+	 * made the listener fail on a missing agreement.
 	 */
 	public void deleteCreated() {
+		awaitListeners();
 		for (UUID agreementId : this.agreementIds) {
 			Map<String, Object> ids = Map.of("agreement", agreementId);
 			this.jdbc.sql("""
@@ -160,6 +173,39 @@ public final class BillingFixtures {
 			this.jdbc.sql("DELETE FROM agreements WHERE id = :agreement").params(ids).update();
 		}
 		this.agreementIds.clear();
+	}
+
+	private void awaitListeners() {
+		if (this.agreementIds.isEmpty()) {
+			return;
+		}
+		await().atMost(LISTENERS_TIMEOUT)
+			.pollInterval(Duration.ofMillis(50))
+			.untilAsserted(() -> assertThat(runningListeners()).as("event listeners still running").isZero());
+	}
+
+	/**
+	 * Event publications about the test's agreements or their invoices whose listener has not
+	 * finished. A failed one counts as finished: housekeeping resubmits it only after a backoff.
+	 * A listener's own events are stored in its transaction, so they appear before its publication
+	 * completes and the count never drops to zero while a chain of listeners is still running.
+	 */
+	private long runningListeners() {
+		List<String> patterns = new ArrayList<>();
+		for (UUID agreementId : this.agreementIds) {
+			patterns.add("%" + agreementId + "%");
+			this.jdbc.sql("SELECT id FROM invoices WHERE agreement_id = :agreement")
+				.param("agreement", agreementId)
+				.query(UUID.class)
+				.list()
+				.forEach(invoiceId -> patterns.add("%" + invoiceId + "%"));
+		}
+		return this.jdbc.sql("""
+				SELECT count(*) FROM event_publication p
+				WHERE p.completion_date IS NULL AND p.status IS DISTINCT FROM 'FAILED'
+				  AND p.status IS DISTINCT FROM 'ABANDONED'
+				  AND p.serialized_event LIKE ANY (ARRAY[:patterns])
+				""").param("patterns", patterns).query(Long.class).single();
 	}
 
 }
