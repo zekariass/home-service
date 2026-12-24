@@ -82,6 +82,10 @@ spring:
   config:
     activate:
       on-profile: test
+  flyway:
+    # Test-only tables (fixtures for shared-kernel tests) live in src/test/resources/db/test-migration
+    # and are never part of a deployed schema.
+    locations: classpath:db/migration,classpath:db/test-migration
   # Tests get PostgreSQL and Redis from Testcontainers (@ServiceConnection),
   # which overrides these placeholders.
   datasource:

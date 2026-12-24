@@ -11,9 +11,13 @@ import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import com.homeservice.api.shared.time.TestClock;
+import com.homeservice.api.shared.time.TestClockConfiguration;
+
 /**
  * Marks a full integration test: the whole application on a random port, the {@code test}
- * profile, and PostgreSQL with PostGIS and Redis from {@link TestcontainersConfiguration}.
+ * profile, PostgreSQL with PostGIS and Redis from {@link TestcontainersConfiguration}, and
+ * {@link TestClock} as the application's {@code Clock}, so tests can fix and advance time.
  * <p>
  * Every test class using exactly this annotation gets the same configuration, so Spring's test
  * context cache gives them one shared application context and one set of containers. Adding
@@ -24,7 +28,7 @@ import org.springframework.test.context.ActiveProfiles;
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
-@Import(TestcontainersConfiguration.class)
+@Import({ TestcontainersConfiguration.class, TestClockConfiguration.class })
 @ActiveProfiles("test")
 public @interface IntegrationTest {
 
