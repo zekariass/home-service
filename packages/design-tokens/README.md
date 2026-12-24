@@ -25,3 +25,5 @@ Amharic and Tigrinya are written in Ethiopic script, and Design §13.2 requires 
 ## Checks
 
 `npm run typecheck -w @home-service/design-tokens` and `npm run test -w @home-service/design-tokens`. The tests check that text colours meet WCAG 2.2 AA contrast (4.5:1) on their backgrounds, so a new placeholder or brand colour cannot quietly break it.
+
+**Known gap: `color.primary` as text on a dark background.** The placeholder `color.primary` (`#1D5FBF`) has 6.1:1 contrast on white but only 3.4:1 on black, below AA. The website and mobile demo screens use it as text and both support dark mode, so their greeting fails contrast in dark mode. The tests don't cover primary-as-text or dark backgrounds yet. The values stay as they are until the Figma design tokens (D3) replace them; that task should add a dark-mode colour and extend the contrast test to it.

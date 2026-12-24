@@ -102,14 +102,11 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: home-mobile
         run: npx expo lint
-      # expo-env.d.ts is git-ignored and normally written by `expo start`. It pulls in
-      # expo/types (CSS modules, images); write the same content so tsc sees them.
+      # The typecheck script first writes expo-env.d.ts (git-ignored, normally written by
+      # `expo start`), which pulls in expo/types (CSS modules, images), then runs tsc.
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: home-mobile
-        run: |
-          printf '/// <reference types="expo/types" />\n' > expo-env.d.ts
-          npx tsc --noEmit
+        run: npm run mobile:typecheck
       # Bundles the whole app with Metro and renders its routes (app.json: web.output
       # "server"), with no native toolchain. Web is the one platform that can be fully
       # exported here; native-only files (no .web variant) are covered by lint and tsc.

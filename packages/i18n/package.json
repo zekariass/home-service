@@ -16,12 +16,12 @@
     "mark-reviewed": "node scripts/check-messages.mjs --mark-reviewed"
   },
   "dependencies": {
-    "@formatjs/intl-pluralrules": "^8.0.0",
-    "intl-messageformat": "^13.0.0"
+    "@formatjs/intl-pluralrules": "8.0.0",
+    "intl-messageformat": "13.0.0"
   },
   "devDependencies": {
-    "@formatjs/icu-messageformat-parser": "^3.5.23",
+    "@formatjs/icu-messageformat-parser": "3.5.23",
     "typescript": "~6.0.3",
-    "vitest": "^5.1.2"
+    "vitest": "5.1.2"
   }
 }

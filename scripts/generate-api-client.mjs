@@ -15,7 +15,16 @@
 //      holds into components/schemas and rewrites the references to point there, but it leaves the
 //      `$defs` object in place. openapi-typescript would turn it into a required `$defs` property of
 //      the type (a form definition has no such property), and fails on the hoisted copies as
-//      duplicate component names. A reference that still points into a `$defs` stops the generator.
+//      duplicate component names. Deleting `$defs` is only safe when the hoisted components are the
+//      schema's own definitions, so the generator stops (exit 2) unless:
+//        - every `$defs` entry has a component of the same name that equals it (with references
+//          pointing at components). When a name was already taken, for example by another module's
+//          `Option`, Redocly hoists the definition as `Option-2` and the plain name means the other
+//          schema: the form's types would silently change meaning.
+//        - no component name ends in `-<number>` (Redocly's rename on such a collision);
+//        - no reference points into a `$defs`, and no `$defs` sits anywhere but directly on a
+//          component schema.
+//      Rename the colliding schema (or the definition, in its owner's task) to fix a stop.
 //   3. Generate the types with openapi-typescript and write them with LF line endings.
 //
 // Both tools are installed by `npm --prefix contracts ci` (contracts/package.json): openapi-typescript
@@ -83,24 +92,88 @@ function refsOf(value, refs = []) {
   return refs;
 }
 
+/** The JSON paths (`a/b/c`) of every `$defs` object in a JSON value. */
+function defsPaths(value, path = '', paths = []) {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => defsPaths(item, `${path}/${index}`, paths));
+  } else if (value !== null && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      if (key === '$defs') {
+        paths.push(`${path}/$defs`);
+      }
+      defsPaths(item, `${path}/${key}`, paths);
+    }
+  }
+  return paths;
+}
+
+/** Structural equality of two JSON values; key order does not matter. */
+export function jsonEqual(a, b) {
+  if (a === b) {
+    return true;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => jsonEqual(item, b[i]));
+  }
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && jsonEqual(a[key], b[key]));
+}
+
+/** A copy of a JSON value with references into `<owner>/$defs/` pointed at components instead. */
+function withComponentRefs(value, owner) {
+  const local = `#/components/schemas/${owner}/$defs/`;
+  return JSON.parse(JSON.stringify(value), (key, item) =>
+    key === '$ref' && typeof item === 'string' && item.startsWith(local)
+      ? `#/components/schemas/${item.slice(local.length)}`
+      : item,
+  );
+}
+
 /**
- * Removes the `$defs` of every component schema (step 2 above), in place. Throws when a reference
- * still points into one, because the types would then lose that definition.
+ * Removes the `$defs` of every component schema (step 2 above), in place, after checking that each
+ * definition was hoisted under its own name. Throws a GenerationError otherwise.
  */
 export function dropHoistedDefs(document) {
   const schemas = document.components?.schemas ?? {};
-  const withDefs = Object.keys(schemas).filter((name) => Object.hasOwn(schemas[name], '$defs'));
-  if (withDefs.length === 0) {
-    return document;
-  }
-  const intoDefs = refsOf(document).filter((ref) => /\/\$defs(\/|$)/.test(ref));
-  if (intoDefs.length > 0) {
-    throw new GenerationError(
-      `References into a $defs that the bundler did not hoist into components/schemas: ${[...new Set(intoDefs)].join(', ')}`,
+  const problems = [];
+
+  const renamed = Object.keys(schemas).filter((name) => /-\d+$/.test(name));
+  if (renamed.length > 0) {
+    problems.push(
+      `Component names ending in -<number>, which Redocly gives a JSON Schema definition whose name another schema already has: ${renamed.join(', ')}`,
     );
   }
-  for (const name of withDefs) {
-    delete schemas[name].$defs;
+
+  const owners = Object.keys(schemas).filter((name) => Object.hasOwn(schemas[name], '$defs'));
+  const onComponents = new Set(owners.map((name) => `/components/schemas/${name}/$defs`));
+  const elsewhere = defsPaths(document).filter((path) => !onComponents.has(path));
+  if (elsewhere.length > 0) {
+    problems.push(`$defs that are not directly on a component schema: ${elsewhere.join(', ')}`);
+  }
+
+  const intoDefs = [...new Set(refsOf(document).filter((ref) => /\/\$defs(\/|$)/.test(ref)))];
+  if (intoDefs.length > 0) {
+    problems.push(`References into a $defs that the bundler did not hoist into components/schemas: ${intoDefs.join(', ')}`);
+  }
+
+  for (const owner of owners) {
+    for (const [name, definition] of Object.entries(schemas[owner].$defs ?? {})) {
+      if (!Object.hasOwn(schemas, name)) {
+        problems.push(`${owner} defines ${name}, but no component of that name exists.`);
+      } else if (!jsonEqual(withComponentRefs(definition, owner), withComponentRefs(schemas[name], owner))) {
+        problems.push(`${owner} defines ${name}, but the component ${name} is a different schema (a name collision).`);
+      }
+    }
+  }
+
+  if (problems.length > 0) {
+    throw new GenerationError(`Cannot drop the $defs of the bundled JSON Schemas safely:\n- ${problems.join('\n- ')}`);
+  }
+  for (const owner of owners) {
+    delete schemas[owner].$defs;
   }
   return document;
 }
@@ -146,7 +219,9 @@ async function main() {
         console.log(`${shown} is up to date with the contract.`);
         return 0;
       }
-      console.error(`${shown} is out of date with the contract. Run \`npm run api-client:generate\` and commit the result.`);
+      console.error(
+        `${shown} is out of date with the contract. Run \`npm run api-client:generate\` (after \`npm --prefix contracts ci\`) and commit the result.`,
+      );
       return 1;
     }
     mkdirSync(dirname(options.out), { recursive: true });

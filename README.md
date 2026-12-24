@@ -48,7 +48,7 @@ Run these from the repository root.
 | `npm run infra:reset` | Stop the local services and delete their data |
 | `npm run dev:api` | Start the local services, then the API |
 | `npm run mobile` | Start the Expo dev server |
-| `npm run mobile:lint` / `mobile:typecheck` | Lint or typecheck the mobile app |
+| `npm run mobile:lint` / `mobile:typecheck` | Lint or typecheck the mobile app (the typecheck first writes the git-ignored `expo-env.d.ts`, as `expo start` would) |
 | `npm run web` | Start the website dev server |
 | `npm run web:build` | Build the website |
 | `npm run web:lint` / `web:typecheck` | Lint or typecheck the website |
@@ -119,7 +119,7 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 |---|---|
 | `api` | `./mvnw -B -ntp verify` in `home-service-api/` on JDK 25, including the Testcontainers integration tests |
 | `website` | Root `npm ci`, then lint, typecheck (`next typegen` then `tsc --noEmit`) and build of `home-website/` |
-| `mobile` | Root `npm ci`, then `npx expo lint`, `npx tsc --noEmit` and `npx expo export --platform web` in `home-mobile/` |
+| `mobile` | Root `npm ci`, then `npx expo lint` in `home-mobile/`, `npm run mobile:typecheck` (writes `expo-env.d.ts`, then `tsc --noEmit`) and `npx expo export --platform web` |
 | `packages` | Root `npm ci`, then typecheck and test every package in `packages/`, the message catalogue check (`npm run i18n:check`) and the single-React check (`npm run check:react`) |
 | `migrations` | The script tests, then `scripts/check-migrations.mjs`: on a pull request against its base branch, on a push to `main` against `main` before the push |
 | `contract` | `npm ci` in `contracts/`, the contract lint, the checker's tests, `scripts/check-contract.mjs` (breaking changes, against the same base as `migrations`), a mock-server smoke test, and that the generated API types in `packages/api-client` are current |

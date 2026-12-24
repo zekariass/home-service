@@ -15,29 +15,51 @@ const SCRIPT = fileURLToPath(new URL('./generate-api-client.mjs', import.meta.ur
 const WITH_TOOLING = { skip: !toolingInstalled() && 'The contract tooling is not installed (npm --prefix contracts ci)' };
 
 describe('dropHoistedDefs', () => {
-  test('removes the $defs of a component schema whose definitions were hoisted', () => {
-    const document = {
-      components: {
-        schemas: {
-          Thing: { type: 'object', properties: { part: { $ref: '#/components/schemas/Part' } }, $defs: { Part: {} } },
-          Part: { type: 'string' },
-        },
+  /** A bundled document whose Thing schema's $defs Part was hoisted as the component Part. */
+  const hoisted = (part = { type: 'string' }) => ({
+    components: {
+      schemas: {
+        Thing: { type: 'object', properties: { part: { $ref: '#/components/schemas/Part' } }, $defs: { Part: { type: 'string' } } },
+        Part: part,
       },
-    };
+    },
+  });
+
+  test('removes the $defs of a component schema whose definitions were hoisted under their own names', () => {
+    const document = hoisted();
     dropHoistedDefs(document);
     assert.equal(Object.hasOwn(document.components.schemas.Thing, '$defs'), false);
     assert.deepEqual(document.components.schemas.Part, { type: 'string' });
   });
 
+  test('refuses when the component of a definition\'s name is another schema', () => {
+    const document = hoisted({ type: 'integer' });
+    assert.throws(() => dropHoistedDefs(document), /component Part is a different schema/);
+    assert.equal(Object.hasOwn(document.components.schemas.Thing, '$defs'), true, 'nothing deleted');
+  });
+
+  test('refuses when a definition has no component of its name', () => {
+    const document = hoisted();
+    delete document.components.schemas.Part;
+    assert.throws(() => dropHoistedDefs(document), /defines Part, but no component of that name exists/);
+  });
+
+  test('refuses a component name that Redocly renamed after a collision', () => {
+    const document = hoisted();
+    document.components.schemas['Part-2'] = { type: 'string' };
+    assert.throws(() => dropHoistedDefs(document), /ending in -<number>.*Part-2/);
+  });
+
   test('refuses a reference that still points into a $defs', () => {
-    const document = {
-      components: {
-        schemas: {
-          Thing: { properties: { part: { $ref: '#/components/schemas/Thing/$defs/Part' } }, $defs: { Part: {} } },
-        },
-      },
-    };
-    assert.throws(() => dropHoistedDefs(document), GenerationError);
+    const document = hoisted();
+    document.components.schemas.Thing.properties.part.$ref = '#/components/schemas/Thing/$defs/Part';
+    assert.throws(() => dropHoistedDefs(document), /References into a \$defs/);
+  });
+
+  test('refuses a $defs nested below a component schema', () => {
+    const document = hoisted();
+    document.components.schemas.Thing.properties.inline = { type: 'object', $defs: { Other: { type: 'string' } } };
+    assert.throws(() => dropHoistedDefs(document), /not directly on a component schema: \/components\/schemas\/Thing\/properties\/inline\/\$defs/);
   });
 });
 
@@ -77,8 +99,8 @@ describe('generation', WITH_TOOLING, () => {
         $schema: 'https://json-schema.org/draft/2020-12/schema',
         type: 'object',
         required: ['parts'],
-        properties: { parts: { type: 'array', items: { $ref: '#/$defs/Part' } } },
-        $defs: { Part: { type: 'object', required: ['code'], properties: { code: { type: 'string' } } } },
+        properties: { parts: { type: 'array', items: { $ref: '#/$defs/Option' } } },
+        $defs: { Option: { type: 'object', required: ['code'], properties: { code: { type: 'string' } } } },
       }),
     );
     contract = join(dir, 'openapi', 'openapi.yaml');
@@ -109,10 +131,33 @@ paths:
     const source = await generate(contract);
     assert.ok(source.startsWith(HEADER));
     assert.match(source, /getThing: \{/);
-    assert.match(source, /parts: components\["schemas"\]\["Part"\]\[\];/);
-    assert.match(source, /Part: \{\s+code: string;/);
+    assert.match(source, /parts: components\["schemas"\]\["Option"\]\[\];/);
+    assert.match(source, /Option: \{\s+code: string;/);
     assert.doesNotMatch(source, /\$defs: \{/);
     assert.doesNotMatch(source, /\r/);
+  });
+
+  test('stops when another schema already has a definition\'s name (Option, as another module might)', async () => {
+    // Redocly then hoists the external schema's Option as Option-2, and Option means the other schema.
+    const colliding = join(dir, 'openapi', 'colliding.yaml');
+    writeFileSync(
+      colliding,
+      readFileSync(contract, 'utf8') +
+        `components:
+  schemas:
+    Option:
+      type: object
+      properties:
+        label:
+          type: string
+`,
+    );
+    await assert.rejects(generate(colliding), (error) => {
+      assert.ok(error instanceof GenerationError);
+      assert.match(error.message, /Option-2/);
+      assert.match(error.message, /component Option is a different schema/);
+      return true;
+    });
   });
 
   test('is reproducible', async () => {
