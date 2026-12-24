@@ -1087,7 +1087,7 @@ export interface paths {
         put?: never;
         /**
          * Apply to work as a provider
-         * @description Applies through the app (Design §7.3 step 1): creates the signed-in account's provider record, APPLICANT, with `applicationChannel` APP and the APPLICATION stage recorded PASSED. The phone number is the account's. The categories, zones and languages must be the market's (422). It is answered with 409 `provider-state-conflict`, with one generic body that never says what exists, when the account already has an open record (not APPLICATION_CLOSED or OFFBOARDED), so a retry never creates a second record, and when another open record of the market has the account's phone number, for example one staff recorded: that record is never linked or shown here, and the person asks staff for a link code (`linkMyProviderAccount`, Q10). An account whose records are all closed or offboarded can apply again, as a new record (Q2). Providers only (403 for customer and staff tokens): the signed-in provider's own record. OPEN-QUESTION (P1.B0-C, Q18): whether an applicant's date of birth is collected, to check a minimum working age, is a legal question the design does not settle. Placeholder: not collected by this contract.
+         * @description Applies through the app (Design §7.3 step 1): creates the signed-in account's provider record, APPLICANT, with `applicationChannel` APP and the APPLICATION stage recorded PASSED. The phone number is the account's. The categories, zones and languages must be the market's (422). It is answered with 409 `provider-state-conflict`, with one generic body that never says what exists, when the account already has an open record (not APPLICATION_CLOSED or OFFBOARDED), so a retry never creates a second record, and when another open record of the market has the account's phone number, for example one staff recorded: that record is never linked or shown here, and the person asks staff for a link code, which staff issue only after confirming who they are by something other than the phone (`createProviderAccountLinkCode`, Q10). The 409 is decided from the account and its verified phone number alone, without regard to any link code, so it never confirms or refutes a code. An account whose records are all closed or offboarded can apply again, as a new record (Q2). Providers only (403 for customer and staff tokens): the signed-in provider's own record. OPEN-QUESTION (P1.B0-C, Q18): whether an applicant's date of birth is collected, to check a minimum working age, is a legal question the design does not settle. Placeholder: not collected by this contract.
          */
         post: operations["submitMyProviderApplication"];
         delete?: never;
@@ -1107,7 +1107,7 @@ export interface paths {
         put?: never;
         /**
          * Link the signed-in account to a record staff created
-         * @description Links the signed-in provider account to a record staff created (field agent, referral, walk-in), with the one-time link code staff gave the person (`createProviderAccountLinkCode`). It links only when the code is the record's current one, unused and not expired, the record is open and has no account, and the record's phone number is the account's verified one; anything else is answered with 422 `invalid_link_code`, with one body whatever was wrong, so it never says whether a record exists. The code is then used up. An account that already has an open record is answered with 409. Attempts are limited per account and per record (429 with `Retry-After`); a record's code stops working after too many wrong attempts, and staff issue a new one. Recorded in the AuditLog. Providers only (403 for customer and staff tokens): the signed-in provider's own record. OPEN-QUESTION (P1.B0-C, Q10): how a record staff created is linked to the provider account the person later signs in with is not settled. Linking by phone number alone would hand a recycled SIM's new holder the earlier person's record, home location and documents. Placeholder: only with a link code staff issue after confirming the person (in person, or on a call to the record's number); single use; valid for `provider.account-link-code-validity`, a per-market configuration value labelled illustrative; until linked, the provider surface answers 404 for the record and shows none of it.
+         * @description Links the signed-in provider account to a record staff created (field agent, referral, walk-in), with the one-time link code staff gave the person (`createProviderAccountLinkCode`). It links only when the code is the record's current one, unused and not expired, the record is open and has no account, and the record's phone number is the account's verified one; anything else is answered with 422 `invalid_link_code`, with one body whatever was wrong, so it never says whether a record exists. The code is then used up. An account that already has an open record is answered with 409, decided first and without regard to the code, so a 409 never confirms a valid code. Attempts are limited by one limit per account (429 with `Retry-After`), with the same threshold and body whether or not a record has the account's phone number and whatever was wrong with the code. Too many wrong attempts against a record's code also invalidate that code (an illustrative per-market limit), which the caller cannot tell apart from any other 422; staff then issue a new one. Recorded in the AuditLog. Providers only (403 for customer and staff tokens): the signed-in provider's own record. OPEN-QUESTION (P1.B0-C, Q10): how a record staff created is linked to the provider account the person later signs in with is not settled. Linking by phone number alone would hand a recycled SIM's new holder the earlier person's record, home location and documents. Placeholder: only with a link code staff issue after confirming the person's identity by something other than the phone: in person, against the identity document or the photo on the record; or on a call, only for an APPLICANT record created within `provider.account-link-phone-window` and checked against details captured at intake (for example the field-agent reference, the applied categories and the preferred areas). Reaching the record's phone number confirms nothing, because a recycled number reaches its new holder. Single use; valid for `provider.account-link-code-validity`; both are per-market configuration values labelled illustrative. Until linked, the provider surface answers 404 for the record and shows none of it, and the provider app never shows exact home coordinates (Q12).
          */
         post: operations["linkMyProviderAccount"];
         delete?: never;
@@ -1288,7 +1288,7 @@ export interface paths {
         put?: never;
         /**
          * Withdraw a document not yet submitted
-         * @description AWAITING_FILES to WITHDRAWN, for a document started by mistake or whose uploads keep failing; its files are deleted from storage and it no longer counts as open. A document already submitted is withdrawn only by staff (409). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
+         * @description AWAITING_FILES to WITHDRAWN, for a document started by mistake or whose uploads keep failing; its files are deleted from storage and it no longer counts as open. A document already submitted is withdrawn only by staff (409). Runs under the provider lock (file header). Providers only (403 for customer and staff tokens): the signed-in provider's own record.
          */
         post: operations["withdrawMyProviderDocument"];
         delete?: never;
@@ -1554,7 +1554,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a one-time code to link a provider account (staff)
-         * @description Issues a one-time code with which the person links their provider account to this record (`linkMyProviderAccount`, Q10), after staff have confirmed who they are, in person or on a call to the record's phone number. Only for an open record with no linked account (409 otherwise). Issuing a code invalidates the record's earlier one, and so does changing the record's phone number. The code is a secret: staff give it only to the person, and it is never logged or kept in clear (only a hash is stored); the response is its only copy. Recorded in the AuditLog, without the code. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
+         * @description Issues a one-time code with which the person links their provider account to this record (`linkMyProviderAccount`, Q10), after staff have confirmed who they are by something other than the phone (Q10): in person, against the identity document or the photo on the record; or on a call, only for an APPLICANT record created within `provider.account-link-phone-window` (illustrative) and checked against details captured at intake. A call that only reaches the record's phone number confirms nothing. Linking never exposes the home location's coordinates: the provider app does not show them (Q12). Only for an open record with no linked account (409 otherwise). Issuing a code invalidates the record's earlier one, and so does changing the record's phone number. The code is a secret: staff give it only to the person, and it is never logged or kept in clear (only a hash is stored); the response is its only copy. Recorded in the AuditLog, without the code. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-providers`.
          */
         post: operations["createProviderAccountLinkCode"];
         delete?: never;
@@ -1598,7 +1598,7 @@ export interface paths {
         put?: never;
         /**
          * Record the outcome of a pipeline stage (staff)
-         * @description Records PASSED or FAILED for a stage, with who and when (Design §7.3), following the stage outcome transitions of the file header (Q3): a retake or a correction replaces the stage's latest outcome, and the history keeps every one. A FAILED outcome needs a `note` (400 without it); replacing an earlier outcome also needs one (422 `note_required`). The document stages pass only on the provider's VERIFIED document of their kind, checked under the provider lock (422 `document_not_verified`); its `expiresOn` is stored as the stage's `validUntil`. Recording the stage again on a newer document moves the check onto it, and the earlier document's timers are cancelled once no stage rests on it (file header, "Document expiry"). Allowed while the provider is APPLICANT, ACTIVE or SUSPENDED (409 otherwise). A FAILED check of an ACTIVE provider makes them ineligible for the services that need it, without changing their status, and publishes `ProviderCheckChanged` (Q26). Vetting outcomes are recorded in the AuditLog, and are subject to Q27. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, or for POLICE_CLEARANCE and HEALTH_CHECK `provider.manage-vetting` and `provider.view-vetting-details`. The response follows the withholding rules. OPEN-QUESTION (P1.B0-C, Q23): whether referees' names and contact details are stored for the reference checks is not settled (third parties' personal data). Placeholder: not stored; the outcome's note says how many were reached.
+         * @description Records PASSED or FAILED for a stage, with who and when (Design §7.3), following the stage outcome transitions of the file header (Q3): a retake or a correction replaces the stage's latest outcome, and the history keeps every one. A FAILED outcome needs a `note` (400 without it); replacing an earlier outcome also needs one (422 `note_required`). The document stages pass only on the provider's VERIFIED document of their kind, checked under the provider lock (422 `document_not_verified`); its `expiresOn` is stored as the stage's `validUntil`. Recording the stage again on a newer document moves the check onto it. A FAILED outcome rests on no document (a `documentId` sent with it is kept only as a reference) and has no `validUntil`. The timers of the document an earlier PASSED outcome rested on are cancelled once no PASSED stage rests on it (file header, "Document expiry"). Allowed while the provider is APPLICANT, ACTIVE or SUSPENDED (409 otherwise). A FAILED check of an ACTIVE provider makes them ineligible for the services that need it, without changing their status, and publishes `ProviderEligibilityChanged` (Q26). Vetting outcomes are recorded in the AuditLog, and are subject to Q27. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, or for POLICE_CLEARANCE and HEALTH_CHECK `provider.manage-vetting` and `provider.view-vetting-details`. The response follows the withholding rules. OPEN-QUESTION (P1.B0-C, Q23): whether referees' names and contact details are stored for the reference checks is not settled (third parties' personal data). Placeholder: not stored; the outcome's note says how many were reached.
          */
         post: operations["recordProviderStageOutcome"];
         delete?: never;
@@ -2025,7 +2025,7 @@ export interface paths {
         put?: never;
         /**
          * Withdraw a document before review (staff)
-         * @description AWAITING_FILES or PENDING_REVIEW to WITHDRAWN, with an internal reason, for example a document started for the wrong provider. Its files are deleted from storage. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission).
+         * @description AWAITING_FILES or PENDING_REVIEW to WITHDRAWN, with an internal reason, for example a document started for the wrong provider. Its files are deleted from storage. Runs under the provider lock (file header). Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission).
          */
         post: operations["withdrawProviderDocument"];
         delete?: never;
@@ -2047,7 +2047,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a verified document (staff)
-         * @description VERIFIED to REVOKED, final, with an internal reason: for example the document proved forged, or its issuer recalled it. At once, every stage that rests on it is no longer satisfied (file header, "Activation and eligibility"), so the provider is ineligible for the services that need it, and `ProviderCheckChanged` is published (Q26); its timers are cancelled, and it can never back a stage again. The stage outcome is not changed: staff record FAILED, or a newer document, separately. Runs under the provider lock. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` and `provider.view-identity-documents` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission).
+         * @description VERIFIED to REVOKED, final, with an internal reason: for example the document proved forged, or its issuer recalled it. At once, every stage that rests on it is no longer satisfied (file header, "Activation and eligibility"), so the provider is ineligible for the services that need it, and `ProviderEligibilityChanged` is published (Q26); its timers are cancelled, and it can never back a stage again. The stage outcome is not changed: staff record FAILED, or a newer document, separately. Runs under the provider lock. Recorded in the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline` and `provider.view-identity-documents` for identity documents; `provider.manage-vetting` and `provider.view-vetting-details` for vetting documents (a vetting document is 404 without the view permission). OPEN-QUESTION (P1.B0-C, Q28): what a provider is told when their document is revoked is a legal and safety question the design does not settle: saying nothing can read as an accusation, and giving the reason can alert someone under investigation. Placeholder: the provider app shows a REVOKED document neutrally, as needing attention with a request to contact us, with no reason and no `messageToProvider`; this operation sends no notification; staff decide whether and how to contact the provider.
          */
         post: operations["revokeProviderDocument"];
         delete?: never;
@@ -3726,7 +3726,7 @@ export interface components {
             latitude: number;
             longitude: number;
         };
-        /** @description An application from the provider app. The phone number is the signed-in account's. The home location is optional and never shown to customers. */
+        /** @description An application from the provider app. The phone number is the signed-in account's. The home location is optional, never shown to customers and never read back in the app (Q12). */
         MyProviderApplicationInput: {
             fullName: components["schemas"]["FullName"];
             firstName: components["schemas"]["FirstName"];
@@ -3792,7 +3792,7 @@ export interface components {
              */
             validUntil?: string;
         };
-        /** @description The signed-in provider's own record (Design §7.2). It has no staff-only fields: no stage outcomes or notes, no reasons, no staff IDs. Unlike staff, the provider sees their own exact home location. A record staff created is returned only once the account is linked to it with a link code (Q10); before that the provider surface answers 404 and shows none of it. */
+        /** @description The signed-in provider's own record (Design §7.2). It has no staff-only fields: no stage outcomes or notes, no reasons, no staff IDs. It never contains exact home coordinates, the provider's own included: only `homeZoneId` (Q12; the provider sets the location with `updateMyProviderProfile`). A record staff created is returned only once the account is linked to it with a link code (Q10); before that the provider surface answers 404 and shows none of it. */
         MyProviderProfile: {
             /** Format: uuid */
             id: string;
@@ -3809,8 +3809,10 @@ export interface components {
             preferredZoneIds: string[];
             /** @description The zones staff set; the provider cannot change them. */
             coverageZoneIds: string[];
-            homeLocation?: components["schemas"]["GeoPoint"];
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The coverage zone the home location falls in; the coordinates are never returned here (Q12).
+             */
             homeZoneId?: string;
             skills: components["schemas"]["MyProviderSkill"][];
             /** @description The categories the provider is activated for now. */
@@ -3823,7 +3825,7 @@ export interface components {
             createdAt: string;
             lockVersion: components["schemas"]["LockVersion"];
         };
-        /** @description Eight characters of the Crockford base-32 alphabet, random, single use, read out or written down for the person; entered without regard to case. */
+        /** @description Eight characters, random, single use, read out or written down for the person. Codes are issued in the Crockford base-32 alphabet (digits and letters without I, L, O and U), and are matched as Crockford decodes them: without regard to case, with I and L read as 1 and O as 0, so a code read aloud is not refused. Clients remove spaces and hyphens before sending. */
         AccountLinkCode: string;
         /** @description The one-time link code staff gave the person (Q10). A secret, never logged. */
         ProviderAccountLinkInput: {
@@ -3891,11 +3893,11 @@ export interface components {
          */
         ProviderDocumentKind: "IDENTITY_DOCUMENT" | "POLICE_CLEARANCE" | "HEALTH_CERTIFICATE";
         /**
-         * @description Where a document is in its review (file header, "Provider document"). REVOKED: verified once, then found invalid by staff (for example forged); final, and it never backs a stage again.
+         * @description Where a document is in its review (file header, "Provider document"). REVOKED: verified once, then found invalid by staff (for example forged); final, and it never backs a stage again. What the provider is told is Q28.
          * @enum {string}
          */
         ProviderDocumentStatus: "AWAITING_FILES" | "PENDING_REVIEW" | "VERIFIED" | "REJECTED" | "EXPIRED" | "SUPERSEDED" | "WITHDRAWN" | "REVOKED";
-        /** @description One of the provider's own documents, as the provider app shows it: never the document number, the reviewer or internal notes, only `messageToProvider` after a rejection. OPEN-QUESTION (P1.B0-C, Q24): whether a provider can download their own document files again is not settled. Placeholder: no; they have the originals. */
+        /** @description One of the provider's own documents, as the provider app shows it: never the document number, the reviewer or internal notes, only `messageToProvider` after a rejection. A REVOKED document comes with no reason (Q28). OPEN-QUESTION (P1.B0-C, Q24): whether a provider can download their own document files again is not settled. Placeholder: no; they have the originals. */
         MyProviderDocument: {
             /** Format: uuid */
             id: string;
@@ -4217,7 +4219,7 @@ export interface components {
              */
             expiresAt: string;
         };
-        /** @description The exact home location (Design §7.2: used for distance, never shown to customers), for staff with `provider.view-home-location`; every read is recorded in the AuditLog. OPEN-QUESTION (P1.B0-C, Q12): who may see exact coordinates, and whether assignment may use a coarser point, are not settled. Placeholder: staff with the permission, through this read only; the provider sees their own; distance is computed in the backend (P1.C1) and only the approximate distance is ever shown. */
+        /** @description The exact home location (Design §7.2: used for distance, never shown to customers), for staff with `provider.view-home-location`; every read is recorded in the AuditLog. OPEN-QUESTION (P1.B0-C, Q12): who may see exact coordinates, and whether assignment may use a coarser point, are not settled. Placeholder: staff with the permission, through this read only; the provider app never reads them back, only `homeZoneId`; distance is computed in the backend (P1.C1) and only the approximate distance is ever shown. */
         ProviderHomeLocation: {
             location: components["schemas"]["GeoPoint"];
             /**
