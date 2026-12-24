@@ -1,5 +1,6 @@
 package com.homeservice.api.catalogue.web;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -124,20 +125,22 @@ final class CatalogueResponses {
 	}
 
 	/**
-	 * Contract schema {@code ServiceForm}. {@code effectiveFrom} is an ISO 8601 UTC instant, and
-	 * {@code definition} the stored definition, both layers, without the editorial
-	 * {@code needsReview} flags of its translated texts (as for every catalogue text).
+	 * Contract schema {@code ServiceForm}. {@code effectiveFrom} is an ISO 8601 UTC instant
+	 * ({@code 2026-12-24T19:00:00Z}), Jackson's default for {@link Instant}, typed so that the OpenAPI
+	 * document derived from the code shows the contract's {@code date-time} format. {@code definition}
+	 * is the stored definition, both layers, without the editorial {@code needsReview} flags of its
+	 * translated texts (as for every catalogue text).
 	 */
 	record ServiceFormResponse(String serviceCode, int version, UUID versionId, int schemaVersion,
-			String effectiveFrom, JsonNode definition) {
+			Instant effectiveFrom, JsonNode definition) {
 
 		static ServiceFormResponse from(ServiceFormView form) {
-			java.time.Instant effectiveFrom = form.effectiveFrom();
+			Instant effectiveFrom = form.effectiveFrom();
 			if (effectiveFrom == null) {
 				throw new IllegalStateException("Only a published form version is served");
 			}
 			return new ServiceFormResponse(form.serviceCode(), form.number(), form.versionId(), form.schemaVersion(),
-					effectiveFrom.toString(), withoutReviewFlags(form.definition()));
+					effectiveFrom, withoutReviewFlags(form.definition()));
 		}
 
 		/** A copy without {@code needsReview}, which only translated texts (in the UI layer) have. */

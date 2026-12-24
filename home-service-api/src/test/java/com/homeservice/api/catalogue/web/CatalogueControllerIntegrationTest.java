@@ -3,6 +3,7 @@ package com.homeservice.api.catalogue.web;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -227,6 +228,9 @@ class CatalogueControllerIntegrationTest {
 			.containsEntry("version", 1)
 			.containsEntry("schemaVersion", 1)
 			.containsKeys("versionId", "effectiveFrom", "definition");
+		assertThat(response.body().get("effectiveFrom")).as("an ISO 8601 UTC instant")
+			.isInstanceOfSatisfying(String.class,
+					effectiveFrom -> assertThat(Instant.parse(effectiveFrom)).hasToString(effectiveFrom));
 		assertThat(response.body().get("definition")).isInstanceOfSatisfying(Map.class,
 				definition -> assertThat(definition).containsKeys("questions", "ui"));
 		assertThat(response.body().toString()).contains("ቤትዎ").doesNotContain("needsReview");

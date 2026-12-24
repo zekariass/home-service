@@ -6,12 +6,13 @@ import java.util.Objects;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.homeservice.api.identity.AuthenticatedUser;
@@ -25,6 +26,8 @@ import com.homeservice.api.shared.market.MarketScope;
 /**
  * Sign-in, refresh, sign-out, the current principal and step-up. The first three are public and
  * act in the market of the {@code X-Market} header; the others act in the signed-in user's market.
+ * A success status other than 200 is declared with {@code @ResponseStatus}, so the OpenAPI document
+ * derived from the code states it as the contract does.
  */
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -43,11 +46,12 @@ class AuthController {
 	}
 
 	@PostMapping("/otp/challenges")
-	ResponseEntity<AuthResponses.OtpChallenge> requestSignInChallenge(
-			@Valid @RequestBody AuthRequests.SignInChallenge body, HttpServletRequest request) {
+	@ResponseStatus(HttpStatus.ACCEPTED)
+	AuthResponses.OtpChallenge requestSignInChallenge(@Valid @RequestBody AuthRequests.SignInChallenge body,
+			HttpServletRequest request) {
 		requireMarket();
-		return ResponseEntity.accepted().body(AuthResponses.OtpChallenge.from(
-				signIn.requestSignIn(body.phoneNumber(), body.accountType(), body.language(), request.getRemoteAddr())));
+		return AuthResponses.OtpChallenge.from(
+				signIn.requestSignIn(body.phoneNumber(), body.accountType(), body.language(), request.getRemoteAddr()));
 	}
 
 	@PostMapping("/otp/verifications")
@@ -65,10 +69,10 @@ class AuthController {
 	}
 
 	@DeleteMapping("/sessions/current")
-	ResponseEntity<Void> signOut() {
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	void signOut() {
 		AuthenticatedUser user = CurrentUser.requireAccountHolder();
 		sessions.signOut(Objects.requireNonNull(user.sessionId()));
-		return ResponseEntity.noContent().build();
 	}
 
 	@GetMapping("/me")
@@ -80,10 +84,10 @@ class AuthController {
 	}
 
 	@PostMapping("/step-up/challenges")
-	ResponseEntity<AuthResponses.OtpChallenge> requestStepUpChallenge(HttpServletRequest request) {
+	@ResponseStatus(HttpStatus.ACCEPTED)
+	AuthResponses.OtpChallenge requestStepUpChallenge(HttpServletRequest request) {
 		AuthenticatedUser user = CurrentUser.requireAccountHolder();
-		return ResponseEntity.accepted()
-			.body(AuthResponses.OtpChallenge.from(signIn.requestStepUp(user, request.getRemoteAddr())));
+		return AuthResponses.OtpChallenge.from(signIn.requestStepUp(user, request.getRemoteAddr()));
 	}
 
 	@PostMapping("/step-up/verifications")
