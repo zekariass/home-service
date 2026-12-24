@@ -8,9 +8,14 @@
 -- DEPENDENCIES and CUSTOMER DATA IN OFFERS AND JOBS). The IANA time zone of the service location is
 -- the agreement's existing time_zone column, not repeated here.
 --
--- PERSONAL DATA (Design §7.2, §12.2, §15.5): the pin and the address locate a customer's home. They
--- are never logged, never put in events, and never in fixtures or examples other than obviously
--- fake ones.
+-- PERSONAL DATA (Design §7.2, §12.2, §15.5): the pin and the address locate a customer's home. The
+-- scheduling module does not log them or put them in events, and fixtures and examples use only
+-- obviously fake ones. A constraint violation on this table makes the PostgreSQL driver put the
+-- failing row in its error detail, and that error is logged; the driver's server error details are
+-- suppressed for every connection by the shared task H-3 (logServerErrorDetail=false), not here.
+--
+-- service_zone_id has no index of its own: nothing looks agreements up by zone yet, and zones are
+-- deactivated, never deleted. Add one with the first query that filters by it.
 --
 -- All columns are NULL for an agreement made before this migration (or without a snapshot): its
 -- service location is unknown, and AgreementService answers so. They are either all set or all NULL.

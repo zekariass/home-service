@@ -26,7 +26,9 @@ import com.homeservice.api.markets.GeoPoint;
  * <b>Personal data</b> (Design §7.2, §12.2): the pin and the address locate a customer's home.
  * Never log them, never put them in an event, and show them only where the contract allows (a
  * provider sees the zone and a rounded distance before acceptance, and the address only in the
- * job-details window). {@link #toString} leaves them out.
+ * job-details window). {@link #toString} leaves them out, but {@link #pin()} is the markets
+ * module's {@link GeoPoint} record, whose own {@code toString} prints the coordinates: never log
+ * the pin, or anything holding it, either.
  *
  * @param agreementId the agreement
  * @param pin the map pin, WGS 84 decimal degrees, exactly as stored

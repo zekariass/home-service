@@ -14,7 +14,9 @@ import com.homeservice.api.markets.AddressFieldView;
 import com.homeservice.api.markets.AddressInputType;
 import com.homeservice.api.markets.AddressSchemaView;
 import com.homeservice.api.markets.AddressViolation;
+import com.homeservice.api.markets.CityView;
 import com.homeservice.api.markets.CoverageService;
+import com.homeservice.api.markets.CoverageZoneView;
 import com.homeservice.api.markets.GeoPoint;
 import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.scheduling.agreement.InvalidServiceLocationException.Reason;
@@ -38,13 +40,20 @@ class ServiceLocations {
 
 	/**
 	 * The snapshot of a new agreement's service location, taken at {@code now}. It checks what the
-	 * stored data must satisfy, nothing more: the address fits the current market's address schema
-	 * (the form of each value; whether a city or sub-city ID names an active one is booking's
-	 * check), it has a map pin, and the zone is one of the market's active zones that cover the
-	 * pin. The values are kept as given, in the schema's display order.
+	 * stored data must satisfy, nothing more:
+	 * <ul>
+	 * <li>the address fits the current market's address schema (the form of each value; whether a
+	 * sub-city ID names an active sub-city of the city is booking's check);</li>
+	 * <li>it has a map pin;</li>
+	 * <li>the zone is one of the market's active zones that cover the pin;</li>
+	 * <li>the zone is in the address's city (the schema's first {@code CITY} field, if it has one),
+	 * and that city is an active city of the market;</li>
+	 * <li>{@code serviceTimeZone}, the agreement's time zone, is that city's time zone.</li>
+	 * </ul>
+	 * The values are kept as given, in the schema's display order.
 	 * @throws InvalidServiceLocationException if one of these fails
 	 */
-	ServiceLocationSnapshot take(NewServiceLocation location, Instant now) {
+	ServiceLocationSnapshot take(NewServiceLocation location, ZoneId serviceTimeZone, Instant now) {
 		AddressSchemaView schema = this.markets.getAddressSchema();
 		List<AddressViolation> violations = schema.validate(location.address());
 		if (!violations.isEmpty()) {
@@ -52,8 +61,28 @@ class ServiceLocations {
 		}
 		GeoPoint pin = pin(schema, location.address());
 		UUID zoneId = location.coverageZoneId();
-		if (this.coverage.findZonesCovering(pin).stream().noneMatch(zone -> zone.id().equals(zoneId))) {
-			throw new InvalidServiceLocationException(Reason.ZONE_DOES_NOT_COVER_PIN);
+		CoverageZoneView zone = this.coverage.findZonesCovering(pin)
+			.stream()
+			.filter(candidate -> candidate.id().equals(zoneId))
+			.findFirst()
+			.orElseThrow(() -> new InvalidServiceLocationException(Reason.ZONE_DOES_NOT_COVER_PIN));
+		String cityValue = schema.fields()
+			.stream()
+			.filter(field -> field.inputType() == AddressInputType.CITY)
+			.findFirst()
+			.map(field -> location.address().get(field.key()))
+			.orElse(null);
+		// The schema check has made a present city value a UUID in canonical form.
+		if (cityValue != null && !cityValue.isBlank() && !UUID.fromString(cityValue).equals(zone.cityId())) {
+			throw new InvalidServiceLocationException(Reason.ZONE_NOT_IN_CITY);
+		}
+		CityView city = this.markets.findActiveCities()
+			.stream()
+			.filter(candidate -> candidate.id().equals(zone.cityId()))
+			.findFirst()
+			.orElseThrow(() -> new InvalidServiceLocationException(Reason.CITY_NOT_ACTIVE));
+		if (!city.timeZone().equals(serviceTimeZone)) {
+			throw new InvalidServiceLocationException(Reason.TIME_ZONE_NOT_CITYS);
 		}
 		Map<String, String> ordered = new LinkedHashMap<>();
 		for (AddressFieldView field : schema.fields()) {
@@ -86,6 +115,11 @@ class ServiceLocations {
 	/**
 	 * Whether an agreement's stored snapshot is the one {@code asked} would give: the same zone and
 	 * the same address values (so the same pin). Both absent counts as the same.
+	 * <p>
+	 * The values are compared as exact strings, so a replay must send them exactly as the first
+	 * call did: {@code "9.0,38.75"} and {@code "9.00,38.75"}, or a landmark with another space,
+	 * differ and are refused as another location. Booking replays the stored request, so it sends
+	 * the same strings.
 	 */
 	static boolean same(@Nullable ServiceLocationSnapshot stored, @Nullable NewServiceLocation asked) {
 		if (stored == null || asked == null) {

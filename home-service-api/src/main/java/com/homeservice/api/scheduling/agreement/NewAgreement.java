@@ -41,10 +41,14 @@ public record NewAgreement(UUID offerId, int offerVersion, AgreementKind kind, U
 		@Nullable NewServiceLocation serviceLocation) {
 
 	/**
-	 * An agreement without a service-location snapshot: for callers written before the snapshot
-	 * existed (test fixtures of other modules). Booking passes a snapshot with the canonical
-	 * constructor.
+	 * An agreement without a service-location snapshot. <b>Test-only</b>: it keeps the fixtures
+	 * written before the snapshot existed (scheduling's, billing's and the Phase 0 exit-criteria
+	 * tests) compiling until they move to a fake location, and production code must never call
+	 * it ({@code NewAgreementConstructorTests} fails the build if it does). Booking passes a
+	 * snapshot with the canonical constructor.
+	 * @deprecated use the canonical constructor with a {@link NewServiceLocation}
 	 */
+	@Deprecated(forRemoval = true)
 	public NewAgreement(UUID offerId, int offerVersion, AgreementKind kind, UUID payerCustomerId,
 			UUID recipientCustomerId, @Nullable UUID businessAccountId, String policyKey, ZoneId serviceTimeZone,
 			ScheduleRule schedule, Money agreedPrice, @Nullable HolidayRule holidayRule) {

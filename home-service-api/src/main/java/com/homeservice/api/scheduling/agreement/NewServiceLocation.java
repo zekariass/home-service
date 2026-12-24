@@ -15,8 +15,8 @@ import java.util.UUID;
  * (the first field of input type {@code LOCATION} in the market's address schema,
  * {@code "latitude,longitude"}), so the pin and the address can never disagree.
  * <p>
- * Personal data (Design §7.2): never logged, never put in an event. {@link #toString} leaves out
- * the values.
+ * Personal data (Design §7.2): scheduling never logs it or puts it in an event.
+ * {@link #toString} leaves out the values.
  *
  * @param address one value per field of the current market's address schema, by field key, as
  * booking's {@code ServiceAddress.values} (for Ethiopia: {@code location}, {@code city},

@@ -17,7 +17,8 @@ import jakarta.persistence.Embeddable;
  * are never updated, and the database rejects a change. An agreement without one has all its
  * columns NULL, which JPA reads as no snapshot.
  * <p>
- * Personal data (Design §7.2): never logged. {@link #toString} leaves out the pin and the address.
+ * Personal data (Design §7.2): the module never logs it. {@link #toString} leaves out the pin and
+ * the address.
  */
 @Embeddable
 public class ServiceLocationSnapshot {

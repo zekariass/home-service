@@ -133,7 +133,8 @@ public class AgreementService {
 	 * @throws IllegalArgumentException if the agreed price is finer than its currency allows, or a
 	 * one-time order's visit does not start in the future
 	 * @throws InvalidServiceLocationException if the service location does not fit the market's
-	 * address schema, has no map pin, or its zone does not cover the pin
+	 * address schema, has no map pin, its zone does not cover the pin or is in another city than
+	 * the address, or the agreement's time zone is not that city's
 	 * @throws NotAgreementPartyException if a customer other than the payer accepted it
 	 * @throws OfferAlreadyAgreedException if the offer already has an agreement with other terms
 	 * (two concurrent first calls for one offer fail one of them on the unique offer key instead)
@@ -159,7 +160,7 @@ public class AgreementService {
 			this.policies.activeAt(kind, agreement.policyKey(), now).ifPresent(version -> inForce.put(kind, version));
 		}
 		ServiceLocationSnapshot serviceLocation = (agreement.serviceLocation() != null)
-				? this.serviceLocations.take(agreement.serviceLocation(), now) : null;
+				? this.serviceLocations.take(agreement.serviceLocation(), agreement.serviceTimeZone(), now) : null;
 		HolidayRule holidayRule = (agreement.holidayRule() != null) ? agreement.holidayRule()
 				: this.properties.defaultHolidayRule();
 		String reference = this.references

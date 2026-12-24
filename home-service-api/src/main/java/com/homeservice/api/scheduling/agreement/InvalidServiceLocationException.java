@@ -11,7 +11,8 @@ import com.homeservice.api.markets.AddressViolation;
 /**
  * The service location passed to {@link AgreementService#createFromAcceptedOffer} cannot be the
  * agreement's snapshot: the address does not fit the current market's address schema, it has no
- * map pin, or the coverage zone does not cover the pin. The booking module checks the address when
+ * map pin, the coverage zone does not cover the pin or is in another city than the address, or
+ * the agreement's time zone is not that city's. The booking module checks the address when
  * the request is made (P1.A1), so this means the request's address and the offer disagree with
  * the market's configuration. The API answers 422. The message names fields and problems only,
  * never a value (personal data).
@@ -36,7 +37,23 @@ public class InvalidServiceLocationException extends IllegalArgumentException {
 		 * settled (Design §13.1 and §13.4 say only that zones are configured per market). Placeholder:
 		 * refused, since the zone is what assignment searches and offers by.
 		 */
-		ZONE_DOES_NOT_COVER_PIN
+		ZONE_DOES_NOT_COVER_PIN,
+
+		/**
+		 * The coverage zone belongs to another city than the address's city field (the market's
+		 * {@code CITY} field). Booking resolves both from the same request, so they must agree.
+		 */
+		ZONE_NOT_IN_CITY,
+
+		/** The zone's city is not one of the current market's active cities, so its time zone is unknown. */
+		CITY_NOT_ACTIVE,
+
+		/**
+		 * The agreement's {@link NewAgreement#serviceTimeZone()} is not the time zone of the city the
+		 * service is in (markets {@code CityView.timeZone}). The occurrences' instants are worked out
+		 * in that zone, so a wrong one would put every visit at the wrong time.
+		 */
+		TIME_ZONE_NOT_CITYS
 
 	}
 

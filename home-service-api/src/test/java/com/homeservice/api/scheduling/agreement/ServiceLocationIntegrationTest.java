@@ -11,10 +11,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.within;
 
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -244,10 +246,7 @@ class ServiceLocationIntegrationTest {
 				"service_location_taken_at = service_location_taken_at + interval '1 second'",
 				"service_latitude = NULL, service_longitude = NULL, service_zone_id = NULL, service_address = NULL, "
 						+ "service_location_taken_at = NULL")) {
-			assertThatExceptionOfType(DataIntegrityViolationException.class).as(change)
-				.isThrownBy(() -> this.jdbc.sql("UPDATE agreements SET " + change + " WHERE id = :id")
-					.param("id", agreement.id())
-					.update());
+			assertRefusedByTheTrigger(change, agreement.id());
 		}
 		// Ordinary changes of the agreement (its status, rolling generation) still work.
 		AgreementView active = inEthiopia(() -> this.agreements.transition(agreement.id(),
@@ -255,6 +254,62 @@ class ServiceLocationIntegrationTest {
 		assertThat(active.status()).isEqualTo(AgreementStatus.ACTIVE);
 		assertThat(inEthiopia(() -> this.agreements.serviceLocation(agreement.id())).orElseThrow().pin())
 			.isEqualTo(new GeoPoint(LATITUDE, LONGITUDE));
+	}
+
+	@Test
+	void theDatabaseRefusesToAddASnapshotToAnAgreementMadeWithoutOneButNotItsOtherChanges() {
+		AgreementView agreement = create(oneTimeOrder(this.policyKey, null));
+
+		assertRefusedByTheTrigger("service_latitude = 9.0, service_longitude = 38.8, service_zone_id = '" + BOLE_ZONE
+				+ "', service_address = '{\"location\": \"9.0,38.8\"}', service_location_taken_at = now()",
+				agreement.id());
+		AgreementView active = inEthiopia(() -> this.agreements.transition(agreement.id(),
+				AgreementEvent.CONFIRM_PAYMENT, STAFF, "admin-console", null));
+		assertThat(active.status()).isEqualTo(AgreementStatus.ACTIVE);
+		assertThat(inEthiopia(() -> this.agreements.serviceLocation(agreement.id()))).isEmpty();
+	}
+
+	/** The trigger's own refusal: SQLSTATE 23001 (restrict_violation) with its message. */
+	private void assertRefusedByTheTrigger(String change, UUID agreementId) {
+		assertThatExceptionOfType(DataIntegrityViolationException.class).as(change)
+			.isThrownBy(() -> this.jdbc.sql("UPDATE agreements SET " + change + " WHERE id = :id")
+				.param("id", agreementId)
+				.update())
+			.satisfies(refused -> {
+				assertThat(refused.getMostSpecificCause()).isInstanceOf(SQLException.class)
+					.hasMessageContaining("the service-location snapshot never changes");
+				assertThat(((SQLException) refused.getMostSpecificCause()).getSQLState()).isEqualTo("23001");
+			});
+	}
+
+	// --- The database's checks on the columns ---
+
+	@Test
+	void theDatabaseRefusesAPartialSnapshot() {
+		assertRefusedByConstraint("agreements_service_location_all_or_none",
+				() -> insertRawAgreement("9.0", "38.8", "'" + BOLE_ZONE + "'", "NULL", "now()"));
+		assertRefusedByConstraint("agreements_service_location_all_or_none",
+				() -> insertRawAgreement("9.0", "38.8", "NULL", "'{\"location\": \"9.0,38.8\"}'", "now()"));
+	}
+
+	@Test
+	void theDatabaseRefusesAnAddressThatIsNotAJsonObject() {
+		assertRefusedByConstraint("agreements_service_address_check",
+				() -> insertRawAgreement("9.0", "38.8", "'" + BOLE_ZONE + "'", "'[]'", "now()"));
+	}
+
+	@Test
+	void theDatabaseRefusesAPinOutOfRange() {
+		assertRefusedByConstraint("agreements_service_latitude_check",
+				() -> insertRawAgreement("91", "38.8", "'" + BOLE_ZONE + "'", "'{}'", "now()"));
+		assertRefusedByConstraint("agreements_service_longitude_check",
+				() -> insertRawAgreement("9.0", "181", "'" + BOLE_ZONE + "'", "'{}'", "now()"));
+	}
+
+	private static void assertRefusedByConstraint(String constraint, Runnable insert) {
+		assertThatExceptionOfType(DataIntegrityViolationException.class).as(constraint)
+			.isThrownBy(insert::run)
+			.withMessageContaining("\"" + constraint + "\"");
 	}
 
 	// --- Unknown for an agreement without one ---
@@ -328,9 +383,34 @@ class ServiceLocationIntegrationTest {
 		// The composite foreign key: a row of Ethiopia may name a zone of Ethiopia, never of Uganda.
 		UUID allowed = insertRawAgreement(BOLE_ZONE);
 		this.jdbc.sql("DELETE FROM agreements WHERE id = :id").param("id", allowed).update();
-		assertThatExceptionOfType(DataIntegrityViolationException.class)
-			.isThrownBy(() -> insertRawAgreement(ugandaZone))
-			.withMessageContaining("agreements_service_zone_same_market");
+		assertRefusedByConstraint("agreements_service_zone_same_market", () -> insertRawAgreement(ugandaZone));
+	}
+
+	@Test
+	void aZoneOfAnotherCityThanTheAddresssIsRefusedAndNoAgreementIsMade() {
+		Map<String, String> address = fakeAddress();
+		address.put("city", UuidV7.next().toString());
+		NewAgreement order = oneTimeOrder(this.policyKey, new NewServiceLocation(address, BOLE_ZONE));
+
+		assertThatExceptionOfType(InvalidServiceLocationException.class)
+			.isThrownBy(() -> create(order))
+			.extracting(InvalidServiceLocationException::reason)
+			.isEqualTo(Reason.ZONE_NOT_IN_CITY);
+		assertThat(inEthiopia(() -> this.agreements.findByOfferId(order.offerId()))).isEmpty();
+	}
+
+	@Test
+	void anAgreementInAnotherTimeZoneThanItsCitysIsRefusedAndNoAgreementIsMade() {
+		NewAgreement order = new NewAgreement(UuidV7.next(), 1, AgreementKind.ONE_TIME_ORDER, PAYER, PAYER, null,
+				this.policyKey, ZoneId.of("Africa/Nairobi"),
+				new ScheduleRule.OneTime(LocalDate.of(2028, 9, 5), LocalTime.of(9, 0), Duration.ofHours(4)),
+				VISIT_PRICE, null, new NewServiceLocation(fakeAddress(), BOLE_ZONE));
+
+		assertThatExceptionOfType(InvalidServiceLocationException.class)
+			.isThrownBy(() -> create(order))
+			.extracting(InvalidServiceLocationException::reason)
+			.isEqualTo(Reason.TIME_ZONE_NOT_CITYS);
+		assertThat(inEthiopia(() -> this.agreements.findByOfferId(order.offerId()))).isEmpty();
 	}
 
 	@Test
@@ -371,8 +451,17 @@ class ServiceLocationIntegrationTest {
 		return id;
 	}
 
-	/** An Ethiopia agreement row written directly, with the snapshot naming {@code zoneId}. */
+	/** An Ethiopia agreement row written directly, with a valid snapshot naming {@code zoneId}. */
 	private UUID insertRawAgreement(UUID zoneId) {
+		return insertRawAgreement(Double.toString(LATITUDE), Double.toString(LONGITUDE), "'" + zoneId + "'",
+				"'{\"location\": \"9.0,38.8\"}'", "now()");
+	}
+
+	/**
+	 * An Ethiopia agreement row written directly, with the snapshot columns given as SQL
+	 * expressions (fixed test values only). The caller deletes a row that is accepted.
+	 */
+	private UUID insertRawAgreement(String latitude, String longitude, String zone, String address, String takenAt) {
 		UUID id = UuidV7.next();
 		this.jdbc.sql("""
 				INSERT INTO agreements (id, market_id, reference, kind, status, offer_id, offer_version,
@@ -381,17 +470,14 @@ class ServiceLocationIntegrationTest {
 				    service_latitude, service_longitude, service_zone_id, service_address, service_location_taken_at)
 				VALUES (:id, :market, :reference, 'ONE_TIME_ORDER', 'AWAITING_PAYMENT', :offer, 1, :payer, :payer,
 				    :policyKey, 'Africa/Addis_Ababa', 'KEEP', 1250.00, 'ETB', 0, 0, now(), now(),
-				    :latitude, :longitude, :zone, '{"location": "9.0,38.8"}', now())
-				""")
+				    %s, %s, %s, %s, %s)
+				""".formatted(latitude, longitude, zone, address, takenAt))
 			.param("id", id)
 			.param("market", ETHIOPIA)
 			.param("reference", "TS-" + id.toString().substring(24))
 			.param("offer", UuidV7.next())
 			.param("payer", PAYER)
 			.param("policyKey", this.policyKey)
-			.param("latitude", LATITUDE)
-			.param("longitude", LONGITUDE)
-			.param("zone", zoneId)
 			.update();
 		return id;
 	}
