@@ -3,11 +3,14 @@ package com.homeservice.api.scheduling.agreement;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -24,6 +27,7 @@ import com.homeservice.api.scheduling.persistence.OccurrenceEntity;
 import com.homeservice.api.scheduling.persistence.OccurrenceRepository;
 import com.homeservice.api.scheduling.persistence.ScheduleEntity;
 import com.homeservice.api.scheduling.persistence.ScheduleRepository;
+import com.homeservice.api.scheduling.persistence.ServiceLocationSnapshot;
 import com.homeservice.api.scheduling.policy.PolicyKind;
 import com.homeservice.api.scheduling.policy.PolicyService;
 import com.homeservice.api.scheduling.policy.PolicyVersion;
@@ -44,6 +48,11 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
  * {@link #createFromAcceptedOffer} when a customer accepts an offer (Plan P1.A1). It records the
  * policy versions in force (P0.22), takes the first schedule into effect, and generates the
  * occurrences up to the rolling horizon.
+ * <p>
+ * <b>Service location.</b> The agreement keeps where the service is, as booking passed it
+ * ({@link NewServiceLocation}), and other modules read it with {@link #serviceLocation} and
+ * {@link #serviceLocations}, never from {@link AgreementView}, so the address reaches only the
+ * code that asks for it (Plan P1.SL).
  * <p>
  * <b>Changes</b> to schedules and occurrences go through change requests
  * ({@link ChangeRequestService}). The agreement's own lifecycle goes through {@link #transition},
@@ -80,12 +89,15 @@ public class AgreementService {
 
 	private final SchedulingProperties properties;
 
+	private final ServiceLocations serviceLocations;
+
 	private final Clock clock;
 
 	AgreementService(AgreementRepository agreements, ScheduleRepository schedules, OccurrenceRepository occurrences,
 			OccurrenceGenerator generator, OccurrenceTransitions occurrenceTransitions, PolicyService policies,
 			CurrencyDefinitions currencies, ReferenceCodeGenerator references, StatusHistory history,
-			ApplicationEventPublisher events, SchedulingProperties properties, Clock clock) {
+			ApplicationEventPublisher events, SchedulingProperties properties, ServiceLocations serviceLocations,
+			Clock clock) {
 		this.agreements = agreements;
 		this.schedules = schedules;
 		this.occurrences = occurrences;
@@ -97,6 +109,7 @@ public class AgreementService {
 		this.history = history;
 		this.events = events;
 		this.properties = properties;
+		this.serviceLocations = serviceLocations;
 		this.clock = clock;
 	}
 
@@ -119,6 +132,8 @@ public class AgreementService {
 	 * @param source the channel, for example {@code customer-app}
 	 * @throws IllegalArgumentException if the agreed price is finer than its currency allows, or a
 	 * one-time order's visit does not start in the future
+	 * @throws InvalidServiceLocationException if the service location does not fit the market's
+	 * address schema, has no map pin, or its zone does not cover the pin
 	 * @throws NotAgreementPartyException if a customer other than the payer accepted it
 	 * @throws OfferAlreadyAgreedException if the offer already has an agreement with other terms
 	 * (two concurrent first calls for one offer fail one of them on the unique offer key instead)
@@ -143,6 +158,8 @@ public class AgreementService {
 		for (PolicyKind kind : PolicyKind.values()) {
 			this.policies.activeAt(kind, agreement.policyKey(), now).ifPresent(version -> inForce.put(kind, version));
 		}
+		ServiceLocationSnapshot serviceLocation = (agreement.serviceLocation() != null)
+				? this.serviceLocations.take(agreement.serviceLocation(), now) : null;
 		HolidayRule holidayRule = (agreement.holidayRule() != null) ? agreement.holidayRule()
 				: this.properties.defaultHolidayRule();
 		String reference = this.references
@@ -152,7 +169,7 @@ public class AgreementService {
 				agreement.offerId(), agreement.offerVersion(), agreement.payerCustomerId(),
 				agreement.recipientCustomerId(), agreement.businessAccountId(), agreement.policyKey(),
 				agreement.serviceTimeZone(), holidayRule, agreement.agreedPrice(),
-				this.currencies.require(agreement.agreedPrice().currency()), inForce));
+				this.currencies.require(agreement.agreedPrice().currency()), inForce, serviceLocation));
 		UUID marketId = MarketScope.require();
 		this.history.recordTransition(StatusChange.created(SchedulingRecords.AGREEMENT, entity.id(), marketId,
 				entity.getStatus(), "CREATE", acceptedBy, source, null, now));
@@ -194,6 +211,9 @@ public class AgreementService {
 		else if (first.getNumber() != 1 || !first.rule().equals(asked.schedule())) {
 			difference = "schedule";
 		}
+		else if (!ServiceLocations.same(existing.serviceLocation().orElse(null), asked.serviceLocation())) {
+			difference = "service location";
+		}
 		if (difference != null) {
 			throw new OfferAlreadyAgreedException(asked.offerId(), existing.id(), difference);
 		}
@@ -206,6 +226,41 @@ public class AgreementService {
 	@Transactional(readOnly = true)
 	public AgreementView get(UUID agreementId) {
 		return view(agreement(agreementId));
+	}
+
+	/**
+	 * An agreement's service-location snapshot (Plan P1.SL): the map pin, coverage zone, time zone
+	 * and address the agreement was made with. Personal data: see {@link ServiceLocationView}.
+	 * @return the snapshot, or empty if the agreement's service location is unknown (an agreement
+	 * made before the snapshot existed, or without one); assignment then answers
+	 * {@code service_location_unknown}
+	 * @throws AgreementNotFoundException if the current market has no agreement with this ID
+	 */
+	@Transactional(readOnly = true)
+	public Optional<ServiceLocationView> serviceLocation(UUID agreementId) {
+		MarketScope.require();
+		AgreementEntity agreement = this.agreements.findById(agreementId)
+			.orElseThrow(() -> new AgreementNotFoundException(agreementId));
+		return agreement.serviceLocation()
+			.map(snapshot -> ServiceLocations.view(agreement.id(), agreement.getTimeZone(), snapshot));
+	}
+
+	/**
+	 * The service-location snapshots of several agreements at once, for lists such as assignment's
+	 * queue. An agreement of another market, one that does not exist and one whose service location
+	 * is unknown are all simply absent from the result.
+	 * @return the snapshots by agreement ID
+	 */
+	@Transactional(readOnly = true)
+	public Map<UUID, ServiceLocationView> serviceLocations(Collection<UUID> agreementIds) {
+		MarketScope.require();
+		Map<UUID, ServiceLocationView> found = new HashMap<>();
+		for (AgreementEntity agreement : this.agreements.findAllById(Set.copyOf(agreementIds))) {
+			agreement.serviceLocation()
+				.ifPresent(snapshot -> found.put(agreement.id(),
+						ServiceLocations.view(agreement.id(), agreement.getTimeZone(), snapshot)));
+		}
+		return Map.copyOf(found);
 	}
 
 	/** The agreement created from an offer, if any. */

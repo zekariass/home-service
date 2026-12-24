@@ -11,7 +11,12 @@
  * <ul>
  * <li>An <b>agreement</b> holds the accepted offer, the parties, the agreed price (until the
  * pricing engine's snapshots exist, P0.23), one policy version per kind (P0.22), the service
- * location's IANA time zone and its holiday rule.</li>
+ * location's IANA time zone and its holiday rule, and its <b>service-location snapshot</b>
+ * (Plan P1.SL): the map pin, coverage zone and address the offer was accepted with
+ * ({@link com.homeservice.api.scheduling.agreement.NewServiceLocation}), immutable, read with
+ * {@code AgreementService.serviceLocation} as a
+ * {@link com.homeservice.api.scheduling.agreement.ServiceLocationView}. It is personal data, kept
+ * out of {@code AgreementView}, events and logs.</li>
  * <li>A <b>schedule</b> is a small explicit rule ({@link com.homeservice.api.scheduling.agreement.ScheduleRule}):
  * one visit, or the same weekdays at the same local time every N weeks, with an elapsed
  * duration. Schedules are versioned: a scope change proposes the next version, and applying it
