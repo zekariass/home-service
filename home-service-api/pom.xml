@@ -30,6 +30,8 @@
 		<java.version>25</java.version>
 		<!-- Spring Modulith 2.2.x is the line built against Spring Boot 4.2 and Spring Framework 7.1. -->
 		<spring-modulith.version>2.2.0</spring-modulith.version>
+		<!-- Test oracle for the Ethiopian calendar (shared.calendar); not managed by Spring Boot. -->
+		<threeten-extra.version>1.11.0</threeten-extra.version>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -162,6 +164,14 @@
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- Independent oracle for the Ethiopian calendar tests only; production code does its own
+		     arithmetic so the TypeScript twin can mirror it. -->
+		<dependency>
+			<groupId>org.threeten</groupId>
+			<artifactId>threeten-extra</artifactId>
+			<version>${threeten-extra.version}</version>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>
