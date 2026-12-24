@@ -171,7 +171,7 @@ class PayBookContentTests {
 
 	@Test
 	void theConfigTypeRefusesAnInvalidDraftAndRequiresApproval() {
-		var type = PayBookConfig.type(CURRENCIES);
+		var type = PayBookConfig.type(CURRENCIES, () -> "ETB");
 
 		assertThat(type.name()).isEqualTo("ledger.pay-book");
 		assertThat(type.publishApproval())
@@ -184,14 +184,43 @@ class PayBookContentTests {
 	@Test
 	void readingAnInvalidPayBookForEvaluationThrowsWithItsProblems() {
 		assertThatExceptionOfType(InvalidPayBookException.class)
-			.isThrownBy(() -> PayBookContent.read(ConfigContent.parse(HEAD + "\"rules\": []}"), CURRENCIES,
+			.isThrownBy(() -> PayBookContent.read(ConfigContent.parse(HEAD + "\"rules\": []}"), CURRENCIES, "ETB",
 					"ledger.pay-book/standard/1"))
 			.satisfies(ex -> assertThat(ex.problems()).containsExactly("/rules: must be a list of at least one rule"))
 			.withMessageStartingWith("Pay book ledger.pay-book/standard/1 cannot be evaluated");
 	}
 
+	@Test
+	void aFixedAmountMustBeAMultipleOfTheRoundingIncrement() {
+		// Illustrative: pay rounded to whole 5 birr.
+		String json = """
+				{"currency": "ETB", "rounding": {"mode": "HALF_UP", "increment": "5"},
+				 "rules": [
+				   {"id": "shift", "type": "SHIFT_RATE", "amount": "452.00", "when": {"jobTypes": ["placement.live-out"]}},
+				   {"id": "job", "type": "PER_JOB", "amount": "300.00"},
+				   {"id": "transport", "type": "ALLOWANCE", "amount": "12.50"}]}
+				""";
+
+		assertThat(problems(json)).containsExactly("/rules/0/amount: must be a multiple of the rounding increment 5",
+				"/rules/2/amount: must be a multiple of the rounding increment 5");
+		assertThat(problems(json.replace("452.00", "455").replace("12.50", "15.00"))).isEmpty();
+	}
+
+	@Test
+	void aPayBookMustPayInItsMarketsCurrency() {
+		assertThat(PayBookContent.problems(IllustrativePayBooks.content(IllustrativePayBooks.UGX_HOURLY), CURRENCIES,
+				"ETB"))
+			.containsExactly("/currency: must be ETB, the currency of the market");
+		assertThat(PayBookContent.problems(IllustrativePayBooks.content(IllustrativePayBooks.UGX_HOURLY), CURRENCIES,
+				"UGX"))
+			.isEmpty();
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> PayBookConfig.type(CURRENCIES, () -> "ETB")
+				.validate(IllustrativePayBooks.content(IllustrativePayBooks.UGX_HOURLY)));
+	}
+
 	static List<String> problems(String json) {
-		return PayBookContent.problems(ConfigContent.parse(json), CURRENCIES);
+		return PayBookContent.problems(ConfigContent.parse(json), CURRENCIES, null);
 	}
 
 }

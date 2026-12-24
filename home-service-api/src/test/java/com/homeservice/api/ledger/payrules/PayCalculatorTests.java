@@ -35,6 +35,8 @@ class PayCalculatorTests {
 
 	static final UUID ASSIGNMENT = UUID.fromString("01a2a257-0000-7000-8000-000000000001");
 
+	static final UUID OCCURRENCE = UUID.fromString("01a2a257-0000-7000-8000-0000000000c1");
+
 	/** 09:00 in Addis Ababa. */
 	static final Instant NINE = Instant.parse("2031-03-04T06:00:00Z");
 
@@ -113,6 +115,14 @@ class PayCalculatorTests {
 	}
 
 	@Test
+	void aCommissionableAmountIsIgnoredWhenNoCommissionApplies() {
+		PayFacts facts = completed("cleaning.standard", null, minutes(120))
+			.withCommissionableAmount(Money.of("1000", "UGX"));
+
+		assertThat(evaluate(ETB_HOURLY, facts, false).total()).isEqualTo(etb("160.00"));
+	}
+
+	@Test
 	void withoutAMatchingBaseRuleNothingIsAssumed() {
 		String placementsOnly = ETB_MIXED.replace(
 				"{\"id\": \"standard-hourly\", \"type\": \"HOURLY_RATE\", \"rate\": \"60.00\"},", "")
@@ -134,7 +144,8 @@ class PayCalculatorTests {
 		assertThat(start.atZone(ZoneId.of("Europe/Berlin")).getHour()).isEqualTo(1);
 		assertThat(end.atZone(ZoneId.of("Europe/Berlin")).getHour()).isEqualTo(4);
 
-		PayResult pay = evaluate(ETB_MIXED, PayFacts.of(ASSIGNMENT, "cleaning.standard", "cleaner", null, start, end,
+		PayResult pay = evaluate(ETB_MIXED, PayFacts.of(ASSIGNMENT, OCCURRENCE, "cleaning.standard", "cleaner", null,
+				start, end,
 				ZoneId.of("Europe/Berlin"), PayOutcome.COMPLETED), false);
 
 		assertThat(pay.lines().getFirst().paidTime()).isEqualTo(Duration.ofHours(2));
@@ -246,7 +257,7 @@ class PayCalculatorTests {
 	void ugandanShillingsHaveNoMinorUnits() {
 		// 80 minutes paid (80 min 59 s rounded down per minute): 3500 x 4800 s / 3600 = 4666.67, half up to 4667.
 		Instant start = Instant.parse("2031-03-04T06:00:00Z");
-		PayFacts facts = PayFacts.of(ASSIGNMENT, "cleaning.standard", "cleaner", null, start,
+		PayFacts facts = PayFacts.of(ASSIGNMENT, OCCURRENCE, "cleaning.standard", "cleaner", null, start,
 				start.plusSeconds(80 * 60 + 59), KAMPALA, PayOutcome.COMPLETED);
 
 		PayResult pay = evaluate(UGX_HOURLY, facts, false);
@@ -258,14 +269,62 @@ class PayCalculatorTests {
 	}
 
 	@Test
-	void theLinesAlwaysAddUpToTheTotal() {
-		PayResult pay = evaluate(ETB_HOURLY, completed("cleaning.deep", "level-2", minutes(97)), true);
+	void everyComputedLineIsRoundedToTheIncrementAndThePremiumIsOnTheRoundedBase() {
+		// Illustrative: rounding to whole 5 birr. 63.00 for an hour is 65 (12.6 steps, half up to 13);
+		// the premium is 65 x 0.5 = 32.5, half up to 35. One rounding of 63 x 1.5 = 94.5 would give 95.
+		String toFiveBirr = """
+				{"currency": "ETB", "rounding": {"mode": "HALF_UP", "increment": "5"},
+				 "paidTime": {"step": "PT1M", "mode": "DOWN"},
+				 "rules": [
+				   {"id": "hourly", "type": "HOURLY_RATE", "rate": "63.00"},
+				   {"id": "public-holiday", "type": "HOLIDAY_MULTIPLIER", "multiplier": "1.5"},
+				   {"id": "transport", "type": "ALLOWANCE", "amount": "15.00"}]}
+				""";
 
-		Money sum = Money.zero("ETB");
-		for (PayLine line : pay.lines()) {
-			sum = sum.plus(line.amount());
-		}
-		assertThat(sum).isEqualTo(pay.total());
+		PayResult pay = evaluate(toFiveBirr, completed("cleaning.standard", null, minutes(60)), true);
+
+		assertThat(pay.lines()).extracting(PayLine::amount)
+			.containsExactly(etb("65.00"), etb("35.00"), etb("15.00"));
+		assertThat(pay.total()).isEqualTo(etb("115.00"));
+		assertThat(pay.lines()).allSatisfy(line -> assertThat(line.amount().amount().remainder(new BigDecimal("5")))
+			.isEqualByComparingTo("0"));
+	}
+
+	@Test
+	void aRoundingTieFollowsTheConfiguredMode() {
+		// Illustrative: 60.02 an hour for 15 minutes is exactly 15.005.
+		String halfUp = """
+				{"currency": "ETB", "rounding": {"mode": "HALF_UP", "increment": "0.01"},
+				 "paidTime": {"step": "PT15M", "mode": "UP"},
+				 "rules": [{"id": "hourly", "type": "HOURLY_RATE", "rate": "60.02"}]}
+				""";
+
+		PayFacts quarter = completed("cleaning.standard", null, minutes(15));
+		assertThat(evaluate(halfUp, quarter, false).total()).isEqualTo(etb("15.01"));
+		assertThat(evaluate(halfUp.replace("HALF_UP", "HALF_EVEN"), quarter, false).total()).isEqualTo(etb("15.00"));
+		assertThat(evaluate(halfUp.replace("HALF_UP", "DOWN"), quarter, false).total()).isEqualTo(etb("15.00"));
+	}
+
+	@Test
+	void aPeriodLongerThanTheLimitIsRefused() {
+		PayFacts oneDay = completed("cleaning.standard", null, Duration.ofHours(24));
+		PayFacts longer = completed("cleaning.standard", null, Duration.ofHours(24).plusSeconds(1));
+
+		assertThat(evaluate(ETB_HOURLY, oneDay, false).total()).isEqualTo(etb("1480.00"));
+		assertThatExceptionOfType(WorkPeriodTooLongException.class)
+			.isThrownBy(() -> evaluate(ETB_HOURLY, longer, false))
+			.withMessageContaining("PT24H");
+	}
+
+	@Test
+	void theResultNamesTheOccurrenceAndTheLocalWorkDate() {
+		// 00:30 on 1 May in Addis Ababa is still 30 April in UTC.
+		Instant start = Instant.parse("2031-04-30T21:30:00Z");
+		PayResult pay = evaluate(ETB_HOURLY, PayFacts.of(ASSIGNMENT, OCCURRENCE, "cleaning.standard", "cleaner", null,
+				start, start.plusSeconds(3600), ADDIS_ABABA, PayOutcome.COMPLETED), true);
+
+		assertThat(pay.occurrenceId()).isEqualTo(OCCURRENCE);
+		assertThat(pay.workDate()).isEqualTo(java.time.LocalDate.of(2031, 5, 1));
 		assertThat(pay.payBook()).isEqualTo(IllustrativePayBooks.VERSION);
 	}
 
@@ -277,12 +336,12 @@ class PayCalculatorTests {
 	}
 
 	static PayFacts completed(String jobType, @Nullable String level, Duration worked) {
-		return PayFacts.of(ASSIGNMENT, jobType, "cleaner", level, NINE, NINE.plus(worked), ADDIS_ABABA,
+		return PayFacts.of(ASSIGNMENT, OCCURRENCE, jobType, "cleaner", level, NINE, NINE.plus(worked), ADDIS_ABABA,
 				PayOutcome.COMPLETED);
 	}
 
 	static PayFacts lateCancelled(String jobType, Duration scheduled) {
-		return PayFacts.of(ASSIGNMENT, jobType, "cleaner", null, NINE, NINE.plus(scheduled), ADDIS_ABABA,
+		return PayFacts.of(ASSIGNMENT, OCCURRENCE, jobType, "cleaner", null, NINE, NINE.plus(scheduled), ADDIS_ABABA,
 				PayOutcome.LATE_CANCELLED);
 	}
 

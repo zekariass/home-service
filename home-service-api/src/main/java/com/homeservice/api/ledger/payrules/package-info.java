@@ -17,7 +17,8 @@
  * location's time zone, and the outcome. The one exception is the commission percentage rule
  * type, which needs an amount to take the commission from; it is a separate, explicitly named
  * fact, {@link com.homeservice.api.ledger.payrules.PayFacts#commissionableAmount()}, read by no
- * other rule type.
+ * other rule type. {@code PayRulesDependencyTests} fails the build if this package comes to
+ * depend on the pricing, promotions, billing, booking or customer modules.
  * <p>
  * <b>Configuration.</b> One P0.20 config type, {@code ledger.pay-book}, registered by this
  * package. A pay book is configured per market and per key (for example {@code standard}),
@@ -25,14 +26,15 @@
  * version needs maker-checker approval before it is published, because a pay book decides what
  * providers are paid. Design §9.2 lists pricing changes and payout batches as maker-checker
  * actions but does not name pay rules; requiring approval for them too is a technical safety
- * default by analogy, which the owner can relax. The content format
- * is documented on {@link com.homeservice.api.ledger.payrules.PayRuleType}.
+ * default by analogy, which the owner can relax. A pay book must pay in its market's currency.
+ * The content format is documented on {@link com.homeservice.api.ledger.payrules.PayRuleType}.
  * <p>
  * <b>Evaluation order</b>, the same for every pay book:
  * <ol>
  * <li><b>Base pay</b>: the first rule in the pay book's order of type {@code HOURLY_RATE},
- * {@code SHIFT_RATE}, {@code PER_JOB} or {@code COMMISSION_PERCENTAGE} whose conditions match.
- * Exactly one base rule applies; if none matches, the evaluation fails
+ * {@code SHIFT_RATE}, {@code PER_JOB} or {@code COMMISSION_PERCENTAGE} whose conditions match:
+ * the first match wins, not the highest rate ({@link
+ * com.homeservice.api.ledger.payrules.PayRuleType.Stage}). If none matches, the evaluation fails
  * ({@link com.homeservice.api.ledger.payrules.NoApplicablePayRuleException}) rather than paying
  * nothing silently.</li>
  * <li><b>Holiday premium</b>: if the work starts on a public holiday of the market (local date of
@@ -43,15 +45,20 @@
  * Steps 1 to 3 are worked out for the scheduled period, and the first matching
  * {@code LATE_CANCELLATION_SHARE} pays its percentage of them; it is then the only line.</li>
  * </ol>
- * Each line is rounded once, with the pay book's own rounding rule, and the total is the sum of
- * the rounded lines, so the lines always add up to the total.
+ * Each computed line (hourly pay, commission, holiday premium, late-cancellation share) is
+ * rounded once, with the pay book's own rounding rule. Fixed lines (shift rate, per job,
+ * allowance) are paid as configured, and the validator refuses a fixed amount that is not a
+ * multiple of the rounding increment, so every line is a multiple of it. The total is the sum of
+ * the lines, so the lines always add up to the total.
  * <p>
  * <b>Versions.</b> New work (a job offer that shows pay up front, Design §7.5) takes the version
  * in force with {@link com.homeservice.api.ledger.payrules.PayRuleService#activeAt} and stores its
- * ref. Every later evaluation of that work names the stored ref, so publishing a new pay book
- * never changes what earlier work pays, and every
+ * version. Every later evaluation of that work names the stored version, so publishing a new pay
+ * book never changes which rules earlier work is paid by, and every
  * {@link com.homeservice.api.ledger.payrules.PayResult} carries the version and content hash it
- * used, for the earning to record.
+ * used, for the earning to record. Whether the work is on a public holiday is looked up in the
+ * market's calendar at each evaluation, not fixed by the version (see
+ * {@link com.homeservice.api.ledger.payrules.PayRuleService}).
  * <p>
  * <b>No values in code.</b> Nothing in this package holds a rate, an amount, a multiplier, a
  * share, a rounding rule or a paid-time step. They are configuration, and until decision D1 (the

@@ -23,19 +23,32 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
 
 /**
  * The pay book's published API (Design §10.8, §7.5): which pay-book version is in force, and what
- * an assignment pays under it. The assignment, fulfilment and ledger modules call it: assignment
- * to show pay up front on a job offer, ledger (P1.F1) to record the earning of completed or
- * late-cancelled work.
+ * one occurrence of an assignment pays under it. The assignment, fulfilment and ledger modules
+ * call it: assignment to show pay up front on a job offer, ledger (P1.F1) to record the earning of
+ * completed or late-cancelled work.
  * <p>
- * <b>Versions.</b> New work takes the version in force with {@link #activeAt} and stores its
- * {@link PayBookVersion#ref() ref}. Everything after that evaluates the stored ref with
- * {@link #evaluate}, so a later pay-book change never changes what that work pays. A ref must be
- * of a published version (one archived since still counts); a draft, a version awaiting approval,
- * a rejected or a discarded one is refused. {@link #preview} is the exception, for Admin.
+ * <b>Versions.</b> New work takes the version in force with {@link #activeAt} and stores the
+ * {@link PayBookVersion} (ref and content hash). Everything after that evaluates the stored
+ * version with {@link #evaluate(PayBookVersion, PayFacts)}, so a later pay-book change never
+ * changes which rules that work is paid by. Only a version that is or was in force can be
+ * evaluated: a published one, or one archived after it took effect. A draft, a version awaiting
+ * approval, a rejected or discarded one, and a scheduled one cancelled before it took effect are
+ * refused with {@link PayBookVersionNotUsableException}. {@link #preview} is the exception, for
+ * Admin.
  * <p>
- * <b>Evaluation</b> is a pure function of the version's content and the facts, plus one fact this
- * service looks up: whether the work starts on a public holiday, from the market's business
- * calendar ({@link BusinessCalendarService}, P0.13). See the package documentation for the order.
+ * <b>What is fixed and what is not.</b> The rules come from the stored version and never change.
+ * Whether the work is on a public holiday is <em>not</em> part of the version: it is looked up in
+ * the market's business calendar ({@link BusinessCalendarService}, P0.13) at every evaluation,
+ * from the local date of the start in the service location's zone. An announced holiday entered
+ * after an offer was shown, or a holiday deactivated, therefore changes the pay of a later
+ * evaluation. The result records the date and the answer used ({@link PayResult#workDate()},
+ * {@link PayResult#holiday()}).
+ * <p>
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 8): whether pay
+ * shown up front (Design §7.5) is a promise. If it is, the caller stores the result's holiday
+ * answer with the offer and the pay is not re-evaluated against a later calendar; and a pay book
+ * cancelled before it took effect would have to be honoured instead of refused, as it is today.
+ * The owner also decides which time new work takes its version for ({@link #activeAt}).
  * <p>
  * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 5): work is
  * treated as holiday work when the local date of its start, in the service location's zone, is a
@@ -56,20 +69,32 @@ public class PayRuleService {
 
 	private final CurrencyDefinitions currencies;
 
+	private final MarketCurrency marketCurrency;
+
 	private final BusinessCalendarService calendars;
 
+	private final PayRulesProperties properties;
+
 	PayRuleService(ConfigVersions versions, @Qualifier(PayBookConfig.BEAN) ConfigType payBookType,
-			CurrencyDefinitions currencies, BusinessCalendarService calendars) {
+			CurrencyDefinitions currencies, MarketCurrency marketCurrency, BusinessCalendarService calendars,
+			PayRulesProperties properties) {
 		this.versions = versions;
 		this.payBookType = payBookType;
 		this.currencies = currencies;
+		this.marketCurrency = marketCurrency;
 		this.calendars = calendars;
+		this.properties = properties;
 	}
 
 	/**
 	 * The version of a pay book in force at {@code at} in the current market, for new work, or
-	 * empty if none is: then the work has no pay rules, and nothing may assume a rate.
+	 * empty if none is: then the work has no pay rules, and nothing may assume a rate. A version
+	 * published to take effect after {@code at} is not returned, and one archived after {@code at}
+	 * still is.
 	 * @param payBookKey the pay book, for example {@code standard}
+	 * @param at the point in time whose version is wanted. The caller decides which: the time the
+	 * offer is made (pay as shown when the provider accepted) or the work's start (pay as in force
+	 * when the work is done). That choice is the owner's (open question 8).
 	 */
 	@Transactional(readOnly = true)
 	public Optional<PayBookVersion> activeAt(String payBookKey, Instant at) {
@@ -80,36 +105,57 @@ public class PayRuleService {
 	}
 
 	/**
-	 * What an assignment pays under the pay-book version it stored. Evaluating the same ref and
-	 * facts again always gives the same result, whatever has been published since.
-	 * @param payBook a published (or since archived) {@code ledger.pay-book} version
+	 * What an occurrence pays under the pay-book version its work stored, after checking that the
+	 * version's content is still the content that was stored (its hash). Prefer this to
+	 * {@link #evaluate(ConfigVersionRef, PayFacts)} when the hash was stored.
+	 * @throws InvalidPayBookException if the version's content hash is not the stored one
+	 * @see #evaluate(ConfigVersionRef, PayFacts)
+	 */
+	@Transactional(readOnly = true)
+	public PayResult evaluate(PayBookVersion payBook, PayFacts facts) {
+		Objects.requireNonNull(payBook, "payBook");
+		Objects.requireNonNull(facts, "facts");
+		MarketScope.require();
+		ConfigVersion version = usable(payBook.ref());
+		if (!version.content().hash().equals(payBook.contentHash())) {
+			throw new InvalidPayBookException(payBook.ref().toString(),
+					List.of("its content hash is not the one stored with the work"));
+		}
+		return evaluate(version, facts, false);
+	}
+
+	/**
+	 * What an occurrence pays under the pay-book version its work stored. The rules are those of
+	 * that version, whatever has been published since; the holiday answer comes from the market's
+	 * calendar at the time of the call (see the class documentation).
+	 * @param payBook a {@code ledger.pay-book} version that is or was in force
 	 * @throws ConfigVersionNotFoundException if the version does not exist in the current market or
 	 * is not a pay book
-	 * @throws IllegalArgumentException if the version was never published, or the pay book pays a
-	 * commission and the facts have no commissionable amount
+	 * @throws PayBookVersionNotUsableException if the version is not, and never was, in force
+	 * @throws InvalidPayBookException if the version cannot be evaluated, for example because its
+	 * currency is not the market's
+	 * @throws IllegalArgumentException if the pay book pays a commission and the facts have no
+	 * commissionable amount
+	 * @throws WorkPeriodTooLongException if the period is longer than
+	 * {@code homeservice.pay-rules.max-work-period}
 	 * @throws NoApplicablePayRuleException if no base rule, or for a late cancellation no share,
 	 * matches the assignment
-	 * @throws com.homeservice.api.shared.money.CurrencyMismatchException if the commissionable
-	 * amount is not in the pay book's currency
+	 * @throws com.homeservice.api.shared.money.CurrencyMismatchException if a commission applies and
+	 * the commissionable amount is not in the pay book's currency
 	 */
 	@Transactional(readOnly = true)
 	public PayResult evaluate(ConfigVersionRef payBook, PayFacts facts) {
 		Objects.requireNonNull(payBook, "payBook");
 		Objects.requireNonNull(facts, "facts");
 		MarketScope.require();
-		ConfigVersion version = this.versions.get(this.payBookType, payBook);
-		if (version.status() != Status.PUBLISHED && version.status() != Status.ARCHIVED) {
-			throw new IllegalArgumentException(
-					"Pay book " + payBook + " is " + version.status() + ": only a published version can be evaluated");
-		}
-		return evaluate(version, facts, false);
+		return evaluate(usable(payBook), facts, false);
 	}
 
 	/**
-	 * Admin's pay preview: what an assignment would pay under any version of a pay book, a draft
+	 * Admin's pay preview: what an occurrence would pay under any version of a pay book, a draft
 	 * included, so a maker and a checker can see the effect of a change before it is published.
-	 * The result is marked {@link PayResult#preview() preview} and is never recorded as an
-	 * earning. Admin's HTTP endpoint for it waits for staff roles (P0.12).
+	 * The result is marked {@link PayResult#preview() preview}: it has no earning key and is never
+	 * recorded as an earning. Admin's HTTP endpoint for it waits for staff roles (P0.12).
 	 * @param versionId the version's ID
 	 * @throws ConfigVersionNotFoundException if there is no pay-book version with this ID in the
 	 * current market
@@ -124,17 +170,41 @@ public class PayRuleService {
 		return evaluate(version, facts, true);
 	}
 
+	/** The version a ref names, if it is or was in force. */
+	private ConfigVersion usable(ConfigVersionRef ref) {
+		ConfigVersion version = this.versions.get(this.payBookType, ref);
+		if (version.status() != Status.PUBLISHED && version.status() != Status.ARCHIVED) {
+			throw new PayBookVersionNotUsableException(
+					"Pay book " + ref + " is " + version.status() + ": only a published version can be evaluated");
+		}
+		if (version.status() == Status.ARCHIVED && neverInForce(version)) {
+			throw new PayBookVersionNotUsableException("Pay book " + ref + " was cancelled before it took effect");
+		}
+		return version;
+	}
+
+	/**
+	 * Whether an archived version was archived before its effective time: P0.20 archives a
+	 * published version only when it is not active, so that means a scheduled version cancelled.
+	 */
+	private static boolean neverInForce(ConfigVersion version) {
+		Instant effectiveFrom = version.effectiveFrom();
+		Instant closedAt = version.closedAt();
+		return effectiveFrom == null || (closedAt != null && closedAt.isBefore(effectiveFrom));
+	}
+
 	private PayResult evaluate(ConfigVersion version, PayFacts facts, boolean preview) {
 		String label = version.ref().toString();
 		if (version.schemaVersion() != PayBookContent.SCHEMA_VERSION) {
 			throw new InvalidPayBookException(label,
 					List.of("schema version " + version.schemaVersion() + " is not supported"));
 		}
-		PayBook book = PayBookContent.read(version.content(), this.currencies, label);
+		PayBook book = PayBookContent.read(version.content(), this.currencies, this.marketCurrency.current(), label);
 		LocalDate localStart = facts.start().atZone(facts.zone()).toLocalDate();
-		boolean holiday = this.calendars.calendar().isHoliday(localStart);
+		// Only the year's holidays, not the whole business calendar (business hours are not needed).
+		boolean holiday = this.calendars.publicHolidaysIn(localStart.getYear()).containsKey(localStart);
 		return PayCalculator.evaluate(book, version(version), facts, holiday, this.currencies.require(book.currency()),
-				preview);
+				this.properties.getMaxWorkPeriod(), preview);
 	}
 
 	private static PayBookVersion version(ConfigVersion version) {

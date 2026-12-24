@@ -1,5 +1,6 @@
 package com.homeservice.api.ledger.payrules;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
@@ -18,6 +19,9 @@ final class IllustrativePayBooks {
 	/** The seeded currencies' exponents (markets module migrations). */
 	static final CurrencyDefinitions CURRENCIES = code -> Optional
 		.ofNullable(Map.of("ETB", new CurrencyDefinition("ETB", 2), "UGX", new CurrencyDefinition("UGX", 0)).get(code));
+
+	/** The plausibility limit of one evaluation, as the illustrative default of the properties. */
+	static final Duration MAX_WORK_PERIOD = Duration.ofHours(24);
 
 	static final PayBookVersion VERSION = new PayBookVersion(new ConfigVersionRef("ledger.pay-book", "standard", 3),
 			"0".repeat(64));
@@ -79,13 +83,14 @@ final class IllustrativePayBooks {
 	}
 
 	static PayBook book(String json) {
-		return PayBookContent.read(content(json), CURRENCIES, "test");
+		return PayBookContent.read(content(json), CURRENCIES, null, "test");
 	}
 
 	/** Evaluates a pay book directly, without a version store or calendar. */
 	static PayResult evaluate(String json, PayFacts facts, boolean holiday) {
 		PayBook book = book(json);
-		return PayCalculator.evaluate(book, VERSION, facts, holiday, CURRENCIES.require(book.currency()), false);
+		return PayCalculator.evaluate(book, VERSION, facts, holiday, CURRENCIES.require(book.currency()),
+				MAX_WORK_PERIOD, false);
 	}
 
 }

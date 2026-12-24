@@ -77,26 +77,36 @@ final class PayBookContent {
 
 	private final CurrencyDefinitions currencies;
 
+	private final @Nullable String marketCurrency;
+
 	private final List<String> problems = new ArrayList<>();
 
-	private PayBookContent(CurrencyDefinitions currencies) {
+	private PayBookContent(CurrencyDefinitions currencies, @Nullable String marketCurrency) {
 		this.currencies = currencies;
+		this.marketCurrency = marketCurrency;
 	}
 
-	/** Every problem in {@code content} as a pay book, or none. */
-	static List<String> problems(ConfigContent content, CurrencyDefinitions currencies) {
-		PayBookContent reader = new PayBookContent(currencies);
+	/**
+	 * Every problem in {@code content} as a pay book, or none.
+	 * @param marketCurrency the currency of the market the pay book is for, which its currency must
+	 * be, or {@code null} if it is not known (see {@link PayBookConfig})
+	 */
+	static List<String> problems(ConfigContent content, CurrencyDefinitions currencies,
+			@Nullable String marketCurrency) {
+		PayBookContent reader = new PayBookContent(currencies, marketCurrency);
 		reader.readBook(content.tree());
 		return List.copyOf(reader.problems);
 	}
 
 	/**
 	 * The pay book in {@code content}.
+	 * @param marketCurrency as for {@link #problems}
 	 * @param label the version, for the exception
 	 * @throws InvalidPayBookException with every problem found
 	 */
-	static PayBook read(ConfigContent content, CurrencyDefinitions currencies, String label) {
-		PayBookContent reader = new PayBookContent(currencies);
+	static PayBook read(ConfigContent content, CurrencyDefinitions currencies, @Nullable String marketCurrency,
+			String label) {
+		PayBookContent reader = new PayBookContent(currencies, marketCurrency);
 		PayBook book = reader.readBook(content.tree());
 		if (book == null || !reader.problems.isEmpty()) {
 			throw new InvalidPayBookException(label, reader.problems);
@@ -128,7 +138,7 @@ final class PayBookContent {
 				}
 			}
 		}
-		List<Rule> rules = readRules(root.get("rules"), currency);
+		List<Rule> rules = readRules(root.get("rules"), currency, increment);
 		PaidTime paidTime = readPaidTime(root.get("paidTime"), rules);
 		if (!this.problems.isEmpty() || currency == null || mode == null || increment == null) {
 			return null;
@@ -150,10 +160,19 @@ final class PayBookContent {
 			problem("/currency", code + " is not a configured currency");
 			return null;
 		}
+		// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 9): a pay
+		// book is refused unless it pays in its market's currency, so earnings never land in a
+		// foreign-currency account of the market's ledger. Whether a market may ever pay in another
+		// currency is the owner's to confirm.
+		if (this.marketCurrency != null && !this.marketCurrency.equals(code)) {
+			problem("/currency", "must be " + this.marketCurrency + ", the currency of the market");
+			return null;
+		}
 		return definition.get();
 	}
 
-	private List<Rule> readRules(@Nullable JsonNode node, @Nullable CurrencyDefinition currency) {
+	private List<Rule> readRules(@Nullable JsonNode node, @Nullable CurrencyDefinition currency,
+			@Nullable BigDecimal increment) {
 		List<Rule> rules = new ArrayList<>();
 		if (node == null) {
 			return rules;
@@ -166,7 +185,7 @@ final class PayBookContent {
 		Map<Stage, String> unconditional = new EnumMap<>(Stage.class);
 		for (int i = 0; i < node.size(); i++) {
 			String path = "/rules/" + i;
-			Rule rule = readRule(node.get(i), path, currency);
+			Rule rule = readRule(node.get(i), path, currency, increment);
 			if (rule == null) {
 				continue;
 			}
@@ -191,7 +210,8 @@ final class PayBookContent {
 		return rules;
 	}
 
-	private @Nullable Rule readRule(JsonNode node, String path, @Nullable CurrencyDefinition currency) {
+	private @Nullable Rule readRule(JsonNode node, String path, @Nullable CurrencyDefinition currency,
+			@Nullable BigDecimal increment) {
 		if (!node.isObject()) {
 			problem(path, "must be an object");
 			return null;
@@ -221,7 +241,7 @@ final class PayBookContent {
 		ShareBasis basis = null;
 		switch (type) {
 			case HOURLY_RATE -> amount = decimal(node, "rate", path, MAX_DECIMALS);
-			case SHIFT_RATE, PER_JOB, ALLOWANCE -> amount = fixedAmount(node, path, currency);
+			case SHIFT_RATE, PER_JOB, ALLOWANCE -> amount = fixedAmount(node, path, currency, increment);
 			case COMMISSION_PERCENTAGE -> factor = percent(node, path);
 			case HOLIDAY_MULTIPLIER -> {
 				factor = decimal(node, "multiplier", path, MAX_DECIMALS);
@@ -323,10 +343,21 @@ final class PayBookContent {
 		return (step == null || mode == null) ? null : new PaidTime(step, mode);
 	}
 
-	private @Nullable BigDecimal fixedAmount(JsonNode node, String path, @Nullable CurrencyDefinition currency) {
+	/**
+	 * A fixed amount: it must fit the currency and be a multiple of the pay book's rounding
+	 * increment, because a fixed line is paid as configured, without rounding, and every line must
+	 * be a multiple of the increment.
+	 */
+	private @Nullable BigDecimal fixedAmount(JsonNode node, String path, @Nullable CurrencyDefinition currency,
+			@Nullable BigDecimal increment) {
 		BigDecimal amount = decimal(node, "amount", path, CurrencyDefinition.MAX_EXPONENT);
 		if (amount != null && currency != null && amount.stripTrailingZeros().scale() > currency.exponent()) {
 			problem(path + "/amount", "has more decimal places than " + currency.code() + " allows");
+			return null;
+		}
+		if (amount != null && increment != null && increment.signum() > 0
+				&& amount.remainder(increment).signum() != 0) {
+			problem(path + "/amount", "must be a multiple of the rounding increment " + increment.toPlainString());
 			return null;
 		}
 		return amount;

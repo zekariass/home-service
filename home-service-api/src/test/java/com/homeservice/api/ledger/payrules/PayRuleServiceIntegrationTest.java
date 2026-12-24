@@ -2,7 +2,7 @@ package com.homeservice.api.ledger.payrules;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
-import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -106,7 +106,8 @@ class PayRuleServiceIntegrationTest {
 		assertThat(underV1.preview()).isFalse();
 		assertThat(underV2.payRuleVersion()).isEqualTo("ledger.pay-book/" + this.key + "/2");
 		assertThat(underV2.total()).isEqualTo(Money.of("180.00", "ETB"));
-		assertThat(underV1.sourceKey()).isEqualTo("assignment:" + underV1.assignmentId() + ":pay");
+		assertThat(underV1.sourceKey()).isEqualTo(
+				"assignment:" + underV1.assignmentId() + ":occurrence:" + underV1.occurrenceId() + ":pay");
 	}
 
 	// --- Done when: a customer discount never changes provider pay ---
@@ -153,12 +154,13 @@ class PayRuleServiceIntegrationTest {
 		ConfigVersion draft = inEthiopia(() -> this.versions.createDraft(this.payBookType, this.key,
 				IllustrativePayBooks.content(IllustrativePayBooks.ETB_HOURLY), "illustrative", MAKER));
 
-		assertThatIllegalArgumentException()
+		assertThatExceptionOfType(PayBookVersionNotUsableException.class)
 			.isThrownBy(() -> inEthiopia(() -> this.payRules.evaluate(draft.ref(), visit(Duration.ofHours(2)))))
 			.withMessageContaining("DRAFT");
 		PayResult preview = inEthiopia(() -> this.payRules.preview(draft.id(), visit(Duration.ofHours(2))));
 		assertThat(preview.preview()).isTrue();
 		assertThat(preview.total()).isEqualTo(Money.of("160.00", "ETB"));
+		assertThatIllegalStateException().isThrownBy(preview::sourceKey);
 		assertThat(inEthiopia(() -> this.payRules.activeAt(this.key, this.clock.instant()))).isEmpty();
 	}
 
@@ -172,6 +174,81 @@ class PayRuleServiceIntegrationTest {
 			.satisfies(ex -> assertThat(ex.problems())
 				.containsExactly("/rules/1/amount: has more decimal places than UGX allows"));
 		assertThat(inUganda(() -> this.versions.history(this.payBookType, this.key))).isEmpty();
+	}
+
+	@Test
+	void aPayBookInAnotherCurrencyThanTheMarketsIsRefusedBeforeItIsSaved() {
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.versions.createDraft(this.payBookType, this.key,
+					IllustrativePayBooks.content(IllustrativePayBooks.UGX_HOURLY), null, MAKER)))
+			.satisfies(ex -> assertThat(ex.problems())
+				.containsExactly("/currency: must be ETB, the currency of the market"));
+	}
+
+	// --- Which versions can pay ---
+
+	@Test
+	void aVersionArchivedAfterItWasSupersededStillPaysTheWorkThatStoredIt() {
+		ConfigVersion v1 = publish(ETHIOPIA, IllustrativePayBooks.ETB_HOURLY);
+		this.clock.advance(Duration.ofMinutes(1));
+		publish(ETHIOPIA, IllustrativePayBooks.ETB_HOURLY.replace("\"60.00\"", "\"70.00\""));
+		this.clock.advance(Duration.ofMinutes(1));
+		ConfigVersion archived = inEthiopia(
+				() -> this.versions.archive(this.payBookType, v1.id(), CHECKER.because("Superseded")));
+		assertThat(archived.status()).isEqualTo(Status.ARCHIVED);
+
+		assertThat(inEthiopia(() -> this.payRules.evaluate(v1.ref(), visit(Duration.ofHours(2)))).total())
+			.isEqualTo(Money.of("160.00", "ETB"));
+	}
+
+	@Test
+	void aScheduledVersionCancelledBeforeItTookEffectCannotPay() {
+		ConfigVersion scheduled = inEthiopia(() -> {
+			ConfigVersion draft = this.versions.createDraft(this.payBookType, this.key,
+					IllustrativePayBooks.content(IllustrativePayBooks.ETB_HOURLY), "illustrative", MAKER);
+			this.versions.submitForApproval(this.payBookType, draft.id(), NOW.plus(Duration.ofDays(30)), MAKER);
+			return this.versions.approve(this.payBookType, draft.id(), CHECKER);
+		});
+		PayBookVersion offered = inEthiopia(() -> this.payRules.activeAt(this.key, NOW.plus(Duration.ofDays(31))))
+			.orElseThrow();
+		assertThat(offered.ref()).isEqualTo(scheduled.ref());
+		inEthiopia(() -> this.versions.archive(this.payBookType, scheduled.id(), CHECKER.because("Wrong rate")));
+
+		assertThatExceptionOfType(PayBookVersionNotUsableException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.payRules.evaluate(offered, visit(Duration.ofHours(2)))))
+			.withMessageContaining("cancelled before it took effect");
+	}
+
+	@Test
+	void versionsAwaitingApprovalRejectedOrDiscardedCannotPay() {
+		ConfigVersion pending = inEthiopia(() -> {
+			ConfigVersion draft = this.versions.createDraft(this.payBookType, this.key,
+					IllustrativePayBooks.content(IllustrativePayBooks.ETB_HOURLY), null, MAKER);
+			return this.versions.submitForApproval(this.payBookType, draft.id(), null, MAKER);
+		});
+		assertNotUsable(pending.ref(), "PENDING_APPROVAL");
+		ConfigVersion rejected = inEthiopia(
+				() -> this.versions.reject(this.payBookType, pending.id(), CHECKER.because("Wrong rate")));
+		assertNotUsable(rejected.ref(), "REJECTED");
+		ConfigVersion discarded = inEthiopia(() -> {
+			ConfigVersion draft = this.versions.createDraft(this.payBookType, this.key,
+					IllustrativePayBooks.content(IllustrativePayBooks.ETB_HOURLY), null, MAKER);
+			return this.versions.discard(this.payBookType, draft.id(), MAKER);
+		});
+		assertNotUsable(discarded.ref(), "DISCARDED");
+	}
+
+	@Test
+	void theStoredContentHashIsChecked() {
+		ConfigVersion published = publish(ETHIOPIA, IllustrativePayBooks.ETB_HOURLY);
+		PayBookVersion stored = inEthiopia(() -> this.payRules.activeAt(this.key, this.clock.instant())).orElseThrow();
+		PayBookVersion tampered = new PayBookVersion(published.ref(), "f".repeat(64));
+
+		assertThat(inEthiopia(() -> this.payRules.evaluate(stored, visit(Duration.ofHours(2)))).total())
+			.isEqualTo(Money.of("160.00", "ETB"));
+		assertThatExceptionOfType(InvalidPayBookException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.payRules.evaluate(tampered, visit(Duration.ofHours(2)))))
+			.withMessageContaining("content hash");
 	}
 
 	@Test
@@ -199,6 +276,7 @@ class PayRuleServiceIntegrationTest {
 		PayResult ordinary = inEthiopia(() -> this.payRules.evaluate(published.ref(), at(dayBefore, Duration.ofHours(2))));
 
 		assertThat(holiday.holiday()).isTrue();
+		assertThat(holiday.workDate()).isEqualTo(java.time.LocalDate.of(2031, 5, 1));
 		assertThat(holiday.lines()).extracting(PayLine::ruleId)
 			.containsExactly("standard-hourly", "public-holiday", "transport");
 		assertThat(holiday.total()).isEqualTo(Money.of("220.00", "ETB"));
@@ -209,13 +287,19 @@ class PayRuleServiceIntegrationTest {
 	@Test
 	void ugandaIsPaidInWholeShillings() {
 		ConfigVersion published = publish(UGANDA, IllustrativePayBooks.UGX_HOURLY);
-		PayFacts facts = PayFacts.of(UuidV7.next(), "cleaning.standard", "cleaner", null, VISIT,
+		PayFacts facts = PayFacts.of(UuidV7.next(), UuidV7.next(), "cleaning.standard", "cleaner", null, VISIT,
 				VISIT.plus(Duration.ofMinutes(80)), ZoneId.of("Africa/Kampala"), PayOutcome.COMPLETED);
 
 		PayResult pay = inUganda(() -> this.payRules.evaluate(published.ref(), facts));
 
 		assertThat(pay.total()).isEqualTo(Money.of("6667", "UGX"));
 		assertThat(pay.total().amount().scale()).isZero();
+	}
+
+	private void assertNotUsable(ConfigVersionRef ref, String status) {
+		assertThatExceptionOfType(PayBookVersionNotUsableException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.payRules.evaluate(ref, visit(Duration.ofHours(2)))))
+			.withMessageContaining(status);
 	}
 
 	/** Creates, submits and approves a version of the test's key: it takes effect now. */
@@ -235,8 +319,8 @@ class PayRuleServiceIntegrationTest {
 	}
 
 	private static PayFacts at(Instant start, Duration worked) {
-		return PayFacts.of(UuidV7.next(), "cleaning.standard", "cleaner", null, start, start.plus(worked), ADDIS_ABABA,
-				PayOutcome.COMPLETED);
+		return PayFacts.of(UuidV7.next(), UuidV7.next(), "cleaning.standard", "cleaner", null, start, start.plus(worked),
+				ADDIS_ABABA, PayOutcome.COMPLETED);
 	}
 
 	private static <T> T inEthiopia(Supplier<T> operation) {

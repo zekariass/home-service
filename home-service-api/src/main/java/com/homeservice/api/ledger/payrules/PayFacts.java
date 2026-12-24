@@ -11,12 +11,19 @@ import org.jspecify.annotations.Nullable;
 import com.homeservice.api.shared.money.Money;
 
 /**
- * The facts of one assignment that its pay depends on, and nothing else. In particular there is
- * no customer price, discount, promotion, service credit or customer-facing rounding here (Design
- * §10.8): changing what the customer pays cannot change what the provider is paid.
- * {@code PayFactsTests} fails the build if such an input is added.
+ * The facts of one unit of an assignment's work that its pay depends on, and nothing else. In
+ * particular there is no customer price, discount, promotion, service credit or customer-facing
+ * rounding here (Design §10.8): changing what the customer pays cannot change what the provider
+ * is paid. {@code PayFactsTests} fails the build if such an input is added.
  *
- * @param assignmentId the assignment being paid; it names the earning ({@link PayResult#sourceKey()})
+ * @param assignmentId the assignment being paid
+ * @param occurrenceId the occurrence (a visit, or one shift of a placement) this pay is for.
+ * Together with the assignment it names the earning ({@link PayResult#sourceKey()}), so each
+ * shift of a placement assignment is its own earning. For a one-time visit it is that visit.
+ * <p>
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 7): whether an
+ * earning is recorded per occurrence (as here, the finest grain, which payouts can aggregate per
+ * period), per pay period for placements, or per assignment.
  * @param jobType the job's code, for example the service variant's code {@code cleaning.standard},
  * matched by {@code jobTypes} conditions
  * @param skill the provider role or skill the assignment uses, for example {@code cleaner},
@@ -45,13 +52,15 @@ import com.homeservice.api.shared.money.Money;
  * promotions, credits and taxes, from the price snapshot (P0.23). Until the owner decides, the
  * caller passes it explicitly and this module never derives it from a price.
  */
-public record PayFacts(UUID assignmentId, String jobType, String skill, @Nullable String certificationLevel,
-		Instant start, Instant end, ZoneId zone, PayOutcome outcome, @Nullable Money commissionableAmount) {
+public record PayFacts(UUID assignmentId, UUID occurrenceId, String jobType, String skill,
+		@Nullable String certificationLevel, Instant start, Instant end, ZoneId zone, PayOutcome outcome,
+		@Nullable Money commissionableAmount) {
 
 	private static final Pattern CODE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,99}");
 
 	public PayFacts {
 		Objects.requireNonNull(assignmentId, "assignmentId");
+		Objects.requireNonNull(occurrenceId, "occurrenceId");
 		code(jobType, "jobType");
 		code(skill, "skill");
 		if (certificationLevel != null) {
@@ -70,15 +79,27 @@ public record PayFacts(UUID assignmentId, String jobType, String skill, @Nullabl
 	}
 
 	/** Facts without a commissionable amount: every pay book whose base pay is not a commission. */
-	public static PayFacts of(UUID assignmentId, String jobType, String skill, @Nullable String certificationLevel,
-			Instant start, Instant end, ZoneId zone, PayOutcome outcome) {
-		return new PayFacts(assignmentId, jobType, skill, certificationLevel, start, end, zone, outcome, null);
+	public static PayFacts of(UUID assignmentId, UUID occurrenceId, String jobType, String skill,
+			@Nullable String certificationLevel, Instant start, Instant end, ZoneId zone, PayOutcome outcome) {
+		return new PayFacts(assignmentId, occurrenceId, jobType, skill, certificationLevel, start, end, zone, outcome,
+				null);
 	}
 
 	/** The same facts with a commissionable amount. */
 	public PayFacts withCommissionableAmount(Money amount) {
-		return new PayFacts(this.assignmentId, this.jobType, this.skill, this.certificationLevel, this.start,
-				this.end, this.zone, this.outcome, Objects.requireNonNull(amount, "amount"));
+		return new PayFacts(this.assignmentId, this.occurrenceId, this.jobType, this.skill, this.certificationLevel,
+				this.start, this.end, this.zone, this.outcome, Objects.requireNonNull(amount, "amount"));
+	}
+
+	/** For logs and messages: IDs, codes and the outcome, never the commissionable amount. */
+	@Override
+	public String toString() {
+		return "PayFacts[assignmentId=" + this.assignmentId + ", occurrenceId=" + this.occurrenceId + ", jobType="
+				+ this.jobType + ", skill=" + this.skill + ", certificationLevel=" + this.certificationLevel
+				+ ", start=" + this.start + ", end=" + this.end + ", zone=" + this.zone + ", outcome=" + this.outcome
+				+ ", commissionableAmount="
+				+ ((this.commissionableAmount != null) ? "<" + this.commissionableAmount.currency() + ">" : "none")
+				+ "]";
 	}
 
 	private static void code(String value, String name) {

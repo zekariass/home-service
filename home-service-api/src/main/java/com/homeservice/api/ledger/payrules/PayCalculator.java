@@ -29,25 +29,29 @@ final class PayCalculator {
 	}
 
 	/**
-	 * The pay for one assignment.
+	 * The pay for one occurrence of an assignment.
 	 * @param book the pay book's content
 	 * @param version the version it came from, recorded on the result
 	 * @param facts the assignment's facts
 	 * @param holiday whether the work starts on a public holiday of the market
 	 * @param currency the definition of the pay book's currency
+	 * @param maxWorkPeriod the longest period one evaluation may pay
 	 * @param preview whether the version may not be published
 	 * @throws NoApplicablePayRuleException if no base rule, or for a late cancellation no
 	 * late-cancellation share, matches
-	 * @throws CurrencyMismatchException if the commissionable amount is in another currency
+	 * @throws CurrencyMismatchException if a commission rule applies and the commissionable amount
+	 * is in another currency
+	 * @throws WorkPeriodTooLongException if the period is longer than {@code maxWorkPeriod}
 	 */
 	static PayResult evaluate(PayBook book, PayBookVersion version, PayFacts facts, boolean holiday,
-			CurrencyDefinition currency, boolean preview) {
+			CurrencyDefinition currency, Duration maxWorkPeriod, boolean preview) {
 		if (!currency.code().equals(book.currency())) {
 			throw new IllegalArgumentException("The currency definition is not the pay book's currency");
 		}
-		Money commissionable = facts.commissionableAmount();
-		if (commissionable != null && !commissionable.currency().equals(book.currency())) {
-			throw new CurrencyMismatchException(book.currency(), commissionable.currency());
+		Duration period = Duration.between(facts.start(), facts.end());
+		if (period.compareTo(maxWorkPeriod) > 0) {
+			throw new WorkPeriodTooLongException("The work period of " + period + " is longer than the limit of "
+					+ maxWorkPeriod + " for one pay evaluation: " + facts.start() + " to " + facts.end());
 		}
 		MoneyRounding rounding = MoneyRounding.toIncrement(currency, book.roundingIncrement(), book.roundingMode());
 		Evaluation evaluation = new Evaluation(book, version, facts, currency, rounding);
@@ -68,7 +72,8 @@ final class PayCalculator {
 			}
 			case LATE_CANCELLED -> List.of(evaluation.lateCancellationShare(basePay, allowances));
 		};
-		return new PayResult(facts.assignmentId(), version, facts.outcome(), holiday, lines,
+		return new PayResult(facts.assignmentId(), facts.occurrenceId(), version, facts.outcome(),
+				facts.start().atZone(facts.zone()).toLocalDate(), holiday, lines,
 				evaluation.sum(lines).toCurrencyPrecision(currency), preview);
 	}
 
@@ -148,6 +153,9 @@ final class PayCalculator {
 			if (commissionable == null) {
 				throw new IllegalArgumentException("Pay book " + this.version.ref() + " pays a commission percentage "
 						+ "(rule '" + rule.id() + "'), so the facts must include the commissionable amount");
+			}
+			if (!commissionable.currency().equals(this.book.currency())) {
+				throw new CurrencyMismatchException(this.book.currency(), commissionable.currency());
 			}
 			BigDecimal percent = rule.requireFactor();
 			Money pay = commissionable.multipliedBy(HUNDRED.subtract(percent)).dividedBy(HUNDRED, this.rounding);
