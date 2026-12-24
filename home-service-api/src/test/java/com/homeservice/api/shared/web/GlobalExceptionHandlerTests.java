@@ -10,19 +10,31 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.SQLException;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 
+import jakarta.persistence.OptimisticLockException;
+
+import org.hibernate.StaleObjectStateException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -32,6 +44,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+
+import tools.jackson.databind.json.JsonMapper;
+
+import com.homeservice.api.OpenApiContract;
+import com.homeservice.api.administration.StatusHistoryConflictException;
 
 /**
  * Web slice test of the problem-details error handling, using a controller that exists only in
@@ -46,6 +63,8 @@ import org.springframework.web.server.ResponseStatusException;
 class GlobalExceptionHandlerTests {
 
 	private static final String SECRET_MESSAGE = "internal detail that must not leak";
+
+	private static final String SQL_DETAIL = "Key (agreement_id, starts_at)=(fake-key) conflicts with existing key";
 
 	@Autowired
 	MockMvc mvc;
@@ -154,8 +173,109 @@ class GlobalExceptionHandlerTests {
 			.andExpect(jsonPath("$.status").value(405));
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "object-optimistic-lock", "jpa-optimistic-lock", "hibernate-stale-state",
+			"status-history", "exclusion-violation", "wrapped-optimistic-lock" })
+	void concurrentChangeIsA409ProblemThatSaysReloadAndRetry(String kind, CapturedOutput output) throws Exception {
+		// The captured output includes earlier tests of this class; check only this request's.
+		int before = output.getAll().length();
+		String body = mvc
+			.perform(get("/test/concurrent/{kind}/fake-segment-0000", kind).header(CorrelationIdFilter.HEADER,
+					"trace-409"))
+			.andExpect(status().isConflict())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.type").value(GlobalExceptionHandler.CONCURRENT_CHANGE_TYPE))
+			.andExpect(jsonPath("$.title").value(GlobalExceptionHandler.CONCURRENT_CHANGE_TITLE))
+			.andExpect(jsonPath("$.status").value(409))
+			.andExpect(jsonPath("$.detail").value(GlobalExceptionHandler.CONCURRENT_CHANGE_DETAIL))
+			.andExpect(jsonPath("$.correlationId").value("trace-409"))
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+
+		assertThat(body).doesNotContain(SECRET_MESSAGE)
+			.doesNotContain(SQL_DETAIL)
+			.doesNotContain("Exception")
+			.doesNotContain("\tat ");
+		assertThat(output.getAll().substring(before)).contains("WARN")
+			.contains("GET /test/concurrent/{kind}/{id} answered 409 for ")
+			.contains(": concurrent change (")
+			.doesNotContain("Unexpected error handling")
+			.doesNotContain(SECRET_MESSAGE)
+			.doesNotContain(SQL_DETAIL)
+			.doesNotContain("fake-segment-0000");
+	}
+
+	@Test
+	void concurrentChangeProblemMatchesTheSharedContract() throws Exception {
+		OpenApiContract contract = OpenApiContract.load();
+		OpenApiContract.Response documented = new OpenApiContract.Response(contract,
+				contract.at("./modules/shared.yaml#/components/responses/ConcurrentChange"));
+		String body = mvc.perform(get("/test/concurrent/object-optimistic-lock/1"))
+			.andExpect(status().isConflict())
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+
+		assertThat(documented.mediaTypes()).containsExactly(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+		assertThat(documented.headers()).containsExactly(CorrelationIdFilter.HEADER);
+		assertThat(contract.violations(JsonMapper.shared().readValue(body, Object.class),
+				documented.schema(MediaType.APPLICATION_PROBLEM_JSON_VALUE)))
+			.isEmpty();
+		assertThat(documented.example(MediaType.APPLICATION_PROBLEM_JSON_VALUE)).isInstanceOfSatisfying(
+				Map.class,
+				example -> assertThat(example).containsEntry("type", GlobalExceptionHandler.CONCURRENT_CHANGE_TYPE)
+					.containsEntry("title", GlobalExceptionHandler.CONCURRENT_CHANGE_TITLE)
+					.containsEntry("status", 409)
+					.containsEntry("detail", GlobalExceptionHandler.CONCURRENT_CHANGE_DETAIL));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "unique-violation", "check-violation", "pessimistic-lock" })
+	void otherDatabaseFailuresStayGeneric500Problems(String kind) throws Exception {
+		String body = mvc.perform(get("/test/concurrent/{kind}/1", kind))
+			.andExpect(status().isInternalServerError())
+			.andExpect(jsonPath("$.type").doesNotExist())
+			.andExpect(jsonPath("$.detail").value(GlobalExceptionHandler.UNEXPECTED_ERROR_DETAIL))
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+
+		assertThat(body).doesNotContain(SQL_DETAIL);
+	}
+
+	@Test
+	void aModuleExceptionWithItsOwnStatusKeepsItEvenWhenCausedByAConcurrentChange() throws Exception {
+		mvc.perform(get("/test/concurrent/module-handled/1"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.type").doesNotExist())
+			.andExpect(jsonPath("$.detail").value("The slot is taken"));
+	}
+
 	@RestController
 	static class FailingController {
+
+		@GetMapping("/test/concurrent/{kind}/{id}")
+		String concurrent(@PathVariable String kind, @PathVariable String id) throws Exception {
+			throw switch (kind) {
+				case "object-optimistic-lock" -> new ObjectOptimisticLockingFailureException(SECRET_MESSAGE, null);
+				case "jpa-optimistic-lock" -> new OptimisticLockException(SECRET_MESSAGE);
+				case "hibernate-stale-state" -> new StaleObjectStateException(SECRET_MESSAGE, UUID.randomUUID());
+				case "status-history" -> new StatusHistoryConflictException("test-record", UUID.randomUUID(),
+						SECRET_MESSAGE);
+				case "exclusion-violation" -> new DataIntegrityViolationException(SECRET_MESSAGE,
+						new SQLException(SQL_DETAIL, "23P01"));
+				case "wrapped-optimistic-lock" ->
+					new IllegalStateException(SECRET_MESSAGE, new OptimisticLockException(SQL_DETAIL));
+				case "unique-violation" -> new DuplicateKeyException(SECRET_MESSAGE, new SQLException(SQL_DETAIL, "23505"));
+				case "check-violation" -> new DataIntegrityViolationException(SECRET_MESSAGE,
+						new SQLException(SQL_DETAIL, "23514"));
+				case "pessimistic-lock" -> new PessimisticLockingFailureException(SECRET_MESSAGE,
+						new SQLException(SQL_DETAIL, "40P01"));
+				case "module-handled" -> new SlotTakenException(new OptimisticLockException(SQL_DETAIL));
+				default -> new IllegalArgumentException(kind);
+			};
+		}
 
 		@GetMapping("/test/unexpected/{id}")
 		String unexpected(@PathVariable String id) {
@@ -191,6 +311,15 @@ class GlobalExceptionHandlerTests {
 
 		AnnotatedNotFoundException(String message) {
 			super(message);
+		}
+
+	}
+
+	@ResponseStatus(code = HttpStatus.CONFLICT, reason = "The slot is taken")
+	static class SlotTakenException extends RuntimeException {
+
+		SlotTakenException(Throwable cause) {
+			super(SECRET_MESSAGE, cause);
 		}
 
 	}

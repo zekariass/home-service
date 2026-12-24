@@ -118,3 +118,24 @@ components:
             status: 404
             detail: No active market has this code.
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    ConcurrentChange:
+      description: >-
+        Another request changed the same record while this one was being handled (an
+        optimistic-locking or status-history conflict, or a concurrent write the database refused),
+        so this request's change was not made. Problem type
+        `urn:home-service:problem:concurrent-change`. Reload the record and retry. The detail is
+        generic: it never names tables, constraints or values. Any operation that changes a record
+        can answer it; an operation documents it once its module's writes are exposed.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:home-service:problem:concurrent-change
+            title: Concurrent change
+            status: 409
+            detail: The record was changed by another request while this one was being handled. Reload it and retry.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e

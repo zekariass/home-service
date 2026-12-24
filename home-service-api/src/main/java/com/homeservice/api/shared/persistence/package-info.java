@@ -9,6 +9,9 @@
  * {@code market_id}, only for platform-wide reference data (Design §15.9), such as markets.</li>
  * <li>{@link com.homeservice.api.shared.persistence.UnscopedQuery}: the explicit, reviewed
  * exception for a native query that is not limited to the current market.</li>
+ * <li>{@link com.homeservice.api.shared.persistence.ConcurrentChangeConflict}: marks a module's
+ * exception that reports a lost race with another transaction, so the API answers it like an
+ * optimistic-locking failure.</li>
  * </ul>
  */
 @NamedInterface("persistence")
