@@ -4,13 +4,21 @@
 // skeleton of the States page. The same set as the provider app's (home-provider/src/ui), with
 // the customer's additions.
 import { color, radius, size, space } from '@home-service/design-tokens';
-import type { Locale } from '@home-service/i18n';
+import { createTranslator, type Locale, type Translator } from '@home-service/i18n';
 import type { ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
+
+import { useLocale } from '@/i18n/locale';
 
 import { AppText } from './app-text';
 import { Icon, type IconName } from './icon';
 import { SKELETON_OPACITY, componentSize } from './metrics';
+
+/** For labels written in a given language, whatever the UI language is. */
+const SHELL_TEXT: Readonly<Record<Locale, Translator<'mobileShell'>>> = {
+  en: createTranslator('en', 'mobileShell'),
+  am: createTranslator('am', 'mobileShell'),
+};
 
 /** Button, Large: 48 px minimum height (the touch target). Primary or Tertiary (text). */
 export function Button({
@@ -271,13 +279,17 @@ export function OptionCard({
   readonly icon: IconName;
   readonly testID?: string;
 }) {
+  const { locale } = useLocale();
+  // One translated message, never a concatenation: the separator differs by language (Amharic ፣),
+  // and follows the card's own language.
+  const label = subtitle === undefined ? title : SHELL_TEXT[lang ?? locale]('a11y.titleWithSubtitle', { title, subtitle });
   return (
     <Pressable
       testID={testID}
       accessibilityRole="radio"
       accessibilityState={{ selected, checked: selected }}
       accessibilityLanguage={lang}
-      accessibilityLabel={subtitle === undefined ? title : `${title}, ${subtitle}`}
+      accessibilityLabel={label}
       onPress={onPress}
       style={{
         flexDirection: 'row',

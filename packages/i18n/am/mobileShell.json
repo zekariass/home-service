@@ -6,7 +6,7 @@
   "tabs.support": "እገዛ",
   "tabs.profile": "መገለጫ",
   "welcome.title": "ታማኝ የቤት እገዛ፣ ለእርስዎ የተዘጋጀ",
-  "welcome.body": "ባለሙያውን እኛ እናጣራለን፣ እናሰለጥናለን እና እንመድባለን። እርስዎ አገልግሎቱን ይመርጣሉ፤ በመተግበሪያው ይከፍላሉ።",
+  "welcome.body": "ባለሙያ እንመድባለን፤ ዝርዝሩንም እኛ እንከታተላለን። እርስዎ አገልግሎቱን ይመርጣሉ፤ በመተግበሪያው ይከፍላሉ።",
   "welcome.language": "ቋንቋ · Language",
   "welcome.city": "ከተማዎ",
   "welcome.getStarted": "ይጀምሩ",
@@ -29,7 +29,7 @@
   "home.step.request.title": "የሚፈልጉትን ይንገሩን",
   "home.step.request.body": "አገልግሎት ይምረጡ እና ጥቂት ጥያቄዎችን ይመልሱ።",
   "home.step.assign.title": "እናረጋግጣለን፣ ባለሙያ እንመድባለን",
-  "home.step.assign.body": "ዋጋውን እንልካለን፤ የተረጋገጠ እና የሰለጠነ ባለሙያ እናዘጋጃለን።",
+  "home.step.assign.body": "ዋጋውን እንልካለን፤ ባለሙያ እንመድባለን።",
   "home.step.pay.title": "በመተግበሪያው ይክፈሉ",
   "home.step.pay.body": "በገበያዎ በሚገኙት የክፍያ መንገዶች ይክፈሉ።",
   "bookings.empty.title": "እስካሁን ቀጠሮ የለም",
@@ -51,7 +51,8 @@
   "offline.body": "የተቀመጠው መረጃ ይታያል። መስመር ላይ ሲመለሱ ይዘምናል።",
   "error.title": "ይህንን መጫን አልቻልንም",
   "error.body": "ግንኙነትዎን ያረጋግጡ እና እንደገና ይሞክሩ።",
-  "error.notConfigured": "መተግበሪያው የአገልጋዩን አድራሻ ወይም ገበያውን ገና አያውቅም። EXPO_PUBLIC_API_BASE_URL እና EXPO_PUBLIC_MARKET ያዘጋጁ።",
+  "error.notConfigured": "ይህ የመተግበሪያው ስሪት ገና መገናኘት አይችልም። እባክዎ መተግበሪያውን ያዘምኑ ወይም ቆይተው ይሞክሩ።",
+  "error.notConfiguredDetail": "የልማት ስሪት፦ EXPO_PUBLIC_API_BASE_URL እና EXPO_PUBLIC_MARKET በ home-mobile/.env ውስጥ ያዘጋጁ።",
   "error.reference": "የስህተት ማጣቀሻ {reference} (ለእገዛ ቡድኑ ያጋሩ)",
   "actions.back": "ተመለስ",
   "actions.signIn": "ግባ",
@@ -64,5 +65,6 @@
   "signIn.developmentTitle": "የልማት ስሪት",
   "signIn.developmentNote": "ይህ ቁልፍ በልማት ስሪቶች ብቻ ይገኛል። እውነተኛ ሳይሆን ጊዜያዊ ክፍለ ጊዜ ያስቀምጣል።",
   "signIn.failed.title": "ልናስገባዎ አልቻልንም",
-  "signIn.failed.body": "በዚህ ስልክ ላይ ያለው የመጨረሻው ክፍለ ጊዜ ገና እየተሰረዘ ነው። ትንሽ ቆይተው እንደገና ይሞክሩ።"
+  "signIn.failed.body": "በዚህ ስልክ ላይ ያለው የመጨረሻው ክፍለ ጊዜ ገና እየተሰረዘ ነው። ትንሽ ቆይተው እንደገና ይሞክሩ።",
+  "a11y.titleWithSubtitle": "{title}፣ {subtitle}"
 }

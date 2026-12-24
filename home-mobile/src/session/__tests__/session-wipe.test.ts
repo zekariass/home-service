@@ -121,4 +121,68 @@ describe('SessionWipe', () => {
     expect(services.secureStore.values.has(SESSION_KEY)).toBe(true);
     expect(services.store.rows.size).toBe(1);
   });
+  describe('the cache stays locked while a wipe is pending (security review, PR #65)', () => {
+    it('locks the cache at once, before the wipe awaits anything', async () => {
+      const services = await signedInWithCache();
+
+      const running = services.sessionWipe.run();
+
+      expect(services.cache.locked).toBe(true);
+      expect(await services.cache.read(resource, 'BK-0001')).toBeNull();
+      await running;
+      expect(services.cache.locked).toBe(false);
+    });
+
+    it('a wipe that cannot finish leaves the cache locked: nothing is read or written', async () => {
+      const services = await signedInWithCache();
+      jest.spyOn(services.cipher, 'destroyKey').mockRejectedValueOnce(new Error('keystore unavailable'));
+
+      expect(await services.sessionWipe.run()).toBe(false);
+
+      expect(services.cache.locked).toBe(true);
+      expect(await services.cache.write(resource, 'BK-0002', { note: 'fake test note' })).toBe(false);
+      expect(await services.sessionWipe.completePending()).toBe(true); // the retry succeeds
+      expect(services.cache.locked).toBe(false);
+    });
+
+    it('also when only the session could not be removed', async () => {
+      const services = await signedInWithCache();
+      jest.spyOn(services.secureStore, 'delete').mockRejectedValueOnce(new Error('keystore unavailable'));
+
+      expect(await services.sessionWipe.run()).toBe(false);
+
+      expect(services.cache.locked).toBe(true);
+    });
+
+    it('completePending() locks the cache when the flag cannot be read', async () => {
+      const services = await signedInWithCache();
+      jest.spyOn(services.preferenceStore, 'get').mockRejectedValueOnce(new Error('database is locked'));
+
+      expect(await services.sessionWipe.completePending()).toBe(false);
+
+      expect(services.cache.locked).toBe(true);
+      expect(await services.cache.read(resource, 'BK-0001')).toBeNull();
+    });
+
+    it('a later check that finds no wipe pending unlocks it only through a clear', async () => {
+      const services = await signedInWithCache();
+      jest.spyOn(services.preferenceStore, 'get').mockRejectedValueOnce(new Error('database is locked'));
+      await services.sessionWipe.completePending();
+
+      expect(await services.sessionWipe.completePending()).toBe(true);
+
+      expect(services.cache.locked).toBe(false);
+      expect(services.store.rows.size).toBe(0);
+      expect(services.secureStore.values.has(SESSION_KEY)).toBe(true); // the session itself stays
+    });
+
+    it('a second run while one is under way waits for it, and wipes once', async () => {
+      const services = await signedInWithCache();
+
+      const results = await Promise.all([services.sessionWipe.run(), services.sessionWipe.run(), services.sessionWipe.completePending()]);
+
+      expect(results).toEqual([true, true, true]);
+      expect(services.cipher.destroyed).toBe(1);
+    });
+  });
 });

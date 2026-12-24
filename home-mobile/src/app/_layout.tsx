@@ -18,8 +18,7 @@ import { DEFAULT_PREFERENCES, loadPreferences, saveLocale, type DevicePreference
 import { ServicesProvider, useServices, type AppServices } from '@/services/app-services';
 import { createDeviceServices } from '@/services/device-services';
 import { ShellPreferencesProvider, useShellPreferences } from '@/shell/shell-preferences';
-import { SessionProvider, loadSessionAtStart } from '@/session/session-context';
-import type { Session } from '@/session/session-store';
+import { SessionProvider, accountOf, loadSessionAtStart, sessionOf, useSession, type SessionCheck } from '@/session/session-context';
 import { FontsLoadedContext } from '@/ui/app-text';
 import { appFonts } from '@/ui/fonts';
 
@@ -27,7 +26,7 @@ void SplashScreen.preventAutoHideAsync();
 
 interface Boot {
   readonly preferences: DevicePreferences;
-  readonly session: Session | null;
+  readonly session: SessionCheck;
 }
 
 export default function RootLayout() {
@@ -38,9 +37,13 @@ export default function RootLayout() {
   useEffect(() => {
     // The first-run check and an unfinished sign-out wipe run first, before the session loads
     // and before any screen can read the cache. Either failing means no session (fail closed).
+    // The cache is bound to the session's account before the first screen can read it.
     void Promise.all([loadPreferences(services.preferences), loadSessionAtStart(services)]).then(
-      ([preferences, session]) => setBoot({ preferences, session }),
-      () => setBoot({ preferences: DEFAULT_PREFERENCES, session: null }),
+      ([preferences, session]) => {
+        services.cache.setAccount(accountOf(sessionOf(session)));
+        setBoot({ preferences, session });
+      },
+      () => setBoot({ preferences: DEFAULT_PREFERENCES, session: { status: 'unavailable' } }),
     );
   }, [services]);
 
@@ -68,9 +71,7 @@ export default function RootLayout() {
 
 function Shell({ boot }: { readonly boot: Boot }) {
   const { preferences } = useServices();
-  const { welcomeDone } = useShellPreferences();
   const [locale, setLocaleState] = useState(boot.preferences.locale);
-  const [session, setSession] = useState(boot.session);
   const setLocale = useCallback(
     (next: typeof locale) => {
       setLocaleState(next);
@@ -78,26 +79,33 @@ function Shell({ boot }: { readonly boot: Boot }) {
     },
     [preferences],
   );
-  const signedIn = session !== null;
 
   return (
     <LocaleProvider locale={locale} setLocale={setLocale}>
-      <SessionProvider session={session} onSessionChange={setSession}>
+      <SessionProvider initial={boot.session}>
         {/* Light mode only: the design defines no dark mode (design-tokens README, Known gaps). */}
         <StatusBar style="dark" />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg.canvas } }}>
-          <Stack.Protected guard={welcomeDone} redirectTo="welcome">
-            <Stack.Screen name="(tabs)" />
-          </Stack.Protected>
-          <Stack.Protected guard={!welcomeDone} redirectTo="(tabs)">
-            <Stack.Screen name="welcome" />
-          </Stack.Protected>
-          <Stack.Protected guard={!signedIn} redirectTo="(tabs)">
-            <Stack.Screen name="sign-in" />
-          </Stack.Protected>
-          <Stack.Screen name="city" />
-        </Stack>
+        <Navigator />
       </SessionProvider>
     </LocaleProvider>
+  );
+}
+
+function Navigator() {
+  const { welcomeDone } = useShellPreferences();
+  const signedIn = useSession().session !== null;
+  return (
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg.canvas } }}>
+      <Stack.Protected guard={welcomeDone} redirectTo="welcome">
+        <Stack.Screen name="(tabs)" />
+      </Stack.Protected>
+      <Stack.Protected guard={!welcomeDone} redirectTo="(tabs)">
+        <Stack.Screen name="welcome" />
+      </Stack.Protected>
+      <Stack.Protected guard={!signedIn} redirectTo="(tabs)">
+        <Stack.Screen name="sign-in" />
+      </Stack.Protected>
+      <Stack.Screen name="city" />
+    </Stack>
   );
 }

@@ -111,6 +111,74 @@ describe('loadCachedResource', () => {
       expect(await cache.read(resource, 'k')).toBeNull();
     });
 
+    // Security review of PR #65: A signs out; while the wipe runs, a mounted screen refreshes
+    // (useCachedResource runs again when the network status changes). Its answer arrives after the
+    // wipe, and must not be readable when B signs in.
+    it('a refresh started DURING sign-out is neither saved nor readable in the next session', async () => {
+      const cipher = new TestCipher();
+      const store = new MemoryCacheStore();
+      const cache = new OfflineCache({ store, cipher, now: () => t0 });
+      let finishDestroy: () => void = () => undefined;
+      const destroy = cipher.destroyKey.bind(cipher);
+      jest.spyOn(cipher, 'destroyKey').mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (finishDestroy = resolve));
+        await destroy();
+      });
+      const clearing = cache.clear(); // A signs out; the wipe pauses while the key is destroyed
+      const pending = pendingFetch();
+      const updates: ResourceState<{ n: number }>[] = [];
+      const loading = loadCachedResource({
+        cache,
+        resource,
+        key: 'k',
+        fetch: pending.fetch,
+        networkStatus: 'online',
+        now: () => t1,
+        onUpdate: (state) => updates.push(state),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0)); // the request is on the network
+
+      finishDestroy();
+      await clearing; // the wipe is done
+      pending.resolve({ n: 1 }); // A's answer arrives after it
+      await loading;
+
+      // B signs in: nothing of A's is there.
+      expect(await cache.read(resource, 'k')).toBeNull();
+      expect(store.rows.size).toBe(0);
+      expect(pending.signal()?.aborted).toBe(true);
+      expect(updates).toEqual([]);
+    });
+
+    it('a saved copy is not shown while sign-out runs', async () => {
+      const cipher = new TestCipher();
+      const cache = new OfflineCache({ store: new MemoryCacheStore(), cipher, now: () => t0 });
+      await cache.write(resource, 'k', { n: 1 });
+      let finishDestroy: () => void = () => undefined;
+      const destroy = cipher.destroyKey.bind(cipher);
+      jest.spyOn(cipher, 'destroyKey').mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (finishDestroy = resolve));
+        await destroy();
+      });
+      const clearing = cache.clear();
+
+      const updates = await run(cache, null, 'offline');
+
+      expect(updates).toEqual([{ status: 'error', error: expect.any(ApiNotConfiguredError) }]);
+      finishDestroy();
+      await clearing;
+    });
+
+    it('saves with the epoch it read before fetching', async () => {
+      const cache = newCache();
+      const epoch = cache.epoch;
+      const write = jest.spyOn(cache, 'write');
+
+      await run(cache, async () => ({ n: 1 }));
+
+      expect(write).toHaveBeenCalledWith(resource, 'k', { n: 1 }, { epoch });
+    });
+
     it('leaving the screen aborts it, and its answer is not saved', async () => {
       const cache = newCache();
       const pending = pendingFetch();

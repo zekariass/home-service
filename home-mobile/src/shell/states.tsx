@@ -11,6 +11,7 @@ import { ApiError } from '@/api/client';
 import { ApiNotConfiguredError } from '@/cache/cached-resource';
 import { useT } from '@/i18n/locale';
 import { useNetworkStatus } from '@/network/network-status';
+import { useServices } from '@/services/app-services';
 import { Banner, Button, Card, EmptyState, ErrorState, Skeleton } from '@/ui/components';
 import { EMPTY_ICON_SCALE, type IconName } from '@/ui/icon';
 import { componentSize } from '@/ui/metrics';
@@ -33,15 +34,24 @@ export function OfflineNotice() {
 export function LoadError({ error, onRetry }: { readonly error: unknown; readonly onRetry: () => void }) {
   const t = useT('mobileShell');
   const common = useT('common');
+  const { isDevelopment } = useServices();
   const notConfigured = error instanceof ApiNotConfiguredError;
   const reference = error instanceof ApiError ? error.correlationId : undefined;
+  // Customers never see environment variable names; only a development build says what to set.
+  const detail = notConfigured
+    ? isDevelopment
+      ? t('error.notConfiguredDetail')
+      : undefined
+    : reference === undefined
+      ? undefined
+      : t('error.reference', { reference });
   return (
     <ErrorState
       title={t('error.title')}
       body={notConfigured ? t('error.notConfigured') : t('error.body')}
       retryLabel={common('actions.retry')}
       onRetry={notConfigured ? undefined : onRetry}
-      reference={reference === undefined ? undefined : t('error.reference', { reference })}
+      reference={detail}
     />
   );
 }

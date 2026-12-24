@@ -57,6 +57,8 @@ export default function HomeTab() {
     );
   }
 
+  // OPEN-QUESTION: the approved trust and vetting copy (Q27: provider vetting is off by default in
+  // production, PR #62; https://github.com/zekariass/home-service/pull/65). Until then the steps make no vetting or training claim.
   const steps = [
     { icon: 'edit', title: t('home.step.request.title'), body: t('home.step.request.body') },
     { icon: 'shieldCheck', title: t('home.step.assign.title'), body: t('home.step.assign.body') },

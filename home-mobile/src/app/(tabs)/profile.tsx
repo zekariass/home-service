@@ -17,7 +17,10 @@ import { Screen } from '@/ui/screen';
 export default function ProfileTab() {
   const t = useT('mobileShell');
   const router = useRouter();
-  const { session, signOut } = useSession();
+  const { session, signingOut, signOut } = useSession();
+  // While sign-out's wipe runs the session is already gone; the button stays, disabled, until
+  // the device is clean, so the customer sees it is still signing out and cannot start it twice.
+  const showSignOut = session !== null || signingOut;
   return (
     <Screen appBar={<RootAppBar title={t('tabs.profile')} />}>
       <OfflineNotice />
@@ -37,10 +40,17 @@ export default function ProfileTab() {
           {session === null ? t('signedOut.profile') : t('profile.signedIn')}
         </AppText>
         <View style={{ gap: space[8] }}>
-          {session === null ? (
-            <Button label={t('actions.signIn')} onPress={() => router.push('/sign-in')} fullWidth testID="profile-sign-in" />
+          {showSignOut ? (
+            <Button
+              kind="tertiary"
+              label={t('actions.signOut')}
+              onPress={() => void signOut()}
+              disabled={signingOut}
+              fullWidth
+              testID="sign-out"
+            />
           ) : (
-            <Button kind="tertiary" label={t('actions.signOut')} onPress={() => void signOut()} fullWidth testID="sign-out" />
+            <Button label={t('actions.signIn')} onPress={() => router.push('/sign-in')} fullWidth testID="profile-sign-in" />
           )}
         </View>
       </Card>

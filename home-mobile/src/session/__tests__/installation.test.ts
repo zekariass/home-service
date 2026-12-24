@@ -22,7 +22,7 @@ describe('Installation (first-run marker)', () => {
     expect(services.secureStore.values.size).toBe(0);
     expect(services.preferenceStore.values.get(INSTALLATION_ID_KEY)).toBe('0b7c2d3e-0000-4000-8000-000000000002');
     // The earlier install's session is not loaded.
-    expect(await loadSessionAtStart(services)).toBeNull();
+    expect(await loadSessionAtStart(services)).toEqual({ status: 'signed-out' });
   });
 
   it('an existing install keeps its ID and its session', async () => {
@@ -30,7 +30,10 @@ describe('Installation (first-run marker)', () => {
     await services.sessions.startDevelopmentPlaceholder();
 
     expect(await services.installation.ensure()).toBe('0b7c2d3e-0000-4000-8000-000000000001');
-    expect(await loadSessionAtStart(services)).toEqual(expect.objectContaining({ kind: 'development-placeholder' }));
+    expect(await loadSessionAtStart(services)).toEqual({
+      status: 'signed-in',
+      session: expect.objectContaining({ kind: 'development-placeholder' }),
+    });
   });
 
   it('fails closed when the marker cannot be read: no session loads', async () => {
@@ -40,7 +43,7 @@ describe('Installation (first-run marker)', () => {
 
     expect(await services.installation.ensure()).toBeNull();
     expect(await sessionsAllowed(services)).toBe(false);
-    expect(await loadSessionAtStart(services)).toBeNull();
+    expect(await loadSessionAtStart(services)).toEqual({ status: 'unavailable' });
   });
 
   it('fails closed on a fresh install whose left-over secure storage cannot be wiped, and records no marker', async () => {
@@ -50,6 +53,6 @@ describe('Installation (first-run marker)', () => {
 
     expect(await services.installation.ensure()).toBeNull();
     expect(services.preferenceStore.values.has(INSTALLATION_ID_KEY)).toBe(false);
-    expect(await loadSessionAtStart(services)).toBeNull();
+    expect(await loadSessionAtStart(services)).toEqual({ status: 'unavailable' });
   });
 });

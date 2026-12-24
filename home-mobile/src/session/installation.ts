@@ -1,12 +1,19 @@
-// The first-run marker. On iOS, Keychain items (expo-secure-store) survive uninstalling the
-// app, while the app's SQLite database does not. So a database without the marker means a fresh
-// install (or a restore onto a new phone): whatever secure storage still holds belongs to an
-// earlier install and is wiped before anything reads it. Android removes secure storage on
-// uninstall, and the expo-secure-store plugin keeps it out of Auto Backup, so there the wipe
-// finds nothing.
+// The first-run marker: a random installation ID in the app's SQLite database.
 //
-// The marker is a random installation ID. P1.M1 sends it as the `deviceId` of sign-in and token
-// refresh (identity.yaml), so a session stays bound to this install.
+// Why it exists: on iOS, Keychain items (expo-secure-store) can outlive the app, while its
+// database does not survive an uninstall. So a database without the marker means a fresh
+// install, and whatever secure storage still holds belongs to an earlier one: it is wiped
+// before anything reads it.
+//
+// What it does NOT prove. On iOS the database, marker and installation ID included, IS part of
+// iCloud and device backups, while this app's Keychain items (WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+// secure-store.ts) are not. A restore onto a new iPhone therefore brings the marker and the
+// same installation ID, with an empty Keychain. Android does not back the database up: the
+// expo-secure-store plugin's backup rules include only shared preferences (and exclude secure
+// storage), so there a restore starts without the marker and the wipe finds nothing.
+// FOLLOW-UP (P1.M1, PR #65): the installation ID is sent as the `deviceId` of sign-in and token
+// refresh (identity.yaml), so device binding must not rely on it alone; for example, regenerate
+// it when secure storage is found empty while the marker exists.
 import type { PreferenceStore } from '@/preferences/preferences';
 
 import type { SecureKeyValueStore } from './secure-store';

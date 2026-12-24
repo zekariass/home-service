@@ -9,6 +9,10 @@ export interface PreferenceStore {
 }
 
 /**
+ * OPEN-QUESTION: the default language of a new customer (https://github.com/zekariass/home-service/pull/65, "Open questions"). The design
+ * does not settle it (the provider app starts in Amharic); until it is decided, this follows
+ * the approved frame.
+ *
  * The language before the customer picks one on the welcome screen. The approved frame
  * "Customer mobile / 01 Welcome / Language and market / Default" shows English selected, with
  * Amharic one tap away; the choice is the first thing the screen asks.

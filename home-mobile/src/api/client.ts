@@ -2,9 +2,10 @@
 // @home-service/api-client. Tuned for slow, unstable 3G (Design §16): a timeout per attempt,
 // and retries with exponential backoff for requests that are safe to repeat.
 //
-// Only GET is implemented, and the retry loop is GET's own. Writes (accepting a job offer in
-// P1.K1, check-in in P1.K2) must not inherit it: make retrying an explicit per-call option that
-// is allowed only together with an Idempotency-Key, and test that a write without one is sent once.
+// Only GET is implemented, and the retry loop is GET's own. Writes (sign-in in P1.M1, a booking
+// request and its payment in P1.M3) must not inherit it: make retrying an explicit per-call
+// option that is allowed only together with an Idempotency-Key, and test that a write without
+// one is sent once.
 import type { ApiPath, Schema, paths } from '@home-service/api-client';
 
 import type { ApiConfig } from '@/config/api-config';

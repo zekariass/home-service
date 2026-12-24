@@ -35,13 +35,15 @@ export default function WelcomeScreen() {
           }}>
           <Icon name="homeLarge" tint={color.icon.brand} />
         </View>
-        {/* OPEN-QUESTION (D3, Plan §3; https://github.com/zekariass/home-service/pull/65): the brand name. A placeholder from i18n until it is decided. */}
+        {/* OPEN-QUESTION: the brand name (D3, Plan §3; https://github.com/zekariass/home-service/pull/65). A placeholder from i18n until it is decided. */}
         <AppText variant="titleL" color={color.text.brand}>
           {t('brand.placeholderName')}
         </AppText>
         <AppText variant="titleM" accessibilityRole="header">
           {t('welcome.title')}
         </AppText>
+        {/* OPEN-QUESTION: the approved trust and vetting copy (Q27: provider vetting is off by default
+            in production, PR #62; https://github.com/zekariass/home-service/pull/65). Until then welcome.body makes no vetting or training claim. */}
         <AppText variant="bodyM" color={color.text.secondary}>
           {t('welcome.body')}
         </AppText>

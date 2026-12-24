@@ -33,6 +33,7 @@ export function createDeviceServices(): AppServices {
     preferences,
     sessionWipe: new SessionWipe({ sessions, cache, preferences, secureStore: deviceSecureStore }),
     installation: new Installation({ preferences, secureStore: deviceSecureStore, secureKeys: SECURE_STORE_KEYS, newId: randomUUID }),
+    isDevelopment: __DEV__,
     now,
   };
 }

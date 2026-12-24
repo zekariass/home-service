@@ -21,6 +21,8 @@ export interface AppServices {
   readonly sessionWipe: SessionWipe;
   /** The first-run marker and installation ID (P1.M1's `deviceId`). */
   readonly installation: Installation;
+  /** `__DEV__`: a development build. Release builds show no developer detail and no placeholder sign-in. */
+  readonly isDevelopment: boolean;
   readonly now: () => Date;
 }
 

@@ -153,7 +153,8 @@ export function createTestServices(
     config: { baseUrl: 'https://api.example.test', market: 'ET' },
   };
   const cache = new OfflineCache({ store, cipher, now });
-  const sessions = new SessionStore(secureStore, options.isDevelopment ?? true, now);
+  const isDevelopment = options.isDevelopment ?? true;
+  const sessions = new SessionStore(secureStore, isDevelopment, now);
   return {
     api: apiConfig.ok
       ? createApiClient({
@@ -174,6 +175,7 @@ export function createTestServices(
       secureKeys: SECURE_STORE_KEYS,
       newId: () => '0b7c2d3e-0000-4000-8000-000000000002',
     }),
+    isDevelopment,
     now,
     store,
     cipher,

@@ -10,7 +10,12 @@
     "android": {
       "predictiveBackGestureEnabled": false
     },
-    "plugins": ["expo-router", "expo-splash-screen", "expo-secure-store", "expo-sqlite"],
+    "plugins": [
+      "expo-router",
+      "expo-splash-screen",
+      ["expo-secure-store", { "faceIDPermission": false }],
+      "expo-sqlite"
+    ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true

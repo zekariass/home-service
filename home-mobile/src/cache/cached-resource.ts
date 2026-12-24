@@ -1,6 +1,7 @@
 // Cache-then-network loading: show what is saved at once, refresh it when the network allows,
 // and keep showing the saved copy if the refresh fails (Design States page, "Offline: keep
-// cached content readable"). P1.K1 uses this for job details.
+// cached content readable"). Home uses it for the catalogue and cities; P1.M2 to P1.M4 use it
+// for services, bookings, visits and receipts (personal ones with `personal: true`).
 import { useCallback, useEffect, useState } from 'react';
 
 import type { NetworkStatus } from '@/network/network-status';

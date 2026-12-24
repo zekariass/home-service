@@ -64,5 +64,7 @@
   "signIn.developmentTitle",
   "signIn.developmentNote",
   "signIn.failed.title",
-  "signIn.failed.body"
+  "signIn.failed.body",
+  "error.notConfiguredDetail",
+  "a11y.titleWithSubtitle"
 ]

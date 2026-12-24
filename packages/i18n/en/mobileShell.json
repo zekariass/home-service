@@ -6,7 +6,7 @@
   "tabs.support": "Support",
   "tabs.profile": "Profile",
   "welcome.title": "Trusted help at home, arranged for you",
-  "welcome.body": "We vet, train and assign the provider. You choose the service and pay in the app.",
+  "welcome.body": "We assign a provider and take care of the details. You choose the service and pay in the app.",
   "welcome.language": "Language · ቋንቋ",
   "welcome.city": "Your city",
   "welcome.getStarted": "Get started",
@@ -29,7 +29,7 @@
   "home.step.request.title": "Tell us what you need",
   "home.step.request.body": "Choose a service and answer a few questions.",
   "home.step.assign.title": "We confirm and assign",
-  "home.step.assign.body": "We send the price and arrange a vetted, trained provider.",
+  "home.step.assign.body": "We send the price and assign a provider.",
   "home.step.pay.title": "Pay in the app",
   "home.step.pay.body": "Pay with the methods offered in your market.",
   "bookings.empty.title": "No bookings yet",
@@ -51,7 +51,8 @@
   "offline.body": "Saved information is shown. It updates when you are back online.",
   "error.title": "We could not load this",
   "error.body": "Check your connection and try again.",
-  "error.notConfigured": "The app does not know the server address or market yet. Set EXPO_PUBLIC_API_BASE_URL and EXPO_PUBLIC_MARKET.",
+  "error.notConfigured": "This version of the app cannot connect yet. Please update the app or try again later.",
+  "error.notConfiguredDetail": "Development build: set EXPO_PUBLIC_API_BASE_URL and EXPO_PUBLIC_MARKET in home-mobile/.env.",
   "error.reference": "Error reference {reference} (share with support)",
   "actions.back": "Back",
   "actions.signIn": "Sign in",
@@ -64,5 +65,6 @@
   "signIn.developmentTitle": "Development build",
   "signIn.developmentNote": "This button exists only in development builds. It stores a placeholder session, not a real one.",
   "signIn.failed.title": "We could not sign you in",
-  "signIn.failed.body": "The last session on this phone is still being removed. Try again in a moment."
+  "signIn.failed.body": "The last session on this phone is still being removed. Try again in a moment.",
+  "a11y.titleWithSubtitle": "{title}, {subtitle}"
 }

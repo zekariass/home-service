@@ -8,8 +8,9 @@ export interface ApiConfig {
   readonly baseUrl: string;
   /**
    * Market code sent as the provisional `X-Market` header (contracts/openapi/modules/shared.yaml).
-   * P0.12 replaces the header with the signed-in user's market; real provider sign-in (P1.K1)
-   * then takes the market from the session instead.
+   * P0.12 replaces the header with the signed-in user's market; customer sign-in (P1.M1) then
+   * takes the market from the session instead. It also names the market whose catalogue and
+   * cities the app shows (`GET /api/v1/markets/{code}/...`).
    */
   readonly market: string | undefined;
 }

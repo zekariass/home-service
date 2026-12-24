@@ -3,8 +3,8 @@
 // the Ethiopic font, the five tabs, home's categories from the catalogue API (with the market in
 // the path and the X-Market header), the shared loading, empty, error and offline states, the
 // signed-out shell, the placeholder sign-in with its error message, and sign-out.
-import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
-import { StyleSheet, type TextStyle } from 'react-native';
+import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import { AppState, StyleSheet, type AppStateStatus, type NativeEventSubscription, type TextStyle } from 'react-native';
 
 import { categoriesResource, citiesResource, marketResource } from '@/markets/reference-data';
 import type { NetworkStatus } from '@/network/network-status';
@@ -72,6 +72,8 @@ describe('customer app shell', () => {
     expect(await screen.findByText('Trusted help at home, arranged for you')).toBeOnTheScreen();
     expect(screen).toHavePathname('/welcome');
     expect(screen.getByText('home-service')).toBeOnTheScreen();
+    // No vetting or training claim until the copy is approved (Q27; security review of PR #65).
+    expect(screen.getByText('We assign a provider and take care of the details. You choose the service and pay in the app.')).toBeOnTheScreen();
     expect(fontFamilyOf(screen.getByText('አማርኛ'))).toBe('Menbere_600SemiBold');
     expect(fontFamilyOf(screen.getByText('English'))).toBe('Figtree_600SemiBold');
     expect(screen.getByTestId('language-en')).toBeSelected();
@@ -89,6 +91,9 @@ describe('customer app shell', () => {
     // English stays in its own script on the switch.
     expect(fontFamilyOf(screen.getByText('English'))).toBe('Figtree_600SemiBold');
     await waitFor(() => expect(mockServices.preferenceStore.values.get('locale')).toBe('am'));
+    // Each card's spoken label is one message in the card's own language (Amharic separator ፣).
+    expect(screen.getByLabelText('አማርኛ፣ መተግበሪያውን በአማርኛ')).toBeOnTheScreen();
+    expect(screen.getByLabelText('English, Use the app in English')).toBeOnTheScreen();
   });
 
   it('the city chip opens the cities from the API; the choice shows with the market currency', async () => {
@@ -196,13 +201,23 @@ describe('customer app shell', () => {
     expect(mockServices.fetch).not.toHaveBeenCalled();
   });
 
-  it('a build without an API address explains that, and offers no retry', async () => {
+  it('a development build without an API address says what to set, and offers no retry', async () => {
     mockServices = createTestServices({ apiConfig: { ok: false, reason: 'missing-base-url' } });
     await returning('en');
     await renderRouter('./src/app', { initialUrl: '/' });
 
-    expect(await screen.findByText(/Set EXPO_PUBLIC_API_BASE_URL/)).toBeOnTheScreen();
+    expect(await screen.findByText('This version of the app cannot connect yet. Please update the app or try again later.')).toBeOnTheScreen();
+    expect(screen.getByText(/set EXPO_PUBLIC_API_BASE_URL/)).toBeOnTheScreen();
     expect(screen.queryByTestId('retry')).toBeNull();
+  });
+
+  it('a release build without an API address names no environment variable', async () => {
+    mockServices = createTestServices({ apiConfig: { ok: false, reason: 'missing-base-url' }, isDevelopment: false });
+    await returning('am');
+    await renderRouter('./src/app', { initialUrl: '/' });
+
+    expect(await screen.findByText('ይህ የመተግበሪያው ስሪት ገና መገናኘት አይችልም። እባክዎ መተግበሪያውን ያዘምኑ ወይም ቆይተው ይሞክሩ።')).toBeOnTheScreen();
+    expect(screen.queryByText(/EXPO_PUBLIC/)).toBeNull();
   });
 
   it('signed out: the account tabs say what signing in shows, and offer sign-in', async () => {
@@ -292,5 +307,55 @@ describe('customer app shell', () => {
 
     expect(await screen.findByTestId('profile-sign-in')).toBeOnTheScreen();
     expect(screen.queryByTestId('sign-out')).toBeNull();
+  });
+  // Security review of PR #65, must-fix 1 (a): nothing of the session is used once sign-out starts.
+  it('sign-out drops the session at once; the button stays disabled until the wipe is done', async () => {
+    await returning('en');
+    await signInPlaceholder();
+    let finishDestroy: () => void = () => undefined;
+    const destroy = mockServices.cipher.destroyKey.bind(mockServices.cipher);
+    jest.spyOn(mockServices.cipher, 'destroyKey').mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (finishDestroy = resolve));
+      await destroy();
+    });
+    await renderRouter('./src/app', { initialUrl: '/profile' });
+
+    await fireEvent.press(await screen.findByTestId('sign-out'));
+
+    expect(await screen.findByText('Sign in to see your account, addresses and preferences.')).toBeOnTheScreen();
+    expect(screen.getByTestId('sign-out')).toBeDisabled();
+    expect(mockServices.cache.locked).toBe(true);
+    await fireEvent.press(screen.getByRole('tab', { name: 'Bookings' }));
+    expect(await screen.findByText('Sign in to see your bookings and visits.')).toBeOnTheScreen();
+
+    await act(async () => finishDestroy());
+    await fireEvent.press(screen.getByRole('tab', { name: 'Profile' }));
+    expect(await screen.findByTestId('profile-sign-in')).toBeOnTheScreen();
+    expect(mockServices.cache.locked).toBe(false);
+    expect(mockServices.secureStore.values.has(SESSION_KEY)).toBe(false);
+  });
+
+  it('re-checks the session when the app becomes active after a start that could not read it (iOS, locked phone)', async () => {
+    await returning('en');
+    await signInPlaceholder();
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((type, listener) => {
+      if (type === 'change') {
+        listeners.push(listener as (state: AppStateStatus) => void);
+      }
+      return { remove: () => undefined } as NativeEventSubscription;
+    });
+    const becomeActive = () => act(async () => listeners.forEach((listener) => listener('active')));
+    // Started in the background while the phone is locked: the Keychain cannot be read.
+    const locked = jest.spyOn(mockServices.secureStore, 'get').mockRejectedValue(new Error('User interaction is not allowed'));
+    await renderRouter('./src/app', { initialUrl: '/profile' });
+    expect(await screen.findByTestId('profile-sign-in')).toBeOnTheScreen();
+
+    await becomeActive(); // still locked: still signed out (fail closed)
+    expect(screen.getByTestId('profile-sign-in')).toBeOnTheScreen();
+
+    locked.mockRestore(); // unlocked
+    await becomeActive();
+    expect(await screen.findByTestId('sign-out')).toBeOnTheScreen();
   });
 });

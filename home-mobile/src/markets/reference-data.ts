@@ -82,9 +82,8 @@ export function fetchCategories(api: ApiClient, code: string, signal?: AbortSign
 /**
  * The text in the UI language.
  *
- * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/65, "Open questions"; Figma Handoff, "Open questions register",
- * Localisation: "English fallback rule"): what to show when an item has no text in the UI
- * language. Until it is decided, the item's first text (the API orders them by language code)
+ * OPEN-QUESTION: what to show when an item has no text in the UI language (https://github.com/zekariass/home-service/pull/65,
+ * "Open questions"; Figma Handoff, "Open questions register", Localisation: "English fallback rule"). Until it is decided, the item's first text (the API orders them by language code)
  * or the given fallback is shown, so the item is never blank.
  */
 export function inLocale<T extends { readonly language: string }>(texts: readonly T[], locale: Locale): T | undefined {
