@@ -1,5 +1,5 @@
 # CI for every pull request and every push to main (Plan P0.03).
-# The job names (api, website, admin, mobile, packages, migrations, contract) are meant to become the required status
+# The job names (api, website, admin, mobile, provider, packages, migrations, contract) are meant to become the required status
 # checks on main once the owner enables branch protection (task H.4). Renaming a job then
 # breaks branch protection, so change job names together with the repository settings.
 #
@@ -22,7 +22,7 @@ concurrency:
 permissions:
   contents: read
 
-# In the website, admin, mobile and packages jobs every check runs once the install succeeded, even
+# In the website, admin, mobile, provider and packages jobs every check runs once the install succeeded, even
 # if an earlier check failed, so one run reports all lint, type, test and build errors.
 env:
   NEXT_TELEMETRY_DISABLED: '1'
@@ -174,6 +174,40 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: home-mobile
         run: npx expo export --platform web
+
+  # The provider app (home-provider/, P0.09): lint, typecheck, unit and component tests (Jest
+  # with jest-expo, including the shell rendered in Amharic), and an Android export that bundles
+  # the whole app with Metro and Hermes, with no native toolchain. The app has no web target.
+  provider:
+    name: provider
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install
+        id: install
+        run: npm ci
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: home-provider
+        run: npx expo lint
+      - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run provider:typecheck
+      - name: Test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run provider:test
+      - name: Build (Android export)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: home-provider
+        run: npx expo export --platform android
 
   # The shared packages in packages/: typecheck, unit tests, and the message catalogue
   # check (every key English has exists in Amharic, valid ICU, same arguments, a review

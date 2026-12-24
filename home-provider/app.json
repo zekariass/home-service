@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "home-provider",
+    "slug": "home-provider",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "homeprovider",
+    "platforms": ["android", "ios"],
+    "userInterfaceStyle": "light",
+    "android": {
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": ["expo-router", "expo-splash-screen", "expo-secure-store", "expo-sqlite"],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

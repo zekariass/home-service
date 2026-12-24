@@ -1,0 +1,8 @@
+{
+  "title": "Sign in",
+  "placeholder.heading": "Sign-in is not ready yet",
+  "placeholder.body": "Signing in with your phone number and an SMS code comes in a later version of the app.",
+  "placeholder.developmentOnly": "Continue without signing in (development only)",
+  "placeholder.developmentNote": "This button exists only in development builds. It stores a placeholder session, not a real one.",
+  "placeholder.developmentTitle": "Development build"
+}
