@@ -2,14 +2,16 @@
   "name": "@home-service/design-tokens",
   "version": "0.0.0",
   "private": true,
-  "description": "Placeholder design tokens (colour, spacing, radius, typography) shared by the home-service apps",
+  "description": "Design tokens (colour, spacing, radius, size, typography, elevation) from the approved Figma file, shared by the home-service apps",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./tokens.css": "./tokens.css"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "generate": "vitest run test/css.test.ts --update"
   },
   "devDependencies": {
     "typescript": "~6.0.3",
