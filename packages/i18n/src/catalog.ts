@@ -4,13 +4,16 @@
 //
 // English is the reference: its keys define each namespace. `satisfies CatalogShape` makes
 // the typecheck fail when another language lacks a key that English has.
+import enCalendar from '../en/calendar.json';
 import enCommon from '../en/common.json';
+import amCalendar from '../am/calendar.json';
 import amCommon from '../am/common.json';
 
 /** The languages this package has messages for, English (the reference) first. */
 export const locales = ['en', 'am'] as const;
 
 export const en = {
+  calendar: enCalendar,
   common: enCommon,
 };
 
@@ -20,6 +23,7 @@ export type CatalogShape = {
 };
 
 export const am = {
+  calendar: amCalendar,
   common: amCommon,
 } satisfies CatalogShape;
 
