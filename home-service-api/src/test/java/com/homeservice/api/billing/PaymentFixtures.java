@@ -3,7 +3,6 @@ package com.homeservice.api.billing;
 import static com.homeservice.api.billing.BillingFixtures.ETHIOPIA;
 import static com.homeservice.api.billing.BillingFixtures.STAFF;
 import static com.homeservice.api.billing.BillingFixtures.inEthiopia;
-import static org.awaitility.Awaitility.await;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -137,46 +136,38 @@ final class PaymentFixtures {
 
 	/**
 	 * Waits until the fake gateway's webhooks are all processed and no event publication about the
-	 * test's intents or their attempts is still incomplete: the asynchronous steps are done.
+	 * test's intents or their attempts is still incomplete: the asynchronous steps are done
+	 * ({@link ListenerCompletion}). Fails at once when one of their listeners failed.
 	 */
 	void awaitQuiet() {
-		await().atMost(TIMEOUT).pollInterval(Duration.ofMillis(100)).until(() -> {
-			long waiting = this.jdbc
-				.sql("SELECT count(*) FROM shared_webhook_inbox WHERE source = 'fake' AND status = 'RECEIVED'")
-				.query(Long.class)
-				.single();
-			return waiting == 0 && incompletePublications() == 0;
-		});
+		ListenerCompletion.awaitFinished(this.jdbc, TIMEOUT, this::intentsAndAttempts, () -> this.jdbc
+			.sql("SELECT count(*) FROM shared_webhook_inbox WHERE source = 'fake' AND status = 'RECEIVED'")
+			.query(Long.class)
+			.single() == 0);
 	}
 
-	private long incompletePublications() {
-		long incomplete = 0;
+	/** The test's intents and their attempts, which the events of their listeners name. */
+	private List<UUID> intentsAndAttempts() {
+		List<UUID> ids = new ArrayList<>(this.intentIds);
 		for (UUID intentId : this.intentIds) {
-			List<String> ids = new ArrayList<>();
-			ids.add(intentId.toString());
-			this.jdbc.sql("SELECT id FROM payment_attempts WHERE intent_id = :intent")
+			ids.addAll(this.jdbc.sql("SELECT id FROM payment_attempts WHERE intent_id = :intent")
 				.param("intent", intentId)
 				.query(UUID.class)
-				.list()
-				.forEach(id -> ids.add(id.toString()));
-			for (String id : ids) {
-				incomplete += this.jdbc
-					.sql("SELECT count(*) FROM event_publication WHERE completion_date IS NULL "
-							+ "AND serialized_event LIKE :id")
-					.param("id", "%" + id + "%")
-					.query(Long.class)
-					.single();
-			}
+				.list());
 		}
-		return incomplete;
+		return ids;
 	}
 
 	/**
 	 * Waits for the asynchronous steps, then deletes the intents the test made with their attempts,
-	 * invoice shares and timers. Status history, ledger entries and allocations stay.
+	 * invoice shares and timers. Status history, ledger entries and allocations stay. If a listener
+	 * failed or the wait timed out, it still deletes, and then rethrows.
 	 */
 	void deleteCreated() {
-		awaitQuiet();
+		ListenerCompletion.thenCleanUp(this::awaitQuiet, this::deleteRows);
+	}
+
+	private void deleteRows() {
 		for (UUID intentId : this.intentIds) {
 			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id = :intent").param("intent", intentId).update();
 			// One statement: the intent and its attempts reference each other.

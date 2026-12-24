@@ -66,6 +66,9 @@ public final class BillingFixtures {
 	/** Illustrative monthly fee of a placement. */
 	public static final Money MONTHLY_FEE = Money.of("9000.00", "ETB");
 
+	/** How long the clean-up waits for the event listeners of a test's records to finish. */
+	private static final Duration LISTENERS_TIMEOUT = Duration.ofSeconds(30);
+
 	private final AgreementService agreements;
 
 	private final JdbcClient jdbc;
@@ -142,8 +145,19 @@ public final class BillingFixtures {
 	 * Deletes the agreements the test made with their rows, and every timer of them, of their
 	 * billing schedules and of their invoices, so no timer fires in a later test. Invoices, credit
 	 * notes, payment allocations and billing schedules stay (the first three cannot be deleted).
+	 * <p>
+	 * First it waits for the asynchronous listeners of every event about these agreements and
+	 * their invoices to finish ({@link ListenerCompletion}). A test can end while one still runs:
+	 * settling an invoice makes {@code InvoiceTimerCancellation} cancel its timers and
+	 * {@code AgreementActivation} confirm the agreement after the commit. Deleting their rows
+	 * meanwhile deadlocked on the timer rows, or made the listener fail on a missing agreement. If a
+	 * listener failed or the wait timed out, it still deletes, and then rethrows.
 	 */
 	public void deleteCreated() {
+		ListenerCompletion.thenCleanUp(this::awaitListeners, this::deleteRows);
+	}
+
+	private void deleteRows() {
 		for (UUID agreementId : this.agreementIds) {
 			Map<String, Object> ids = Map.of("agreement", agreementId);
 			this.jdbc.sql("""
@@ -160,6 +174,22 @@ public final class BillingFixtures {
 			this.jdbc.sql("DELETE FROM agreements WHERE id = :agreement").params(ids).update();
 		}
 		this.agreementIds.clear();
+	}
+
+	private void awaitListeners() {
+		ListenerCompletion.awaitFinished(this.jdbc, LISTENERS_TIMEOUT, this::agreementsAndInvoices, () -> true);
+	}
+
+	/** The test's agreements and their invoices, which the events of their listeners name. */
+	private List<UUID> agreementsAndInvoices() {
+		List<UUID> ids = new ArrayList<>(this.agreementIds);
+		for (UUID agreementId : this.agreementIds) {
+			ids.addAll(this.jdbc.sql("SELECT id FROM invoices WHERE agreement_id = :agreement")
+				.param("agreement", agreementId)
+				.query(UUID.class)
+				.list());
+		}
+		return ids;
 	}
 
 }

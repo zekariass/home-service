@@ -391,6 +391,23 @@ spring:
   data:
     redis:
       host: localhost
+  modulith:
+    events:
+      # The staleness monitor is off in tests: it measures a publication's age with the application
+      # Clock, which tests move on by hours or days, so it would mark a listener that is still
+      # running FAILED (and housekeeping would deliver it again). Spring Modulith starts the
+      # monitor only when one of these durations is set. A failed publication stays FAILED; the
+      # billing fixtures fail on it (billing.ListenerCompletion in the test sources).
+      staleness:
+        published: ""
+        processing: ""
+        resubmitted: ""
+
+# No scheduled resubmission or purge in tests, for the same reason (EventPublicationHousekeeping).
+# OutboxIntegrationTest resubmits explicitly.
+homeservice:
+  events:
+    housekeeping-enabled: false
 
 home-service:
   environment: test
