@@ -1,0 +1,67 @@
+package com.homeservice.api.scheduling.agreement;
+
+import java.time.ZoneId;
+import java.util.Objects;
+import java.util.UUID;
+
+import org.jspecify.annotations.Nullable;
+
+import com.homeservice.api.administration.versioning.ConfigVersionRef;
+import com.homeservice.api.shared.money.Money;
+
+/**
+ * An agreement to create from an accepted offer: what the booking module passes to
+ * {@link AgreementService#createFromAcceptedOffer}.
+ *
+ * @param offerId the accepted offer; one agreement per offer
+ * @param offerVersion the accepted version of the offer, from 1
+ * @param kind one-time order, recurring plan or placement
+ * @param payerCustomerId who pays
+ * @param recipientCustomerId who receives the service (the payer, or for example a relative)
+ * @param businessAccountId the business account, if any (Design §6.10)
+ * @param policyKey the key the service's policies are configured under, usually the service
+ * variant's code, for example {@code cleaning.deep}
+ * @param serviceTimeZone the IANA time zone of the service location
+ * @param schedule when the occurrences are: a {@link ScheduleRule.OneTime} for a one-time order,
+ * a {@link ScheduleRule.Weekly} otherwise
+ * @param agreedPrice the agreed price from the accepted offer: of one occurrence, or of one month
+ * for a placement. Aligned to its currency's minor unit. Until the pricing engine's price
+ * snapshots exist (P0.23) this amount is what policies are evaluated against.
+ * @param holidayRule what to do with a recurring slot on a public holiday, or {@code null} for
+ * the illustrative default ({@link HolidayRule})
+ */
+public record NewAgreement(UUID offerId, int offerVersion, AgreementKind kind, UUID payerCustomerId,
+		UUID recipientCustomerId, @Nullable UUID businessAccountId, String policyKey, ZoneId serviceTimeZone,
+		ScheduleRule schedule, Money agreedPrice, @Nullable HolidayRule holidayRule) {
+
+	public NewAgreement {
+		Objects.requireNonNull(offerId, "offerId");
+		if (offerVersion < 1) {
+			throw new IllegalArgumentException("The offer version must be at least 1: " + offerVersion);
+		}
+		Objects.requireNonNull(kind, "kind");
+		Objects.requireNonNull(payerCustomerId, "payerCustomerId");
+		Objects.requireNonNull(recipientCustomerId, "recipientCustomerId");
+		ConfigVersionRef.checkKey(policyKey);
+		Objects.requireNonNull(serviceTimeZone, "serviceTimeZone");
+		requireRuleFor(kind, schedule);
+		Objects.requireNonNull(agreedPrice, "agreedPrice");
+		if (agreedPrice.isNegative()) {
+			throw new IllegalArgumentException("The agreed price must not be negative: " + agreedPrice);
+		}
+	}
+
+	/**
+	 * Checks that the rule's shape fits the agreement's kind: a one-time order has exactly one
+	 * occurrence (Design §4.3), the others a weekly schedule.
+	 */
+	static void requireRuleFor(AgreementKind kind, ScheduleRule schedule) {
+		Objects.requireNonNull(schedule, "schedule");
+		boolean oneTime = schedule instanceof ScheduleRule.OneTime;
+		if (oneTime != (kind == AgreementKind.ONE_TIME_ORDER)) {
+			throw new IllegalArgumentException(
+					"A one-time order has a one-time schedule, and other agreements a weekly one: " + kind);
+		}
+	}
+
+}

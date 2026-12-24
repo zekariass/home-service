@@ -13,6 +13,12 @@
  * refund, overtime and replacement policies as versioned configuration, and
  * {@link com.homeservice.api.scheduling.policy.PolicyService} to evaluate them (Design §5.1,
  * §10.7).</li>
+ * <li>The {@code agreement} named interface ({@code scheduling.agreement}): agreements, their
+ * schedules, occurrences and change requests (Design §4.3, §15.7), through
+ * {@link com.homeservice.api.scheduling.agreement.AgreementService} (including
+ * {@code createFromAcceptedOffer}, the booking module's entry point) and
+ * {@link com.homeservice.api.scheduling.agreement.ChangeRequestService}. Its entities are in the
+ * internal {@code scheduling.persistence}.</li>
  * </ul>
  * <p>
  * Other modules use only the types in this package (and any sub-package marked as a
