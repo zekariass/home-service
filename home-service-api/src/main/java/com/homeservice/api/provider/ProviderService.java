@@ -55,7 +55,7 @@ public class ProviderService {
 
 	private static final Logger log = LoggerFactory.getLogger(ProviderService.class);
 
-	/** The unique index on the phone numbers of open records (V20261225_1100). */
+	/** The unique index on the phone numbers of open records (V20261225_1200). */
 	static final String OPEN_PHONE_NUMBER_CONSTRAINT = "providers_open_phone_number";
 
 	static final ReferenceCodeFormat REFERENCE_FORMAT = ReferenceCodeFormat.withPrefix("PV");
