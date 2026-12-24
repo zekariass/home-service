@@ -1,0 +1,713 @@
+# Contract of the notifications and communications module: the signed-in customer's notification
+# preferences, and push-device registration for the customer app and the provider app (Design
+# §6.3, §8.4, §11, §15.2, §15.6, §15.8, §16; Plan P1.W0-C, P1.M5). Owned by the communications
+# module. Not implemented yet: every operation is `x-implementation: planned` until P1.M5 (push
+# devices and the Expo push adapter) and the backend task for notification preferences implement
+# them and remove the marker. P1.W1 and P1.M1 to M5 build against the mock server meanwhile.
+#
+# WHAT MAIN ALREADY HAS (P0.14). The module exists on main: `NotificationService` (dispatch),
+# `NotificationPreferenceService` and `ChannelPolicy` (preferences and the critical-notice policy),
+# the table `customer_notification_preferences` (one row per customer and CHANNEL), the channels
+# `NotificationChannel` SMS, PUSH, EMAIL and IN_APP (no WhatsApp or Telegram), the critical
+# notification types and their minimum channels in application properties
+# (`home-service.communications.policy`: `critical-notification-types`, empty until decided;
+# `critical-minimum-channels` SMS and IN_APP), and ILLUSTRATIVE defaults with every channel on
+# (`default-enabled-channels`). Its open questions are issue #24.
+# This contract is the TARGET those records move to (Follow-ups, the preferences backend task):
+# preferences per (CATEGORY, CHANNEL) instead of per channel (a migration that adds a category to
+# `customer_notification_preferences`, a `NotificationCategory` enum, and a category for every
+# notification type); locked pairs and mandatory categories; and the critical types, minimum
+# channels and defaults moved from application properties to market configuration. Q4, Q5 and Q6
+# below are folded into issue #24, and this contract's placeholders SUPERSEDE #24's (in particular
+# the defaults: not every channel on, Q6).
+#
+# MODULE. Communications owns templates, channel adapters, reminders, dispatch and delivery
+# records (Design §15.2), so it owns what decides where a message goes: the preferences and the
+# devices. It calls customer (language, email and whether it is verified), identity (the account's
+# verified phone number, and whether a session is still active), provider, markets and shared;
+# it listens to other modules' events to send messages. The calls go one way: no module that it
+# calls calls it back. Main's port `RecipientDirectory` (the address of a recipient on a channel)
+# is implemented INSIDE communications, as an adapter over customer's, identity's and provider's
+# published services and communications' own push registrations; the owning modules do not
+# implement it (its Javadoc on main says they do and is out of date: Follow-ups), because that would
+# make them depend on communications. Identity reports explicit sign-outs and revocations with an
+# event (Follow-ups: identity publishes `SessionEnded` with the session and account IDs).
+#
+# Audience. Both paths act on the signed-in account, found from the access token; nothing names an
+# account. A customer or provider acts in the market of their token (an X-Market header naming
+# another market is answered with 403); staff tokens are answered with 403.
+# - /api/v1/notification-preferences: CUSTOMERS only (403 for providers). Provider categories (job
+#   offers, pay) come with the provider app (Follow-ups: P1.K1); until then main's
+#   `provider-channels` configuration applies.
+# - /api/v1/push-devices/current: customers and providers, the device of the caller's SESSION.
+#
+# CHANNELS AND CATEGORIES (Design §11).
+# - Channels, as main's `NotificationChannel`: PUSH (mobile apps, with a deep link), SMS, EMAIL
+#   (receipts and invoices; only once the customer's email is verified, customer.yaml Q8), and the
+#   IN-APP inbox. The inbox is not a switch here: "every notification, plus the history; always
+#   available" (Design §11), so every notification is in it whatever the preferences (main refuses
+#   to turn it off). WhatsApp and Telegram (Design §11: where the market supports them and the
+#   customer opted in; Telegram behind a feature flag) are Phase 2: they are added to the channel
+#   enum then, off until the customer opts in. A response lists only the switchable channels the
+#   market offers this customer now (`availableChannels`). OTP codes are not notifications:
+#   identity sends them by SMS (voice as a fallback) whatever the preferences.
+# - Categories (P1.W0-C proposal; Design §6.1, §6.3, §6.5, §11; for the owner to confirm in review):
+#     SECURITY             a new sign-in, a phone number change, an email set, changed or cleared,
+#                          a data-protection request made or cancelled (customer.yaml), a session
+#                          ended for safety
+#     REQUESTS_AND_OFFERS  request status, clarification questions, an offer sent, revised or
+#                          about to expire
+#     PAYMENTS             payment due, reminders before each cycle (§6.3), overdue, failed,
+#                          succeeded, refunds
+#     RECEIPTS             receipts and invoices
+#     VISITS               visit-day updates (provider assigned, en route, arrived, completed),
+#                          a replacement, a cancelled or rescheduled visit, a rating request
+#     PROMOTIONS           promotions, referral news and service updates (marketing)
+#   SECURITY notices go by SMS to the account's VERIFIED phone number (identity's), never to an
+#   email or a number given anywhere else, so a stolen session cannot silence them.
+# - Each (category, channel) pair is ENABLED or not. A LOCKED pair is always on and cannot be
+#   switched off (422 `preference_locked`). A MANDATORY category cannot have every one of its
+#   channels switched off (422 `mandatory_category`). Critical notices of a non-mandatory category
+#   (Design §11: "Critical notices (security, payment failure, visit cancellation) follow a defined
+#   minimum channel policy") are sent on its `criticalNoticeChannels` even where the customer
+#   switched them off, so the clients can say so next to the switches.
+#   OPEN-QUESTION (P1.W0-C, Q5; folded into issue #24): the design names the critical notices but
+#   not the minimum channel policy, and does not say whether receipts must be delivered (a legal
+#   question with Design §10.5 and §19 item 6). Placeholders (ILLUSTRATIVE market configuration
+#   `notificationPolicy`): SECURITY is mandatory with SMS locked (every security notice is
+#   critical); payment failures (PAYMENTS) and visit cancellations (VISITS) are sent by SMS whatever
+#   the switches (`criticalNoticeChannels: [SMS]`, main's `critical-minimum-channels` without the
+#   inbox, which is always on); RECEIPTS is mandatory (at least one channel stays on; receipts are
+#   always in the app and on the website too, billing.yaml listMyReceipts); PROMOTIONS is never
+#   mandatory or locked.
+#   OPEN-QUESTION (P1.W0-C, Q4; folded into issue #24): the marketing consent model (what counts
+#   as consent, the consent text and its version, how consent is proven and withdrawn, and for
+#   Phase 2 the WhatsApp opt-in; Design §13.1 "consent text", §16 "consent records", §19 item 7).
+#   Placeholder: PROMOTIONS is off on every channel until the customer switches a channel on; every
+#   change is kept with its time and the app it came from, as evidence of the choice, but no consent
+#   text version is recorded.
+#   OPEN-QUESTION (P1.W0-C, Q6; folded into issue #24, superseding main's every-channel-on
+#   default): the defaults of the other pairs (SMS costs money per message, Design §11, with a
+#   budget per market). Placeholder (ILLUSTRATIVE `notificationDefaults`): PUSH on for every
+#   non-marketing category; SMS on for SECURITY, PAYMENTS and VISITS; EMAIL on for RECEIPTS once
+#   verified; everything else off.
+# - Defaults are answered for pairs the customer has not chosen; a row is stored only for a choice
+#   (as main does per channel). A channel that becomes available later (a verified email) starts
+#   with its default. Dispatch reads the preferences when it sends, never a copy in an event. The
+#   SMS budget of a market (Design §11) may still hold back a non-critical SMS.
+#
+# PUSH DEVICES (Plan P1.M5; Design §11, §15.6, §15.10).
+# - One registration per signed-in SESSION, and so per app installation: identity binds each session
+#   to the installation's DeviceId (identity.yaml). The app sends its Expo push token for the current
+#   session with `PUT /api/v1/push-devices/current`, after sign-in, at every app start and whenever
+#   Expo gives it a new token (token rotation). The PUT is idempotent: the same token again changes
+#   nothing; a new token replaces the old one. It carries no `lockVersion` and no `Idempotency-Key`,
+#   on purpose: the registration is a fact about the caller's own installation, written only by
+#   that session, so the last write is the right one, and a rotated token must never be lost to a
+#   stale read.
+# - A token belongs to one registration at a time. Registering a token that another session holds:
+#   - when that session has the SAME DeviceId as the caller's (the same installation: the person
+#     signed out and someone signed in, or the session was replaced), the token moves without
+#     question, and the other session's account stops receiving pushes on that device;
+#   - when it has ANOTHER DeviceId, the move is accepted too (a reinstalled app gets a new DeviceId
+#     but may keep its Expo token), but such moves are rate-limited per account
+#     (`pushTokenMovesPerDay`, ILLUSTRATIVE 3; 429 with Retry-After) and each one records an alert
+#     entry for operations with the two registration IDs and the two session IDs, never the token.
+#   Threat and accepted residual risk: someone who learns another device's Expo push token (it is
+#   not a strong secret: it is visible to the app, its crash reports and any service it is sent to)
+#   could register it under their own account, so that device receives that account's pushes and
+#   stops receiving its owner's on this platform until the owner's app registers again (at its next
+#   start). The pushes carry no personal data (below), the rate limit and the alert bound and show
+#   the abuse, and the owner's next app start takes the token back. Without Expo's enhanced push
+#   security anyone holding a token can push to it through Expo directly anyway, so P1.M5 turns that
+#   on (an access token for sending; Follow-ups).
+# - A registration ENDS, and no push is sent to it, when: the app unregisters it (`DELETE`, before
+#   sign-out); its session is no longer active. Session expiry on main is passive (no event), so
+#   before EVERY push, dispatch checks through identity's published API that the registration's
+#   session is still active, and deletes the registration if it is not: signed out, expired, or
+#   revoked for any reason main records (SIGNED_OUT, REFRESH_TOKEN_REUSED, DEVICE_MISMATCH, REPLACED
+#   by a new sign-in on the device, ACCOUNT_DISABLED). Identity's `SessionEnded` event (Follow-ups),
+#   for explicit sign-outs and revocations, deletes it at once as well. And when Expo reports the
+#   token as no longer registered (`DeviceNotRegistered`), the registration shows `status: INVALID`
+#   until the app registers again.
+# - The token is personal data and a sending credential for that device: it is stored encrypted (or
+#   only where the push adapter needs it), never logged, never put in an event, an audit detail, an
+#   alert, a delivery record or an error message, and never returned by any response. Events,
+#   alerts and delivery records name the registration by its ID.
+# - A push carries only a short text in the account's language and a deep link (Plan P1.M5); never
+#   a check-in code, a payment-link token, an address or a phone number.
+#
+# Configuration (ILLUSTRATIVE): `notificationPolicy` (Q5), `notificationDefaults` (Q6),
+# `pushTokenMovesPerDay` 3 (API limit).
+#
+# Conflicts (409): `urn:home-service:problem:concurrent-change` (shared.yaml ConcurrentChange), a
+# stale `lockVersion`: reload and retry.
+#
+# Reused rather than redeclared: LockVersion, InputError and InvalidInputProblem from booking; the
+# NoStore header from provider; the RetryAfter header, Unauthorized and Forbidden from identity. Every
+# token and ID in the examples is fake.
+openapi: 3.1.1
+info:
+  title: home-service communications module
+  version: 0.1.0
+paths:
+  /api/v1/notification-preferences:
+    get:
+      operationId: getMyNotificationPreferences
+      x-implementation: planned
+      tags: [communications]
+      summary: Get the signed-in customer's notification preferences
+      description: >-
+        Which channels each notification category is sent on, the channels the market offers now,
+        and which pairs are locked or which categories mandatory (file header, CHANNELS AND
+        CATEGORIES). Created with the defaults on first read. Customers only (403 for provider and
+        staff tokens). Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The preferences.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferences'
+              examples:
+                defaults:
+                  $ref: '#/components/examples/NotificationPreferencesDefaults'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    patch:
+      operationId: updateMyNotificationPreferences
+      x-implementation: planned
+      tags: [communications]
+      summary: Switch notification channels on or off
+      description: >-
+        Applies each change, all or none. A pair that is not offered (a channel the market does not
+        have now, or EMAIL before the email is verified) is answered with 422
+        `channel_not_available`; switching off a locked pair with 422 `preference_locked`; leaving a
+        mandatory category with no channel on with 422 `mandatory_category`, each with the pointer
+        of the change. Every change is kept with its time and the app it came from (Q4). Sends the
+        `lockVersion` read (409 `concurrent-change` if stale). Customers only. Sent with
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationPreferenceChanges'
+            examples:
+              promotionsByPush:
+                $ref: '#/components/examples/NotificationPreferenceChangesExample'
+      responses:
+        '200':
+          description: The preferences after the changes.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferences'
+              examples:
+                changed:
+                  $ref: '#/components/examples/NotificationPreferencesChanged'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/CommunicationsConflict'
+        '422':
+          $ref: '#/components/responses/CommunicationsInvalidInput'
+  /api/v1/push-devices/current:
+    get:
+      operationId: getMyPushDevice
+      x-implementation: planned
+      tags: [communications]
+      summary: Get the push registration of this session's device
+      description: >-
+        Whether this session's installation is registered for push, and whether the token still
+        works (`status`). Never returns the token. 404 when the session has no registration.
+        Customers and providers (403 for staff tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The registration.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushDevice'
+              examples:
+                active:
+                  $ref: '#/components/examples/PushDeviceActive'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    put:
+      operationId: registerMyPushDevice
+      x-implementation: planned
+      tags: [communications]
+      summary: Register or replace this device's push token
+      description: >-
+        Registers the Expo push token of this session's installation, or replaces the one it had
+        (token rotation). Idempotent: the same body again changes nothing and answers 200. A token
+        another session holds is moved to this one: without question from a session of the same
+        DeviceId; from another DeviceId only within `pushTokenMovesPerDay` (429 beyond it), with an
+        alert entry for operations (file header, PUSH DEVICES). No `lockVersion` and no
+        `Idempotency-Key` (file header). The token is never logged or returned.
+        Customers and providers (403 for staff tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushDeviceInput'
+            examples:
+              android:
+                $ref: '#/components/examples/PushDeviceInputExample'
+      responses:
+        '200':
+          description: Registered (or unchanged, or replaced).
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushDevice'
+              examples:
+                active:
+                  $ref: '#/components/examples/PushDeviceActive'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/CommunicationsInvalidInput'
+        '429':
+          $ref: '#/components/responses/CommunicationsTooManyRequests'
+    delete:
+      operationId: unregisterMyPushDevice
+      x-implementation: planned
+      tags: [communications]
+      summary: Stop push notifications to this device
+      description: >-
+        Deletes this session's registration, so the device receives no more pushes for this
+        account. Call it before signing out, and when the customer turns off notifications for the
+        app in the device settings. Idempotent: 204 also when there is none. The session's end
+        deletes it too, and dispatch checks the session before every push (file header). Customers and providers (403 for staff tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '204':
+          description: Not registered (any more).
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+components:
+  schemas:
+    NotificationChannel:
+      type: string
+      description: >-
+        A channel the customer can switch (Design §11), as main's NotificationChannel without
+        IN_APP: the in-app inbox is always on and is not a switch. WhatsApp and Telegram are added
+        in Phase 2.
+      enum: [PUSH, SMS, EMAIL]
+    NotificationCategory:
+      type: string
+      description: What a notification is about (file header, CHANNELS AND CATEGORIES).
+      enum: [SECURITY, REQUESTS_AND_OFFERS, PAYMENTS, RECEIPTS, VISITS, PROMOTIONS]
+    NotificationChannelSetting:
+      type: object
+      required: [channel, enabled, locked]
+      additionalProperties: false
+      properties:
+        channel:
+          $ref: '#/components/schemas/NotificationChannel'
+        enabled:
+          type: boolean
+        locked:
+          type: boolean
+          description: Always on; the switch is shown but cannot be turned off (Q5).
+    NotificationCategoryPreferences:
+      type: object
+      required: [category, mandatory, channels]
+      additionalProperties: false
+      properties:
+        category:
+          $ref: '#/components/schemas/NotificationCategory'
+        mandatory:
+          type: boolean
+          description: At least one of its channels stays on (Q5).
+        channels:
+          type: array
+          description: One setting per channel the market offers now, in the order of `availableChannels`.
+          items:
+            $ref: '#/components/schemas/NotificationChannelSetting'
+        criticalNoticeChannels:
+          type: array
+          description: >-
+            Channels the category's critical notices (for example a failed payment, a cancelled
+            visit) are sent on whatever the switches (Design §11; Q5). Absent when none.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/NotificationChannel'
+    NotificationPreferences:
+      type: object
+      required: [availableChannels, categories, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        availableChannels:
+          type: array
+          description: The channels the market offers this customer now, in display order.
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/NotificationChannel'
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationCategoryPreferences'
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    NotificationPreferenceChange:
+      type: object
+      required: [category, channel, enabled]
+      additionalProperties: false
+      properties:
+        category:
+          $ref: '#/components/schemas/NotificationCategory'
+        channel:
+          $ref: '#/components/schemas/NotificationChannel'
+        enabled:
+          type: boolean
+    NotificationPreferenceChanges:
+      type: object
+      required: [lockVersion, changes]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        changes:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/NotificationPreferenceChange'
+    PushPlatform:
+      type: string
+      enum: [ANDROID, IOS]
+    ExpoPushToken:
+      type: string
+      description: >-
+        The installation's Expo push token, as `expo-notifications` gives it. A sending credential
+        for the device: never log it, never send it anywhere but this operation.
+      pattern: '^Expo(nent)?PushToken\[[A-Za-z0-9_-]{1,256}\]$'
+      writeOnly: true
+    AppVersion:
+      type: string
+      description: The app's version, for example `1.4.0`, for templates and deep links that need a minimum version.
+      pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    PushDeviceInput:
+      type: object
+      required: [pushToken, platform, appVersion]
+      additionalProperties: false
+      properties:
+        pushToken:
+          $ref: '#/components/schemas/ExpoPushToken'
+        platform:
+          $ref: '#/components/schemas/PushPlatform'
+        appVersion:
+          $ref: '#/components/schemas/AppVersion'
+    PushDeviceStatus:
+      type: string
+      description: >-
+        `ACTIVE`: pushes are sent to it. `INVALID`: the push service reported the token as no longer
+        registered; register again with a new token.
+      enum: [ACTIVE, INVALID]
+    PushDevice:
+      type: object
+      description: This session's push registration, without its token.
+      required: [id, platform, appVersion, status, registeredAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The registration's ID, which delivery records and events use instead of the token.
+        platform:
+          $ref: '#/components/schemas/PushPlatform'
+        appVersion:
+          $ref: '#/components/schemas/AppVersion'
+        status:
+          $ref: '#/components/schemas/PushDeviceStatus'
+        registeredAt:
+          type: string
+          format: date-time
+          description: When this session first registered.
+        updatedAt:
+          type: string
+          format: date-time
+          description: When the token or the app version last changed.
+  responses:
+    CommunicationsTooManyRequests:
+      description: >-
+        429: this account moved push tokens from other devices more than `pushTokenMovesPerDay` times
+        (file header). Try again after `Retry-After` seconds. Same shape as identity's TooManyRequests.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Retry-After:
+          $ref: './identity.yaml#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Too Many Requests
+            status: 429
+            detail: Too many device changes. Try again later.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    CommunicationsConflict:
+      description: >-
+        409 `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a
+        stale `lockVersion`, or another request changed the preferences at the same time; reload and
+        retry.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+    CommunicationsInvalidInput:
+      description: >-
+        422 (InvalidInputProblem, with a pointer and a code per problem): `channel_not_available`,
+        `preference_locked`, `mandatory_category`, or a push token the push service does not accept.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+          example:
+            title: Unprocessable Content
+            status: 422
+            detail: Some changes are not allowed.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            errors:
+              - pointer: /changes/0
+                code: preference_locked
+  examples:
+    NotificationPreferencesDefaults:
+      summary: The ILLUSTRATIVE defaults in Ethiopia, without a verified email (Q5, Q6)
+      value:
+        availableChannels: [PUSH, SMS]
+        categories:
+          - category: SECURITY
+            mandatory: true
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: true
+                locked: true
+          - category: REQUESTS_AND_OFFERS
+            mandatory: false
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: false
+                locked: false
+          - category: PAYMENTS
+            mandatory: false
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: true
+                locked: false
+            criticalNoticeChannels: [SMS]
+          - category: RECEIPTS
+            mandatory: true
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: false
+                locked: false
+          - category: VISITS
+            mandatory: false
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: true
+                locked: false
+            criticalNoticeChannels: [SMS]
+          - category: PROMOTIONS
+            mandatory: false
+            channels:
+              - channel: PUSH
+                enabled: false
+                locked: false
+              - channel: SMS
+                enabled: false
+                locked: false
+        updatedAt: '2027-01-05T07:00:00Z'
+        lockVersion: 0
+    NotificationPreferenceChangesExample:
+      summary: The customer opts in to promotions by push and turns off visit SMS
+      value:
+        lockVersion: 0
+        changes:
+          - category: PROMOTIONS
+            channel: PUSH
+            enabled: true
+          - category: VISITS
+            channel: SMS
+            enabled: false
+    NotificationPreferencesChanged:
+      summary: After the change (critical visit notices still go by SMS)
+      value:
+        availableChannels: [PUSH, SMS]
+        categories:
+          - category: SECURITY
+            mandatory: true
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: true
+                locked: true
+          - category: REQUESTS_AND_OFFERS
+            mandatory: false
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: false
+                locked: false
+          - category: PAYMENTS
+            mandatory: false
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: true
+                locked: false
+            criticalNoticeChannels: [SMS]
+          - category: RECEIPTS
+            mandatory: true
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: false
+                locked: false
+          - category: VISITS
+            mandatory: false
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: false
+                locked: false
+            criticalNoticeChannels: [SMS]
+          - category: PROMOTIONS
+            mandatory: false
+            channels:
+              - channel: PUSH
+                enabled: true
+                locked: false
+              - channel: SMS
+                enabled: false
+                locked: false
+        updatedAt: '2027-01-05T07:30:00Z'
+        lockVersion: 1
+    PushDeviceInputExample:
+      summary: An Android installation's token (fake)
+      value:
+        pushToken: ExponentPushToken[example-fake-token-0001]
+        platform: ANDROID
+        appVersion: 1.0.0
+    PushDeviceActive:
+      summary: A working registration
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000e1
+        platform: ANDROID
+        appVersion: 1.0.0
+        status: ACTIVE
+        registeredAt: '2027-01-05T07:01:00Z'
+        updatedAt: '2027-01-05T07:01:00Z'

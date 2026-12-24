@@ -47,6 +47,12 @@ tags:
     description: Visit day (en route, check-in, start, completion), visit alerts, the live operations board and ratings (fulfilment module)
   - name: assignment
     description: Assignment queue, team slots, candidate search, holds, assignments with overrides, job offers and provider responses (assignment module)
+  - name: customer
+    description: The customer's profile, language and display preferences, saved addresses and data-protection requests (customer module)
+  - name: scheduling
+    description: The customer's agreements, the orders and plans they bought (scheduling and agreements module)
+  - name: communications
+    description: Notification preferences and push-device registration (notifications and communications module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -400,6 +406,34 @@ paths:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1invoices~1%7BinvoiceId%7D~1payment-links'
   /api/v1/admin/payment-links/{linkId}/revocation:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1payment-links~1%7BlinkId%7D~1revocation'
+  /api/v1/customer/profile:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1profile'
+  /api/v1/customer/addresses:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1addresses'
+  /api/v1/customer/addresses/{addressId}:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1addresses~1%7BaddressId%7D'
+  /api/v1/customer/data-requests:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1data-requests'
+  /api/v1/customer/data-requests/{dataRequestId}/cancellation:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1data-requests~1%7BdataRequestId%7D~1cancellation'
+  /api/v1/agreements:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements'
+  /api/v1/agreements/{agreementId}:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D'
+  /api/v1/visits:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits'
+  /api/v1/invoices:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1invoices'
+  /api/v1/invoices/{invoiceId}:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1invoices~1%7BinvoiceId%7D'
+  /api/v1/receipts:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1receipts'
+  /api/v1/receipts/{receiptId}:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1receipts~1%7BreceiptId%7D'
+  /api/v1/notification-preferences:
+    $ref: './modules/communications.yaml#/paths/~1api~1v1~1notification-preferences'
+  /api/v1/push-devices/current:
+    $ref: './modules/communications.yaml#/paths/~1api~1v1~1push-devices~1current'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:

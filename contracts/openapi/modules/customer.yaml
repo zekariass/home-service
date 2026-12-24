@@ -1,0 +1,1197 @@
+# Contract of the customer module: the signed-in customer's profile and display preferences,
+# saved addresses, and data-protection requests (Design §2.1, §6.1 steps 1, 5 and 18, §6.9, §12.2,
+# §13.1, §13.2, §15.2, §15.5, §15.10, §16; Plan P1.W0-C). Owned by the customer module. Not
+# implemented yet: every operation is `x-implementation: planned` until the backend task that
+# builds the customer account implements it and removes the marker (Follow-ups: the Plan has no
+# backend row for it yet). P1.W1 (website) and P1.M1 (customer app) build against the mock server
+# meanwhile.
+#
+# THE CUSTOMER ACCOUNT ACROSS MODULES (P1.W0-C). The customer's account screens (Design §6.1 steps
+# 12, 17, 18 and 19) read several modules, each the owner of its records (Design §15.2, AGENTS.md
+# section 6), so no module gathers another's data and no dependency cycle forms:
+#   customer       profile, language and display preferences, saved addresses, data-protection
+#                  requests (this file)
+#   identity       sign-in, sessions, sign-out, who is signed in (identity.yaml); the phone number
+#                  is identity's, and changing it is a sensitive action with step-up (Design §15.10;
+#                  Follow-ups)
+#   booking        my requests and offers (booking.yaml: listMyRequests, getMyRequest, getMyOffer)
+#   scheduling     my agreements, the orders and plans the customer bought (scheduling.yaml)
+#   fulfilment     my visits, upcoming and past, and each visit's progress (fulfilment.yaml:
+#                  listMyVisits, getMyVisit)
+#   billing        my invoices, checkout and receipts (billing.yaml: listMyInvoices, getMyInvoice,
+#                  listMyReceipts, getMyReceipt)
+#   communications notification preferences and push devices (communications.yaml)
+#
+# MODULE DEPENDENCIES (Spring Modulith's `ModularityTests` rejects any cycle). The customer module
+# calls only markets (the address schema, cities, sub-cities and coverage zones, to validate and
+# resolve a saved address), identity (the account and its phone number), administration
+# (StatusHistory, AuditLog) and shared. It never calls booking, scheduling, assignment, fulfilment,
+# billing or communications. Modules that need customer facts call the customer module's published
+# service (booking, communications) or listen to its events; assignment and scheduling never depend
+# on it (assignment.yaml, MODULE DEPENDENCIES: preferred and blocked providers reach assignment
+# through SPIs assignment publishes). Events carry IDs and the names of changed fields, never
+# values: `CustomerProfileChanged` (so communications picks up a new language) and
+# `CustomerDataRequestCreated` (so the request reaches staff).
+#
+# Audience and paths. `/api/v1/customer/...` is the customer surface's prefix for resources only a
+# customer has, as `/api/v1/provider/...` is the provider app's (provider.yaml, "Path decision") and
+# `/api/v1/admin/...` the staff console's. Nothing under the prefix names a customer: every
+# operation acts on the customer record of the signed-in account, found from the access token. An
+# `addressId` or `dataRequestId` that is not that customer's is answered with 404, the same as one
+# that does not exist, so an ID never tells whether it exists. A customer acts in the market of
+# their token (an X-Market header naming another market is answered with 403); provider and staff
+# tokens are answered with 403. The operationIds carry `My` (`getMyCustomerProfile`), as booking's
+# and provider's own operations do. Customer resources that staff also reach (requests, invoices,
+# visits) keep their unprefixed paths in their modules.
+# THE CUSTOMER ID IS THE IDENTITY ACCOUNT ID (decided in review of PR #63). The customer record is
+# keyed by the signed-in CUSTOMER account's ID (identity's `Principal.id`), which is what booking's
+# `customerId` ("the customer's account") and scheduling's `payerCustomerId` already hold, and what
+# main's billing compares with the payer (`PaymentService.requireMayPay`: `actor.id()` against
+# `payerCustomerId`). That is what keeps scheduling, billing, fulfilment and communications free of
+# any dependency on the customer module: each checks "is this the caller's" against the token's
+# account ID alone, without asking customer who the customer is.
+# `getMyCustomerProfile` always answers 200 for a signed-in customer: without a stored record it
+# answers the defaults (the account's phone number, the market's language and display defaults,
+# `lockVersion` 0) and creates nothing, so a GET has no side effect. The record is created by the
+# first write: `updateMyCustomerProfile` (sent with `lockVersion` 0) or the first `createMyAddress`.
+#
+# WHO SEES WHAT (Design §7.2, §12.2).
+# - The customer sees and changes their own profile and saved addresses.
+# - Staff will see them through Admin operations of their own, none of which is in this contract
+#   (Follow-ups: the Admin customer record). Proposed permissions, limited to a market:
+#     customer.view-customers           read profiles and saved addresses
+#     customer.manage-customers         change them (with view-customers)
+#     customer.manage-data-requests     start, complete and decline data-protection requests (with
+#                                       view-customers)
+#   A manage permission never implies the matching view permission: an operation that returns a
+#   record also needs the permission to read it (as provider.yaml and fulfilment.yaml). Staff
+#   completing a data copy or an account deletion is recorded in the AuditLog (Design §15.5), with
+#   the request's ID and outcome, never the data.
+#   OPEN-QUESTION (P1.W0-C, Q11): which roles hold these permissions, and whether every staff read
+#   of a saved address is recorded in the AuditLog as an access, are not settled.
+# - Providers NEVER see the profile or the saved addresses. A provider sees the service location
+#   of an agreement only through assignment's job details (assignment.yaml, CUSTOMER DATA IN OFFERS
+#   AND JOBS), read from scheduling's service-location snapshot (P1.SL), and never the customer's
+#   phone number, email or other addresses.
+# - Other customers see nothing: a gift's payer and recipient see each other only as the request
+#   and agreement show them (booking.yaml RecipientContact, CustomerRecipientCustomer).
+#
+# SAVED ADDRESSES AND SNAPSHOTS (Design §6.1 step 5, §13.2, §15.5; Plan P1.SL).
+# - A saved address holds one value per field of the market's address schema, by field key
+#   (`getAddressSchema`; for Ethiopia `location`, `city`, `sub_city`, `woreda`, `house_number`,
+#   `landmark`, `building`, `floor`, `apartment`), exactly the shape of booking's
+#   `ServiceAddressInput.values` and of the agreement's service-location snapshot (scheduling's
+#   `NewServiceLocation.address`, P1.SL). There is one address shape on the platform, and it is the
+#   market's configuration, not columns: a market with other fields (Uganda, §13.3) needs no
+#   contract change. The map pin is the value of the market schema's first LOCATION field
+#   (`location` in Ethiopia), as P1.SL defines it: `latitude,longitude` in WGS 84 decimal degrees,
+#   the primary input; there is never a postcode.
+# - Booking from a saved address COPIES its values into the request (`serviceAddress.values`), so a
+#   request, its offers and the agreement made from it never refer to a saved address. Editing or
+#   deleting a saved address therefore never changes a request, an offer or an agreement's snapshot
+#   (P1.SL's snapshot never changes once taken). Until booking accepts a saved address ID (Follow-
+#   ups), the client copies the values itself.
+# - Gate and access notes (Design §6.1 step 5) are not a separate field: they belong in the market's
+#   address schema (Follow-ups: markets adds an optional `access_notes` TEXT field), so they flow
+#   through the request into the snapshot and the provider's job details without a second path.
+# - Validation is the market's address schema: required fields, `maxLength`, a city and sub-city of
+#   the market, a `location` in range (422 with a pointer per problem). A saved address may lie
+#   outside every coverage zone (for example a relative's home in a city not served yet); its
+#   `coverage` says so, read from the current zones on every read, and booking refuses a request
+#   there at submission as it does today.
+#   OPEN-QUESTION (P1.W0-C, Q3): how precise a stored map pin is, as P1.SL's Q1 for the snapshot.
+#   Placeholder: stored as given, unrounded, and shown only to the customer.
+# - Deleting an address removes it at once from every response.
+#   OPEN-QUESTION (P1.W0-C, Q2): retention of a deleted saved address, and of a profile, is not
+#   decided (Design §13.1 "retention periods", §15.5, §19 item 7). Placeholder: a deleted saved
+#   address is deleted outright, since the snapshots keep what bookings need; nothing else is
+#   deleted by this contract.
+#
+# PROFILE AND PREFERENCES (Design §6.1 steps 1 and 18, §13.1, §13.2).
+# - `firstName` and `lastName` are what the customer gives (optional at first; clients ask for the
+#   first name before the first request). Providers see at most the first name, through
+#   assignment's job details.
+# - `phoneNumber` is identity's verified sign-in number, read-only here.
+# - `email` is optional and NOT verified: no email verification exists yet (Follow-ups), so
+#   `emailVerified` is false and communications offers no EMAIL channel until it is true. Setting,
+#   changing or clearing it needs a fresh STEP-UP (identity's `/api/v1/auth/step-up/*`; without one,
+#   401 `urn:home-service:problem:step-up-required`, shared.yaml), and the change is a SECURITY
+#   notice sent by SMS to the account's verified phone (communications.yaml), so a stolen session
+#   cannot quietly redirect receipts.
+#   OPEN-QUESTION (P1.W0-C, Q8): whether receipts may be emailed to an unverified address (a typo
+#   sends them to a stranger). Placeholder: no; email delivery waits for verification.
+# - `language` is one of the market's languages (`getMarket`); it is the default for the app, the
+#   website and every message.
+# - `calendarDisplay` (Gregorian or Ethiopian, Design §13.2: "Ethiopian calendar display as a user
+#   preference") and `showLocalTime` (the Ethiopian local-time convention next to every time, §13.2)
+#   are display preferences only: everything is stored in UTC with the Gregorian calendar, and the
+#   clients convert (packages/i18n, P0.15). A market without them (Uganda) answers GREGORIAN and
+#   false and refuses other values (422).
+#   OPEN-QUESTION (P1.W0-C, Q10): the defaults are not stated. Placeholder: `defaultCalendarDisplay`
+#   GREGORIAN and `defaultShowLocalTime` true for Ethiopia (ILLUSTRATIVE market configuration).
+# - The market is the account's (identity: one account per market), read-only here.
+#   OPEN-QUESTION (P1.W0-C, Q9): how a signed-in customer switches market (Design §13.1, a diaspora
+#   customer) is identity's and is not settled. Placeholder: the profile shows the market; a switch
+#   is a sign-in in the other market.
+# - Household preferences and the preferred and blocked provider lists (Design §6.1 step 18, §6.4)
+#   are also the customer module's (Design §15.2), but P1.R1's, not this contract's.
+#
+# DATA-PROTECTION REQUESTS (Design §13.1, §16 "consent records, data-subject requests, retention
+# schedules", §19 item 7). A customer can ask, from the app or the website, for a copy of their data
+# or for their account to be deleted (app stores require that account deletion can be started in
+# the app; P1.M6). This contract only records the request and shows its progress; staff handle it.
+# - Making one needs a fresh STEP-UP (identity's `/api/v1/auth/step-up/*`; without one, 401
+#   `urn:home-service:problem:step-up-required`), so a stolen or unattended session cannot ask for a
+#   copy of someone's data or the deletion of their account. Making or cancelling one is a SECURITY
+#   notice sent by SMS to the account's verified phone (the locked pair, communications.yaml).
+#   Requests are rate-limited per customer (`dataRequestCreatesPerDay`; 429 with Retry-After).
+# - A COOL-OFF follows each request (`dataRequestCoolOffHours`, ILLUSTRATIVE 24): staff do not start
+#   it before the cool-off ends, and the customer can cancel it until staff start it, so the real
+#   owner, told by SMS, has time to stop a request they did not make.
+# - Staff verify the requester on the account's verified phone number before they act. A copy of
+#   the data is never sent to an unverified email, nor to any address, number or account given in
+#   the request or on the call; how it is delivered is part of Q1.
+#   OPEN-QUESTION (P1.W0-C, Q1): what deletion removes and what must be kept (invoices and receipts
+#   for tax, ledger entries, agreement snapshots, safety cases), for how long, how fast a request
+#   is answered, whether an open balance or an active agreement holds it up, what a copy contains
+#   and in what format, how the copy is delivered, and how long the cool-off is, are legal and
+#   business rules the design leaves to counsel. Placeholder: the request is recorded (RECEIVED)
+#   after a step-up and handed to staff after the cool-off, who verify the requester on the
+#   account's phone and process it by hand; nothing is deleted or exported automatically, and the
+#   account keeps working until staff complete it.
+#   Proposed status transitions (input to the backend task's transition table, OPEN-QUESTION Q1):
+#     (create) -> RECEIVED [customer];
+#     RECEIVED -start-> IN_PROGRESS [staff with customer.manage-data-requests; guard: the
+#       cool-off has ended];
+#     IN_PROGRESS -complete-> COMPLETED [staff];
+#     RECEIVED or IN_PROGRESS -decline-> DECLINED [staff, with a reason for the customer];
+#     RECEIVED -cancel-> CANCELLED [customer]. COMPLETED, DECLINED and CANCELLED are final.
+#   At most one open (RECEIVED or IN_PROGRESS) request of each kind per customer: a second is 409
+#   `customer-state-conflict`.
+#
+# Configuration (ILLUSTRATIVE values, market configuration or API limits):
+#   maxSavedAddresses          20     per customer (API limit; 422 `too_many_addresses` beyond it)
+#   addressWritesPerHour       30     address creates and deletes per customer (API limit; 429)
+#   dataRequestCreatesPerDay   3      per customer (API limit; 429)
+#   dataRequestCoolOffHours    24     before staff start a data request (Q1)
+#   defaultCalendarDisplay     GREGORIAN  (Ethiopia; Q10)
+#   defaultShowLocalTime       true       (Ethiopia; Q10)
+#
+# Conflicts (409). A stale `lockVersion`, or another request changing the record at the same time,
+# is the shared problem type `urn:home-service:problem:concurrent-change` (shared.yaml
+# ConcurrentChange): reload and retry. An action the record's state does not allow is
+# `urn:home-service:problem:customer-state-conflict`; a request with the same Idempotency-Key still
+# being handled is `urn:home-service:problem:idempotency-request-in-progress`.
+#
+# Reused rather than redeclared: LockVersion, InputError and InvalidInputProblem from booking; the
+# IdempotencyKey parameter and IdempotencyKeyReusedProblem from fulfilment (both to move to
+# shared.yaml, Follow-ups); the NoStore header from provider; PhoneNumber, the RetryAfter header,
+# Unauthorized and Forbidden from identity. Every response with personal data is sent with
+# `Cache-Control: no-store`, and personal data is never in a path or a query string.
+#
+# Personal data: names, phone numbers, emails, labels and address values are never logged, never
+# put in an event, an audit detail or an error message. Every name, number and address in the
+# examples is fake.
+openapi: 3.1.1
+info:
+  title: home-service customer module
+  version: 0.1.0
+paths:
+  /api/v1/customer/profile:
+    get:
+      operationId: getMyCustomerProfile
+      x-implementation: planned
+      tags: [customer]
+      summary: Get the signed-in customer's profile
+      description: >-
+        The signed-in customer's profile: name, phone number (identity's, read-only), email,
+        language and display preferences. Always 200 for a signed-in customer: without a stored
+        record it answers the defaults with `lockVersion` 0 and creates nothing (file header).
+        Customers only (403 for provider and staff tokens). Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The profile.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerProfile'
+              examples:
+                profile:
+                  $ref: '#/components/examples/CustomerProfileExample'
+                newCustomer:
+                  $ref: '#/components/examples/CustomerProfileNew'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    patch:
+      operationId: updateMyCustomerProfile
+      x-implementation: planned
+      tags: [customer]
+      summary: Change the signed-in customer's profile
+      description: >-
+        Changes the fields sent and keeps the others; `null` clears an optional field (`lastName`,
+        `email`). `language` must be one of the market's languages, and `calendarDisplay` and
+        `showLocalTime` values the market offers (422 otherwise). Setting, changing or clearing
+        `email` needs a fresh step-up (identity's `/api/v1/auth/step-up/*`; 401
+        `urn:home-service:problem:step-up-required` without one) and sends a SECURITY notice by SMS;
+        a new `email` is unverified (`emailVerified` false). The phone number is identity's and
+        cannot be changed here. The first write creates the record (send `lockVersion` 0). Sends
+        the `lockVersion` read (409 `concurrent-change` if stale). Customers only. Sent with
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerProfileChanges'
+            examples:
+              nameAndLanguage:
+                $ref: '#/components/examples/CustomerProfileChangesExample'
+      responses:
+        '200':
+          description: The changed profile.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerProfile'
+              examples:
+                profile:
+                  $ref: '#/components/examples/CustomerProfileExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/CustomerUnauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/customer/addresses:
+    get:
+      operationId: listMyAddresses
+      x-implementation: planned
+      tags: [customer]
+      summary: List the signed-in customer's saved addresses
+      description: >-
+        Every saved address of the signed-in customer, the default first, then by label. At most
+        `maxSavedAddresses` (ILLUSTRATIVE 20), so the list is not paginated. Each address's
+        `coverage` is worked out from the market's current coverage zones. Customers only. Sent
+        with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The saved addresses.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedAddressList'
+              examples:
+                addresses:
+                  $ref: '#/components/examples/SavedAddressListExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createMyAddress
+      x-implementation: planned
+      tags: [customer]
+      summary: Save an address
+      description: >-
+        Saves an address: a label the customer chooses ("Home", "Mother's house") and one value per
+        field of the market's address schema (file header, SAVED ADDRESSES AND SNAPSHOTS). The
+        values are validated against the schema (422 with a pointer per problem); an address
+        outside every coverage zone is saved, with `coverage.covered` false. The first saved
+        address becomes the default; `isDefault: true` makes this one the default instead, and the
+        earlier default stops being it (its `lockVersion` changes). More than `maxSavedAddresses`
+        is answered with 422 `too_many_addresses`, and more than `addressWritesPerHour` creates and
+        deletes (ILLUSTRATIVE 30) with 429. Carries an `Idempotency-Key`, so a retry on a poor
+        connection never saves the address twice. Customers only. Sent with
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavedAddressInput'
+            examples:
+              home:
+                $ref: '#/components/examples/SavedAddressInputExample'
+      responses:
+        '201':
+          description: The saved address.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedAddress'
+              examples:
+                home:
+                  $ref: '#/components/examples/SavedAddressHome'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+        '429':
+          $ref: '#/components/responses/CustomerTooManyRequests'
+  /api/v1/customer/addresses/{addressId}:
+    parameters:
+      - $ref: '#/components/parameters/AddressId'
+    get:
+      operationId: getMyAddress
+      x-implementation: planned
+      tags: [customer]
+      summary: Get one of the signed-in customer's saved addresses
+      description: >-
+        One saved address, with its coverage worked out from the current zones. Another customer's
+        address, or a deleted one, is answered with 404. Customers only. Sent with
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The saved address.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedAddress'
+              examples:
+                home:
+                  $ref: '#/components/examples/SavedAddressHome'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    patch:
+      operationId: updateMyAddress
+      x-implementation: planned
+      tags: [customer]
+      summary: Change a saved address
+      description: >-
+        Changes the label, the values or the default flag. `values`, when sent, replaces every value
+        of the address (the whole form is sent, as the address schema validates it as a whole).
+        `isDefault: true` makes it the default (the earlier default stops being it); `isDefault:
+        false` is refused while it is the default (422 `default_required`): choose another default
+        instead. A change never touches a request, an offer or an agreement made from this address
+        (file header). Sends the `lockVersion` read. Customers only. Sent with
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavedAddressChanges'
+            examples:
+              relabel:
+                $ref: '#/components/examples/SavedAddressChangesExample'
+      responses:
+        '200':
+          description: The changed address.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedAddress'
+              examples:
+                home:
+                  $ref: '#/components/examples/SavedAddressHome'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+    delete:
+      operationId: deleteMyAddress
+      x-implementation: planned
+      tags: [customer]
+      summary: Delete a saved address
+      description: >-
+        Deletes the address (Q2: deleted outright). Requests, offers and agreements made from it
+        keep their own copies and snapshots, unchanged. Proposal (UX, for review): deleting the
+        default makes the most recently used remaining address the default, if there is one. More
+        than `addressWritesPerHour` creates and deletes is answered with 429. Sends the
+        `lockVersion` read, as a query parameter (a number, never personal data). Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/AddressLockVersion'
+      responses:
+        '204':
+          description: Deleted.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '429':
+          $ref: '#/components/responses/CustomerTooManyRequests'
+  /api/v1/customer/data-requests:
+    get:
+      operationId: listMyDataRequests
+      x-implementation: planned
+      tags: [customer]
+      summary: List the signed-in customer's data-protection requests
+      description: >-
+        The customer's requests for a copy of their data or for account deletion, newest first,
+        with their status (file header, DATA-PROTECTION REQUESTS). Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataRequestList'
+              examples:
+                requests:
+                  $ref: '#/components/examples/DataRequestListExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createMyDataRequest
+      x-implementation: planned
+      tags: [customer]
+      summary: Ask for a copy of my data, or for my account to be deleted
+      description: >-
+        Records the request (RECEIVED) for staff to handle after the cool-off (file header,
+        DATA-PROTECTION REQUESTS; Q1: nothing is deleted or exported automatically, and the account
+        keeps working until staff complete it). Needs a fresh step-up (identity's
+        `/api/v1/auth/step-up/*`): without one, 401 `urn:home-service:problem:step-up-required`.
+        Sends a SECURITY notice by SMS to the account's phone. A second open request of the same
+        kind is answered with 409 `customer-state-conflict`; more than `dataRequestCreatesPerDay`
+        with 429. Carries an `Idempotency-Key`. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DataRequestInput'
+            examples:
+              deletion:
+                $ref: '#/components/examples/DataRequestInputExample'
+      responses:
+        '201':
+          description: The recorded request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataRequest'
+              examples:
+                received:
+                  $ref: '#/components/examples/DataRequestReceived'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/CustomerUnauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+        '429':
+          $ref: '#/components/responses/CustomerTooManyRequests'
+  /api/v1/customer/data-requests/{dataRequestId}/cancellation:
+    parameters:
+      - $ref: '#/components/parameters/DataRequestId'
+    post:
+      operationId: cancelMyDataRequest
+      x-implementation: planned
+      tags: [customer]
+      summary: Cancel a data-protection request staff have not started
+      description: >-
+        Cancels a RECEIVED request (CANCELLED), during the cool-off or later while staff have not
+        started it. Once staff have started it (IN_PROGRESS) or it is final, 409
+        `customer-state-conflict`. Repeating the cancellation of a CANCELLED request answers 200
+        with it. Sends a SECURITY notice by SMS. Sends the `lockVersion` read. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './booking.yaml#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 0
+      responses:
+        '200':
+          description: The cancelled request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataRequest'
+              examples:
+                cancelled:
+                  $ref: '#/components/examples/DataRequestCancelled'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+components:
+  parameters:
+    AddressId:
+      name: addressId
+      in: path
+      required: true
+      description: The saved address's ID.
+      schema:
+        type: string
+        format: uuid
+    DataRequestId:
+      name: dataRequestId
+      in: path
+      required: true
+      description: The data-protection request's ID.
+      schema:
+        type: string
+        format: uuid
+    AddressLockVersion:
+      name: lockVersion
+      in: query
+      required: true
+      description: >-
+        The address's `lockVersion` as read (409 `concurrent-change` if it is stale). A number,
+        never personal data.
+      schema:
+        $ref: './booking.yaml#/components/schemas/LockVersion'
+  schemas:
+    CalendarDisplay:
+      type: string
+      description: >-
+        How dates are shown (Design §13.2). ETHIOPIAN shows the Ethiopian calendar, with Gregorian
+        dates alongside on key screens (offers, receipts, schedules). Display only: every date is
+        stored and sent in the Gregorian calendar.
+      enum: [GREGORIAN, ETHIOPIAN]
+    PersonName:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: A name as the customer writes it, in any script. Personal data, never logged.
+    CustomerProfile:
+      type: object
+      description: >-
+        The signed-in customer's profile. `firstName` is absent until the customer gives it.
+        Personal data: sent with `Cache-Control: no-store`, never logged or cached outside the
+        device's secure storage.
+      required: [id, marketCode, phoneNumber, emailVerified, language, calendarDisplay, showLocalTime, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: >-
+            The customer ID, which is the identity account ID (`Principal.id`; booking's
+            `customerId`, scheduling's `payerCustomerId`, billing's payer).
+        marketCode:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          description: The market of the account (identity), read-only (Q9).
+        phoneNumber:
+          $ref: './identity.yaml#/components/schemas/PhoneNumber'
+        firstName:
+          $ref: '#/components/schemas/PersonName'
+        lastName:
+          $ref: '#/components/schemas/PersonName'
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Optional. Not verified (file header, Q8).
+        emailVerified:
+          type: boolean
+          description: Always false until email verification exists (Follow-ups).
+        language:
+          type: string
+          pattern: '^[a-z]{2,3}$'
+          description: BCP 47 language, one of the market's languages, for the apps and every message.
+          example: am
+        calendarDisplay:
+          $ref: '#/components/schemas/CalendarDisplay'
+        showLocalTime:
+          type: boolean
+          description: >-
+            Show the Ethiopian local-time convention next to every time, for example "8:00 AM (2:00
+            local time)" (Design §13.2). Always false in a market without the convention.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    CustomerProfileChanges:
+      type: object
+      description: >-
+        The fields to change; absent fields are kept, `null` clears `lastName` or `email`.
+        `firstName` can be changed but not cleared.
+      required: [lockVersion]
+      minProperties: 2
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        firstName:
+          $ref: '#/components/schemas/PersonName'
+        lastName:
+          oneOf:
+            - $ref: '#/components/schemas/PersonName'
+            - type: 'null'
+        email:
+          oneOf:
+            - type: string
+              format: email
+              maxLength: 254
+            - type: 'null'
+        language:
+          type: string
+          pattern: '^[a-z]{2,3}$'
+        calendarDisplay:
+          $ref: '#/components/schemas/CalendarDisplay'
+        showLocalTime:
+          type: boolean
+    AddressLabel:
+      type: string
+      minLength: 1
+      maxLength: 40
+      description: >-
+        The customer's own name for the address, for example "Home" or "Mother's house". Shown only
+        to the customer; never logged.
+    AddressValues:
+      type: object
+      description: >-
+        One value per field of the market's address schema (`getAddressSchema`), by field key, as
+        booking's `ServiceAddressInput.values` and scheduling's service-location snapshot (P1.SL):
+        `location` is `latitude,longitude` in WGS 84 decimal degrees, `city` and `sub_city` are IDs
+        from `listCities` and `listSubCities`, the others free text up to the field's `maxLength`.
+        Personal data, never logged.
+      maxProperties: 30
+      propertyNames:
+        pattern: '^[a-z][a-z0-9_]*$'
+      additionalProperties:
+        type: string
+        maxLength: 500
+    SavedAddressCoverage:
+      type: object
+      description: >-
+        Whether the market serves the address's map pin now, from the current coverage zones
+        (`getCoverage`), and the smallest zone that covers it. Read on every request, so it follows
+        zone changes.
+      required: [covered]
+      additionalProperties: false
+      properties:
+        covered:
+          type: boolean
+        zoneId:
+          type: string
+          format: uuid
+          description: The smallest covering zone. Absent when not covered.
+    SavedAddress:
+      type: object
+      description: A saved address of the signed-in customer. Personal data.
+      required: [id, label, values, coverage, isDefault, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          $ref: '#/components/schemas/AddressLabel'
+        values:
+          $ref: '#/components/schemas/AddressValues'
+        coverage:
+          $ref: '#/components/schemas/SavedAddressCoverage'
+        isDefault:
+          type: boolean
+        lastUsedAt:
+          type: string
+          format: date-time
+          description: >-
+            When a request was last submitted with it, when booking reports it (Follow-ups); absent
+            otherwise.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    SavedAddressList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          description: At most `maxSavedAddresses`.
+          items:
+            $ref: '#/components/schemas/SavedAddress'
+    SavedAddressInput:
+      type: object
+      required: [label, values]
+      additionalProperties: false
+      properties:
+        label:
+          $ref: '#/components/schemas/AddressLabel'
+        values:
+          $ref: '#/components/schemas/AddressValues'
+        isDefault:
+          type: boolean
+          description: Make it the default. The first saved address is the default anyway.
+    SavedAddressChanges:
+      type: object
+      description: The fields to change; absent fields are kept. `values` replaces every value.
+      required: [lockVersion]
+      minProperties: 2
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        label:
+          $ref: '#/components/schemas/AddressLabel'
+        values:
+          $ref: '#/components/schemas/AddressValues'
+        isDefault:
+          type: boolean
+    DataRequestKind:
+      type: string
+      description: >-
+        `DATA_COPY`: a copy of the personal data home-service holds about the customer.
+        `ACCOUNT_DELETION`: close the account and delete what the law allows (Q1).
+      enum: [DATA_COPY, ACCOUNT_DELETION]
+    DataRequestStatus:
+      type: string
+      description: Where a data-protection request is in its lifecycle (file header, Q1).
+      enum: [RECEIVED, IN_PROGRESS, COMPLETED, DECLINED, CANCELLED]
+    DataRequestInput:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/DataRequestKind'
+    DataRequest:
+      type: object
+      description: >-
+        A data-protection request as the customer sees it. `messageToCustomer` is what staff wrote
+        for the customer when they completed or declined it, in the customer's language; staff
+        notes are never shown.
+      required: [id, reference, kind, status, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        kind:
+          $ref: '#/components/schemas/DataRequestKind'
+        status:
+          $ref: '#/components/schemas/DataRequestStatus'
+        messageToCustomer:
+          type: string
+          maxLength: 1000
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    DataRequestList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/DataRequest'
+  responses:
+    CustomerTooManyRequests:
+      description: >-
+        429: a per-customer limit was reached (`addressWritesPerHour` or `dataRequestCreatesPerDay`, file
+        header). Try again after `Retry-After` seconds. Same shape as identity's TooManyRequests.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Retry-After:
+          $ref: './identity.yaml#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Too Many Requests
+            status: 429
+            detail: Too many changes were made. Try again later.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    CustomerUnauthorized:
+      description: >-
+        401: no valid access token, or problem type `urn:home-service:problem:step-up-required`: this
+        change needs a fresh step-up. Request a code with `requestStepUpChallenge`, verify it with
+        `verifyStepUpChallenge`, then send the same request again.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stepUpRequired:
+              summary: A fresh step-up is needed
+              value:
+                type: urn:home-service:problem:step-up-required
+                title: Verification required
+                status: 401
+                detail: Verify your phone again to make this change.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            unauthorized:
+              summary: No valid access token
+              value:
+                title: Unauthorized
+                status: 401
+                detail: Authentication is required.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    CustomerConflict:
+      description: >-
+        409, with one of three problem types. `urn:home-service:problem:concurrent-change` (the
+        shared ConcurrentChange response): a stale `lockVersion`, or another request changed the
+        record at the same time; reload and retry. `urn:home-service:problem:customer-state-conflict`:
+        the record's state does not allow this, for example a second open data request of the same
+        kind; retrying does not help. `urn:home-service:problem:idempotency-request-in-progress`: a
+        request with the same Idempotency-Key is still being handled; retry shortly.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/CustomerStateConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+    CustomerInvalidInput:
+      description: >-
+        422. Well-formed but not acceptable: an address that fails the market's address schema, a
+        language the market does not have, `too_many_addresses`, `default_required` (InvalidInputProblem,
+        with a pointer and a code per problem); or `urn:home-service:problem:idempotency-key-reused`
+        (a plain Problem).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            invalidAddress:
+              summary: An address that fails the market's address schema
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The address is not complete.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /values/landmark
+                    code: required
+                  - pointer: /values/sub_city
+                    code: unknown_sub_city
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+  examples:
+    CustomerStateConflictProblem:
+      summary: The record's state does not allow this
+      value:
+        type: urn:home-service:problem:customer-state-conflict
+        title: Not possible now
+        status: 409
+        detail: An open request of this kind already exists.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    CustomerProfileExample:
+      summary: A customer who gave a name and chose Amharic (fake details)
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000c1
+        marketCode: ET
+        phoneNumber: '+251900000012'
+        firstName: Example
+        lastName: Customer
+        emailVerified: false
+        language: am
+        calendarDisplay: ETHIOPIAN
+        showLocalTime: true
+        createdAt: '2027-01-05T07:00:00Z'
+        updatedAt: '2027-01-05T07:10:00Z'
+        lockVersion: 2
+    CustomerProfileNew:
+      summary: A customer who has just signed in for the first time
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000c2
+        marketCode: ET
+        phoneNumber: '+251900000013'
+        emailVerified: false
+        language: am
+        calendarDisplay: GREGORIAN
+        showLocalTime: true
+        createdAt: '2027-01-05T07:00:00Z'
+        updatedAt: '2027-01-05T07:00:00Z'
+        lockVersion: 0
+    CustomerProfileChangesExample:
+      summary: The customer gives their name and switches to the Ethiopian calendar
+      value:
+        lockVersion: 1
+        firstName: Example
+        lastName: Customer
+        calendarDisplay: ETHIOPIAN
+    SavedAddressInputExample:
+      summary: A home address in Addis Ababa (fake)
+      value:
+        label: Home
+        values:
+          location: '9.0000,38.7500'
+          city: 01a2a257-e902-720c-ae6b-21560f08ddbf
+          sub_city: 01a2a7ec-2203-7072-8f15-adc36221eb3e
+          woreda: '03'
+          landmark: 'Example: behind the example building, blue gate'
+          building: Example building
+          floor: '2'
+        isDefault: true
+    SavedAddressHome:
+      summary: A saved home address, covered (fake)
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000a1
+        label: Home
+        values:
+          location: '9.0000,38.7500'
+          city: 01a2a257-e902-720c-ae6b-21560f08ddbf
+          sub_city: 01a2a7ec-2203-7072-8f15-adc36221eb3e
+          woreda: '03'
+          landmark: 'Example: behind the example building, blue gate'
+          building: Example building
+          floor: '2'
+        coverage:
+          covered: true
+          zoneId: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+        isDefault: true
+        createdAt: '2027-01-05T07:05:00Z'
+        updatedAt: '2027-01-05T07:05:00Z'
+        lockVersion: 0
+    SavedAddressListExample:
+      summary: A home address and a relative's home outside the served area (fake)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-0000000000a1
+            label: Home
+            values:
+              location: '9.0000,38.7500'
+              city: 01a2a257-e902-720c-ae6b-21560f08ddbf
+              sub_city: 01a2a7ec-2203-7072-8f15-adc36221eb3e
+              woreda: '03'
+              landmark: 'Example: behind the example building, blue gate'
+            coverage:
+              covered: true
+              zoneId: 01a2a7ec-220b-7d81-a9ce-c1ff83b759d3
+            isDefault: true
+            lastUsedAt: '2027-01-06T08:00:00Z'
+            createdAt: '2027-01-05T07:05:00Z'
+            updatedAt: '2027-01-05T07:05:00Z'
+            lockVersion: 0
+          - id: 0195c0de-0000-7000-8000-0000000000a2
+            label: Mother's house
+            values:
+              location: '9.1000,38.9000'
+              city: 01a2a257-e902-720c-ae6b-21560f08ddbf
+              sub_city: 01a2a7ec-2203-7072-8f15-adc36221eb3e
+              woreda: '11'
+              landmark: 'Example: next to the example school, green door'
+            coverage:
+              covered: false
+            isDefault: false
+            createdAt: '2027-01-05T07:20:00Z'
+            updatedAt: '2027-01-05T07:20:00Z'
+            lockVersion: 0
+    SavedAddressChangesExample:
+      summary: The customer renames an address
+      value:
+        lockVersion: 0
+        label: Family home
+    DataRequestInputExample:
+      summary: The customer asks for their account to be deleted
+      value:
+        kind: ACCOUNT_DELETION
+    DataRequestReceived:
+      summary: A deletion request just recorded
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000d1
+        reference: DR-7K3M-9QXC
+        kind: ACCOUNT_DELETION
+        status: RECEIVED
+        createdAt: '2027-01-07T09:00:00Z'
+        updatedAt: '2027-01-07T09:00:00Z'
+        lockVersion: 0
+    DataRequestCancelled:
+      summary: The customer changed their mind before staff started
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000d1
+        reference: DR-7K3M-9QXC
+        kind: ACCOUNT_DELETION
+        status: CANCELLED
+        createdAt: '2027-01-07T09:00:00Z'
+        updatedAt: '2027-01-07T09:30:00Z'
+        lockVersion: 1
+    DataRequestListExample:
+      summary: A completed copy request and an open deletion request
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-0000000000d1
+            reference: DR-7K3M-9QXC
+            kind: ACCOUNT_DELETION
+            status: RECEIVED
+            createdAt: '2027-01-07T09:00:00Z'
+            updatedAt: '2027-01-07T09:00:00Z'
+            lockVersion: 0
+          - id: 0195c0de-0000-7000-8000-0000000000d0
+            reference: DR-2M9X-4F7K
+            kind: DATA_COPY
+            status: COMPLETED
+            messageToCustomer: We sent the copy of your data as agreed (example text).
+            createdAt: '2027-01-02T09:00:00Z'
+            updatedAt: '2027-01-04T12:00:00Z'
+            lockVersion: 2

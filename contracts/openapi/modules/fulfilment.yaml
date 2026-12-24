@@ -532,12 +532,68 @@
 # AssignmentRole are copied from modules with no contract yet (scheduling's Java enum; the
 # assignment module, P1.C0-C), to be replaced by references once they have one.
 #
+# CUSTOMER VISIT LIST (P1.W0-C; Design §6.1 steps 2, 12 and 14). `listMyVisits` lists the signed-in
+# customer's visits and shifts across their agreements, for the home screen ("visits due today")
+# and the bookings tab, with the same audience rules as `getMyVisit`. It is fulfilment's, not
+# scheduling's, because each item shows the assigned providers (first name, photo), which come from
+# the assignment and provider modules: fulfilment already calls scheduling, assignment and provider,
+# while scheduling must never call assignment (no cycle). Fulfilment reads the occurrences of the
+# customer's agreements through a published scheduling read, filtered by party and period and paged
+# by scheduling (Follow-ups: scheduling's `AgreementService` has no such read yet), and the service
+# code from the agreement (Follow-ups: scheduling stores it, scheduling.yaml).
+#
 # Every name, coordinate, code and ID in the examples is fake.
 openapi: 3.1.1
 info:
   title: home-service fulfilment module
   version: 0.1.0
 paths:
+  /api/v1/visits:
+    get:
+      operationId: listMyVisits
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: "List the signed-in customer's visits (customer)"
+      description: >-
+        The occurrences of every agreement where the signed-in customer is the payer or the
+        recipient (file header, CUSTOMER VISIT LIST), optionally of one agreement. `period=UPCOMING`
+        (the default) gives those not final yet (SCHEDULED, PROVIDER_CONFIRMED, EN_ROUTE, ARRIVED,
+        IN_PROGRESS), earliest start first; `period=PAST` the final ones (COMPLETED, MISSED,
+        NO_ACCESS, SKIPPED, RESCHEDULED, CANCELLED), latest start first. Only generated occurrences
+        are listed: a recurring plan generates them over a rolling horizon (Design §15.7). An
+        `agreementId` that is not one of the customer's gives an empty list. Photo URLs are
+        short-lived, and the response is sent with `Cache-Control: no-store`. Customers only (403
+        for staff and provider tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/VisitPeriod'
+        - $ref: '#/components/parameters/VisitAgreementFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the customer's visits.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerVisitPage'
+              examples:
+                upcoming:
+                  $ref: '#/components/examples/CustomerVisitPageUpcoming'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
   /api/v1/visits/{occurrenceId}:
     parameters:
       - $ref: '#/components/parameters/OccurrenceId'
@@ -2068,6 +2124,23 @@ paths:
           $ref: '#/components/responses/FulfilmentInvalidInput'
 components:
   parameters:
+    VisitPeriod:
+      name: period
+      in: query
+      required: false
+      description: '`UPCOMING` (default): not final yet, earliest first. `PAST`: final, latest first.'
+      schema:
+        type: string
+        enum: [UPCOMING, PAST]
+        default: UPCOMING
+    VisitAgreementFilter:
+      name: agreementId
+      in: query
+      required: false
+      description: Only the visits of this agreement (scheduling's `getMyAgreement`).
+      schema:
+        type: string
+        format: uuid
     OccurrenceId:
       name: occurrenceId
       in: path
@@ -2127,6 +2200,57 @@ components:
         pattern: '^[A-Za-z0-9-]{16,64}$'
       example: 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
   schemas:
+    CustomerVisitSummary:
+      type: object
+      description: >-
+        A visit or shift in the customer's list: when, its status, and the assigned providers (lead
+        first; empty before a provider is confirmed). The full view is `getMyVisit`.
+      required: [occurrenceId, agreementId, agreementReference, occurrenceStatus, startsAt, endsAt, timeZone, providers, canRate]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        occurrenceStatus:
+          $ref: '#/components/schemas/OccurrenceStatus'
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+          example: Africa/Addis_Ababa
+        providers:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/CustomerVisitProvider'
+        canRate:
+          type: boolean
+          description: Whether this customer can rate the visit now (as `rating.canRate` on `getMyVisit`).
+    CustomerVisitPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerVisitSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
     OccurrenceStatus:
       type: string
       description: >-
@@ -3584,6 +3708,36 @@ components:
             detail: Reload the live board.
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
   examples:
+    CustomerVisitPageUpcoming:
+      summary: This week's visits of a weekly plan, one with its provider confirmed
+      value:
+        items:
+          - occurrenceId: 0195c0de-0000-7000-8000-000000000301
+            agreementId: 0195c0de-0000-7000-8000-000000000201
+            agreementReference: PL-7K3M-9QXC
+            serviceCode: house-cleaning
+            variantCode: standard
+            occurrenceStatus: PROVIDER_CONFIRMED
+            startsAt: '2027-01-11T05:00:00Z'
+            endsAt: '2027-01-11T09:00:00Z'
+            timeZone: Africa/Addis_Ababa
+            providers:
+              - firstName: Example
+                role: LEAD
+                photoUrl: https://files.example.test/photos/fake-provider.jpg?signature=fake
+            canRate: false
+          - occurrenceId: 0195c0de-0000-7000-8000-000000000303
+            agreementId: 0195c0de-0000-7000-8000-000000000201
+            agreementReference: PL-7K3M-9QXC
+            serviceCode: house-cleaning
+            variantCode: standard
+            occurrenceStatus: SCHEDULED
+            startsAt: '2027-01-13T05:00:00Z'
+            endsAt: '2027-01-13T09:00:00Z'
+            timeZone: Africa/Addis_Ababa
+            providers: []
+            canRate: false
+        nextCursor: eyJhZnRlciI6IjIwMjctMDEtMTNUMDU6MDA6MDBaIn0
     FulfilmentStateConflictProblem:
       summary: The state does not allow this; retrying does not help
       value:

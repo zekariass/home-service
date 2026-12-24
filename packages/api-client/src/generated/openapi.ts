@@ -4130,6 +4130,335 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/customer/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the signed-in customer's profile
+         * @description The signed-in customer's profile: name, phone number (identity's, read-only), email, language and display preferences. Always 200 for a signed-in customer: without a stored record it answers the defaults with `lockVersion` 0 and creates nothing (file header). Customers only (403 for provider and staff tokens). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyCustomerProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the signed-in customer's profile
+         * @description Changes the fields sent and keeps the others; `null` clears an optional field (`lastName`, `email`). `language` must be one of the market's languages, and `calendarDisplay` and `showLocalTime` values the market offers (422 otherwise). Setting, changing or clearing `email` needs a fresh step-up (identity's `/api/v1/auth/step-up/*`; 401 `urn:home-service:problem:step-up-required` without one) and sends a SECURITY notice by SMS; a new `email` is unverified (`emailVerified` false). The phone number is identity's and cannot be changed here. The first write creates the record (send `lockVersion` 0). Sends the `lockVersion` read (409 `concurrent-change` if stale). Customers only. Sent with `Cache-Control: no-store`.
+         */
+        patch: operations["updateMyCustomerProfile"];
+        trace?: never;
+    };
+    "/api/v1/customer/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's saved addresses
+         * @description Every saved address of the signed-in customer, the default first, then by label. At most `maxSavedAddresses` (ILLUSTRATIVE 20), so the list is not paginated. Each address's `coverage` is worked out from the market's current coverage zones. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["listMyAddresses"];
+        put?: never;
+        /**
+         * Save an address
+         * @description Saves an address: a label the customer chooses ("Home", "Mother's house") and one value per field of the market's address schema (file header, SAVED ADDRESSES AND SNAPSHOTS). The values are validated against the schema (422 with a pointer per problem); an address outside every coverage zone is saved, with `coverage.covered` false. The first saved address becomes the default; `isDefault: true` makes this one the default instead, and the earlier default stops being it (its `lockVersion` changes). More than `maxSavedAddresses` is answered with 422 `too_many_addresses`, and more than `addressWritesPerHour` creates and deletes (ILLUSTRATIVE 30) with 429. Carries an `Idempotency-Key`, so a retry on a poor connection never saves the address twice. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        post: operations["createMyAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/addresses/{addressId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The saved address's ID. */
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in customer's saved addresses
+         * @description One saved address, with its coverage worked out from the current zones. Another customer's address, or a deleted one, is answered with 404. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyAddress"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a saved address
+         * @description Deletes the address (Q2: deleted outright). Requests, offers and agreements made from it keep their own copies and snapshots, unchanged. Proposal (UX, for review): deleting the default makes the most recently used remaining address the default, if there is one. More than `addressWritesPerHour` creates and deletes is answered with 429. Sends the `lockVersion` read, as a query parameter (a number, never personal data). Customers only.
+         */
+        delete: operations["deleteMyAddress"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a saved address
+         * @description Changes the label, the values or the default flag. `values`, when sent, replaces every value of the address (the whole form is sent, as the address schema validates it as a whole). `isDefault: true` makes it the default (the earlier default stops being it); `isDefault: false` is refused while it is the default (422 `default_required`): choose another default instead. A change never touches a request, an offer or an agreement made from this address (file header). Sends the `lockVersion` read. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        patch: operations["updateMyAddress"];
+        trace?: never;
+    };
+    "/api/v1/customer/data-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's data-protection requests
+         * @description The customer's requests for a copy of their data or for account deletion, newest first, with their status (file header, DATA-PROTECTION REQUESTS). Customers only.
+         */
+        get: operations["listMyDataRequests"];
+        put?: never;
+        /**
+         * Ask for a copy of my data, or for my account to be deleted
+         * @description Records the request (RECEIVED) for staff to handle after the cool-off (file header, DATA-PROTECTION REQUESTS; Q1: nothing is deleted or exported automatically, and the account keeps working until staff complete it). Needs a fresh step-up (identity's `/api/v1/auth/step-up/*`): without one, 401 `urn:home-service:problem:step-up-required`. Sends a SECURITY notice by SMS to the account's phone. A second open request of the same kind is answered with 409 `customer-state-conflict`; more than `dataRequestCreatesPerDay` with 429. Carries an `Idempotency-Key`. Customers only.
+         */
+        post: operations["createMyDataRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/data-requests/{dataRequestId}/cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The data-protection request's ID. */
+                dataRequestId: components["parameters"]["DataRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a data-protection request staff have not started
+         * @description Cancels a RECEIVED request (CANCELLED), during the cool-off or later while staff have not started it. Once staff have started it (IN_PROGRESS) or it is final, 409 `customer-state-conflict`. Repeating the cancellation of a CANCELLED request answers 200 with it. Sends a SECURITY notice by SMS. Sends the `lockVersion` read. Customers only.
+         */
+        post: operations["cancelMyDataRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's orders and plans
+         * @description The agreements where the signed-in customer is the payer or the recipient, newest first, optionally only those in some statuses (for example the active ones for the home screen). Customers only (403 for staff and provider tokens). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["listMyAgreements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in customer's orders or plans
+         * @description The agreement with its schedule, its service-location snapshot, the agreed price (the payer only) and the next visit or shift. Another customer's agreement is answered with 404. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyAgreement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's visits (customer)
+         * @description The occurrences of every agreement where the signed-in customer is the payer or the recipient (file header, CUSTOMER VISIT LIST), optionally of one agreement. `period=UPCOMING` (the default) gives those not final yet (SCHEDULED, PROVIDER_CONFIRMED, EN_ROUTE, ARRIVED, IN_PROGRESS), earliest start first; `period=PAST` the final ones (COMPLETED, MISSED, NO_ACCESS, SKIPPED, RESCHEDULED, CANCELLED), latest start first. Only generated occurrences are listed: a recurring plan generates them over a rolling horizon (Design §15.7). An `agreementId` that is not one of the customer's gives an empty list. Photo URLs are short-lived, and the response is sent with `Cache-Control: no-store`. Customers only (403 for staff and provider tokens).
+         */
+        get: operations["listMyVisits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's invoices
+         * @description The issued invoices whose payer is the signed-in customer, newest issue first, optionally only those of one agreement or in some statuses (for example ISSUED, DUE, OVERDUE and PARTLY_PAID for "payments due"). Without their lines (read one invoice for those). An `agreementId` that is not one of the customer's gives an empty list. Customers only (403 for staff and provider tokens). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["listMyInvoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoiceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in customer's invoices
+         * @description The invoice with its lines, the credit notes against it and the receipts of the payments allocated to it. Customers only, for invoices whose payer they are (404 otherwise, and for an invoice never issued). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyInvoice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's receipts
+         * @description The receipts of the signed-in customer's confirmed payments, newest first: the payment history (Design §6.1 step 19). Customers only. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["listMyReceipts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/receipts/{receiptId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the receipt. */
+                receiptId: components["parameters"]["ReceiptId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in customer's receipts
+         * @description One receipt: the payment, the method, what it paid on which invoices, and (once the market's receipt rules are configured, Q7) the seller's details, the receipt number and the tax breakdown. Another customer's receipt is answered with 404. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the signed-in customer's notification preferences
+         * @description Which channels each notification category is sent on, the channels the market offers now, and which pairs are locked or which categories mandatory (file header, CHANNELS AND CATEGORIES). Created with the defaults on first read. Customers only (403 for provider and staff tokens). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyNotificationPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Switch notification channels on or off
+         * @description Applies each change, all or none. A pair that is not offered (a channel the market does not have now, or EMAIL before the email is verified) is answered with 422 `channel_not_available`; switching off a locked pair with 422 `preference_locked`; leaving a mandatory category with no channel on with 422 `mandatory_category`, each with the pointer of the change. Every change is kept with its time and the app it came from (Q4). Sends the `lockVersion` read (409 `concurrent-change` if stale). Customers only. Sent with `Cache-Control: no-store`.
+         */
+        patch: operations["updateMyNotificationPreferences"];
+        trace?: never;
+    };
+    "/api/v1/push-devices/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the push registration of this session's device
+         * @description Whether this session's installation is registered for push, and whether the token still works (`status`). Never returns the token. 404 when the session has no registration. Customers and providers (403 for staff tokens).
+         */
+        get: operations["getMyPushDevice"];
+        /**
+         * Register or replace this device's push token
+         * @description Registers the Expo push token of this session's installation, or replaces the one it had (token rotation). Idempotent: the same body again changes nothing and answers 200. A token another session holds is moved to this one: without question from a session of the same DeviceId; from another DeviceId only within `pushTokenMovesPerDay` (429 beyond it), with an alert entry for operations (file header, PUSH DEVICES). No `lockVersion` and no `Idempotency-Key` (file header). The token is never logged or returned. Customers and providers (403 for staff tokens).
+         */
+        put: operations["registerMyPushDevice"];
+        post?: never;
+        /**
+         * Stop push notifications to this device
+         * @description Deletes this session's registration, so the device receives no more pushes for this account. Call it before signing out, and when the customer turns off notifications for the app in the device settings. Idempotent: 204 also when there is none. The session's end deletes it too, and dispatch checks the session before every push (file header). Customers and providers (403 for staff tokens).
+         */
+        delete: operations["unregisterMyPushDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -8860,6 +9189,459 @@ export interface components {
             lockVersion: components["schemas"]["LockVersion"];
             reason: components["schemas"]["PaymentLinkRevocationReason"];
         };
+        /** @description A name as the customer writes it, in any script. Personal data, never logged. */
+        PersonName: string;
+        /**
+         * @description How dates are shown (Design §13.2). ETHIOPIAN shows the Ethiopian calendar, with Gregorian dates alongside on key screens (offers, receipts, schedules). Display only: every date is stored and sent in the Gregorian calendar.
+         * @enum {string}
+         */
+        CalendarDisplay: "GREGORIAN" | "ETHIOPIAN";
+        /** @description The signed-in customer's profile. `firstName` is absent until the customer gives it. Personal data: sent with `Cache-Control: no-store`, never logged or cached outside the device's secure storage. */
+        CustomerProfile: {
+            /**
+             * Format: uuid
+             * @description The customer ID, which is the identity account ID (`Principal.id`; booking's `customerId`, scheduling's `payerCustomerId`, billing's payer).
+             */
+            id: string;
+            /** @description The market of the account (identity), read-only (Q9). */
+            marketCode: string;
+            phoneNumber: components["schemas"]["PhoneNumber"];
+            firstName?: components["schemas"]["PersonName"];
+            lastName?: components["schemas"]["PersonName"];
+            /**
+             * Format: email
+             * @description Optional. Not verified (file header, Q8).
+             */
+            email?: string;
+            /** @description Always false until email verification exists (Follow-ups). */
+            emailVerified: boolean;
+            /**
+             * @description BCP 47 language, one of the market's languages, for the apps and every message.
+             * @example am
+             */
+            language: string;
+            calendarDisplay: components["schemas"]["CalendarDisplay"];
+            /** @description Show the Ethiopian local-time convention next to every time, for example "8:00 AM (2:00 local time)" (Design §13.2). Always false in a market without the convention. */
+            showLocalTime: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description The fields to change; absent fields are kept, `null` clears `lastName` or `email`. `firstName` can be changed but not cleared. */
+        CustomerProfileChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            firstName?: components["schemas"]["PersonName"];
+            lastName?: components["schemas"]["PersonName"] | null;
+            email?: string | null;
+            language?: string;
+            calendarDisplay?: components["schemas"]["CalendarDisplay"];
+            showLocalTime?: boolean;
+        };
+        /** @description The customer's own name for the address, for example "Home" or "Mother's house". Shown only to the customer; never logged. */
+        AddressLabel: string;
+        /** @description One value per field of the market's address schema (`getAddressSchema`), by field key, as booking's `ServiceAddressInput.values` and scheduling's service-location snapshot (P1.SL): `location` is `latitude,longitude` in WGS 84 decimal degrees, `city` and `sub_city` are IDs from `listCities` and `listSubCities`, the others free text up to the field's `maxLength`. Personal data, never logged. */
+        AddressValues: {
+            [key: string]: string;
+        };
+        /** @description Whether the market serves the address's map pin now, from the current coverage zones (`getCoverage`), and the smallest zone that covers it. Read on every request, so it follows zone changes. */
+        SavedAddressCoverage: {
+            covered: boolean;
+            /**
+             * Format: uuid
+             * @description The smallest covering zone. Absent when not covered.
+             */
+            zoneId?: string;
+        };
+        /** @description A saved address of the signed-in customer. Personal data. */
+        SavedAddress: {
+            /** Format: uuid */
+            id: string;
+            label: components["schemas"]["AddressLabel"];
+            values: components["schemas"]["AddressValues"];
+            coverage: components["schemas"]["SavedAddressCoverage"];
+            isDefault: boolean;
+            /**
+             * Format: date-time
+             * @description When a request was last submitted with it, when booking reports it (Follow-ups); absent otherwise.
+             */
+            lastUsedAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        SavedAddressList: {
+            /** @description At most `maxSavedAddresses`. */
+            items: components["schemas"]["SavedAddress"][];
+        };
+        SavedAddressInput: {
+            label: components["schemas"]["AddressLabel"];
+            values: components["schemas"]["AddressValues"];
+            /** @description Make it the default. The first saved address is the default anyway. */
+            isDefault?: boolean;
+        };
+        /** @description The fields to change; absent fields are kept. `values` replaces every value. */
+        SavedAddressChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            label?: components["schemas"]["AddressLabel"];
+            values?: components["schemas"]["AddressValues"];
+            isDefault?: boolean;
+        };
+        /**
+         * @description `DATA_COPY`: a copy of the personal data home-service holds about the customer. `ACCOUNT_DELETION`: close the account and delete what the law allows (Q1).
+         * @enum {string}
+         */
+        DataRequestKind: "DATA_COPY" | "ACCOUNT_DELETION";
+        /**
+         * @description Where a data-protection request is in its lifecycle (file header, Q1).
+         * @enum {string}
+         */
+        DataRequestStatus: "RECEIVED" | "IN_PROGRESS" | "COMPLETED" | "DECLINED" | "CANCELLED";
+        /** @description A data-protection request as the customer sees it. `messageToCustomer` is what staff wrote for the customer when they completed or declined it, in the customer's language; staff notes are never shown. */
+        DataRequest: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            kind: components["schemas"]["DataRequestKind"];
+            status: components["schemas"]["DataRequestStatus"];
+            messageToCustomer?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        DataRequestList: {
+            items: components["schemas"]["DataRequest"][];
+        };
+        DataRequestInput: {
+            kind: components["schemas"]["DataRequestKind"];
+        };
+        /**
+         * @description Where the agreement is in its own lifecycle (Design §8.5), scheduling's AgreementStatus. A new agreement is AWAITING_PAYMENT until its first payment is confirmed. TRIAL and NOTICE_PERIOD are for placements. An overdue invoice or a pending change is not a status (it is a badge from billing or a change request).
+         * @enum {string}
+         */
+        SchedulingAgreementStatus: "AWAITING_PAYMENT" | "ACTIVE" | "TRIAL" | "PAUSED" | "NOTICE_PERIOD" | "COMPLETED" | "CANCELLED";
+        /**
+         * @description The commercial model (Design §4), scheduling's AgreementKind.
+         * @enum {string}
+         */
+        SchedulingAgreementKind: "ONE_TIME_ORDER" | "RECURRING_PLAN" | "PLACEMENT";
+        /**
+         * @description The signed-in customer's part in the agreement: who pays, who receives the service, or both (the usual case).
+         * @enum {string}
+         */
+        AgreementPartyRole: "PAYER" | "RECIPIENT" | "PAYER_AND_RECIPIENT";
+        /** @description The agreement's next visit or shift that is not final, by start; absent when there is none (all done, or none generated yet). Its progress and provider are fulfilment's (`getMyVisit`). */
+        NextOccurrence: {
+            /** Format: uuid */
+            occurrenceId: string;
+            status: components["schemas"]["OccurrenceStatus"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+        };
+        /** @description An agreement in the customer's list. */
+        CustomerAgreementSummary: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            kind: components["schemas"]["SchedulingAgreementKind"];
+            status: components["schemas"]["SchedulingAgreementStatus"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            role: components["schemas"]["AgreementPartyRole"];
+            /**
+             * Format: date-time
+             * @description When the offer was accepted and the agreement made.
+             */
+            createdAt: string;
+            nextOccurrence?: components["schemas"]["NextOccurrence"];
+        };
+        CustomerAgreementPage: {
+            items: components["schemas"]["CustomerAgreementSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description The agreement's service-location snapshot (P1.SL): the address values by field key of the market's address schema, as the request had them when the offer was accepted, and the coverage zone of its map pin. Never changes. Personal data. */
+        AgreementServiceLocation: {
+            values: components["schemas"]["AddressValues"];
+            /** Format: uuid */
+            zoneId: string;
+        };
+        /**
+         * @description `PRICE`: the agreed price; `OFFER`: the accepted offer's ID and version. Both for a recipient who is not the payer (Q12).
+         * @enum {string}
+         */
+        AgreementWithheldSection: "PRICE" | "OFFER";
+        /** @description An agreement as its payer or recipient sees it. `schedule` is the schedule in effect now; times are local to `timeZone`, the service location's. `agreedPrice` is the agreed price of one occurrence, or of one month for a placement, from the accepted offer's price snapshot; what is owed is billing's invoices. */
+        CustomerAgreement: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            kind: components["schemas"]["SchedulingAgreementKind"];
+            status: components["schemas"]["SchedulingAgreementStatus"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            role: components["schemas"]["AgreementPartyRole"];
+            /**
+             * Format: uuid
+             * @description The accepted offer (booking's `getMyOffer`). Absent for a recipient who is not the payer (OFFER withheld).
+             */
+            offerId?: string;
+            offerVersion?: number;
+            /**
+             * @description IANA time zone of the service location.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            schedule: components["schemas"]["Schedule"];
+            agreedPrice?: components["schemas"]["MoneyAmount"];
+            serviceLocation?: components["schemas"]["AgreementServiceLocation"];
+            nextOccurrence?: components["schemas"]["NextOccurrence"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            statusChangedAt: string;
+            /** @description Every section left out for the caller. Absent when nothing is withheld. */
+            withheld?: components["schemas"]["AgreementWithheldSection"][];
+        };
+        /** @description A visit or shift in the customer's list: when, its status, and the assigned providers (lead first; empty before a provider is confirmed). The full view is `getMyVisit`. */
+        CustomerVisitSummary: {
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            agreementReference: components["schemas"]["Reference"];
+            serviceCode?: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            occurrenceStatus: components["schemas"]["OccurrenceStatus"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @example Africa/Addis_Ababa */
+            timeZone: string;
+            providers: components["schemas"]["CustomerVisitProvider"][];
+            /** @description Whether this customer can rate the visit now (as `rating.canRate` on `getMyVisit`). */
+            canRate: boolean;
+        };
+        CustomerVisitPage: {
+            items: components["schemas"]["CustomerVisitSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description An issued invoice in the payer's list: what it is for, what it owes and when. No payer ID (it is the caller). The period fields are absent on an additional invoice. */
+        CustomerInvoiceSummary: {
+            /** Format: uuid */
+            id: string;
+            /** @description Its number in the market's invoice series. */
+            number: string;
+            /** Format: uuid */
+            agreementId: string;
+            kind: components["schemas"]["InvoiceKind"];
+            status: components["schemas"]["InvoiceStatus"];
+            /** Format: date */
+            periodStartsOn?: string;
+            /** Format: date */
+            periodEndsOn?: string;
+            /** Format: date-time */
+            issuedAt: string;
+            /** Format: date-time */
+            dueAt?: string;
+            /**
+             * Format: date-time
+             * @description When the grace period after the due date ends.
+             */
+            overdueAt?: string;
+            total: components["schemas"]["MoneyAmount"];
+            credited: components["schemas"]["MoneyAmount"];
+            paid: components["schemas"]["MoneyAmount"];
+            /** @description What is left to pay. */
+            balance: components["schemas"]["MoneyAmount"];
+        };
+        CustomerInvoicePage: {
+            items: components["schemas"]["CustomerInvoiceSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
+         * @description What happened to a receipt's payment since it was confirmed: the subset of PaymentStatus a confirmed, allocated payment can have. `SUCCEEDED` as confirmed; `PARTIALLY_REFUNDED` and `REFUNDED` after refunds (credit notes are on the invoice); `DISPUTED` while the payer's bank or wallet disputes it; `CHARGED_BACK` after a lost dispute (the invoice owes that amount again, P1.D0-C Q11). The receipt itself never changes.
+         * @enum {string}
+         */
+        ReceiptPaymentStatus: "SUCCEEDED" | "PARTIALLY_REFUNDED" | "REFUNDED" | "DISPUTED" | "CHARGED_BACK";
+        /** @description A receipt in a list, or on the invoice its payment paid. */
+        CustomerReceiptSummary: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            /** @description Its number in the market's receipt series, once configured (Q7). */
+            number?: string;
+            /** Format: date-time */
+            issuedAt: string;
+            /** @description The whole payment. */
+            amount: components["schemas"]["MoneyAmount"];
+            method: components["schemas"]["PaymentMethodCode"];
+            paymentStatus: components["schemas"]["ReceiptPaymentStatus"];
+        };
+        /** @description An issued invoice as its payer sees it: the summary's fields, its lines (item codes and amounts, no internal references), its credit notes and the receipts of the payments allocated to it. */
+        CustomerInvoice: {
+            /** Format: uuid */
+            id: string;
+            number: string;
+            /** Format: uuid */
+            agreementId: string;
+            kind: components["schemas"]["InvoiceKind"];
+            status: components["schemas"]["InvoiceStatus"];
+            /** Format: date */
+            periodStartsOn?: string;
+            /** Format: date */
+            periodEndsOn?: string;
+            /** Format: date-time */
+            issuedAt: string;
+            /** Format: date-time */
+            dueAt?: string;
+            /** Format: date-time */
+            overdueAt?: string;
+            total: components["schemas"]["MoneyAmount"];
+            credited: components["schemas"]["MoneyAmount"];
+            paid: components["schemas"]["MoneyAmount"];
+            balance: components["schemas"]["MoneyAmount"];
+            lines: components["schemas"]["CheckoutInvoiceLine"][];
+            creditNotes: components["schemas"]["CreditNote"][];
+            receipts: components["schemas"]["CustomerReceiptSummary"][];
+        };
+        CustomerReceiptPage: {
+            items: components["schemas"]["CustomerReceiptSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description The part of the payment allocated to one invoice. */
+        ReceiptAllocation: {
+            /** Format: uuid */
+            invoiceId: string;
+            invoiceNumber: string;
+            amount: components["schemas"]["MoneyAmount"];
+        };
+        /** @description The seller's details the market requires on a receipt (Design §10.5; Q7). Market configuration. */
+        ReceiptSeller: {
+            legalName: string;
+            taxRegistrationNumber: string;
+            address?: string;
+        };
+        /** @description One line of the tax breakdown (for example VAT), as the market's rules require (Q7). */
+        ReceiptTaxLine: {
+            /** @example VAT */
+            taxCode: string;
+            /** @description The rate as a decimal string, for example `15`; never a JSON number. */
+            ratePercent: string;
+            taxableAmount: components["schemas"]["MoneyAmount"];
+            amount: components["schemas"]["MoneyAmount"];
+        };
+        /** @description The receipt of one confirmed payment (file header, THE CUSTOMER'S INVOICES AND RECEIPTS). `number`, `seller` and `taxLines` are absent until the market's receipt rules are configured (Q7). Times are UTC; clients show them in the customer's calendar (customer.yaml). */
+        CustomerReceipt: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            number?: string;
+            /** Format: date-time */
+            issuedAt: string;
+            amount: components["schemas"]["MoneyAmount"];
+            method: components["schemas"]["PaymentMethodCode"];
+            methodGroup: components["schemas"]["PaymentMethodGroup"];
+            paymentStatus: components["schemas"]["ReceiptPaymentStatus"];
+            /**
+             * Format: date-time
+             * @description When the gateway's confirmation was recorded.
+             */
+            confirmedAt: string;
+            allocations: components["schemas"]["ReceiptAllocation"][];
+            seller?: components["schemas"]["ReceiptSeller"];
+            taxLines?: components["schemas"]["ReceiptTaxLine"][];
+        };
+        /**
+         * @description A channel the customer can switch (Design §11), as main's NotificationChannel without IN_APP: the in-app inbox is always on and is not a switch. WhatsApp and Telegram are added in Phase 2.
+         * @enum {string}
+         */
+        NotificationChannel: "PUSH" | "SMS" | "EMAIL";
+        /**
+         * @description What a notification is about (file header, CHANNELS AND CATEGORIES).
+         * @enum {string}
+         */
+        NotificationCategory: "SECURITY" | "REQUESTS_AND_OFFERS" | "PAYMENTS" | "RECEIPTS" | "VISITS" | "PROMOTIONS";
+        NotificationChannelSetting: {
+            channel: components["schemas"]["NotificationChannel"];
+            enabled: boolean;
+            /** @description Always on; the switch is shown but cannot be turned off (Q5). */
+            locked: boolean;
+        };
+        NotificationCategoryPreferences: {
+            category: components["schemas"]["NotificationCategory"];
+            /** @description At least one of its channels stays on (Q5). */
+            mandatory: boolean;
+            /** @description One setting per channel the market offers now, in the order of `availableChannels`. */
+            channels: components["schemas"]["NotificationChannelSetting"][];
+            /** @description Channels the category's critical notices (for example a failed payment, a cancelled visit) are sent on whatever the switches (Design §11; Q5). Absent when none. */
+            criticalNoticeChannels?: components["schemas"]["NotificationChannel"][];
+        };
+        NotificationPreferences: {
+            /** @description The channels the market offers this customer now, in display order. */
+            availableChannels: components["schemas"]["NotificationChannel"][];
+            categories: components["schemas"]["NotificationCategoryPreferences"][];
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        NotificationPreferenceChange: {
+            category: components["schemas"]["NotificationCategory"];
+            channel: components["schemas"]["NotificationChannel"];
+            enabled: boolean;
+        };
+        NotificationPreferenceChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            changes: components["schemas"]["NotificationPreferenceChange"][];
+        };
+        /** @enum {string} */
+        PushPlatform: "ANDROID" | "IOS";
+        /** @description The app's version, for example `1.4.0`, for templates and deep links that need a minimum version. */
+        AppVersion: string;
+        /**
+         * @description `ACTIVE`: pushes are sent to it. `INVALID`: the push service reported the token as no longer registered; register again with a new token.
+         * @enum {string}
+         */
+        PushDeviceStatus: "ACTIVE" | "INVALID";
+        /** @description This session's push registration, without its token. */
+        PushDevice: {
+            /**
+             * Format: uuid
+             * @description The registration's ID, which delivery records and events use instead of the token.
+             */
+            id: string;
+            platform: components["schemas"]["PushPlatform"];
+            appVersion: components["schemas"]["AppVersion"];
+            status: components["schemas"]["PushDeviceStatus"];
+            /**
+             * Format: date-time
+             * @description When this session first registered.
+             */
+            registeredAt: string;
+            /**
+             * Format: date-time
+             * @description When the token or the app version last changed.
+             */
+            updatedAt: string;
+        };
+        /** @description The installation's Expo push token, as `expo-notifications` gives it. A sending credential for the device: never log it, never send it anywhere but this operation. */
+        ExpoPushToken: string;
+        PushDeviceInput: {
+            pushToken: components["schemas"]["ExpoPushToken"];
+            platform: components["schemas"]["PushPlatform"];
+            appVersion: components["schemas"]["AppVersion"];
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -9489,6 +10271,108 @@ export interface components {
                 "application/problem+json": components["schemas"]["IdempotencyKeyReusedProblem"];
             };
         };
+        /** @description 401: no valid access token, or problem type `urn:home-service:problem:step-up-required`: this change needs a fresh step-up. Request a code with `requestStepUpChallenge`, verify it with `verifyStepUpChallenge`, then send the same request again. */
+        CustomerUnauthorized: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409, with one of three problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:customer-state-conflict`: the record's state does not allow this, for example a second open data request of the same kind; retrying does not help. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
+        CustomerConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422. Well-formed but not acceptable: an address that fails the market's address schema, a language the market does not have, `too_many_addresses`, `default_required` (InvalidInputProblem, with a pointer and a code per problem); or `urn:home-service:problem:idempotency-key-reused` (a plain Problem). */
+        CustomerInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 429: a per-customer limit was reached (`addressWritesPerHour` or `dataRequestCreatesPerDay`, file header). Try again after `Retry-After` seconds. Same shape as identity's TooManyRequests. */
+        CustomerTooManyRequests: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Too Many Requests",
+                 *       "status": 429,
+                 *       "detail": "Too many changes were made. Try again later.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409 `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the preferences at the same time; reload and retry. */
+        CommunicationsConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422 (InvalidInputProblem, with a pointer and a code per problem): `channel_not_available`, `preference_locked`, `mandatory_category`, or a push token the push service does not accept. */
+        CommunicationsInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Unprocessable Content",
+                 *       "status": 422,
+                 *       "detail": "Some changes are not allowed.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+                 *       "errors": [
+                 *         {
+                 *           "pointer": "/changes/0",
+                 *           "code": "preference_locked"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
+        /** @description 429: this account moved push tokens from other devices more than `pushTokenMovesPerDay` times (file header). Try again after `Retry-After` seconds. Same shape as identity's TooManyRequests. */
+        CommunicationsTooManyRequests: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Too Many Requests",
+                 *       "status": 429,
+                 *       "detail": "Too many device changes. Try again later.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -9633,6 +10517,25 @@ export interface components {
          * @example 01941f6e-b000-7a00-8b00-0c0d0e0fb0bb
          */
         PaymentLinkId: string;
+        /** @description The saved address's ID. */
+        AddressId: string;
+        /** @description The address's `lockVersion` as read (409 `concurrent-change` if it is stale). A number, never personal data. */
+        AddressLockVersion: components["schemas"]["LockVersion"];
+        /** @description The data-protection request's ID. */
+        DataRequestId: string;
+        /** @description Only agreements in one of these statuses. */
+        AgreementStatusFilter: components["schemas"]["SchedulingAgreementStatus"][];
+        AgreementId: string;
+        /** @description `UPCOMING` (default): not final yet, earliest first. `PAST`: final, latest first. */
+        VisitPeriod: "UPCOMING" | "PAST";
+        /** @description Only the visits of this agreement (scheduling's `getMyAgreement`). */
+        VisitAgreementFilter: string;
+        /** @description Only the invoices of this agreement (scheduling's `getMyAgreement`). */
+        InvoiceAgreementFilter: string;
+        /** @description Only invoices in one of these statuses. DRAFT is not a value here (a draft is never listed), so `status=DRAFT` is answered with 400. */
+        InvoiceStatusFilter: ("ISSUED" | "DUE" | "OVERDUE" | "PARTLY_PAID" | "PAID" | "VOID" | "WRITTEN_OFF")[];
+        /** @description ID of the receipt. */
+        ReceiptId: string;
     };
     requestBodies: never;
     headers: {
@@ -19683,6 +20586,784 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["PaymentConflict"];
+        };
+    };
+    getMyCustomerProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    updateMyCustomerProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerProfileChanges"];
+            };
+        };
+        responses: {
+            /** @description The changed profile. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["CustomerUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    listMyAddresses: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved addresses. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedAddressList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createMyAddress: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedAddressInput"];
+            };
+        };
+        responses: {
+            /** @description The saved address. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedAddress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+            429: components["responses"]["CustomerTooManyRequests"];
+        };
+    };
+    getMyAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The saved address's ID. */
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved address. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedAddress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteMyAddress: {
+        parameters: {
+            query: {
+                /** @description The address's `lockVersion` as read (409 `concurrent-change` if it is stale). A number, never personal data. */
+                lockVersion: components["parameters"]["AddressLockVersion"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The saved address's ID. */
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            429: components["responses"]["CustomerTooManyRequests"];
+        };
+    };
+    updateMyAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The saved address's ID. */
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedAddressChanges"];
+            };
+        };
+        responses: {
+            /** @description The changed address. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedAddress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    listMyDataRequests: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRequestList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createMyDataRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The recorded request. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["CustomerUnauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+            429: components["responses"]["CustomerTooManyRequests"];
+        };
+    };
+    cancelMyDataRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The data-protection request's ID. */
+                dataRequestId: components["parameters"]["DataRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The cancelled request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+        };
+    };
+    listMyAgreements: {
+        parameters: {
+            query?: {
+                /** @description Only agreements in one of these statuses. */
+                status?: components["parameters"]["AgreementStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the customer's agreements. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerAgreementPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMyAgreement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agreement. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerAgreement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMyVisits: {
+        parameters: {
+            query?: {
+                /** @description `UPCOMING` (default): not final yet, earliest first. `PAST`: final, latest first. */
+                period?: components["parameters"]["VisitPeriod"];
+                /** @description Only the visits of this agreement (scheduling's `getMyAgreement`). */
+                agreementId?: components["parameters"]["VisitAgreementFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the customer's visits. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerVisitPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listMyInvoices: {
+        parameters: {
+            query?: {
+                /** @description Only the invoices of this agreement (scheduling's `getMyAgreement`). */
+                agreementId?: components["parameters"]["InvoiceAgreementFilter"];
+                /** @description Only invoices in one of these statuses. DRAFT is not a value here (a draft is never listed), so `status=DRAFT` is answered with 400. */
+                status?: components["parameters"]["InvoiceStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the customer's invoices. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerInvoicePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMyInvoice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invoice. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerInvoice"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMyReceipts: {
+        parameters: {
+            query?: {
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the customer's receipts. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerReceiptPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMyReceipt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the receipt. */
+                receiptId: components["parameters"]["ReceiptId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The receipt. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preferences. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    updateMyNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationPreferenceChanges"];
+            };
+        };
+        responses: {
+            /** @description The preferences after the changes. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["CommunicationsConflict"];
+            422: components["responses"]["CommunicationsInvalidInput"];
+        };
+    };
+    getMyPushDevice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registration. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushDevice"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    registerMyPushDevice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushDeviceInput"];
+            };
+        };
+        responses: {
+            /** @description Registered (or unchanged, or replaced). */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushDevice"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["CommunicationsInvalidInput"];
+            429: components["responses"]["CommunicationsTooManyRequests"];
+        };
+    };
+    unregisterMyPushDevice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not registered (any more). */
+            204: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
 }
