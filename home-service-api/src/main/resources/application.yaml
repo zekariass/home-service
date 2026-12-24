@@ -17,7 +17,17 @@ spring:
     properties:
       hibernate:
         jdbc:
+          # Instants are bound and read in UTC, whatever the JVM's default time zone.
           time_zone: UTC
+        type:
+          # Bind and read LocalDate, LocalTime and the other java.time types through the driver's
+          # JDBC 4.2 support (setObject/getObject) instead of java.sql.Date and java.sql.Time.
+          # Without this, the time_zone setting above makes Hibernate read and write `time`
+          # columns through a UTC Calendar and the JVM's default zone, which shifts market
+          # business hours by the server's offset on any server not running in UTC (AGENTS.md
+          # section 7). `date` columns take the same legacy path. Instant is not affected by
+          # this setting and stays timestamptz in UTC.
+          java_time_use_direct_jdbc: true
   flyway:
     enabled: true
     # Each module keeps its migrations in its own folder, db/migration/<module>/, named

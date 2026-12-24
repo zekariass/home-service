@@ -249,6 +249,18 @@
 					</execution>
 				</executions>
 			</plugin>
+			<!-- Tests run in a JVM whose default time zone is not UTC, on every machine and in CI, so
+			     that code depending on the default zone fails here rather than on a server that
+			     happens not to run in UTC (AGENTS.md section 7). Pacific/Honolulu is UTC-10 all year,
+			     and was in 1970 too, with no daylight saving, so the check is equally strict on every
+			     date. (Europe/London, for example, equals UTC half the year.) -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<argLine>-Duser.timezone=Pacific/Honolulu</argLine>
+				</configuration>
+			</plugin>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
