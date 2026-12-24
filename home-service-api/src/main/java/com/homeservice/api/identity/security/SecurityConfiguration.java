@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.actuate.info.InfoEndpoint;
@@ -38,8 +39,10 @@ import com.homeservice.api.shared.market.MarketLookup;
 /**
  * The API's only security filter chain (Design §15.1, §15.10, §16).
  * <ul>
- * <li>Public: health and info, reading markets ({@code GET /api/v1/markets/**}), and the sign-in
- * operations (request a code, verify it, refresh tokens).</li>
+ * <li>Public: health and info, reading markets ({@code GET /api/v1/markets/**}), the sign-in
+ * operations (request a code, verify it, refresh tokens), and payment gateways' webhooks
+ * ({@code POST /api/v1/payments/webhooks/**}, billing module), which the gateway's signature
+ * authenticates instead of an access token.</li>
  * <li>Every other {@code /api/v1} request needs a valid access token: 401 otherwise.</li>
  * <li>Every other path is denied.</li>
  * </ul>
@@ -52,6 +55,9 @@ class SecurityConfiguration {
 
 	static final String[] PUBLIC_SIGN_IN_PATHS = { "/api/v1/auth/otp/challenges", "/api/v1/auth/otp/verifications",
 			"/api/v1/auth/tokens/refresh" };
+
+	/** Payment gateways' webhooks: verified by the billing module with the gateway's signature. */
+	static final String PAYMENT_WEBHOOKS = "/api/v1/payments/webhooks/**";
 
 	/**
 	 * Tolerance for a token's {@code nbf} only, for clock differences between instances. Expiry
@@ -73,6 +79,7 @@ class SecurityConfiguration {
 				.requestMatchers(EndpointRequest.to(HealthEndpoint.class, InfoEndpoint.class)).permitAll()
 				.requestMatchers(HttpMethod.GET, "/api/v1/markets/**").permitAll()
 				.requestMatchers(HttpMethod.POST, PUBLIC_SIGN_IN_PATHS).permitAll()
+				.requestMatchers(HttpMethod.POST, PAYMENT_WEBHOOKS).permitAll()
 				.requestMatchers("/api/v1/**").authenticated()
 				.anyRequest().denyAll())
 			.oauth2ResourceServer(resourceServer -> resourceServer
@@ -86,9 +93,13 @@ class SecurityConfiguration {
 		return http.build();
 	}
 
-	/** The bearer token of a request, except on the public sign-in operations, which need none. */
+	/**
+	 * The bearer token of a request, except on the public sign-in operations and payment webhooks,
+	 * which need none (a gateway's own {@code Authorization} header must not be read as one).
+	 */
 	static BearerTokenResolver bearerTokenResolver() {
-		RequestMatcher publicSignIn = new OrRequestMatcher(Arrays.stream(PUBLIC_SIGN_IN_PATHS)
+		RequestMatcher publicSignIn = new OrRequestMatcher(Stream.concat(Arrays.stream(PUBLIC_SIGN_IN_PATHS),
+				Stream.of(PAYMENT_WEBHOOKS))
 			.map(path -> (RequestMatcher) PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, path))
 			.toList());
 		DefaultBearerTokenResolver defaults = new DefaultBearerTokenResolver();

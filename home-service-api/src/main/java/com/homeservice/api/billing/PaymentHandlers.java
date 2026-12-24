@@ -1,0 +1,47 @@
+package com.homeservice.api.billing;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
+import com.homeservice.api.shared.inbox.WebhookHandler;
+import com.homeservice.api.shared.inbox.WebhookRedactor;
+import com.homeservice.api.shared.timers.Timer;
+import com.homeservice.api.shared.timers.TimerHandler;
+
+/**
+ * The payment core's timer handler and, per gateway adapter, its webhook handler and redactor. A
+ * new adapter (Chapa, P1.D2) adds its two beans here.
+ */
+@Configuration(proxyBeanMethods = false)
+class PaymentHandlers {
+
+	/** An intent's expiry: see {@link PaymentService#expire}. */
+	@Bean
+	TimerHandler paymentIntentExpiryTimerHandler(PaymentService payments) {
+		return new TimerHandler() {
+
+			@Override
+			public String action() {
+				return PaymentService.EXPIRE_ACTION;
+			}
+
+			@Override
+			public void handle(Timer timer) {
+				payments.expire(timer.target().id());
+			}
+
+		};
+	}
+
+	@Bean
+	WebhookHandler fakeGatewayWebhookHandler(FakePaymentGateway gateway, PaymentService payments) {
+		return new GatewayWebhookHandler(gateway, payments);
+	}
+
+	@Bean
+	WebhookRedactor fakeGatewayWebhookRedactor(FakePaymentGateway gateway) {
+		return new GatewayWebhookRedactor(gateway);
+	}
+
+}
