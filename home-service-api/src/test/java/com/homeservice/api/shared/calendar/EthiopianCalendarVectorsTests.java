@@ -40,6 +40,10 @@ class EthiopianCalendarVectorsTests {
 		return EthiopianCalendarVectors.section("invalidEthiopianDates");
 	}
 
+	static Stream<JsonNode> invalidLocalTimes() {
+		return EthiopianCalendarVectors.section("invalidLocalTimes");
+	}
+
 	static Stream<String> outOfRangeGregorianDates() {
 		return EthiopianCalendarVectors.section("outOfRangeGregorianDates").map(JsonNode::asString);
 	}
@@ -117,6 +121,15 @@ class EthiopianCalendarVectorsTests {
 		LocalTime wallClock = LocalTime.parse(vector.path("wallClock").asString());
 
 		assertThat(EthiopianTimeFormatter.formatEnglish(wallClock)).isEqualTo(vector.path("english").asString());
+	}
+
+	@ParameterizedTest
+	@MethodSource("invalidLocalTimes")
+	void invalidLocalTimeIsRejected(JsonNode vector) {
+		EthiopianDayPeriod dayPeriod = EthiopianDayPeriod.valueOf(vector.path("dayPeriod").asString());
+
+		assertThatExceptionOfType(DateTimeException.class).as(vector.path("reason").asString())
+			.isThrownBy(() -> new EthiopianLocalTime(vector.path("hour").asInt(), vector.path("minute").asInt(), dayPeriod));
 	}
 
 	@Test

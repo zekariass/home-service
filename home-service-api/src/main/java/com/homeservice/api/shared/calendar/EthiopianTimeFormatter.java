@@ -7,11 +7,14 @@ import java.time.LocalTime;
  * international 12-hour time first, then the Ethiopian local time, in the wording of Design §13.2,
  * for example {@code "8:00 AM (2:00 local time)"}. Mis-read times cause missed visits.
  * <p>
- * Only English is provided. OPEN-QUESTION (P0.15, see the pull request): the Amharic wording of
- * this display has no source yet and needs the owner and a native speaker. Until it is settled,
- * Amharic templates should compose it from {@link EthiopianLocalTime} and
- * {@link EthiopianDayPeriod#amharicName()} rather than from this class. The English wording moves to
- * the backend's message files once they exist.
+ * Only English is provided. OPEN-QUESTION (P0.15, https://github.com/zekariass/home-service/pull/10):
+ * the Amharic wording of this display has no source yet and needs the owner and a native speaker.
+ * Until it is settled, Amharic templates should compose it from {@link EthiopianLocalTime} and
+ * {@link EthiopianDayPeriod#amharicName()} rather than from this class.
+ * <p>
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/issues/11): the English wording below
+ * ("AM", "PM", "local time") is hardcoded user-facing text until message files exist (after P0.07);
+ * it then moves there.
  */
 public final class EthiopianTimeFormatter {
 

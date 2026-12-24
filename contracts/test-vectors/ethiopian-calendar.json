@@ -9,7 +9,8 @@
     "dateConversions": "gregorian: ISO 8601 date. ethiopian: {year, month 1-13, day}. dayOfWeek: ISO day name (MONDAY to SUNDAY), the same in both calendars. ethiopianLeapYear: whether the Ethiopian year is a leap year (year mod 4 == 3). Each vector must hold in both directions: gregorian -> ethiopian and ethiopian -> gregorian.",
     "invalidEthiopianDates": "{year, month, day} triples that implementations must reject, with the reason.",
     "outOfRangeGregorianDates": "Gregorian dates outside supportedRange that implementations must reject.",
-    "localTimes": "wallClock: HH:mm in the market's time zone. local: Ethiopian local-time {hour 1-12, minute}. dayPeriod: an id from dayPeriods. english: the exact English display string."
+    "localTimes": "wallClock: HH:mm or HH:mm:ss in the market's time zone; seconds are dropped. local: Ethiopian local-time {hour 1-12, minute}. dayPeriod: an id from dayPeriods. english: the exact English display string.",
+    "invalidLocalTimes": "Ethiopian local-time {hour, minute, dayPeriod} combinations that implementations must reject, with the reason. Morning and evening have local hours 12 and 1 to 5; afternoon and night have 6 to 11."
   },
   "supportedRange": {
     "gregorianFrom": "1900-01-01",
@@ -53,7 +54,7 @@
       "id": "cldr-49.1",
       "title": "Unicode CLDR release 49.1",
       "reference": "https://github.com/unicode-org/cldr/tree/release-49-1/common",
-      "facts": "Ethiopic month names (main/root.xml English, main/am.xml Amharic, format context, wide); Amharic day-period rules (supplemental/dayPeriods.xml, locale am) and names (main/am.xml, gregorian dayPeriods, format context, abbreviated)."
+      "facts": "Ethiopic month names (main/root.xml English, main/am.xml Amharic, format context, wide). Day-period boundaries: the am rules in supplemental/dayPeriods.xml (morning1, afternoon1, evening1, night1). Amharic day-period words: main/am.xml, gregorian dayPeriods, format context, abbreviated width. English day-period words: main/en.xml, gregorian dayPeriods, stand-alone context (the en format context has 'in the morning' etc., and the en rules have other boundaries, so only the stand-alone words are used)."
     }
   ],
   "monthNames": [
@@ -1370,6 +1371,92 @@
         "design-13.2",
         "cldr-49.1"
       ]
+    },
+    {
+      "id": "seconds-dropped-before-midnight",
+      "wallClock": "23:59:59",
+      "local": {
+        "hour": 5,
+        "minute": 59
+      },
+      "dayPeriod": "EVENING",
+      "english": "11:59 PM (5:59 local time)",
+      "sources": [
+        "design-13.2",
+        "cldr-49.1"
+      ],
+      "note": "Seconds are not shown and are dropped, never rounded up."
+    },
+    {
+      "id": "seconds-dropped-design-example",
+      "wallClock": "08:00:30",
+      "local": {
+        "hour": 2,
+        "minute": 0
+      },
+      "dayPeriod": "MORNING",
+      "english": "8:00 AM (2:00 local time)",
+      "sources": [
+        "design-13.2",
+        "cldr-49.1"
+      ],
+      "note": "Seconds are not shown and are dropped, never rounded up."
+    }
+  ],
+  "invalidLocalTimes": [
+    {
+      "hour": 3,
+      "minute": 0,
+      "dayPeriod": "NIGHT",
+      "reason": "Night (00:00 to 05:59) has local hours 6 to 11 only."
+    },
+    {
+      "hour": 12,
+      "minute": 0,
+      "dayPeriod": "NIGHT",
+      "reason": "Night (00:00 to 05:59) has local hours 6 to 11 only."
+    },
+    {
+      "hour": 12,
+      "minute": 0,
+      "dayPeriod": "AFTERNOON",
+      "reason": "Afternoon (12:00 to 17:59) has local hours 6 to 11 only."
+    },
+    {
+      "hour": 6,
+      "minute": 0,
+      "dayPeriod": "MORNING",
+      "reason": "Morning (06:00 to 11:59) has local hours 12 and 1 to 5 only."
+    },
+    {
+      "hour": 8,
+      "minute": 0,
+      "dayPeriod": "EVENING",
+      "reason": "Evening (18:00 to 23:59) has local hours 12 and 1 to 5 only."
+    },
+    {
+      "hour": 0,
+      "minute": 0,
+      "dayPeriod": "MORNING",
+      "reason": "Local hours are 1 to 12."
+    },
+    {
+      "hour": 13,
+      "minute": 0,
+      "dayPeriod": "AFTERNOON",
+      "reason": "Local hours are 1 to 12."
+    },
+    {
+      "hour": 2,
+      "minute": 60,
+      "dayPeriod": "MORNING",
+      "reason": "Minutes are 0 to 59."
+    },
+    {
+      "hour": 2,
+      "minute": -1,
+      "dayPeriod": "MORNING",
+      "reason": "Minutes are 0 to 59."
     }
   ]
 }

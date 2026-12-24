@@ -47,6 +47,8 @@ public enum EthiopianMonth {
 
 	private static final EthiopianMonth[] VALUES = values();
 
+	// OPEN-QUESTION (https://github.com/zekariass/home-service/issues/11): hardcoded user-facing names;
+	// they move to the i18n message files once those exist (after P0.07).
 	private final String englishName;
 
 	private final String amharicName;

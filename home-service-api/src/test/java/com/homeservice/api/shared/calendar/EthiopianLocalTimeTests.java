@@ -2,9 +2,11 @@ package com.homeservice.api.shared.calendar;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import java.time.DateTimeException;
 import java.time.LocalTime;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -51,6 +53,37 @@ class EthiopianLocalTimeTests {
 			"13:00, 1:00 PM", "23:59, 11:59 PM" })
 	void internationalTimeUsesTheTwelveHourClock(LocalTime time, String expected) {
 		assertThat(EthiopianTimeFormatter.formatInternationalEnglish(time)).isEqualTo(expected);
+	}
+
+	@Test
+	void anHourAndDayPeriodAreAcceptedExactlyWhenSomeWallClockTimeHasThem() {
+		for (EthiopianDayPeriod period : EthiopianDayPeriod.values()) {
+			for (int hour = 1; hour <= 12; hour++) {
+				int localHour = hour;
+				boolean occurs = IntStream.range(0, 24)
+					.mapToObj(h -> EthiopianLocalTime.from(LocalTime.of(h, 0)))
+					.anyMatch(local -> local.hour() == localHour && local.dayPeriod() == period);
+				if (occurs) {
+					assertThat(new EthiopianLocalTime(hour, 0, period).hour()).isEqualTo(hour);
+				}
+				else {
+					assertThatExceptionOfType(DateTimeException.class).as("%s:00 %s", hour, period)
+						.isThrownBy(() -> new EthiopianLocalTime(localHour, 0, period));
+				}
+			}
+		}
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "3, NIGHT", "12, NIGHT", "12, AFTERNOON", "6, MORNING", "11, EVENING" })
+	void hourThatDoesNotOccurInTheDayPeriodIsRejected(int hour, EthiopianDayPeriod period) {
+		assertThatExceptionOfType(DateTimeException.class).isThrownBy(() -> new EthiopianLocalTime(hour, 0, period))
+			.withMessageContaining("has local hours");
+	}
+
+	@Test
+	void nullDayPeriodIsRejected() {
+		assertThatNullPointerException().isThrownBy(() -> new EthiopianLocalTime(2, 0, null)).withMessage("dayPeriod");
 	}
 
 	@ParameterizedTest

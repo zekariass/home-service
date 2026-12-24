@@ -16,6 +16,9 @@ import org.threeten.extra.chrono.EthiopicDate;
 
 class EthiopianDateTests {
 
+	// ThreeTen-Extra uses the same (4d + 1463) / 1461 year formula as EthiopianDate, so agreeing with
+	// it is not fully independent; independence comes from the published timeanddate vectors, the
+	// nextDay rule check below and the year-length check in the next test.
 	@Test
 	void everyDayOfTheSupportedRangeAgreesWithTheOracleAndRoundTrips() {
 		int days = 0;

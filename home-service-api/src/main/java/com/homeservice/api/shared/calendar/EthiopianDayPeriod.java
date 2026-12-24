@@ -13,6 +13,10 @@ import java.time.LocalTime;
  * the local clock passes 12 and 6. The Amharic words are CLDR's {@code am} names for those periods
  * (format context, abbreviated width, which the wide width inherits, in {@code common/main/am.xml}).
  * <p>
+ * The English words are CLDR's {@code en} stand-alone names for the same periods (abbreviated, narrow
+ * and wide widths in {@code common/main/en.xml}); CLDR's {@code en} rules put the boundaries
+ * elsewhere, so only the words are taken from there.
+ * <p>
  * <b>needs-review</b> (AGENTS.md section 7): a native speaker must confirm that these words, and
  * these boundaries, are what home-service users expect beside a local-time hour.
  */
@@ -27,6 +31,8 @@ public enum EthiopianDayPeriod {
 	/** 00:00 to 05:59 international time; local 6:00 to 11:59. */
 	NIGHT("night", "በሌሊት");
 
+	// OPEN-QUESTION (https://github.com/zekariass/home-service/issues/11): hardcoded user-facing names;
+	// they move to the i18n message files once those exist (after P0.07).
 	private final String englishName;
 
 	private final String amharicName;
