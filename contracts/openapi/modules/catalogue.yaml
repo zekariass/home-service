@@ -768,7 +768,7 @@ paths:
         `concurrent-change`, a version that is not a draft with 409 `config-version-state-conflict`,
         and an `effectiveFrom` in the past with 422. Staff only, with `catalogue.publish-forms` and
         `catalogue.view-services` in the market named by `X-Market` (403 otherwise).
-        OPEN-QUESTION (P0.29b, Q2): Design §9.2 makes pricing changes maker-checker actions but does
+        OPEN-QUESTION (P0.29b, Q6): Design §9.2 makes pricing changes maker-checker actions but does
         not name form changes, and P0.21 publishes a form directly. Placeholder: a direct
         publication by a holder of `catalogue.publish-forms`. A form change can change a price only
         through its pricing dimensions, and a price book whose dimensions the new form no longer
