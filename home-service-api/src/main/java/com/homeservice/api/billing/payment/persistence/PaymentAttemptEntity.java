@@ -1,5 +1,6 @@
 package com.homeservice.api.billing.payment.persistence;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -54,6 +55,15 @@ public class PaymentAttemptEntity extends MarketScopedEntity {
 	@Column(name = "confirmed_at")
 	private @Nullable Instant confirmedAt;
 
+	@Column(name = "reported_amount")
+	private @Nullable BigDecimal reportedAmount;
+
+	@Column(name = "reported_currency", length = 3)
+	private @Nullable String reportedCurrency;
+
+	@Column(name = "amount_mismatch_at")
+	private @Nullable Instant amountMismatchAt;
+
 	/** For JPA. */
 	protected PaymentAttemptEntity() {
 		this.intentId = new UUID(0, 0);
@@ -82,11 +92,45 @@ public class PaymentAttemptEntity extends MarketScopedEntity {
 		this.checkoutUrl = checkoutUrl;
 	}
 
-	/** The gateway's ID for the payment, when it first tells it. */
-	public void recordGatewayTransaction(@Nullable String gatewayTransactionId) {
-		if (gatewayTransactionId != null && this.gatewayTransactionId == null) {
-			this.gatewayTransactionId = truncate(gatewayTransactionId, 100);
+	/**
+	 * The gateway's ID for the payment, when it first tells it. A later, different ID is not stored.
+	 * @return false if the gateway reported a different ID than the one stored (for the caller to log)
+	 */
+	public boolean recordGatewayTransaction(@Nullable String gatewayTransactionId) {
+		if (gatewayTransactionId == null) {
+			return true;
 		}
+		String reported = truncate(gatewayTransactionId, 100);
+		if (this.gatewayTransactionId == null) {
+			this.gatewayTransactionId = reported;
+			return true;
+		}
+		return this.gatewayTransactionId.equals(reported);
+	}
+
+	/**
+	 * The gateway reported a success for another amount or currency than the intent's (Design §10.10):
+	 * the report as received, for reconciliation. Not money the platform charges, so it is stored as
+	 * reported, unrounded.
+	 * @param amount the reported amount, or null if the gateway reported none
+	 * @param currency the reported currency code, with the amount
+	 * @return whether this is new: the first mismatch, or a different report than the stored one
+	 */
+	public boolean recordAmountMismatch(@Nullable BigDecimal amount, @Nullable String currency, Instant at) {
+		if ((amount == null) != (currency == null)) {
+			throw new IllegalArgumentException("A reported amount has a currency");
+		}
+		String code = (currency != null) ? truncate(currency, 3) : null;
+		boolean same = this.amountMismatchAt != null && Objects.equals(code, this.reportedCurrency)
+				&& ((amount == null) ? this.reportedAmount == null
+						: this.reportedAmount != null && this.reportedAmount.compareTo(amount) == 0);
+		if (same) {
+			return false;
+		}
+		this.reportedAmount = amount;
+		this.reportedCurrency = code;
+		this.amountMismatchAt = Objects.requireNonNull(at, "at");
+		return true;
 	}
 
 	/** The gateway's reason code for a refusal or failure. */
@@ -141,6 +185,18 @@ public class PaymentAttemptEntity extends MarketScopedEntity {
 
 	public @Nullable Instant getConfirmedAt() {
 		return this.confirmedAt;
+	}
+
+	public @Nullable BigDecimal getReportedAmount() {
+		return this.reportedAmount;
+	}
+
+	public @Nullable String getReportedCurrency() {
+		return this.reportedCurrency;
+	}
+
+	public @Nullable Instant getAmountMismatchAt() {
+		return this.amountMismatchAt;
 	}
 
 }

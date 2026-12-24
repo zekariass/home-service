@@ -56,8 +56,11 @@ class SecurityConfiguration {
 	static final String[] PUBLIC_SIGN_IN_PATHS = { "/api/v1/auth/otp/challenges", "/api/v1/auth/otp/verifications",
 			"/api/v1/auth/tokens/refresh" };
 
-	/** Payment gateways' webhooks: verified by the billing module with the gateway's signature. */
-	static final String PAYMENT_WEBHOOKS = "/api/v1/payments/webhooks/**";
+	/**
+	 * Payment gateways' webhooks: verified by the billing module with the gateway's signature. Exactly
+	 * the endpoint's path: anything under or beside it still needs a token.
+	 */
+	static final String PAYMENT_WEBHOOKS = "/api/v1/payments/webhooks/{gateway}/{marketCode}";
 
 	/**
 	 * Tolerance for a token's {@code nbf} only, for clock differences between instances. Expiry

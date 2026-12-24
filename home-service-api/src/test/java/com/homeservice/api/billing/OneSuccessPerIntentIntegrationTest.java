@@ -64,6 +64,9 @@ class OneSuccessPerIntentIntegrationTest {
 	@Autowired
 	TestClock clock;
 
+	@Autowired
+	PaymentEventRecorder events;
+
 	BillingFixtures billing;
 
 	PaymentFixtures fixtures;
@@ -133,6 +136,48 @@ class OneSuccessPerIntentIntegrationTest {
 		assertThat(inEthiopia(() -> this.invoices.allocations(invoice.id()))).singleElement()
 			.satisfies(allocation -> assertThat(allocation.paymentId()).isEqualTo(winner));
 		assertThat(this.fixtures.invoiceNow(invoice.id()).status()).isEqualTo(InvoiceStatus.PAID);
+	}
+
+	/**
+	 * The webhook and the customer's return verify the same attempt at the same moment: it succeeds
+	 * once, is not taken for a duplicate of itself, and is allocated and posted once.
+	 */
+	@RepeatedTest(3)
+	void twoConcurrentVerifiesOfOneAttemptConfirmItOnce() throws Exception {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		PaymentIntentView intent = this.fixtures.intent(invoice.id());
+		PaymentAttemptView attempt = this.fixtures.start(intent.id(), WALLET, "twice");
+		this.fake.complete(attempt.id());
+
+		CountDownLatch start = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			List<Future<?>> results = new ArrayList<>();
+			for (int i = 0; i < 2; i++) {
+				results.add(executor.submit(() -> {
+					start.await();
+					inEthiopia(() -> this.payments.verify(attempt.id()));
+					return null;
+				}));
+			}
+			start.countDown();
+			for (Future<?> result : results) {
+				result.get(30, TimeUnit.SECONDS);
+			}
+		}
+		finally {
+			executor.shutdownNow();
+		}
+		this.fixtures.awaitQuiet();
+
+		assertThat(this.fixtures.attemptNow(attempt.id()).status()).isEqualTo(PaymentAttemptStatus.SUCCEEDED);
+		assertThat(this.fixtures.intentNow(intent.id()).status()).isEqualTo(PaymentIntentStatus.ALLOCATED);
+		assertThat(this.events.duplicatesOf(intent.id())).isEmpty();
+		assertThat(this.fixtures.ledgerPostings(attempt.id())).containsExactly("payment-received");
+		assertThat(inEthiopia(() -> this.invoices.allocations(invoice.id()))).singleElement()
+			.satisfies(allocation -> assertThat(allocation.paymentId()).isEqualTo(attempt.id()));
+		assertThat(inEthiopia(() -> this.payments.history(intent.id()))).extracting(entry -> entry.newStatus())
+			.containsExactly("OPEN", "PAID", "ALLOCATED");
 	}
 
 	/** The database refuses a second succeeded attempt on an intent, whatever the application does. */

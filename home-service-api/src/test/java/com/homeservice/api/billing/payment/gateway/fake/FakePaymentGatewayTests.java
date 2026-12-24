@@ -104,6 +104,27 @@ class FakePaymentGatewayTests {
 	}
 
 	@Test
+	void redactionKeepsNumericAmountsExactly() {
+		String body = """
+				{"id":"evt_10","data":{"amount":1250.10,"fee":12345678901234567.89,\
+				"payer":{"name":"Test Payer","phone":"+251900000000"}}}""";
+
+		String redacted = this.fake.redactWebhookPayload(body);
+
+		assertThat(redacted).contains("\"amount\":1250.10").contains("\"fee\":12345678901234567.89")
+			.doesNotContain("Test Payer");
+	}
+
+	@Test
+	void verifyNamesThePaymentItIsAbout() {
+		UUID reference = UuidV7.next();
+		this.fake.createPayment(request(reference, "100.00"));
+
+		assertThat(this.fake.verify(new GatewayPaymentLookup("ET", reference, null)).merchantReference())
+			.isEqualTo(reference);
+	}
+
+	@Test
 	void refundsAreAnInterfaceHookTheFakeDoesNotSupport() {
 		assertThat(this.fake.supportsRefunds()).isFalse();
 		assertThatThrownBy(() -> this.fake.refund(

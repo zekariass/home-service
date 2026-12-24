@@ -13,6 +13,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.util.unit.DataSize;
 
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGatewayAccess;
@@ -23,13 +24,19 @@ class PaymentPropertiesTests {
 
 	static final UUID ETHIOPIA = UuidV7.next();
 
+	static final DataSize SIZE = DataSize.ofKilobytes(64);
+
 	@Test
 	void valuesAreValidatedAndAnEmptyMarketListMeansNoPayments() {
 		assertThat(properties(null).markets()).isEmpty();
 		assertThatIllegalArgumentException().isThrownBy(() -> new PaymentProperties(Duration.ZERO, 1,
-				Duration.ofMinutes(5), Map.of()));
+				Duration.ofMinutes(5), SIZE, Map.of()));
 		assertThatIllegalArgumentException().isThrownBy(() -> new PaymentProperties(Duration.ofHours(1), 0,
-				Duration.ofMinutes(5), Map.of()));
+				Duration.ofMinutes(5), SIZE, Map.of()));
+		assertThatIllegalArgumentException().isThrownBy(() -> new PaymentProperties(Duration.ofHours(1), 1,
+				Duration.ofMinutes(5), DataSize.ofBytes(0), Map.of()));
+		assertThatIllegalArgumentException().isThrownBy(() -> new PaymentProperties(Duration.ofHours(1), 1,
+				Duration.ofMinutes(5), DataSize.ofMegabytes(2), Map.of()));
 		assertThatIllegalArgumentException().isThrownBy(() -> properties(Map.of("et",
 				new PaymentProperties.MarketPayments(Map.of("fake-wallet", "fake")))));
 		assertThatIllegalArgumentException()
@@ -57,6 +64,9 @@ class PaymentPropertiesTests {
 		assertThatIllegalStateException().isThrownBy(() -> router(Map.of("ET", wallet()), "staging"))
 			.withMessageContaining("local development and tests only");
 		assertThatIllegalStateException().isThrownBy(() -> router(Map.of("ET", wallet()), "prod"));
+		// A development profile next to a deployed one does not enable it either.
+		assertThatIllegalStateException().isThrownBy(() -> router(Map.of("ET", wallet()), "test", "prod"));
+		assertThatIllegalStateException().isThrownBy(() -> router(Map.of("ET", wallet()), "local", "staging"));
 		// No market routing to it: the adapter may exist in any environment.
 		assertThat(router(Map.of(), "prod")).isNotNull();
 		assertThatIllegalStateException().isThrownBy(
@@ -69,7 +79,7 @@ class PaymentPropertiesTests {
 	}
 
 	private static PaymentProperties properties(Map<String, PaymentProperties.MarketPayments> markets) {
-		return new PaymentProperties(Duration.ofHours(24), 10, Duration.ofMinutes(5), markets);
+		return new PaymentProperties(Duration.ofHours(24), 10, Duration.ofMinutes(5), SIZE, markets);
 	}
 
 	private static PaymentGatewayRouter router(Map<String, PaymentProperties.MarketPayments> markets,

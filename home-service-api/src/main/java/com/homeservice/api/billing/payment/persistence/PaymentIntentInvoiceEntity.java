@@ -9,15 +9,20 @@ import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
 
-import org.hibernate.annotations.Immutable;
+import org.hibernate.annotations.DynamicUpdate;
+import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.shared.money.CurrencyDefinition;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.persistence.MarketScopedEntity;
 
-/** One invoice a payment intent pays, and how much of it. Fixed when the intent is created. */
+/**
+ * One invoice a payment intent pays, and how much of it, fixed when the intent is created. While the
+ * intent is open the share also holds the invoice as its open invoice: the database lets an invoice
+ * have one open intent at a time ({@code payment_intent_invoices_one_open_intent}).
+ */
 @Entity
-@Immutable
+@DynamicUpdate
 @Table(name = "payment_intent_invoices")
 public class PaymentIntentInvoiceEntity extends MarketScopedEntity {
 
@@ -34,6 +39,9 @@ public class PaymentIntentInvoiceEntity extends MarketScopedEntity {
 			column = @Column(name = "amount_currency", nullable = false, length = 3, updatable = false))
 	private Money amount;
 
+	@Column(name = "open_invoice_id")
+	private @Nullable UUID openInvoiceId;
+
 	/** For JPA. */
 	protected PaymentIntentInvoiceEntity() {
 		this.intentId = new UUID(0, 0);
@@ -49,6 +57,17 @@ public class PaymentIntentInvoiceEntity extends MarketScopedEntity {
 		if (!amount.isPositive()) {
 			throw new IllegalArgumentException("An intent's share of an invoice must be positive");
 		}
+		this.openInvoiceId = invoiceId;
+	}
+
+	/** The intent is no longer open (paid or expired): the invoice may have another open intent. */
+	public void close() {
+		this.openInvoiceId = null;
+	}
+
+	/** Whether this share still holds its invoice for an open intent. */
+	public boolean isOpen() {
+		return this.openInvoiceId != null;
 	}
 
 	public UUID getIntentId() {

@@ -17,6 +17,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import com.homeservice.api.billing.payment.gateway.GatewayCheckout;
@@ -31,6 +32,7 @@ import com.homeservice.api.billing.payment.gateway.PaymentGateway;
 import com.homeservice.api.billing.payment.gateway.VerifiedWebhook;
 import com.homeservice.api.billing.payment.gateway.WebhookRejectedException;
 import com.homeservice.api.billing.payment.gateway.WebhookRequest;
+import com.homeservice.api.billing.payment.gateway.WebhookPayloads;
 import com.homeservice.api.billing.payment.gateway.WebhookSignatures;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.money.Money;
@@ -54,14 +56,19 @@ import tools.jackson.databind.node.ObjectNode;
  * <li>Payloads carry a fake payer's name and phone number, which {@link #redactWebhookPayload}
  * masks, so redaction is exercised like a real gateway's.</li>
  * </ul>
- * The router refuses to start when a market routes to it outside the {@code local} and
- * {@code test} environments ({@link #developmentOnly()}).
+ * It exists only with the {@code local} or {@code test} profile, and the router also refuses to
+ * start when a market routes to it without one of them, or with {@code staging} or {@code prod}
+ * ({@link #developmentOnly()}): two independent gates.
  */
 @Component
+@Profile(FakePaymentGateway.PROFILES)
 public class FakePaymentGateway implements PaymentGateway {
 
 	/** The gateway's ID: in configuration, as the webhook source and in the webhook URL. */
 	public static final String ID = "fake";
+
+	/** The profiles the fake exists in. */
+	public static final String PROFILES = "(local | test) & !(staging | prod)";
 
 	/** The signature header. */
 	public static final String SIGNATURE_HEADER = "fake-signature";
@@ -132,10 +139,11 @@ public class FakePaymentGateway implements PaymentGateway {
 		}
 		FakePayment payment = this.payments.get(lookup.merchantReference());
 		if (payment == null) {
-			return new GatewayVerification(GatewayPaymentStatus.NOT_FOUND, null, null, null);
+			return new GatewayVerification(GatewayPaymentStatus.NOT_FOUND, lookup.merchantReference(), null, null, null);
 		}
 		GatewayPaymentStatus status = payment.status.get();
-		return new GatewayVerification(status, payment.request.amount(), payment.transactionId,
+		return new GatewayVerification(status, lookup.merchantReference(), payment.request.amount(),
+				payment.transactionId,
 				(status == GatewayPaymentStatus.FAILED) ? DECLINED : null);
 	}
 
@@ -179,18 +187,7 @@ public class FakePaymentGateway implements PaymentGateway {
 
 	@Override
 	public String redactWebhookPayload(String payload) {
-		JsonNode event;
-		try {
-			event = JSON.readTree(payload);
-		}
-		catch (JacksonException unreadable) {
-			// Nothing can be told apart in it: keep nothing.
-			return "{}";
-		}
-		if (event.path("data").path("payer") instanceof ObjectNode payer) {
-			java.util.List.copyOf(payer.propertyNames()).forEach(name -> payer.put(name, MASK));
-		}
-		return JSON.writeValueAsString(event);
+		return WebhookPayloads.redact(payload, event -> WebhookPayloads.maskObject(event, MASK, "data", "payer"));
 	}
 
 	// --- Driving the fake (tests and local development) ---

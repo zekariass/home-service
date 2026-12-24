@@ -5,6 +5,13 @@ import static com.homeservice.api.billing.PaymentFixtures.MARKET;
 import static com.homeservice.api.billing.PaymentFixtures.WALLET;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -43,6 +50,9 @@ class PaymentWebhookContractIntegrationTest {
 	static final Instant NOW = Instant.parse("2029-05-07T07:00:00Z");
 
 	static final String CONTRACT_PATH = "/api/v1/payments/webhooks/{gateway}/{marketCode}";
+
+	/** {@code home-service.payments.webhook-max-size} in the test configuration (illustrative). */
+	static final int MAX_SIZE = 64 * 1024;
 
 	@LocalServerPort
 	int port;
@@ -92,7 +102,7 @@ class PaymentWebhookContractIntegrationTest {
 
 	@ParameterizedTest(name = "{0} -> {2}")
 	@CsvSource({ "genuine, ET, 204", "redelivered, ET, 204", "unsigned, ET, 401", "wrong-signature, ET, 401",
-			"stale, ET, 401", "not-json, ET, 400", "genuine, ZZ, 404", "genuine, UG, 404", "genuine, et, 404",
+			"stale, ET, 401", "not-json, ET, 400", "genuine, ZZ, 404", "genuine, UG, 401", "genuine, et, 404",
 			"other-gateway, ET, 404", "bearer-header, ET, 204" })
 	void responsesMatchTheContract(String request, String market, int status) {
 		String eventId = "evt_contract_" + UuidV7.next();
@@ -125,11 +135,80 @@ class PaymentWebhookContractIntegrationTest {
 			assertThat(this.fixtures.storedWebhooks(eventId)).isEqualTo(1);
 		}
 		else {
-			assertThat(documented.mediaTypes()).containsExactly(actual.contentType());
-			Object problem = JsonMapper.shared().readValue(actual.body(), Object.class);
-			assertThat(this.contract.violations(problem, documented.schema(actual.contentType()))).isEmpty();
+			assertDocumentedProblem(actual, status);
 			assertThat(this.fixtures.storedWebhooks(eventId)).isZero();
 		}
+	}
+
+	// --- Size, media type and conflicts (S1 and nit 3 of the P0.28 security review) ---
+
+	@Test
+	void aBodyOverTheMaximumSizeIsRefusedWithoutBeingStored() {
+		String eventId = "evt_large_" + UuidV7.next();
+		String body = padded(this.fake.webhookBody(eventId, "payment.succeeded", this.attempt.id()), MAX_SIZE + 1);
+		Map<String, String> headers = this.fake.webhook(MARKET, body, NOW).headers();
+
+		Actual declared = post("/api/v1/payments/webhooks/fake/ET", headers, body);
+		Actual chunked = postChunked("/api/v1/payments/webhooks/fake/ET", headers, body);
+
+		assertDocumentedProblem(declared, 413);
+		assertDocumentedProblem(chunked, 413);
+		assertThat(this.fixtures.storedWebhooks(eventId)).isZero();
+	}
+
+	@Test
+	void aBodyOfExactlyTheMaximumSizeIsAccepted() {
+		String eventId = "evt_max_" + UuidV7.next();
+		String body = padded(this.fake.webhookBody(eventId, "payment.pending", this.attempt.id()), MAX_SIZE);
+
+		Actual actual = post("/api/v1/payments/webhooks/fake/ET", this.fake.webhook(MARKET, body, NOW).headers(), body);
+
+		assertThat(actual.status()).as(actual.body()).isEqualTo(204);
+		assertThat(this.fixtures.storedWebhooks(eventId)).isEqualTo(1);
+	}
+
+	@Test
+	void anUnknownEndpointIsAnswered404BeforeTheBodyIsConsidered() {
+		String body = padded("{\"id\":\"evt_unknown\"}", MAX_SIZE + 1);
+
+		assertThat(post("/api/v1/payments/webhooks/fake/ZZ", Map.of(), body).status()).isEqualTo(404);
+		assertThat(post("/api/v1/payments/webhooks/chapa/ET", Map.of(), body).status()).isEqualTo(404);
+	}
+
+	@Test
+	void aBodyThatIsNotJsonByItsMediaTypeIsRefused() {
+		String eventId = "evt_text_" + UuidV7.next();
+		String body = this.fake.webhookBody(eventId, "payment.succeeded", this.attempt.id());
+
+		Actual actual = post("/api/v1/payments/webhooks/fake/ET", this.fake.webhook(MARKET, body, NOW).headers(), body,
+				MediaType.TEXT_PLAIN);
+
+		assertDocumentedProblem(actual, 415);
+		assertThat(this.fixtures.storedWebhooks(eventId)).isZero();
+	}
+
+	@Test
+	void anEventIdAlreadyStoredForAnotherMarketIsAConflict() {
+		String eventId = "evt_conflict_" + UuidV7.next();
+		String body = this.fake.webhookBody(eventId, "payment.pending", this.attempt.id());
+		assertThat(post("/api/v1/payments/webhooks/fake/ET", this.fake.webhook(MARKET, body, NOW).headers(), body)
+			.status()).isEqualTo(204);
+
+		Actual actual = post("/api/v1/payments/webhooks/fake/UG", this.fake.webhook("UG", body, NOW).headers(), body);
+
+		assertDocumentedProblem(actual, 409);
+		assertThat(actual.body()).doesNotContain(BillingFixtures.ETHIOPIA.toString());
+		assertThat(this.fixtures.storedWebhooks(eventId)).isEqualTo(1);
+	}
+
+	@Test
+	void onlyTheWebhookEndpointItselfIsPublic() {
+		String body = this.fake.webhookBody("evt_path_" + UuidV7.next(), "payment.pending", this.attempt.id());
+		Map<String, String> headers = this.fake.webhook(MARKET, body, NOW).headers();
+
+		assertThat(post("/api/v1/payments/webhooks/fake/ET/extra", headers, body).status()).isEqualTo(401);
+		assertThat(post("/api/v1/payments/webhooks/fake", headers, body).status()).isEqualTo(401);
+		assertThat(post("/api/v1/payments/intents", headers, body).status()).isEqualTo(401);
 	}
 
 	@Test
@@ -147,15 +226,57 @@ class PaymentWebhookContractIntegrationTest {
 		OpenApiContract.Node body = this.contract.at(
 				"./modules/billing.yaml#/paths/~1api~1v1~1payments~1webhooks~1%7Bgateway%7D~1%7BmarketCode%7D/post/requestBody/content/application~1json");
 		assertThat(this.contract.violations(body.node().get("example"),
-				this.contract.at("../billing/gateway-webhook-event.schema.json#")))
+				this.contract.at("../billing/fake-gateway-webhook-event.schema.json#")))
 			.isEmpty();
 	}
 
+	private void assertDocumentedProblem(Actual actual, int status) {
+		assertThat(actual.status()).as(actual.body()).isEqualTo(status);
+		OpenApiContract.Response documented = this.contract.response("POST", CONTRACT_PATH, status);
+		assertThat(documented.headers()).allSatisfy(header -> assertThat(actual.headers().getFirst(header)).isNotNull());
+		assertThat(documented.mediaTypes()).containsExactly(actual.contentType());
+		Object problem = JsonMapper.shared().readValue(actual.body(), Object.class);
+		assertThat(this.contract.violations(problem, documented.schema(actual.contentType()))).isEmpty();
+	}
+
+	/** The JSON body followed by spaces (still the same JSON), {@code size} bytes long. */
+	private static String padded(String json, int size) {
+		return json + " ".repeat(size - json.getBytes(StandardCharsets.UTF_8).length);
+	}
+
+	/** Posts with no {@code Content-Length}: the body is sent in chunks. */
+	private Actual postChunked(String path, Map<String, String> headers, String body) {
+		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + this.port + path))
+			.version(HttpClient.Version.HTTP_1_1)
+			.header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+			.POST(HttpRequest.BodyPublishers
+				.ofInputStream(() -> new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8))));
+		headers.forEach(request::header);
+		try (HttpClient client = HttpClient.newHttpClient()) {
+			HttpResponse<String> response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+			HttpHeaders responseHeaders = new HttpHeaders();
+			response.headers().map().forEach(responseHeaders::addAll);
+			return new Actual(response.statusCode(), String.valueOf(responseHeaders.getContentType()), responseHeaders,
+					response.body());
+		}
+		catch (IOException ex) {
+			throw new UncheckedIOException(ex);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException(ex);
+		}
+	}
+
 	private Actual post(String path, Map<String, String> headers, String body) {
+		return post(path, headers, body, MediaType.APPLICATION_JSON);
+	}
+
+	private Actual post(String path, Map<String, String> headers, String body, MediaType contentType) {
 		return RestClient.create("http://localhost:" + this.port)
 			.post()
 			.uri(path)
-			.contentType(MediaType.APPLICATION_JSON)
+			.contentType(contentType)
 			.headers(httpHeaders -> headers.forEach(httpHeaders::set))
 			.body(body.getBytes(StandardCharsets.UTF_8))
 			.exchange((request, response) -> new Actual(response.getStatusCode().value(),

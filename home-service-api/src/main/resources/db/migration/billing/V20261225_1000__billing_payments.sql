@@ -43,6 +43,11 @@ CREATE INDEX payment_intents_market_status ON payment_intents (market_id, status
 
 -- The invoices an intent pays, and how much of each. Fixed when the intent is created: together
 -- exactly the intent's amount (checked by the application, which creates both in one transaction).
+--
+-- open_invoice_id is the invoice while the intent is OPEN, and NULL once it is paid or expired: the
+-- unique constraint lets an invoice have at most one open intent, so two checkouts for one invoice
+-- cannot both be paid (a second concurrent intent fails here). The application clears it with the
+-- intent's transition out of OPEN.
 CREATE TABLE payment_intent_invoices (
     id               uuid          PRIMARY KEY,
     market_id        uuid          NOT NULL REFERENCES markets (id),
@@ -50,10 +55,12 @@ CREATE TABLE payment_intent_invoices (
     invoice_id       uuid          NOT NULL,
     amount           numeric(19,4) NOT NULL CHECK (amount > 0),
     amount_currency  char(3)       NOT NULL REFERENCES currencies (code),
+    open_invoice_id  uuid          CHECK (open_invoice_id IS NULL OR open_invoice_id = invoice_id),
     version          bigint        NOT NULL,
     created_at       timestamptz   NOT NULL,
     updated_at       timestamptz   NOT NULL,
     UNIQUE (market_id, intent_id, invoice_id),
+    CONSTRAINT payment_intent_invoices_one_open_intent UNIQUE (market_id, open_invoice_id),
     FOREIGN KEY (intent_id, market_id) REFERENCES payment_intents (id, market_id),
     FOREIGN KEY (invoice_id, market_id) REFERENCES invoices (id, market_id)
 );
@@ -81,6 +88,14 @@ CREATE TABLE payment_attempts (
     -- A short code from the gateway when it refused or failed the attempt. Never personal data.
     failure_code           varchar(60),
     confirmed_at           timestamptz,
+    -- A success the gateway reported for another amount or currency than the intent's (Design
+    -- §10.10: an amount mismatch, for the reconciliation exception queue). The attempt stays
+    -- unconfirmed. The gateway's report as received: an untrusted outside value, not an amount the
+    -- platform charges, so it is neither rounded to the currency nor tied to the currencies table
+    -- (a gateway may report a code the platform does not know).
+    reported_amount        numeric,
+    reported_currency      varchar(3),
+    amount_mismatch_at     timestamptz,
     version                bigint        NOT NULL,
     created_at             timestamptz   NOT NULL,
     updated_at             timestamptz   NOT NULL,
@@ -88,7 +103,9 @@ CREATE TABLE payment_attempts (
     UNIQUE (id, intent_id),
     UNIQUE (market_id, intent_id, idempotency_key),
     FOREIGN KEY (intent_id, market_id) REFERENCES payment_intents (id, market_id),
-    CHECK ((status IN ('SUCCEEDED', 'DUPLICATE')) = (confirmed_at IS NOT NULL))
+    CHECK ((status IN ('SUCCEEDED', 'DUPLICATE')) = (confirmed_at IS NOT NULL)),
+    CHECK ((reported_amount IS NULL) = (reported_currency IS NULL)),
+    CHECK (reported_amount IS NULL OR amount_mismatch_at IS NOT NULL)
 );
 CREATE INDEX payment_attempts_market_intent ON payment_attempts (market_id, intent_id, created_at);
 

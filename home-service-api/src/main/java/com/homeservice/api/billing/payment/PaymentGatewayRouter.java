@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
@@ -27,13 +28,16 @@ import com.homeservice.api.shared.market.MarketLookup;
 @Component
 public class PaymentGatewayRouter {
 
-	private static final Profiles DEVELOPMENT_PROFILES = Profiles.of("local | test");
+	private static final Profiles DEVELOPMENT_PROFILES = Profiles.of("(local | test) & !(staging | prod)");
 
 	private final Map<String, PaymentGateway> gateways = new HashMap<>();
 
 	private final PaymentProperties properties;
 
 	private final MarketLookup markets;
+
+	/** Market codes by ID, as found: market codes and IDs never change. */
+	private final Map<UUID, String> marketCodes = new ConcurrentHashMap<>();
 
 	PaymentGatewayRouter(List<PaymentGateway> adapters, PaymentProperties properties, MarketLookup markets,
 			Environment environment) {
@@ -53,7 +57,7 @@ public class PaymentGatewayRouter {
 			}
 			if (gateway.developmentOnly() && !development) {
 				throw new IllegalStateException("Gateway " + gatewayId + " is for local development and tests only, "
-						+ "but market " + code + " routes to it without the local or test profile");
+						+ "but market " + code + " routes to it without the local or test profile (or with staging or prod)");
 			}
 		}));
 	}
@@ -79,11 +83,17 @@ public class PaymentGatewayRouter {
 
 	/** The code of the configured market with this ID, if payments are configured for it. */
 	public Optional<String> marketCode(UUID marketId) {
-		return this.properties.markets()
+		String known = this.marketCodes.get(marketId);
+		if (known != null) {
+			return Optional.of(known);
+		}
+		Optional<String> found = this.properties.markets()
 			.keySet()
 			.stream()
 			.filter(code -> this.markets.findMarketId(code).filter(marketId::equals).isPresent())
 			.findFirst();
+		found.ifPresent(code -> this.marketCodes.put(marketId, code));
+		return found;
 	}
 
 }

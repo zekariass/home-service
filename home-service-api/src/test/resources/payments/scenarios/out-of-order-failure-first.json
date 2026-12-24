@@ -22,6 +22,16 @@
       "expectHttp": 204
     },
     {
+      "expectState": {
+        "attempt": "PENDING",
+        "intent": "OPEN",
+        "invoice": "ISSUED",
+        "ledgerPostings": 0,
+        "allocations": 0,
+        "storedWebhooks": 1
+      }
+    },
+    {
       "gateway": "complete"
     },
     {

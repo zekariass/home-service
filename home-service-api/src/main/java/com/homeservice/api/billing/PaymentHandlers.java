@@ -2,6 +2,7 @@ package com.homeservice.api.billing;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
 import com.homeservice.api.shared.inbox.WebhookHandler;
@@ -35,11 +36,13 @@ class PaymentHandlers {
 	}
 
 	@Bean
+	@Profile(FakePaymentGateway.PROFILES)
 	WebhookHandler fakeGatewayWebhookHandler(FakePaymentGateway gateway, PaymentService payments) {
 		return new GatewayWebhookHandler(gateway, payments);
 	}
 
 	@Bean
+	@Profile(FakePaymentGateway.PROFILES)
 	WebhookRedactor fakeGatewayWebhookRedactor(FakePaymentGateway gateway) {
 		return new GatewayWebhookRedactor(gateway);
 	}

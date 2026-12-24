@@ -78,10 +78,12 @@ import com.homeservice.api.shared.timers.Timers;
  * attempt to succeeded or failed (Design §10.1 step 5). Out-of-order, late and duplicate webhooks
  * therefore all end in the gateway's actual state.
  * <p>
- * <b>One success per intent.</b> A confirmation locks the intent, then the attempt. The first
- * confirmed success pays the intent; a second one becomes {@link PaymentAttemptStatus#DUPLICATE}
- * ({@link DuplicatePaymentCaptured}). The database's partial unique index refuses a second
- * succeeded attempt even if that locking were bypassed.
+ * <b>One success per intent, one open intent per invoice.</b> A confirmation locks the intent, then
+ * the attempt. The first confirmed success pays the intent; a later one, or one for invoices that
+ * were paid another way meanwhile, becomes {@link PaymentAttemptStatus#DUPLICATE}
+ * ({@link DuplicatePaymentCaptured}, for a refund). The database's partial unique index refuses a
+ * second succeeded attempt even if that locking were bypassed, and its unique open invoice lets an
+ * invoice have only one open intent, so two checkouts for one invoice cannot both be started.
  * <p>
  * <b>On success</b>, in the confirming transaction: the intent is paid, its expiry timer cancelled,
  * and {@code payment-received} posted to the ledger. After commit, a listener allocates the payment
@@ -168,10 +170,17 @@ public class PaymentService {
 	 * <p>
 	 * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 5): whether a customer may pay part of an
 	 * invoice (billing accepts part payments) is not decided; built: each invoice's whole balance.
+	 * <p>
+	 * An invoice has at most one open intent (the database enforces it). An open intent past its
+	 * expiry is expired here, so a new one can be raised at once; an open intent that is still valid
+	 * is kept and the request refused: pay that one ({@link #openIntentFor}).
+	 * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 9): whether a new checkout should instead
+	 * replace the open intent (and what then happens to its pending attempts) is not decided.
 	 * @param actor the payer, staff or the system
 	 * @throws InvoiceNotFoundException if the market has no such invoice
 	 * @throws PaymentRefusedException without invoices, for an invoice that takes no payment or owes
-	 * nothing, for invoices of different payers or currencies, or for another customer
+	 * nothing, for invoices of different payers or currencies, for another customer, or for an
+	 * invoice that already has an open intent
 	 */
 	@Transactional
 	public PaymentIntentView createIntent(List<UUID> invoiceIds, Actor actor, String source) {
@@ -197,6 +206,9 @@ public class PaymentService {
 		}
 		UUID payer = payable.getFirst().payerCustomerId();
 		requireMayPay(actor, payer);
+		// In ID order, so two requests for overlapping invoices lock the older intents in one order.
+		invoiceIds.stream().sorted().forEach(this::releaseExpiredOpenIntent);
+		this.intentInvoices.flush();
 		CurrencyDefinition currency = this.currencies.require(payable.getFirst().currency());
 		Money amount = payable.stream().map(InvoiceView::balance).reduce(Money::plus).orElseThrow();
 		Instant now = now();
@@ -206,12 +218,51 @@ public class PaymentService {
 			this.intentInvoices
 				.save(new PaymentIntentInvoiceEntity(intent.id(), invoice.id(), invoice.balance(), currency));
 		}
+		try {
+			this.intentInvoices.flush();
+		}
+		catch (DataIntegrityViolationException concurrent) {
+			// A concurrent request raised an open intent for one of the invoices first.
+			throw new PaymentRefusedException(PaymentRefusedException.Reason.INVOICE_HAS_OPEN_INTENT,
+					"An invoice of the request got an open payment intent meanwhile");
+		}
 		this.history.recordTransition(StatusChange.created(PaymentRecords.PAYMENT_INTENT, intent.id(), marketId,
 				intent.getStatus(), "CREATE", actor, source, null, now));
 		this.timers.schedule(TimerRequest
 			.of(TimerTarget.of(PaymentRecords.PAYMENT_INTENT, intent.id()), EXPIRE_ACTION, intent.getExpiresAt())
 			.withIdempotencyKey(EXPIRE_ACTION + ":" + intent.id()));
 		return intentView(intent);
+	}
+
+	/**
+	 * The open payment intent of an invoice, if it has one (at most one).
+	 */
+	@Transactional(readOnly = true)
+	public Optional<PaymentIntentView> openIntentFor(UUID invoiceId) {
+		MarketScope.require();
+		return this.intentInvoices.findByOpenInvoiceId(invoiceId)
+			.flatMap(share -> this.intents.findById(share.getIntentId()))
+			.filter(intent -> intent.getStatus() == PaymentIntentStatus.OPEN)
+			.map(this::intentView);
+	}
+
+	/** Expires the invoice's open intent if it is past its expiry; refuses if it is still valid. */
+	private void releaseExpiredOpenIntent(UUID invoiceId) {
+		Optional<PaymentIntentInvoiceEntity> open = this.intentInvoices.findByOpenInvoiceId(invoiceId);
+		if (open.isEmpty()) {
+			return;
+		}
+		PaymentIntentEntity other = lockedIntent(open.get().getIntentId());
+		if (other.getStatus() != PaymentIntentStatus.OPEN) {
+			closeShares(other.id());
+		}
+		else if (now().isBefore(other.getExpiresAt())) {
+			throw new PaymentRefusedException(PaymentRefusedException.Reason.INVOICE_HAS_OPEN_INTENT,
+					"Invoice " + invoiceId + " has an open payment intent, " + other.id());
+		}
+		else {
+			applyIntent(other, PaymentIntentEvent.EXPIRE, PAYMENTS, "expired when a new intent was raised");
+		}
 	}
 
 	// --- Attempts ---
@@ -283,17 +334,21 @@ public class PaymentService {
 				throw new PaymentRefusedException(PaymentRefusedException.Reason.IDEMPOTENCY_KEY_REUSED,
 						"This idempotency key started an attempt with another method");
 			}
+			if (existing.get().getStatus() == PaymentAttemptStatus.CREATED) {
+				// The gateway never acknowledged it: asking again opens a checkout, so only while the
+				// intent can still be paid.
+				requireOpen(intent);
+				requireStillOwed(intent);
+			}
 			return dispatch(existing.get(), intent);
 		}
 		Instant now = now();
-		if (intent.getStatus() != PaymentIntentStatus.OPEN || !now.isBefore(intent.getExpiresAt())) {
-			throw new PaymentRefusedException(PaymentRefusedException.Reason.INTENT_NOT_OPEN,
-					"Payment intent " + intentId + " is " + intent.getStatus());
-		}
+		requireOpen(intent);
 		if (this.attempts.countByIntentId(intentId) >= this.properties.maxAttemptsPerIntent()) {
 			throw new PaymentRefusedException(PaymentRefusedException.Reason.TOO_MANY_ATTEMPTS,
 					"Payment intent " + intentId + " has had all its attempts");
 		}
+		requireStillOwed(intent);
 		String marketCode = marketCode();
 		PaymentGateway gateway = this.router.route(marketCode, method)
 			.orElseThrow(() -> new PaymentRefusedException(PaymentRefusedException.Reason.METHOD_NOT_AVAILABLE,
@@ -305,8 +360,33 @@ public class PaymentService {
 		return dispatch(attempt, intent);
 	}
 
+	/** The intent can still be paid: open, and not past its expiry. */
+	private void requireOpen(PaymentIntentEntity intent) {
+		if (intent.getStatus() != PaymentIntentStatus.OPEN || !now().isBefore(intent.getExpiresAt())) {
+			throw new PaymentRefusedException(PaymentRefusedException.Reason.INTENT_NOT_OPEN,
+					"Payment intent " + intent.id() + " is " + intent.getStatus());
+		}
+	}
+
+	/**
+	 * Each invoice of the intent still owes exactly what the intent pays for it: it was not paid,
+	 * voided or credited since the intent was raised.
+	 */
+	private void requireStillOwed(PaymentIntentEntity intent) {
+		for (PaymentIntentInvoiceEntity share : this.intentInvoices.findByIntentIdOrderByInvoiceId(intent.id())) {
+			InvoiceView invoice = this.invoices.get(share.getInvoiceId());
+			if (!invoice.status().acceptsPayment() || !invoice.balance().equals(share.getAmount())) {
+				throw new PaymentRefusedException(PaymentRefusedException.Reason.INVOICE_NOT_PAYABLE,
+						"Invoice " + invoice.id() + " (" + invoice.status() + ") no longer owes what intent "
+								+ intent.id() + " pays");
+			}
+		}
+	}
+
+	/** The attempt as committed, with the amount at exactly its currency's decimals for the gateway. */
 	private Dispatch dispatch(PaymentAttemptEntity attempt, PaymentIntentEntity intent) {
-		return new Dispatch(attempt.id(), attempt.getStatus(), attempt.getGateway(), marketCode(), intent.getAmount());
+		Money amount = intent.getAmount().toCurrencyPrecision(this.currencies.require(intent.getAmount().currency()));
+		return new Dispatch(attempt.id(), attempt.getStatus(), attempt.getGateway(), marketCode(), amount);
 	}
 
 	private PaymentAttemptView recordDispatch(UUID attemptId, GatewayCheckout checkout) {
@@ -391,32 +471,54 @@ public class PaymentService {
 		transactionally(() -> applyVerification(attemptId, gateway.id(), answer));
 	}
 
-	/** Applies a verify answer, with the intent and then the attempt locked. */
+	/**
+	 * Applies a verify answer, with the intent and then the attempt locked. Only the intent's ID is
+	 * read before the locks, so no stale copy of the attempt is held while waiting for them.
+	 */
 	void applyVerification(UUID attemptId, String gatewayId, GatewayVerification answer) {
-		UUID intentId = attempt(attemptId).getIntentId();
+		MarketScope.require();
+		UUID intentId = this.attempts.findIntentIdById(attemptId)
+			.orElseThrow(() -> new PaymentAttemptNotFoundException(attemptId));
 		PaymentIntentEntity intent = lockedIntent(intentId);
 		PaymentAttemptEntity attempt = lockedAttempt(attemptId);
+		if (answer.merchantReference() != null && !answer.merchantReference().equals(attemptId)) {
+			log.warn("Gateway {} answered a verify of payment attempt {} about another payment; ignored", gatewayId,
+					attemptId);
+			return;
+		}
 		Actor gateway = Actor.gateway(gatewayId);
-		attempt.recordGatewayTransaction(answer.gatewayTransactionId());
+		if (!attempt.recordGatewayTransaction(answer.gatewayTransactionId())) {
+			log.warn("Gateway {} reports another transaction ID for payment attempt {} than it gave before; "
+					+ "the first is kept", gatewayId, attemptId);
+		}
 		PaymentAttemptStatus status = attempt.getStatus();
 		switch (answer.status()) {
 			case SUCCEEDED -> {
 				if (status == PaymentAttemptStatus.SUCCEEDED || status == PaymentAttemptStatus.DUPLICATE) {
 					return;
 				}
-				if (answer.amount() == null || !answer.amount().equals(intent.getAmount())) {
-					// Never accept a success for another amount; reconciliation (P1.D4) shows it.
+				Money reported = answer.amount();
+				if (reported == null || !reported.equals(intent.getAmount())) {
+					// Never accept a success for another amount: record the report for reconciliation
+					// (Design §10.10, P1.D4) and leave the attempt unconfirmed.
 					log.warn("Gateway {} reports payment attempt {} succeeded for another amount than its intent; "
 							+ "left unconfirmed for reconciliation", gatewayId, attemptId);
+					if (attempt.recordAmountMismatch((reported != null) ? reported.amount() : null,
+							(reported != null) ? reported.currency() : null, now())) {
+						this.events.publishEvent(new PaymentAmountMismatch(UuidV7.next(), MarketScope.require(),
+								intentId, attemptId, attempt.getGateway()));
+					}
 					return;
 				}
-				boolean intentPaid = intent.getStatus().isPaid();
+				Optional<DuplicatePaymentCaptured.Cause> settled = settledAlready(intent);
 				attempt.recordConfirmation(now());
 				TransitionResult<PaymentAttemptStatus, PaymentAttemptEvent> result = applyAttempt(attempt,
-						intentPaid ? PaymentAttemptEvent.CONFIRM_DUPLICATE_SUCCESS : PaymentAttemptEvent.CONFIRM_SUCCESS,
-						gateway, new PaymentAttemptLifecycle.Context(intentPaid), "verified with " + gatewayId);
+						settled.isPresent() ? PaymentAttemptEvent.CONFIRM_DUPLICATE_SUCCESS
+								: PaymentAttemptEvent.CONFIRM_SUCCESS,
+						gateway, new PaymentAttemptLifecycle.Context(settled.isPresent()), "verified with " + gatewayId);
 				for (SideEffect sideEffect : result.sideEffects()) {
-					attemptSideEffect(sideEffect, intent, attempt, gateway);
+					attemptSideEffect(sideEffect, intent, attempt, gateway,
+							settled.orElse(DuplicatePaymentCaptured.Cause.INTENT_ALREADY_PAID));
 				}
 			}
 			case FAILED -> {
@@ -425,6 +527,11 @@ public class PaymentService {
 					applyAttempt(attempt, PaymentAttemptEvent.CONFIRM_FAILURE, gateway,
 							PaymentAttemptLifecycle.Context.NONE, "verified with " + gatewayId);
 				}
+				else if (status == PaymentAttemptStatus.SUCCEEDED || status == PaymentAttemptStatus.DUPLICATE) {
+					// A reversal or chargeback after the success: not handled here (reconciliation, P1.D4).
+					log.warn("Gateway {} now reports confirmed payment attempt {} ({}) failed: a reversal, left for "
+							+ "reconciliation", gatewayId, attemptId, status);
+				}
 			}
 			case PENDING, NOT_FOUND -> {
 				// Not finished, or not known at the gateway yet: nothing to change.
@@ -432,17 +539,38 @@ public class PaymentService {
 		}
 	}
 
+	/**
+	 * Whether what the intent pays is settled already: another attempt paid the intent, or one of its
+	 * invoices was paid in full another way since it was raised (by another intent, or by finance). A
+	 * success then is a duplicate, for a refund. An invoice that changed otherwise (voided, credited,
+	 * partly paid) is not a duplicate: the payment succeeds and billing's refusal to allocate it leaves
+	 * it to finance ({@link #allocate}), since only part of it may have to go back.
+	 */
+	private Optional<DuplicatePaymentCaptured.Cause> settledAlready(PaymentIntentEntity intent) {
+		if (intent.getStatus().isPaid()) {
+			return Optional.of(DuplicatePaymentCaptured.Cause.INTENT_ALREADY_PAID);
+		}
+		for (PaymentIntentInvoiceEntity share : this.intentInvoices.findByIntentIdOrderByInvoiceId(intent.id())) {
+			if (this.invoices.get(share.getInvoiceId()).status() == InvoiceStatus.PAID
+					|| this.intentInvoices.countOtherIntentsIn(share.getInvoiceId(), intent.id(),
+							List.of(PaymentIntentStatus.PAID, PaymentIntentStatus.ALLOCATED)) > 0) {
+				return Optional.of(DuplicatePaymentCaptured.Cause.INVOICES_ALREADY_SETTLED);
+			}
+		}
+		return Optional.empty();
+	}
+
 	private void attemptSideEffect(SideEffect sideEffect, PaymentIntentEntity intent, PaymentAttemptEntity attempt,
-			Actor gateway) {
+			Actor gateway, DuplicatePaymentCaptured.Cause duplicateCause) {
 		if (sideEffect.equals(PaymentAttemptLifecycle.PAY_INTENT)) {
 			intent.recordPaidBy(attempt.id(), Objects.requireNonNull(attempt.getConfirmedAt()));
 			applyIntent(intent, PaymentIntentEvent.PAY, gateway, "attempt " + attempt.id());
 		}
 		else if (sideEffect.equals(PaymentAttemptLifecycle.REPORT_DUPLICATE)) {
-			log.warn("Payment attempt {} succeeded after its intent {} was already paid: the customer paid twice",
-					attempt.id(), intent.id());
+			log.warn("Payment attempt {} of intent {} succeeded for something already settled ({}): the customer "
+					+ "paid twice", attempt.id(), intent.id(), duplicateCause);
 			this.events.publishEvent(new DuplicatePaymentCaptured(UuidV7.next(), MarketScope.require(), intent.id(),
-					attempt.id(), attempt.getGateway()));
+					attempt.id(), attempt.getGateway(), duplicateCause));
 		}
 		else {
 			throw new IllegalStateException("Unknown side effect " + sideEffect);
@@ -465,8 +593,8 @@ public class PaymentService {
 	 * Allocates a paid intent's payment to its invoices (after the success commits, from
 	 * {@link PaymentListeners}), in one transaction with the intent's {@code ALLOCATE}. If billing
 	 * refuses (an invoice was settled, voided or credited in the meantime), the intent becomes
-	 * {@code ALLOCATION_REFUSED} with the reason, for finance. Repeating it is harmless: billing's
-	 * allocation is idempotent per payment.
+	 * {@code ALLOCATION_REFUSED} with the reason, and {@link PaymentAllocationRefused} tells finance.
+	 * Repeating it is harmless: billing's allocation is idempotent per payment.
 	 * <p>
 	 * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 7): what finance does with a refused
 	 * allocation (allocate elsewhere, refund) is not decided.
@@ -508,6 +636,8 @@ public class PaymentService {
 			log.warn("Billing refused to allocate the payment of intent {}: {}", intentId, reason);
 			intent.recordAllocationRefusal(reason);
 			applyIntent(intent, PaymentIntentEvent.REFUSE_ALLOCATION, PAYMENTS, reason);
+			this.events.publishEvent(new PaymentAllocationRefused(UuidV7.next(), MarketScope.require(), intentId,
+					Objects.requireNonNull(intent.getPaidAttemptId()), reason));
 		}
 	}
 
@@ -568,6 +698,10 @@ public class PaymentService {
 		TransitionResult<PaymentIntentStatus, PaymentIntentEvent> result = PaymentIntentLifecycle.TABLE
 			.apply(intent.getStatus(), event, actor, PaymentIntentLifecycle.Context.NONE);
 		intent.moveTo(result.to());
+		if (result.to() != PaymentIntentStatus.OPEN) {
+			// No longer open: its invoices may get another intent.
+			closeShares(intent.id());
+		}
 		UUID marketId = MarketScope.require();
 		this.history.recordTransition(PaymentRecords.PAYMENT_INTENT, intent.id(), marketId, result, SOURCE, reason,
 				now());
@@ -627,6 +761,13 @@ public class PaymentService {
 		return this.router.marketCode(marketId)
 			.orElseThrow(() -> new PaymentRefusedException(PaymentRefusedException.Reason.METHOD_NOT_AVAILABLE,
 					"Payments are not configured for this market"));
+	}
+
+	private void closeShares(UUID intentId) {
+		this.intentInvoices.findByIntentIdOrderByInvoiceId(intentId)
+			.stream()
+			.filter(PaymentIntentInvoiceEntity::isOpen)
+			.forEach(PaymentIntentInvoiceEntity::close);
 	}
 
 	private PaymentIntentEntity lockedIntent(UUID intentId) {

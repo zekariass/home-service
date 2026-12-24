@@ -12,6 +12,17 @@ import com.homeservice.api.billing.payment.PaymentVerificationRequested;
  * own short transactions. Delivery is at least once, and both steps are safe to repeat: a verify
  * call never changes anything at the gateway, and billing's allocation is idempotent per payment.
  * A listener that throws (the gateway is down) is retried by the outbox's resubmission.
+ * <p>
+ * They do not use {@code ProcessedEvents.processOnce}: their database effects are idempotent by
+ * state instead. A verify answer is applied under the intent's lock, and only moves an attempt that
+ * is still {@code CREATED} or {@code PENDING}, so a repeat finds it settled and changes nothing; an
+ * allocation runs only for an intent still {@code PAID}, under its lock, and billing records a
+ * payment once per payment ID. Recording the event as processed would add nothing but a row.
+ * <p>
+ * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 10): a verify
+ * that the outbox abandons after its last resubmission (the gateway down for long) leaves a payment
+ * the gateway captured {@code PENDING}, and nothing polls it yet: money at risk until reconciliation
+ * (P1.D2) exists.
  */
 @Component
 class PaymentListeners {

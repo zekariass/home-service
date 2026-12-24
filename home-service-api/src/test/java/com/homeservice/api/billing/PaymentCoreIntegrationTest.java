@@ -6,6 +6,7 @@ import static com.homeservice.api.billing.BillingFixtures.OTHER_PAYER;
 import static com.homeservice.api.billing.BillingFixtures.PAYER;
 import static com.homeservice.api.billing.BillingFixtures.STAFF;
 import static com.homeservice.api.billing.BillingFixtures.inEthiopia;
+import static com.homeservice.api.billing.BillingFixtures.inUganda;
 import static com.homeservice.api.billing.PaymentFixtures.CARD;
 import static com.homeservice.api.billing.PaymentFixtures.WALLET;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -38,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.billing.payment.gateway.GatewayException;
+import com.homeservice.api.billing.payment.gateway.GatewayPaymentLookup;
 import com.homeservice.api.billing.payment.gateway.GatewayPaymentStatus;
 import com.homeservice.api.billing.payment.gateway.GatewayVerification;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
@@ -83,6 +85,9 @@ class PaymentCoreIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	PaymentEventRecorder events;
 
 	BillingFixtures billing;
 
@@ -156,6 +161,82 @@ class PaymentCoreIntegrationTest {
 		assertThat(own.status()).isEqualTo(PaymentIntentStatus.OPEN);
 	}
 
+	@Test
+	void anInvoiceHasAtMostOneOpenIntent() {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		InvoiceView other = this.fixtures.issuedInvoice(this.order, "300.00");
+		PaymentIntentView first = this.fixtures.intent(invoice.id());
+
+		assertRefused(() -> this.payments.createIntent(List.of(invoice.id()), STAFF, "test"),
+				PaymentRefusedException.Reason.INVOICE_HAS_OPEN_INTENT);
+		assertRefused(() -> this.payments.createIntent(List.of(other.id(), invoice.id()), STAFF, "test"),
+				PaymentRefusedException.Reason.INVOICE_HAS_OPEN_INTENT);
+		assertThat(inEthiopia(() -> this.payments.openIntentFor(invoice.id()))).map(PaymentIntentView::id)
+			.contains(first.id());
+		assertThat(inEthiopia(() -> this.payments.openIntentFor(other.id()))).isEmpty();
+		// The refused request left nothing behind: the other invoice can still get an intent.
+		this.fixtures.intent(other.id());
+	}
+
+	@Test
+	void anOpenIntentPastItsExpiryIsReplacedByANewOne() {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		PaymentIntentView first = this.fixtures.intent(invoice.id());
+		this.clock.advance(Duration.ofHours(25));
+
+		PaymentIntentView second = this.fixtures.intent(invoice.id());
+
+		assertThat(second.status()).isEqualTo(PaymentIntentStatus.OPEN);
+		assertThat(this.fixtures.intentNow(first.id()).status()).isEqualTo(PaymentIntentStatus.EXPIRED);
+		assertThat(inEthiopia(() -> this.payments.openIntentFor(invoice.id()))).map(PaymentIntentView::id)
+			.contains(second.id());
+	}
+
+	@Test
+	void concurrentRequestsForOneInvoiceRaiseOneOpenIntent() throws Exception {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		int threads = 4;
+		CountDownLatch start = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(threads);
+		try {
+			List<Future<UUID>> results = new ArrayList<>();
+			for (int i = 0; i < threads; i++) {
+				results.add(executor.submit(() -> {
+					start.await();
+					try {
+						UUID id = inEthiopia(() -> this.payments.createIntent(List.of(invoice.id()), STAFF, "test")).id();
+						synchronized (this.fixtures) {
+							this.fixtures.track(id);
+						}
+						return id;
+					}
+					catch (PaymentRefusedException refused) {
+						assertThat(refused.reason()).isEqualTo(PaymentRefusedException.Reason.INVOICE_HAS_OPEN_INTENT);
+						return null;
+					}
+				}));
+			}
+			start.countDown();
+			List<UUID> created = new ArrayList<>();
+			for (Future<UUID> result : results) {
+				UUID id = result.get(30, TimeUnit.SECONDS);
+				if (id != null) {
+					created.add(id);
+				}
+			}
+			assertThat(created).hasSize(1);
+			assertThat(this.jdbc.sql("SELECT count(*) FROM payment_intent_invoices WHERE invoice_id = :invoice "
+					+ "AND market_id = :market")
+				.param("invoice", invoice.id())
+				.param("market", ETHIOPIA)
+				.query(Long.class)
+				.single()).isEqualTo(1);
+		}
+		finally {
+			executor.shutdownNow();
+		}
+	}
+
 	// --- Attempts ---
 
 	@Test
@@ -171,6 +252,8 @@ class PaymentCoreIntegrationTest {
 		assertThat(attempt.gatewayTransactionId()).startsWith("fake_tx_");
 		assertThat(this.fake.payment(attempt.id())).hasValueSatisfying(payment -> {
 			assertThat(payment.amount()).isEqualTo(Money.of("1250.00", "ETB"));
+			// Sent at the currency's exponent, not at the column's 4 decimals.
+			assertThat(payment.amount().amount().toPlainString()).isEqualTo("1250.00");
 			assertThat(payment.creationRequests()).isEqualTo(1);
 		});
 		assertThat(attemptHistory(attempt.id())).containsExactly("CREATED", "PENDING");
@@ -204,6 +287,53 @@ class PaymentCoreIntegrationTest {
 		});
 		assertRefused(() -> this.payments.startAttempt(intent.id(), CARD, "retry-key", STAFF, "test"),
 				PaymentRefusedException.Reason.IDEMPOTENCY_KEY_REUSED);
+	}
+
+	@Test
+	void anUnacknowledgedAttemptIsNotRetriedOnceItsIntentIsPaid() {
+		PaymentIntentView intent = intentOf("1250.00");
+		this.fake.loseNextCreationAnswer(new GatewayException("timeout", false, "timeout"));
+		assertThatThrownBy(() -> this.fixtures.start(intent.id(), WALLET, "lost"))
+			.isInstanceOf(PaymentGatewayUnavailableException.class);
+		UUID lost = inEthiopia(() -> this.payments.attempts(intent.id())).getFirst().id();
+		PaymentAttemptView paying = this.fixtures.start(intent.id(), CARD, "pays");
+		this.fake.complete(paying.id());
+		inEthiopia(() -> this.payments.customerReturned(paying.id()));
+		this.fixtures.awaitQuiet();
+		assertThat(this.fixtures.intentNow(intent.id()).status()).isEqualTo(PaymentIntentStatus.ALLOCATED);
+
+		assertRefused(() -> this.payments.startAttempt(intent.id(), WALLET, "lost", STAFF, "test"),
+				PaymentRefusedException.Reason.INTENT_NOT_OPEN);
+		// The gateway was not asked again: no second checkout for a paid intent.
+		assertThat(this.fake.payment(lost)).hasValueSatisfying(
+				payment -> assertThat(payment.creationRequests()).isEqualTo(1));
+		assertThat(this.fixtures.attemptNow(lost).status()).isEqualTo(PaymentAttemptStatus.CREATED);
+	}
+
+	@Test
+	void anUnacknowledgedAttemptIsNotRetriedOnceItsIntentHasExpired() {
+		PaymentIntentView intent = intentOf("1250.00");
+		this.fake.loseNextCreationAnswer(new GatewayException("timeout", false, "timeout"));
+		assertThatThrownBy(() -> this.fixtures.start(intent.id(), WALLET, "late-retry"))
+			.isInstanceOf(PaymentGatewayUnavailableException.class);
+		this.clock.advance(Duration.ofHours(25));
+
+		assertRefused(() -> this.payments.startAttempt(intent.id(), WALLET, "late-retry", STAFF, "test"),
+				PaymentRefusedException.Reason.INTENT_NOT_OPEN);
+	}
+
+	@Test
+	void anAttemptIsRefusedWhenAnInvoiceNoLongerOwesWhatTheIntentPays() {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		PaymentIntentView intent = this.fixtures.intent(invoice.id());
+		// Finance records part of the invoice paid another way (a bank transfer).
+		inEthiopia(() -> this.invoices.allocatePayment(
+				PaymentToAllocate.toOne(UuidV7.next(), invoice.id(), Money.of("250.00", "ETB")),
+				Actor.system("test-finance"), "test"));
+
+		assertRefused(() -> this.payments.startAttempt(intent.id(), WALLET, "stale", STAFF, "test"),
+				PaymentRefusedException.Reason.INVOICE_NOT_PAYABLE);
+		assertThat(inEthiopia(() -> this.payments.attempts(intent.id()))).isEmpty();
 	}
 
 	@Test
@@ -324,21 +454,90 @@ class PaymentCoreIntegrationTest {
 		PaymentIntentView intent = intentOf("1250.00");
 		PaymentAttemptView attempt = this.fixtures.start(intent.id(), WALLET, "amount");
 
-		inEthiopia(() -> new TransactionTemplate(this.transactionManager)
-			.executeWithoutResult(status -> this.payments.applyVerification(attempt.id(), FakePaymentGateway.ID,
-					new GatewayVerification(GatewayPaymentStatus.SUCCEEDED, Money.of("1.00", "ETB"), "fake_tx_other",
-							null))));
+		GatewayVerification wrongAmount = new GatewayVerification(GatewayPaymentStatus.SUCCEEDED, attempt.id(),
+				Money.of("1.00", "ETB"), attempt.gatewayTransactionId(), null);
+
+		apply(attempt.id(), wrongAmount);
+		apply(attempt.id(), wrongAmount);
+
+		assertThat(this.fixtures.attemptNow(attempt.id()).status()).isEqualTo(PaymentAttemptStatus.PENDING);
+		assertThat(this.fixtures.intentNow(intent.id()).status()).isEqualTo(PaymentIntentStatus.OPEN);
+		assertThat(this.fixtures.ledgerPostings(attempt.id())).isEmpty();
+		// What the gateway reported is kept for reconciliation, and reported once per distinct report.
+		assertThat(this.jdbc.sql("SELECT reported_amount::text || ' ' || reported_currency FROM payment_attempts "
+				+ "WHERE id = :id AND amount_mismatch_at IS NOT NULL")
+			.param("id", attempt.id())
+			.query(String.class)
+			.single()).isEqualTo("1.00 ETB");
+		assertThat(this.events.mismatchesOf(attempt.id())).singleElement().satisfies(event -> {
+			assertThat(event.intentId()).isEqualTo(intent.id());
+			assertThat(event.marketId()).isEqualTo(ETHIOPIA);
+			assertThat(event.gateway()).isEqualTo(FakePaymentGateway.ID);
+		});
+
+		apply(attempt.id(), new GatewayVerification(GatewayPaymentStatus.SUCCEEDED, attempt.id(),
+				Money.of("1250.00", "USD"), attempt.gatewayTransactionId(), null));
+		assertThat(this.events.mismatchesOf(attempt.id())).hasSize(2);
+		assertThat(this.fixtures.attemptNow(attempt.id()).status()).isEqualTo(PaymentAttemptStatus.PENDING);
+	}
+
+	@Test
+	void aVerifyAnswerAboutAnotherPaymentIsIgnored() {
+		PaymentIntentView intent = intentOf("1250.00");
+		PaymentAttemptView attempt = this.fixtures.start(intent.id(), WALLET, "other-reference");
+
+		apply(attempt.id(), new GatewayVerification(GatewayPaymentStatus.SUCCEEDED, UuidV7.next(),
+				Money.of("1250.00", "ETB"), attempt.gatewayTransactionId(), null));
 
 		assertThat(this.fixtures.attemptNow(attempt.id()).status()).isEqualTo(PaymentAttemptStatus.PENDING);
 		assertThat(this.fixtures.intentNow(intent.id()).status()).isEqualTo(PaymentIntentStatus.OPEN);
 	}
 
 	@Test
-	void aPaymentBillingRefusesToAllocateIsLeftForFinance() {
+	void aWebhookIsOnlyForTheAttemptsOfItsOwnGateway() {
+		PaymentIntentView intent = intentOf("1250.00");
+		PaymentAttemptView attempt = this.fixtures.start(intent.id(), WALLET, "webhook-gateway");
+
+		assertThat(inEthiopia(() -> this.payments.webhookReceived(attempt.id(), "other-gateway"))).isFalse();
+		assertThat(inEthiopia(() -> this.payments.webhookReceived(UuidV7.next(), FakePaymentGateway.ID))).isFalse();
+		assertThat(inEthiopia(() -> this.payments.webhookReceived(attempt.id(), FakePaymentGateway.ID))).isTrue();
+	}
+
+	@Test
+	void aLateSuccessForInvoicesAnotherIntentPaidIsADuplicate() {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		PaymentIntentView first = this.fixtures.intent(invoice.id());
+		PaymentAttemptView late = this.fixtures.start(first.id(), WALLET, "late");
+		this.clock.advance(Duration.ofHours(25));
+		// The first intent expired; the customer checks out again and pays the new one.
+		PaymentIntentView second = this.fixtures.intent(invoice.id());
+		PaymentAttemptView paying = this.fixtures.start(second.id(), CARD, "pays");
+		this.fake.complete(paying.id());
+		inEthiopia(() -> this.payments.customerReturned(paying.id()));
+		this.fixtures.awaitQuiet();
+		assertThat(this.fixtures.intentNow(second.id()).status()).isEqualTo(PaymentIntentStatus.ALLOCATED);
+
+		// Then the first attempt's money arrives too.
+		this.fake.complete(late.id());
+		inEthiopia(() -> this.payments.customerReturned(late.id()));
+		this.fixtures.awaitQuiet();
+
+		assertThat(this.fixtures.attemptNow(late.id()).status()).isEqualTo(PaymentAttemptStatus.DUPLICATE);
+		assertThat(this.fixtures.intentNow(first.id()).status()).isEqualTo(PaymentIntentStatus.EXPIRED);
+		assertThat(this.events.duplicatesOf(first.id())).singleElement().satisfies(event -> {
+			assertThat(event.attemptId()).isEqualTo(late.id());
+			assertThat(event.cause()).isEqualTo(DuplicatePaymentCaptured.Cause.INVOICES_ALREADY_SETTLED);
+		});
+		assertThat(this.fixtures.ledgerPostings(late.id())).isEmpty();
+		assertThat(inEthiopia(() -> this.invoices.allocations(invoice.id()))).singleElement()
+			.satisfies(allocation -> assertThat(allocation.paymentId()).isEqualTo(paying.id()));
+	}
+
+	@Test
+	void aSuccessForAnInvoiceFinancePaidMeanwhileIsADuplicate() {
 		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
 		PaymentIntentView intent = this.fixtures.intent(invoice.id());
-		PaymentAttemptView attempt = this.fixtures.start(intent.id(), WALLET, "refused");
-		// The invoice is settled another way meanwhile (for example a bank transfer finance recorded).
+		PaymentAttemptView attempt = this.fixtures.start(intent.id(), WALLET, "finance-paid");
 		inEthiopia(() -> this.invoices.allocatePayment(
 				PaymentToAllocate.toOne(UuidV7.next(), invoice.id(), Money.of("1250.00", "ETB")),
 				Actor.system("test-finance"), "test"));
@@ -347,13 +546,65 @@ class PaymentCoreIntegrationTest {
 		inEthiopia(() -> this.payments.customerReturned(attempt.id()));
 		this.fixtures.awaitQuiet();
 
+		assertThat(this.fixtures.attemptNow(attempt.id()).status()).isEqualTo(PaymentAttemptStatus.DUPLICATE);
+		assertThat(this.fixtures.intentNow(intent.id()).status()).isEqualTo(PaymentIntentStatus.OPEN);
+		assertThat(this.events.duplicatesOf(intent.id())).singleElement()
+			.satisfies(event -> assertThat(event.cause()).isEqualTo(DuplicatePaymentCaptured.Cause.INVOICES_ALREADY_SETTLED));
+		assertThat(this.fixtures.ledgerPostings(attempt.id())).isEmpty();
+	}
+
+	@Test
+	void aPaymentBillingRefusesToAllocateIsLeftForFinance() {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		PaymentIntentView intent = this.fixtures.intent(invoice.id());
+		PaymentAttemptView attempt = this.fixtures.start(intent.id(), WALLET, "refused");
+		this.fake.complete(attempt.id());
+
+		// The success is confirmed while the invoice still owes it all, and finance records part of it
+		// paid another way (a bank transfer) before the payment is allocated: billing then refuses
+		// the allocation as an overpayment.
+		inEthiopia(() -> new TransactionTemplate(this.transactionManager).executeWithoutResult(status -> {
+			this.payments.applyVerification(attempt.id(), FakePaymentGateway.ID, this.fake.verify(
+					new GatewayPaymentLookup(PaymentFixtures.MARKET,
+							attempt.id(), attempt.gatewayTransactionId())));
+			this.invoices.allocatePayment(PaymentToAllocate.toOne(UuidV7.next(), invoice.id(), Money.of("250.00", "ETB")),
+					Actor.system("test-finance"), "test");
+		}));
+		this.fixtures.awaitQuiet();
+
 		PaymentIntentView refused = this.fixtures.intentNow(intent.id());
+		assertThat(this.fixtures.attemptNow(attempt.id()).status()).isEqualTo(PaymentAttemptStatus.SUCCEEDED);
 		assertThat(refused.status()).isEqualTo(PaymentIntentStatus.ALLOCATION_REFUSED);
-		assertThat(refused.allocationRefusal()).isEqualTo(BillingRefusedException.Reason.PAYMENT_NOT_ACCEPTED.name());
+		assertThat(refused.allocationRefusal()).isEqualTo(BillingRefusedException.Reason.SHARE_EXCEEDS_BALANCE.name());
 		assertThat(this.fixtures.ledgerPostings(attempt.id())).containsExactly("payment-received");
+		assertThat(this.events.refusedAllocationsOf(intent.id())).singleElement().satisfies(event -> {
+			assertThat(event.paymentId()).isEqualTo(attempt.id());
+			assertThat(event.reason()).isEqualTo(BillingRefusedException.Reason.SHARE_EXCEEDS_BALANCE.name());
+		});
+	}
+
+	@Test
+	void aPaymentInACurrencyWithoutDecimalsIsSentWithoutDecimals() {
+		AgreementView ugandaOrder = this.billing.oneTimeOrderInUganda(LocalDate.of(2029, 2, 20));
+		InvoiceView draft = inUganda(() -> this.invoices.createDraft(ugandaOrder.id(),
+				List.of(NewInvoiceLine.of(InvoiceItem.OVERTIME, Money.of("85000", "UGX"))), STAFF, "test"));
+		InvoiceView invoice = inUganda(() -> this.invoices.issue(draft.id(), STAFF, "test"));
+		PaymentIntentView intent = inUganda(() -> this.payments.createIntent(List.of(invoice.id()), STAFF, "test"));
+		this.fixtures.track(intent.id());
+
+		PaymentAttemptView attempt = inUganda(
+				() -> this.payments.startAttempt(intent.id(), WALLET, "ugx", STAFF, "test"));
+
+		assertThat(this.fake.payment(attempt.id())).hasValueSatisfying(
+				payment -> assertThat(payment.amount().amount().toPlainString()).isEqualTo("85000"));
 	}
 
 	// --- Helpers ---
+
+	private void apply(UUID attemptId, GatewayVerification answer) {
+		inEthiopia(() -> new TransactionTemplate(this.transactionManager).executeWithoutResult(
+				status -> this.payments.applyVerification(attemptId, FakePaymentGateway.ID, answer)));
+	}
 
 	private PaymentIntentView intentOf(String amount) {
 		return this.fixtures.intent(this.fixtures.issuedInvoice(this.order, amount).id());

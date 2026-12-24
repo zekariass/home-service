@@ -1,0 +1,43 @@
+{
+  "name": "claimed-success-while-pending",
+  "description": "A webhook claims the payment succeeded while the gateway's verify still reports it pending (a forged-but-signed claim, or an event sent early). Nothing is paid until the gateway confirms it server-side.",
+  "steps": [
+    {
+      "webhook": {
+        "id": "evt_${run}_1",
+        "type": "payment.succeeded",
+        "created": "${now}",
+        "data": {
+          "reference": "${attemptId}",
+          "transaction": "${transactionId}",
+          "amount": "${amount}",
+          "currency": "ETB",
+          "method": "fake-wallet",
+          "payer": {
+            "name": "Test Payer",
+            "phone": "+251900000000"
+          }
+        }
+      },
+      "expectHttp": 204
+    },
+    {
+      "expectState": {
+        "attempt": "PENDING",
+        "intent": "OPEN",
+        "invoice": "ISSUED",
+        "ledgerPostings": 0,
+        "allocations": 0,
+        "storedWebhooks": 1
+      }
+    }
+  ],
+  "expected": {
+    "attempt": "PENDING",
+    "intent": "OPEN",
+    "invoice": "ISSUED",
+    "ledgerPostings": 0,
+    "allocations": 0,
+    "storedWebhooks": 1
+  }
+}

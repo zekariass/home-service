@@ -2943,9 +2943,11 @@ export interface paths {
         put?: never;
         /**
          * Receive a payment gateway's webhook
-         * @description Where a payment gateway sends its events (Design §10.1 step 5, §15.8). Public: the gateway's signature authenticates the request instead of an access token. The body and headers are the gateway's own format; the fake gateway (local development and tests only) signs with the header `Fake-Signature: t=<epoch seconds>,v1=<hex HMAC-SHA256 of "t." followed by the raw body>`, using the market's signing secret.
+         * @description Where a payment gateway sends its events (Design §10.1 step 5, §15.8). Public: the gateway's signature authenticates the request instead of an access token. The body and headers are the gateway's own format, so the signature header is not declared as a parameter: each gateway names its own. The fake gateway (local development and tests only, body schema `fake-gateway-webhook-event.schema.json`) signs with the header `Fake-Signature: t=<epoch seconds>,v1=<hex HMAC-SHA256 of "t." followed by the raw body>`, using the market's signing secret.
          *
-         *     The request is answered 204 as soon as it is stored in the webhook inbox; it is processed later. A redelivered event (same event ID) is stored once and also answered 204. An event never marks a payment successful by itself: processing it asks the gateway, server-side, for the payment's state. A signature that does not verify with the market's secret, or a signed timestamp more than the configured tolerance from the time of arrival (a replay), is answered 401 and nothing is stored. A body that is not JSON or has no event ID is answered 400. A market that does not exist or does not use the gateway is answered 404. A body that is not `application/json` is answered 415.
+         *     The request is answered 204 as soon as it is stored in the webhook inbox; it is processed later. A redelivered event (same event ID) is stored once and also answered 204. An event never marks a payment successful by itself: processing it asks the gateway, server-side, for the payment's state.
+         *
+         *     The checks run in this order, so a later one is never reached when an earlier one fails. A body that is not `application/json` is answered 415. A market that does not exist or does not use the gateway is answered 404, before the body is read and before the signature is checked (so a 404 says nothing about the signature). A body longer than the configured maximum (`home-service.payments.webhook-max-size`, 64 KB, illustrative) is answered 413 without being read further. A signature that does not verify with the market's secret, or a signed timestamp more than the configured tolerance from the time of arrival (a replay), is answered 401. A body that is not JSON or has no event ID is answered 400. An event ID the gateway already used for another market is answered 409; retrying it cannot succeed. Nothing is stored on any of these.
          */
         post: operations["receivePaymentWebhook"];
         delete?: never;
@@ -5917,10 +5919,10 @@ export interface components {
             note?: string;
         };
         /**
-         * home-service payment gateway webhook event
-         * @description The body of a payment gateway's webhook (Plan P0.28, Design §10.2), in the gateway's own format. The API verifies the signature over the exact bytes received and handles the body as opaque bytes, so springdoc cannot derive its shape and the runtime contract check compares only whether it is there (ApiContractIntegrationTest); PaymentWebhookContractIntegrationTest checks the documented example against this schema. Only `id`, the gateway's event ID (the same on every redelivery), is required to store the event. The properties below are the fake gateway's format: `data.reference` is the payment attempt's ID, and `data.payer` is personal data, masked before the event is stored. Each real gateway's adapter reads its own format.
+         * home-service fake payment gateway webhook event
+         * @description The body of the fake payment gateway's webhook (Plan P0.28, Design §10.2), the only gateway the API has so far; each real gateway's adapter (Chapa, P1.D2, and others) documents its own format beside this one. The API verifies the signature over the exact bytes received and handles the body as opaque bytes, so springdoc cannot derive its shape and the runtime contract check compares only whether it is there (ApiContractIntegrationTest); PaymentWebhookContractIntegrationTest checks the documented example against this schema. Only `id`, the gateway's event ID (the same on every redelivery), is required to store the event. `data.reference` is the payment attempt's ID, and `data.payer` is personal data, masked before the event is stored.
          */
-        "gateway-webhook-event.schema": {
+        "fake-gateway-webhook-event.schema": {
             id: string;
             /** @description The event type, for example `payment.succeeded`, `payment.failed` or `payment.pending`. */
             type?: string;
@@ -6243,6 +6245,60 @@ export interface components {
                  *       "title": "Unauthorized",
                  *       "status": 401,
                  *       "detail": "The webhook signature or timestamp is not valid.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The gateway's event ID is already stored for another market. Nothing was stored, and the problem names neither the other market nor the stored event. Retrying cannot succeed. */
+        WebhookConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Conflict",
+                 *       "status": 409,
+                 *       "detail": "The webhook event ID is already used by another endpoint.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The body is longer than the configured maximum, by its `Content-Length` or by the bytes sent. It was not read past the maximum, and nothing was stored. */
+        WebhookTooLarge: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Content Too Large",
+                 *       "status": 413,
+                 *       "detail": "The webhook body is too large.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The body is not `application/json`. Nothing was stored. */
+        WebhookUnsupportedMediaType: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Unsupported Media Type",
+                 *       "status": 415,
+                 *       "detail": "Content-Type 'text/plain' is not supported.",
                  *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
                  *     }
                  */
@@ -12458,7 +12514,7 @@ export interface operations {
                  *       }
                  *     }
                  */
-                "application/json": components["schemas"]["gateway-webhook-event.schema"];
+                "application/json": components["schemas"]["fake-gateway-webhook-event.schema"];
             };
         };
         responses: {
@@ -12473,6 +12529,9 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["WebhookRejected"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["WebhookConflict"];
+            413: components["responses"]["WebhookTooLarge"];
+            415: components["responses"]["WebhookUnsupportedMediaType"];
         };
     };
 }

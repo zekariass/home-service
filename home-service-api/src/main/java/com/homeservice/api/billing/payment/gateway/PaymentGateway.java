@@ -17,6 +17,10 @@ package com.homeservice.api.billing.payment.gateway;
  * <p>
  * Payout and settlement-report operations (Design §10.2) are added with payouts (P1.F2) and
  * reconciliation (P1.D4).
+ * <p>
+ * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 8): gateway fees are not posted. Their
+ * source is the settlement reports (P1.D4), and whether they are absorbed or passed on is left open
+ * by Design §10.2.
  */
 public interface PaymentGateway {
 
@@ -56,7 +60,9 @@ public interface PaymentGateway {
 
 	/**
 	 * The payload to store: sensitive fields (payer names, phone numbers, card details, account
-	 * numbers) masked, everything {@link #parseWebhook} needs kept (Design §10.10).
+	 * numbers) masked, everything {@link #parseWebhook} needs kept, and every other value unchanged
+	 * (Design §10.10). Redact with {@link WebhookPayloads#redact}, which keeps numbers exactly: a plain
+	 * JSON mapper would store {@code 1250.10} as {@code 1250.1}.
 	 */
 	String redactWebhookPayload(String payload);
 

@@ -92,8 +92,6 @@ class PaymentLifecycleIntegrationTest {
 
 	@Nullable AgreementView order;
 
-	@Nullable InvoiceView sharedInvoice;
-
 	@BeforeEach
 	void setUp() {
 		this.clock.fixAt(NOW);
@@ -170,8 +168,8 @@ class PaymentLifecycleIntegrationTest {
 				return PaymentAttemptLifecycle.Context.NONE;
 			}
 			return switch (row.guard().name()) {
-				case "intent-not-paid" -> new PaymentAttemptLifecycle.Context(false);
-				case "intent-paid" -> new PaymentAttemptLifecycle.Context(true);
+				case "not-settled" -> new PaymentAttemptLifecycle.Context(false);
+				case "already-settled" -> new PaymentAttemptLifecycle.Context(true);
 				default -> throw new IllegalArgumentException("Unknown guard " + row.guard().name());
 			};
 		}
@@ -180,8 +178,8 @@ class PaymentLifecycleIntegrationTest {
 		public Optional<PaymentAttemptLifecycle.Context> failingContext(
 				Transition<PaymentAttemptStatus, PaymentAttemptEvent, PaymentAttemptLifecycle.Context> row) {
 			return Optional.of(switch (row.guard().name()) {
-				case "intent-not-paid" -> new PaymentAttemptLifecycle.Context(true);
-				case "intent-paid" -> new PaymentAttemptLifecycle.Context(false);
+				case "not-settled" -> new PaymentAttemptLifecycle.Context(true);
+				case "already-settled" -> new PaymentAttemptLifecycle.Context(false);
 				default -> throw new IllegalArgumentException("Unknown guard " + row.guard().name());
 			});
 		}
@@ -209,12 +207,12 @@ class PaymentLifecycleIntegrationTest {
 
 	}
 
-	/** A fresh attempt in {@code status}, of its own intent (so a success never meets another one). */
+	/**
+	 * A fresh attempt in {@code status}, of its own intent and invoice (so a success never meets
+	 * another one, and an invoice has one open intent).
+	 */
 	private UUID attemptIn(PaymentAttemptStatus status) {
-		if (this.sharedInvoice == null) {
-			this.sharedInvoice = this.fixtures.issuedInvoice(order(), "1250.00");
-		}
-		PaymentIntentView intent = this.fixtures.intent(this.sharedInvoice.id());
+		PaymentIntentView intent = this.fixtures.intent(this.fixtures.issuedInvoice(order(), "1250.00").id());
 		UUID attemptId = createdAttempt(intent.id());
 		if (status != PaymentAttemptStatus.CREATED) {
 			this.jdbc.sql("UPDATE payment_attempts SET status = :status, confirmed_at = :confirmed "

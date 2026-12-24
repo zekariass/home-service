@@ -30,13 +30,25 @@ public class PaymentRefusedException extends RuntimeException {
 		/** An intent needs at least one invoice, each named once. */
 		NO_INVOICES,
 
-		/** An invoice of the intent does not accept payments, or owes nothing. */
+		/**
+		 * An invoice of the intent does not accept payments, owes nothing, or (for an attempt) no longer
+		 * owes what the intent pays.
+		 */
 		INVOICE_NOT_PAYABLE,
+
+		/**
+		 * An invoice already has an open intent: pay that one ({@code PaymentService#openIntentFor})
+		 * (open question 9).
+		 */
+		INVOICE_HAS_OPEN_INTENT,
 
 		/** The invoices have different payers or currencies. */
 		INVOICES_DIFFER,
 
-		/** The intent is not open: it is paid or expired. */
+		/**
+		 * The intent is not open: it is paid or expired. Also for a retry of an attempt the gateway never
+		 * acknowledged, once its intent is no longer open.
+		 */
 		INTENT_NOT_OPEN,
 
 		/** The market offers no such payment method, or no gateway handles it. */

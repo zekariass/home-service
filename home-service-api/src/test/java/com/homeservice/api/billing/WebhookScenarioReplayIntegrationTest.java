@@ -50,7 +50,9 @@ import tools.jackson.databind.json.JsonMapper;
  * gateway, and checks the status; {@code "signedAgo": "PT10M"} signs it that long ago, and
  * {@code "forge": true} changes the body after signing;</li>
  * <li>{@code {"advanceClock": "PT25H"}}: moves the test clock on;</li>
- * <li>{@code {"awaitIntent": "EXPIRED"}}: waits until the intent has this status.</li>
+ * <li>{@code {"awaitIntent": "EXPIRED"}}: waits until the intent has this status;</li>
+ * <li>{@code {"expectState": {...}}}: waits until every step so far is processed, then checks the
+ * state as {@code expected} does, but only what it names (for example nothing paid yet).</li>
  * </ul>
  * Payload placeholders: {@code ${run}} (unique per replay, so event IDs never collide),
  * {@code ${attemptId}}, {@code ${transactionId}}, {@code ${amount}}, {@code ${otherReference}} (an
@@ -90,7 +92,8 @@ class WebhookScenarioReplayIntegrationTest {
 	Stream<DynamicTest> everyRecordedScenarioEndsInTheCorrectState() throws IOException {
 		Resource[] files = new PathMatchingResourcePatternResolver().getResources("classpath:payments/scenarios/*.json");
 		assertThat(files).extracting(Resource::getFilename)
-			.contains("success.json", "failure.json", "duplicate.json", "out-of-order.json", "late.json");
+			.contains("success.json", "failure.json", "duplicate.json", "out-of-order.json", "late.json",
+					"claimed-success-while-pending.json");
 		return Arrays.stream(files)
 			.sorted(Comparator.comparing(Resource::getFilename))
 			.map(file -> DynamicTest.dynamicTest(String.valueOf(file.getFilename()), () -> replay(read(file))));
@@ -111,24 +114,19 @@ class WebhookScenarioReplayIntegrationTest {
 					"${otherReference}", UuidV7.next().toString());
 
 			for (JsonNode step : scenario.path("steps")) {
-				runStep(step, values, attempt, intent, fixtures);
+				if (step.has("expectState")) {
+					fixtures.awaitQuiet();
+					assertState(scenario.path("name").asString() + ": after step " + step, step.path("expectState"), run,
+							attempt, intent, invoice, fixtures);
+				}
+				else {
+					runStep(step, values, attempt, intent, fixtures);
+				}
 			}
 			fixtures.awaitQuiet();
 
-			JsonNode expected = scenario.path("expected");
-			String name = scenario.path("name").asString();
-			assertThat(fixtures.attemptNow(attempt.id()).status().name()).as(name + ": attempt")
-				.isEqualTo(expected.path("attempt").asString());
-			assertThat(fixtures.intentNow(intent.id()).status().name()).as(name + ": intent")
-				.isEqualTo(expected.path("intent").asString());
-			assertThat(fixtures.invoiceNow(invoice.id()).status().name()).as(name + ": invoice")
-				.isEqualTo(expected.path("invoice").asString());
-			assertThat(fixtures.ledgerPostings(attempt.id())).as(name + ": ledger postings")
-				.hasSize(expected.path("ledgerPostings").asInt());
-			assertThat(inEthiopia(() -> this.invoices.allocations(invoice.id()))).as(name + ": allocations")
-				.hasSize(expected.path("allocations").asInt());
-			assertThat(storedWebhooks(run)).as(name + ": stored webhooks")
-				.isEqualTo(expected.path("storedWebhooks").asLong());
+			assertState(scenario.path("name").asString() + ": end", scenario.path("expected"), run, attempt, intent,
+					invoice, fixtures);
 		}
 		finally {
 			fixtures.deleteCreated();
@@ -168,6 +166,35 @@ class WebhookScenarioReplayIntegrationTest {
 		}
 		else {
 			throw new IllegalArgumentException("Unknown step " + step);
+		}
+	}
+
+	/** Checks the state each field of {@code expected} names; a field left out is not checked. */
+	private void assertState(String as, JsonNode expected, String run, PaymentAttemptView attempt,
+			PaymentIntentView intent, InvoiceView invoice, PaymentFixtures fixtures) {
+		if (expected.has("attempt")) {
+			assertThat(fixtures.attemptNow(attempt.id()).status().name()).as(as + ": attempt")
+				.isEqualTo(expected.path("attempt").asString());
+		}
+		if (expected.has("intent")) {
+			assertThat(fixtures.intentNow(intent.id()).status().name()).as(as + ": intent")
+				.isEqualTo(expected.path("intent").asString());
+		}
+		if (expected.has("invoice")) {
+			assertThat(fixtures.invoiceNow(invoice.id()).status().name()).as(as + ": invoice")
+				.isEqualTo(expected.path("invoice").asString());
+		}
+		if (expected.has("ledgerPostings")) {
+			assertThat(fixtures.ledgerPostings(attempt.id())).as(as + ": ledger postings")
+				.hasSize(expected.path("ledgerPostings").asInt());
+		}
+		if (expected.has("allocations")) {
+			assertThat(inEthiopia(() -> this.invoices.allocations(invoice.id()))).as(as + ": allocations")
+				.hasSize(expected.path("allocations").asInt());
+		}
+		if (expected.has("storedWebhooks")) {
+			assertThat(storedWebhooks(run)).as(as + ": stored webhooks")
+				.isEqualTo(expected.path("storedWebhooks").asLong());
 		}
 	}
 

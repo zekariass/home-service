@@ -13,8 +13,8 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * | From                     | Event                     | Guard            | To        | Side effects      | Actors  |
  * | CREATED                  | DISPATCH                  |                  | PENDING   |                   | SYSTEM  |
  * | CREATED                  | REFUSE_DISPATCH           |                  | FAILED    |                   | SYSTEM  |
- * | CREATED, PENDING, FAILED | CONFIRM_SUCCESS           | intent-not-paid  | SUCCEEDED | pay-intent        | GATEWAY |
- * | CREATED, PENDING, FAILED | CONFIRM_DUPLICATE_SUCCESS | intent-paid      | DUPLICATE | report-duplicate  | GATEWAY |
+ * | CREATED, PENDING, FAILED | CONFIRM_SUCCESS           | not-settled      | SUCCEEDED | pay-intent        | GATEWAY |
+ * | CREATED, PENDING, FAILED | CONFIRM_DUPLICATE_SUCCESS | already-settled  | DUPLICATE | report-duplicate  | GATEWAY |
  * | CREATED, PENDING         | CONFIRM_FAILURE           |                  | FAILED    |                   | GATEWAY |
  * </pre>
  * Only the {@code GATEWAY} actor confirms, and the payment core applies a confirmation only from
@@ -23,25 +23,28 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * {@code CREATED} too, because the gateway may confirm before its answer to the start request was
  * recorded. A confirmed success after a failure still counts: the gateway collected the money.
  * <p>
- * <b>One success per intent</b> (Design §10.5): the guards read whether the intent, locked, is
- * already paid, so the second success becomes {@code DUPLICATE}; and the database's partial unique
- * index refuses a second {@code SUCCEEDED} row even if the locking were bypassed.
+ * <b>One success per intent</b> (Design §10.5): the guards read whether what the attempt pays is
+ * already settled: the intent, locked, is paid, or its invoices were paid another way (through
+ * another intent, or by finance) since it was raised. The second success then becomes
+ * {@code DUPLICATE}, for a refund; and the database's partial unique index refuses a second
+ * {@code SUCCEEDED} row even if the locking were bypassed.
  */
 final class PaymentAttemptLifecycle {
 
 	/**
 	 * What the guards read.
-	 * @param intentPaid whether another attempt of the intent has already succeeded
+	 * @param alreadySettled whether what the attempt pays is settled already: another attempt of the
+	 * intent succeeded, or the intent's invoices were paid another way
 	 */
-	record Context(boolean intentPaid) {
+	record Context(boolean alreadySettled) {
 
 		static final Context NONE = new Context(false);
 
 	}
 
-	static final Guard<Context> INTENT_NOT_PAID = Guard.of("intent-not-paid", context -> !context.intentPaid());
+	static final Guard<Context> NOT_SETTLED = Guard.of("not-settled", context -> !context.alreadySettled());
 
-	static final Guard<Context> INTENT_PAID = Guard.of("intent-paid", Context::intentPaid);
+	static final Guard<Context> ALREADY_SETTLED = Guard.of("already-settled", Context::alreadySettled);
 
 	/** Pay the intent (its {@code PAY} row). */
 	static final SideEffect PAY_INTENT = SideEffect.named("pay-intent");
@@ -64,12 +67,12 @@ final class PaymentAttemptLifecycle {
 				PaymentAttemptStatus.PENDING, PaymentAttemptStatus.FAILED }) {
 			builder = builder.transition(from, PaymentAttemptEvent.CONFIRM_SUCCESS, PaymentAttemptStatus.SUCCEEDED)
 				.allowedActors(GATEWAY)
-				.guard(INTENT_NOT_PAID)
+				.guard(NOT_SETTLED)
 				.sideEffects(PAY_INTENT)
 				.add()
 				.transition(from, PaymentAttemptEvent.CONFIRM_DUPLICATE_SUCCESS, PaymentAttemptStatus.DUPLICATE)
 				.allowedActors(GATEWAY)
-				.guard(INTENT_PAID)
+				.guard(ALREADY_SETTLED)
 				.sideEffects(REPORT_DUPLICATE)
 				.add();
 		}
