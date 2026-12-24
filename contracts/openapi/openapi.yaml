@@ -41,6 +41,8 @@ tags:
     description: Invoices and credit notes (billing module)
   - name: provider
     description: Provider records, recruitment pipeline, documents, skills, coverage and availability (provider module)
+  - name: fulfilment
+    description: Visit day (en route, check-in, start, completion), visit alerts, the live operations board and ratings (fulfilment module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -242,6 +244,64 @@ paths:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1provider-leave-requests~1%7BleaveRequestId%7D~1decline'
   /api/v1/admin/provider-leave-requests/{leaveRequestId}/cancellation:
     $ref: './modules/provider.yaml#/paths/~1api~1v1~1admin~1provider-leave-requests~1%7BleaveRequestId%7D~1cancellation'
+  /api/v1/visits/{occurrenceId}:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D'
+  /api/v1/visits/{occurrenceId}/check-in-code:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1check-in-code'
+  /api/v1/visits/{occurrenceId}/photo-consent:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1photo-consent'
+  /api/v1/visits/{occurrenceId}/completion:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1completion'
+  /api/v1/visits/{occurrenceId}/completion-confirmation:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1completion-confirmation'
+  /api/v1/visits/{occurrenceId}/rating:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1rating'
+  /api/v1/provider/visits:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits'
+  /api/v1/provider/visits/{occurrenceId}:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D'
+  /api/v1/provider/visits/{occurrenceId}/departure:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D~1departure'
+  /api/v1/provider/visits/{occurrenceId}/check-in:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D~1check-in'
+  /api/v1/provider/visits/{occurrenceId}/start:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D~1start'
+  /api/v1/provider/visits/{occurrenceId}/completion-photos:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D~1completion-photos'
+  /api/v1/provider/visits/{occurrenceId}/completion:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D~1completion'
+  /api/v1/provider/visits/{occurrenceId}/no-access-report:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D~1no-access-report'
+  /api/v1/provider/rating-summary:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1rating-summary'
+  /api/v1/admin/live-board:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1live-board'
+  /api/v1/admin/live-board/changes:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1live-board~1changes'
+  /api/v1/admin/visits/{occurrenceId}:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D'
+  /api/v1/admin/visits/{occurrenceId}/check-in:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1check-in'
+  /api/v1/admin/visits/{occurrenceId}/check-in-verification:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1check-in-verification'
+  /api/v1/admin/visits/{occurrenceId}/gps-fixes:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1gps-fixes'
+  /api/v1/admin/visits/{occurrenceId}/progress:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1progress'
+  /api/v1/admin/visits/{occurrenceId}/missed:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1missed'
+  /api/v1/admin/visits/{occurrenceId}/no-access-decision:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1no-access-decision'
+  /api/v1/admin/visits/{occurrenceId}/completion-photos:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1completion-photos'
+  /api/v1/admin/visit-alerts/{alertId}/acknowledgement:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visit-alerts~1%7BalertId%7D~1acknowledgement'
+  /api/v1/admin/visit-alerts/{alertId}/resolution:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visit-alerts~1%7BalertId%7D~1resolution'
+  /api/v1/admin/ratings:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1ratings'
+  /api/v1/admin/ratings/{ratingId}/moderation:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1ratings~1%7BratingId%7D~1moderation'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:
