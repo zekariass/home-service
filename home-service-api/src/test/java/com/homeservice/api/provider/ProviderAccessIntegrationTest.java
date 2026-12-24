@@ -281,6 +281,24 @@ class ProviderAccessIntegrationTest {
 		assertThat(accesses(VETTING_READ, id)).as("backend callers are not audited").isEqualTo(before + 1);
 	}
 
+	@Test
+	void anUpdateIsAuditedWithItsFieldsAndReasonButNotItsValues() {
+		UUID id = this.fixtures.applicant().id();
+
+		inEthiopia(() -> this.fixtures.providers.update(id, new ProviderChanges(this.fixtures.lockVersion(id),
+				"Test update reason", null, "Gammaname", null, null, null, null, null, null, null), STAFF, ALL));
+
+		String details = this.fixtures.jdbc.sql("""
+				select details::text from audit_log
+				where market_id = :market and action = 'provider.record.changed' and target_id = :target
+				order by chain_seq desc limit 1""")
+			.param("market", ETHIOPIA)
+			.param("target", id.toString())
+			.query(String.class)
+			.single();
+		assertThat(details).contains("firstName", "Test update reason").doesNotContain("Gammaname");
+	}
+
 	// --- Markets ---
 
 	@Test
