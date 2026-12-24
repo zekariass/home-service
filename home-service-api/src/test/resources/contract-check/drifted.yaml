@@ -16,6 +16,19 @@ paths:
           required: false
           schema:
             type: integer
+        # The controller allows 20 characters.
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 10
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [name, size]
         - $ref: '#/components/parameters/Trace'
       responses:
         '200':
@@ -27,7 +40,8 @@ paths:
     post:
       operationId: createWidget
       summary: Create a widget
-      # Not required, and without `size`; the controller requires a body with both.
+      # Not required; the controller requires a body. The body lacks `size`, `name` is nullable and
+      # optional with a lower maximum, and `code` has no pattern.
       requestBody:
         content:
           application/json:
@@ -35,6 +49,11 @@ paths:
               type: object
               properties:
                 name:
+                  type: [string, 'null']
+                  maxLength: 40
+                note:
+                  type: string
+                code:
                   type: string
       responses:
         # The controller answers 201.
@@ -83,6 +102,7 @@ components:
       enum: [ROUND, SQUARE]
     Widget:
       type: object
+      required: [id, name, size, kind, labels]
       properties:
         id:
           type: string
@@ -103,14 +123,16 @@ components:
             - type: 'null'
     WidgetList:
       type: object
+      required: [items]
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/Widget'
     DriftedWidget:
-      # size is a string, kind has an extra value, labels is missing, colour is extra.
+      # name is optional, size is a string, kind has an extra value, labels is missing, colour is extra.
       type: object
+      required: [id, size, kind, colour]
       properties:
         id:
           type: string

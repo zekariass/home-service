@@ -11,6 +11,12 @@
 // became optional in a response) and info.version in contracts/openapi/openapi.yaml was not
 // raised accordingly: the major version, or the minor version while the major version is 0
 // (semantic versioning). Non-breaking changes need no version change.
+// Two more rules count as breaking:
+//   - A changed operationId (contracts/oasdiff-severity-levels.txt raises oasdiff's
+//     api-operation-id-removed to an error), because generated clients name their functions after it.
+//   - Removing an operation, or deprecating it, without a sunset date at least the deprecation window
+//     ahead (x-sunset on the operation; DEPRECATION_DAYS below). Removing an operation after its
+//     sunset date is not breaking.
 // The base contract is copied out of git into a temporary folder, so the module files that the
 // root file references resolve on every operating system.
 // Exit codes: 0 fine, 1 breaking change without a version bump, 2 cannot compare (for example an
@@ -24,6 +30,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const CONTRACT_ROOT = 'contracts/openapi/';
 export const ROOT_FILE = `${CONTRACT_ROOT}openapi.yaml`;
 export const DEFAULT_BASE_REF = 'origin/main';
+
+// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/18): the minimum time between
+// deprecating an operation and removing it is the owner's decision; mobile apps stay installed for
+// months after a release. These values are ILLUSTRATIVE placeholders. Operations are stable unless
+// they carry `x-stability-level: beta`.
+export const DEPRECATION_DAYS = { stable: 90, beta: 30 };
+
+const SEVERITY_LEVELS = fileURLToPath(new URL('../contracts/oasdiff-severity-levels.txt', import.meta.url));
 
 const OASDIFF = fileURLToPath(new URL('../contracts/node_modules/@oasdiff/oasdiff/bin/oasdiff.js', import.meta.url));
 
@@ -88,7 +102,14 @@ export function run({
     }
 
     const result = oasdiff(
-      ['breaking', join(workspace, ROOT_FILE), join(cwd, ROOT_FILE), '--fail-on', 'MISSING-VERSION-BUMP', '--color', 'never'],
+      [
+        'breaking', join(workspace, ROOT_FILE), join(cwd, ROOT_FILE),
+        '--fail-on', 'MISSING-VERSION-BUMP',
+        '--deprecation-days-stable', String(DEPRECATION_DAYS.stable),
+        '--deprecation-days-beta', String(DEPRECATION_DAYS.beta),
+        '--severity-levels', SEVERITY_LEVELS,
+        '--color', 'never',
+      ],
       { cwd },
     );
     if (result.stdout) log(result.stdout.trimEnd());
@@ -98,11 +119,13 @@ export function run({
       log(`check-contract: OK compared with ${baseRef}. Breaking changes listed above, if any, come with a version bump.`);
       return 0;
     }
-    if (result.status === 1) {
+    // oasdiff also exits 1 for other failures; only its versioning verdict means a missing bump.
+    if (result.status === 1 && /versioning policy: violated/.test(`${result.stdout ?? ''}${result.stderr ?? ''}`)) {
       error(
         `check-contract: the contract has breaking changes compared with ${baseRef} (listed above) and ` +
           `info.version in ${ROOT_FILE} was not raised. Make the change backwards compatible (add, don't ` +
-          'remove or tighten; deprecate first), or, if the break is intended and agreed, raise the major ' +
+          `remove or tighten; deprecate first, with an x-sunset date at least ${DEPRECATION_DAYS.stable} days ` +
+          'ahead), or, if the break is intended and agreed, raise the major ' +
           'version (the minor version while it is 0.x) and say so in the pull request.',
       );
       return 1;

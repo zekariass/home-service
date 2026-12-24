@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
-import { ROOT_FILE, run, runOasdiff } from './check-contract.mjs';
+import { DEPRECATION_DAYS, ROOT_FILE, run, runOasdiff } from './check-contract.mjs';
 
 const OASDIFF_INSTALLED = existsSync(
   fileURLToPath(new URL('../contracts/node_modules/@oasdiff/oasdiff/bin/oasdiff.js', import.meta.url)),
@@ -17,6 +17,8 @@ const OASDIFF_INSTALLED = existsSync(
 const WITH_OASDIFF = { skip: !OASDIFF_INSTALLED && 'oasdiff is not installed (npm --prefix contracts ci)' };
 
 const MODULE_FILE = 'contracts/openapi/modules/things.yaml';
+/** The UTC date `days` from today, as an x-sunset value. */
+const daysFromNow = (days) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 const root = (version) => `openapi: 3.1.1
 info:
   title: fixture API
@@ -25,15 +27,15 @@ paths:
   /api/v1/things:
     $ref: './modules/things.yaml#/paths/~1api~1v1~1things'
 `;
-const thingsModule = ({ required = '[id, name]', extra = '' } = {}) => `openapi: 3.1.1
+const thingsModule = ({ required = '[id, name]', extra = '', operationId = 'listThings', operation = '' } = {}) => `openapi: 3.1.1
 info:
   title: fixture things module
   version: 0.1.0
 paths:
   /api/v1/things:
     get:
-      operationId: listThings
-      summary: List things
+      operationId: ${operationId}
+      summary: List things${operation}
       responses:
         '200':
           description: The things.
@@ -111,30 +113,38 @@ describe('run, against a temporary git repository', () => {
     assert.equal(command, 'breaking');
     assert.notEqual(base, join(repo, ROOT_FILE));
     assert.equal(head, join(repo, ROOT_FILE));
-    assert.deepEqual(flags, ['--fail-on', 'MISSING-VERSION-BUMP', '--color', 'never']);
+    const flag = (name) => flags[flags.indexOf(name) + 1];
+    assert.equal(flag('--fail-on'), 'MISSING-VERSION-BUMP');
+    assert.equal(flag('--deprecation-days-stable'), String(DEPRECATION_DAYS.stable));
+    assert.equal(flag('--deprecation-days-beta'), String(DEPRECATION_DAYS.beta));
+    assert.match(readFileSync(flag('--severity-levels'), 'utf8'), /^api-operation-id-removed ERR$/m);
     assert.equal(exported, thingsModule());
     assert.match(output, /OK compared with origin\/main/);
     assert.equal(existsSync(dirname(dirname(dirname(base)))), false, 'the temporary base copy is removed');
   });
 
   test('compares with the merge base, not with later commits on the base ref', () => {
+    const start = git('rev-parse', 'HEAD').trim();
     git('switch', '-q', '-c', 'feature', 'main');
-    git('switch', '-q', 'main');
-    write(MODULE_FILE, thingsModule({ extra: '\n        colour:\n          type: string' }));
-    git('commit', '-q', '-am', 'main moves on');
-    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    git('switch', '-q', 'feature');
-    let exported;
-    const oasdiff = (args) => {
-      exported = readFileSync(join(dirname(args[1]), 'modules', 'things.yaml'), 'utf8');
-      return { status: 0, stdout: '', stderr: '' };
-    };
-    assert.equal(runIn(['origin/main'], oasdiff).code, 0);
-    assert.equal(exported, thingsModule());
-    git('switch', '-q', 'main');
-    git('reset', '-q', '--hard', 'HEAD~1');
-    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    git('branch', '-q', '-D', 'feature');
+    try {
+      git('switch', '-q', 'main');
+      write(MODULE_FILE, thingsModule({ extra: '\n        colour:\n          type: string' }));
+      git('commit', '-q', '-am', 'main moves on');
+      git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git('switch', '-q', 'feature');
+      let exported;
+      const oasdiff = (args) => {
+        exported = readFileSync(join(dirname(args[1]), 'modules', 'things.yaml'), 'utf8');
+        return { status: 0, stdout: '', stderr: '' };
+      };
+      assert.equal(runIn(['origin/main'], oasdiff).code, 0);
+      assert.equal(exported, thingsModule());
+    } finally {
+      git('switch', '-q', '--force', 'main');
+      git('reset', '-q', '--hard', start);
+      git('update-ref', 'refs/remotes/origin/main', start);
+      git('branch', '-q', '-D', 'feature');
+    }
   });
 
   test('exits 0 without running oasdiff when the base has no contract yet', () => {
@@ -146,10 +156,17 @@ describe('run, against a temporary git repository', () => {
   });
 
   test('exits 1 and explains the version rule when oasdiff reports a missing version bump', () => {
-    const { code, output } = runIn([], fakeOasdiff({ status: 1, stdout: '1 changes: 1 error\n', stderr: '' }));
+    const stdout = '1 changes: 1 error\nversioning policy: violated. info.version is still 0.1.0.\n';
+    const { code, output } = runIn([], fakeOasdiff({ status: 1, stdout, stderr: '' }));
     assert.equal(code, 1, output);
     assert.match(output, /breaking changes compared with origin\/main/);
     assert.match(output, /raise the major version \(the minor version while it is 0\.x\)/);
+  });
+
+  test('exits 2, not 1, when oasdiff fails without a versioning verdict', () => {
+    const { code, output } = runIn([], fakeOasdiff({ status: 1, stdout: '', stderr: 'oasdiff: no binary' }));
+    assert.equal(code, 2, output);
+    assert.match(output, /could not compare the contracts \(exit 1\)/);
   });
 
   test('exits 2 when oasdiff cannot load a contract', () => {
@@ -209,6 +226,47 @@ describe('run, against a temporary git repository', () => {
       const { code, output } = runIn([]);
       assert.equal(code, 1, output);
       assert.match(output, /api-path-removed-without-deprecation/);
+    });
+
+    test('fails a changed operationId without a version bump, because generated clients use it', () => {
+      write(MODULE_FILE, thingsModule({ operationId: 'findThings' }));
+      const { code, output } = runIn([]);
+      assert.equal(code, 1, output);
+      assert.match(output, /api-operation-id-removed/);
+    });
+
+    test('fails a deprecation without a sunset date, or with one inside the deprecation window', () => {
+      write(MODULE_FILE, thingsModule({ operation: '\n      deprecated: true' }));
+      let result = runIn([]);
+      assert.equal(result.code, 1, result.output);
+      assert.match(result.output, /api-deprecated-sunset-missing/);
+
+      write(MODULE_FILE, thingsModule({ operation: `\n      deprecated: true\n      x-sunset: '${daysFromNow(DEPRECATION_DAYS.stable - 10)}'` }));
+      result = runIn([]);
+      assert.equal(result.code, 1, result.output);
+      assert.match(result.output, /api-sunset-date-too-small/);
+    });
+
+    test('passes a deprecation with a sunset date beyond the window', () => {
+      write(MODULE_FILE, thingsModule({ operation: `\n      deprecated: true\n      x-sunset: '${daysFromNow(DEPRECATION_DAYS.stable + 10)}'` }));
+      const { code, output } = runIn([]);
+      assert.equal(code, 0, output);
+    });
+
+    test('fails removing a deprecated operation before its sunset date, and passes it after', () => {
+      for (const [sunset, expected] of [[daysFromNow(DEPRECATION_DAYS.stable + 10), 1], ['2020-01-01', 0]]) {
+        git('switch', '-q', '-c', 'deprecated', 'main');
+        try {
+          write(MODULE_FILE, thingsModule({ operation: `\n      deprecated: true\n      x-sunset: '${sunset}'` }));
+          git('commit', '-q', '-am', 'deprecate');
+          write(ROOT_FILE, root('0.1.0').replace(/paths:[\s\S]*/, 'paths: {}\n'));
+          const { code, output } = runIn(['deprecated']);
+          assert.equal(code, expected, output);
+        } finally {
+          git('switch', '-q', '--force', 'main');
+          git('branch', '-q', '-D', 'deprecated');
+        }
+      }
     });
   });
 });

@@ -1,5 +1,6 @@
-# Fixture for com.homeservice.contractcheck.ContractCheckTests: the contract that exactly matches
-# its WidgetController. Not part of the real contract in contracts/openapi/.
+# Fixture for com.homeservice.contractcheck.ContractCheckTests: the contract that matches its
+# WidgetController. Not part of the real contract in contracts/openapi/. Where marked, the contract
+# is stricter on a request than the code, which the check allows.
 openapi: 3.1.1
 info:
   title: contract check fixture
@@ -11,6 +12,21 @@ paths:
       summary: List widgets
       parameters:
         - $ref: '#/components/parameters/Kind'
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            # The code has no minimum (looser): allowed.
+            minLength: 1
+            maxLength: 20
+        - name: sort
+          in: query
+          required: false
+          schema:
+            # The code takes a plain string and validates it by hand (looser): allowed.
+            type: string
+            enum: [name, size]
         - $ref: '#/components/parameters/Trace'
       responses:
         '200':
@@ -91,6 +107,7 @@ components:
           format: uuid
         name:
           type: string
+          # Response limits are not compared.
           minLength: 1
         size:
           type: integer
@@ -114,9 +131,18 @@ components:
             $ref: '#/components/schemas/Widget'
     NewWidget:
       type: object
+      # The code requires only name (@NotBlank); requiring size too is stricter: allowed.
       required: [name, size]
       properties:
         name:
           type: string
+          maxLength: 50
         size:
           type: integer
+          minimum: 1
+          maximum: 10
+        note:
+          type: [string, 'null']
+        code:
+          type: [string, 'null']
+          pattern: '^[A-Z]+$'

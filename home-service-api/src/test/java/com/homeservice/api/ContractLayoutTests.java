@@ -43,9 +43,17 @@ class ContractLayoutTests {
 	@Test
 	void theRootFileListsExactlyTheModulesPaths() throws IOException {
 		Map<String, String> declared = new TreeMap<>();
+		Set<String> duplicates = new TreeSet<>();
 		for (String file : moduleFiles()) {
-			paths(MODULES.resolve(file)).keySet().forEach(path -> declared.put(String.valueOf(path), file));
+			paths(MODULES.resolve(file)).keySet().forEach(path -> {
+				String previous = declared.put(String.valueOf(path), file);
+				if (previous != null) {
+					duplicates.add(path + " (" + previous + " and " + file + ")");
+				}
+			});
 		}
+		assertThat(duplicates).as("Paths declared in more than one module file; each path belongs to one module")
+			.isEmpty();
 		Map<String, String> listed = new TreeMap<>();
 		paths(ROOT).forEach((path, item) -> listed.put(String.valueOf(path), describe(item)));
 

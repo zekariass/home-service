@@ -213,7 +213,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: contracts
         run: |
-          npm run mock > prism.log 2>&1 &
+          # Prism itself, not `npm run mock`, so that $! is the server process the step stops.
+          node_modules/.bin/prism mock openapi/openapi.yaml --port 4010 > prism.log 2>&1 &
           mock=$!
           for attempt in $(seq 1 30); do
             if curl -sf -o /dev/null http://127.0.0.1:4010/api/v1/markets; then break; fi

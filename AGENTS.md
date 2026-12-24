@@ -200,7 +200,7 @@ Run these from the repository root (see [README.md](README.md)):
 | `npm run mobile` | Start the Expo dev server |
 | `npm run check:migrations` | Check your migrations against `origin/main`, as CI does: merged migrations unchanged, new ones correctly named and later than every migration on `main`. It compares committed `HEAD` with the `origin/main` you last fetched, so commit and run `git fetch origin` first. |
 | `npm run contract:lint` | Lint the OpenAPI contract in `contracts/openapi/` (Redocly, rules in `contracts/redocly.yaml`) |
-| `npm run contract:breaking` | Check the contract for breaking changes against `origin/main` (or the ref given after `--`), as CI does. A breaking change fails unless `info.version` in `contracts/openapi/openapi.yaml` gets a major bump (a minor bump while it is 0.x). |
+| `npm run contract:breaking` | Check the contract for breaking changes against `origin/main` (or the ref given after `--`), as CI does. A breaking change fails unless `info.version` in `contracts/openapi/openapi.yaml` gets a major bump (a minor bump while it is 0.x). A changed `operationId` is breaking. To remove an operation, deprecate it first with an `x-sunset` date (README, "API contract"). |
 | `npm run contract:mock` | Start a mock server (Prism) on `http://127.0.0.1:4010` that answers from the contract's examples, for frontend work |
 | `npm run contract:bundle` | Bundle the contract into one file, `contracts/dist/openapi.yaml` |
 | `npm run scripts:test` | Test the repository scripts in `scripts/` |
