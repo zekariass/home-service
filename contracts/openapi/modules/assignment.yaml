@@ -37,7 +37,7 @@
 #   accepted offer, P1.A1, as fulfilment does: the agreement keeps none of them today, Follow-ups);
 #   rating aggregates for ranking (fulfilment, P1.E1); pay (the pay book, ledger's `payrules`,
 #   P0.24); preferred and blocked providers (customer module, P1.R1) and unsafe-household flags
-#   (support, P1.G3), neither of which exists yet (Q17). The backend makes every eligibility and
+#   (support, P1.G3), neither of which exists yet (Q16). The backend makes every eligibility and
 #   assignability decision, never Admin (Design §8.1).
 #
 # Two audiences, separated by path and by schema:
@@ -209,9 +209,9 @@
 #   WORK_LIMIT: the assignment would exceed the market's `maxAssignedMinutesPerDay` or
 #     `maxAssignedMinutesPerWeek`, counting holds and commitments (Design §12.3: "enforce maximum
 #     shift lengths and rest rules"; provider Q14: "shift limits are checked by assignment");
-#   CUSTOMER_BLOCKED: the customer asked not to be sent this provider again (Design §6.4; Q17);
+#   CUSTOMER_BLOCKED: the customer asked not to be sent this provider again (Design §6.4; Q16);
 #   SAFETY_BLOCK: an unsafe-household flag the safeguarding officer upheld blocks this provider
-#     here (Design §12.3; Q17); no detail is shown;
+#     here (Design §12.3; Q16); no detail is shown;
 #   MEET_AND_GREET_NOT_RECORDED: an enhanced-safeguarding service, and no meet-and-greet of this
 #     provider with this household is recorded (Design §3.2, §12.4; Q5);
 #   ALREADY_ON_OCCURRENCE: the provider already has a pending or ACCEPTED assignment on this
@@ -231,7 +231,7 @@
 # rating, workload balance and certification level"). Each assignable candidate gets a score from
 # 0 to 1: the weighted sum of six components, each from 0 to 1: DISTANCE (nearer is higher, 0 at
 # the radius), CONTINUITY (has served this customer before; the customer's preferred provider,
-# Q17), RATING (the fulfilment module's ranking average; neutral below its minimum count),
+# Q16), RATING (the fulfilment module's ranking average; neutral below its minimum count),
 # WORKLOAD (fewer assigned minutes in the week is higher, so work is balanced), CERTIFICATION (the
 # level for the slot's skill, among the skill's levels) and LANGUAGE (speaks a requested
 # language; neutral when none is requested). The weights are the market's ranking configuration
@@ -452,8 +452,8 @@
 # - Booking holds of a provider with a blocker are not released by assignment (booking owns
 #   them): the conversion re-checks (HOLDS).
 #   OPEN-QUESTION (P1.C0-C, Q7): provider.yaml leaves to this contract what happens to committed
-#   work when a check lapses (Q26), the provider is suspended (Q20), leave is approved (Q13) or a
-#   day off is added (Q14); it is a safety and fair-work question the design does not settle.
+#   work when a check lapses (provider Q26), the provider is suspended (Q20), leave is approved (Q13) or a
+#   day off is added (provider Q14); it is a safety and fair-work question the design does not settle.
 #   Placeholder, the conservative one: pending work is cancelled; accepted work is flagged and
 #   escalated, never silently unassigned, except on offboarding, which releases it with an alert;
 #   an ineligible provider loses the job details of enhanced-tier visits at once. Whether a
@@ -466,10 +466,10 @@
 # (RELEASED), with reason OCCURRENCE_ENDED, releases their holds and cancels its timers; it applies
 # no occurrence row (the occurrence has already moved). A rescheduled occurrence's replacement is a
 # new occurrence with its own staffing record and no assignment.
-#   OPEN-QUESTION (P1.C0-C, Q15): whether the provider of a rescheduled visit is offered the new
+#   OPEN-QUESTION (P1.C0-C, Q14): whether the provider of a rescheduled visit is offered the new
 #   time first is not settled. Placeholder: no carry-over; the earlier provider ranks higher by
 #   continuity, and staff decide.
-#   OPEN-QUESTION (P1.C0-C, Q16): assigning one provider to a whole recurring plan, or to a run of
+#   OPEN-QUESTION (P1.C0-C, Q15): assigning one provider to a whole recurring plan, or to a run of
 #   its visits, in one step (Design §4.1: "the same provider is preferred for every visit") is not
 #   in this contract. Placeholder: one assignment per occurrence; Admin repeats it, and
 #   continuity ranks the plan's provider first (Follow-ups, with P1.R1).
@@ -518,7 +518,7 @@
 #   settle. Placeholder: allowed until the start as above, with no consequence beyond the history;
 #   `lateWithdrawalHoursBefore` (ILLUSTRATIVE) only escalates.
 #
-# Q17 (customer preferences and safety flags). OPEN-QUESTION (P1.C0-C, Q17): Design §6.4 says a
+# Q16 (customer preferences and safety flags). OPEN-QUESTION (P1.C0-C, Q16): Design §6.4 says a
 # customer's request not to send a provider again "is recorded and respected in assignment", and
 # §12.3 that upheld unsafe-household flags "can block future assignments there", but neither the
 # customer module (P1.R1) nor the support module (P1.G3) exists yet. Placeholder: CUSTOMER_BLOCKED
@@ -1745,7 +1745,7 @@ components:
       type: string
       description: >-
         A mandatory requirement the provider fails: never overridable (file header, CANDIDATE
-        SEARCH; Q5, Q17).
+        SEARCH; Q5, Q16).
       enum: [PROVIDER_NOT_ELIGIBLE, TIME_CONFLICT, ON_LEAVE, WORK_LIMIT, CUSTOMER_BLOCKED, SAFETY_BLOCK, MEET_AND_GREET_NOT_RECORDED, ALREADY_ON_OCCURRENCE]
     CandidateFlagCode:
       type: string
@@ -1787,7 +1787,7 @@ components:
         LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW:
         open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE,
         PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's
-        situation changed (Q7, Q17). HOLD_CONVERSION_FAILED: a booking hold could not become an
+        situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an
         offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier
         override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current
         provider stays.
@@ -2591,7 +2591,7 @@ components:
           format: date
         preferredByCustomer:
           type: boolean
-          description: The customer marked the provider preferred (Design §6.4; false until P1.R1, Q17).
+          description: The customer marked the provider preferred (Design §6.4; false until P1.R1, Q16).
     CandidateRating:
       type: object
       description: >-

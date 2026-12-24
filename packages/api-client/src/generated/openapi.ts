@@ -6531,7 +6531,7 @@ export interface components {
             status: components["schemas"]["StaffingSlotStatus"];
         };
         /**
-         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q17). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays.
+         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays.
          * @enum {string}
          */
         StaffingAttention: "LAST_OFFER_DECLINED" | "LAST_OFFER_EXPIRED" | "PROVIDER_WITHDREW" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_ON_LEAVE" | "PROVIDER_UNAVAILABLE" | "HOLD_CONVERSION_FAILED" | "OVERRIDE_APPROVAL_PENDING" | "OVERRIDE_APPROVAL_REJECTED" | "REPLACEMENT_DECLINED";
@@ -7053,7 +7053,7 @@ export interface components {
             previousVisitsWithCustomer: number;
             /** Format: date */
             lastVisitOn?: string;
-            /** @description The customer marked the provider preferred (Design §6.4; false until P1.R1, Q17). */
+            /** @description The customer marked the provider preferred (Design §6.4; false until P1.R1, Q16). */
             preferredByCustomer: boolean;
         };
         /** @description The fulfilment module's ranking average (hidden ratings excluded) and a count band, never a single rating (fulfilment Q12). Absent below its minimum count. */
@@ -7109,7 +7109,7 @@ export interface components {
             scoreComponents: components["schemas"]["CandidateScoreComponent"][];
         };
         /**
-         * @description A mandatory requirement the provider fails: never overridable (file header, CANDIDATE SEARCH; Q5, Q17).
+         * @description A mandatory requirement the provider fails: never overridable (file header, CANDIDATE SEARCH; Q5, Q16).
          * @enum {string}
          */
         CandidateBlockerCode: "PROVIDER_NOT_ELIGIBLE" | "TIME_CONFLICT" | "ON_LEAVE" | "WORK_LIMIT" | "CUSTOMER_BLOCKED" | "SAFETY_BLOCK" | "MEET_AND_GREET_NOT_RECORDED" | "ALREADY_ON_OCCURRENCE";
