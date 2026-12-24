@@ -1,10 +1,7 @@
 package com.homeservice.api.pricing;
 
-import static com.homeservice.api.pricing.PricingFixtures.CHECKER;
-import static com.homeservice.api.pricing.PricingFixtures.MAKER;
 import static com.homeservice.api.pricing.PricingFixtures.inEthiopia;
 import static com.homeservice.api.pricing.PricingFixtures.inUganda;
-import static com.homeservice.api.pricing.PricingFixtures.json;
 import static com.homeservice.api.pricing.PricingFixtures.priceBook;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -89,11 +86,7 @@ class PriceSnapshotIntegrationTest {
 	}
 
 	PriceBookVersionView publish(String content) {
-		return inEthiopia(() -> {
-			PriceBookVersionView draft = this.administration.createDraft(service(), json(content), "Illustrative",
-					MAKER);
-			return this.administration.publish(service(), draft.versionId(), null, MAKER);
-		});
+		return PricingFixtures.publish(this.administration, service(), content);
 	}
 
 	PriceSnapshotView snapshot(PriceCondition... conditions) {
@@ -108,14 +101,9 @@ class PriceSnapshotIntegrationTest {
 		PriceBookVersionView v1 = publish(priceBook());
 		PriceSnapshotView snapshot = snapshot(PriceCondition.PUBLIC_HOLIDAY);
 
-		// Version 2 raises the visit; it changes a covered price, so it goes through approval.
+		// Version 2 raises the visit.
 		this.clock.advance(Duration.ofMinutes(1));
-		PriceBookVersionView v2 = inEthiopia(() -> {
-			PriceBookVersionView draft = this.administration.createDraft(service(),
-					json(priceBook("400.00", "1529.50")), "Illustrative", MAKER);
-			this.administration.submitForApproval(service(), draft.versionId(), null, MAKER);
-			return this.administration.approve(service(), draft.versionId(), CHECKER);
-		});
+		PriceBookVersionView v2 = publish(priceBook("400.00", "1529.50"));
 
 		PriceQuote reproduced = inEthiopia(() -> this.pricing.reproduce(snapshot.id()));
 		PriceSnapshotView stored = inEthiopia(() -> this.pricing.getSnapshot(snapshot.id()));
@@ -170,6 +158,30 @@ class PriceSnapshotIntegrationTest {
 		assertThatExceptionOfType(InvalidPriceInputException.class)
 			.isThrownBy(() -> inEthiopia(() -> this.pricing.createSnapshot(new PriceRequest("regular", tampered,
 					Set.of()))));
+	}
+
+	/**
+	 * A form version that no longer gives a dimension the price book reads: pricing refuses rather
+	 * than leave the per-bedroom charge silently out of the price.
+	 */
+	@Test
+	void aPriceBookThatDoesNotFitTheAnswersFormVersionIsRefused() {
+		publish(priceBook());
+		this.clock.advance(Duration.ofMinutes(1));
+		this.fixtures.publishForm(PricingFixtures.formWithRoomsNotBedrooms());
+		AnsweredForm toVersion2 = this.fixtures.answers(2);
+		PriceRequest request = new PriceRequest("regular", toVersion2, Set.of());
+
+		assertThat(toVersion2.dimensions().values()).containsKey("rooms").doesNotContainKey("bedrooms");
+		assertThatExceptionOfType(PriceBookFormMismatchException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.pricing.quote(request)))
+			.satisfies(ex -> assertThat(ex.problems()).containsExactly(
+					"/dimensions/bedrooms: form catalogue.form/" + service() + "/2 has no such dimension"));
+		assertThatExceptionOfType(PriceBookFormMismatchException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.pricing.createSnapshot(request)));
+		// Answers to version 1, now superseded, are still priced (open question Q12).
+		assertThat(inEthiopia(() -> this.pricing.quote(new PriceRequest("regular", this.fixtures.answers(1), Set.of())))
+			.total()).isEqualTo(Money.of("1414.50", "ETB"));
 	}
 
 	@Test
@@ -244,6 +256,41 @@ class PriceSnapshotIntegrationTest {
 					    quantity, unit_amount, unit_currency, percent, line_amount, line_currency, informational)
 					select ?, line_index, rule_code, rule_type, labels, quantity, unit_amount, unit_currency, percent,
 					    line_amount, line_currency, informational
+					from price_snapshot_lines where snapshot_id = ?""").params(copy, existing).update();
+		})).isInstanceOf(DataAccessException.class).hasMessageContaining("is not the sum of its lines");
+	}
+
+	/** Checking a snapshot early does not let a line be added after the check. */
+	@Test
+	void theDatabaseChecksALineAddedAfterAnEarlyCheck() {
+		publish(priceBook());
+		UUID existing = snapshot().id();
+		UUID copy = UuidV7.next();
+
+		assertThatThrownBy(() -> new TransactionTemplate(this.transactions).executeWithoutResult(status -> {
+			this.jdbc.sql("""
+					insert into price_snapshots (id, market_id, service_code, variant_code, price_book_version_id,
+					    price_book_key, price_book_number, price_book_hash, form_version_id, form_key, form_number,
+					    dimensions, conditions, total_amount, total_currency, rounding_increment, rounding_mode,
+					    line_rounding_mode, priced_at, version, created_at, updated_at)
+					select ?, market_id, service_code, variant_code, price_book_version_id, price_book_key,
+					    price_book_number, price_book_hash, form_version_id, form_key, form_number, dimensions,
+					    conditions, total_amount, total_currency, rounding_increment, rounding_mode,
+					    line_rounding_mode, priced_at, 0, created_at, updated_at
+					from price_snapshots where id = ?""").params(copy, existing).update();
+			this.jdbc.sql("""
+					insert into price_snapshot_lines (snapshot_id, line_index, rule_code, rule_type, labels,
+					    quantity, unit_amount, unit_currency, percent, line_amount, line_currency, informational)
+					select ?, line_index, rule_code, rule_type, labels, quantity, unit_amount, unit_currency, percent,
+					    line_amount, line_currency, informational
+					from price_snapshot_lines where snapshot_id = ?""").params(copy, existing).update();
+			// The copy balances, so checking it now passes ...
+			this.jdbc.sql("set constraints price_snapshots_lines_balance immediate").update();
+			// ... and a line added afterwards is checked at commit.
+			this.jdbc.sql("""
+					insert into price_snapshot_lines (snapshot_id, line_index, rule_code, rule_type, labels, line_amount,
+					    line_currency, informational)
+					select ?, count(*), 'extra', 'BASE', '{}', 100, 'ETB', false
 					from price_snapshot_lines where snapshot_id = ?""").params(copy, existing).update();
 		})).isInstanceOf(DataAccessException.class).hasMessageContaining("is not the sum of its lines");
 	}

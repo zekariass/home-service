@@ -74,13 +74,17 @@ import tools.jackson.databind.JsonNode;
  * <li>{@code rules}: grouped in {@link PriceRuleType} order, which is the evaluation order.
  * Exactly one {@code ROUNDING} rule; at least one charge ({@code BASE}, {@code PER_UNIT} or
  * {@code TIERED}). Every rule has a code (lower-case words joined by hyphens, unique) and labels
- * in at least one language. {@code when} narrows a charge, minimum, surcharge or discount to some
+ * by language code, following the catalogue's rule: English ({@code en}) is required, codes are
+ * two or three lower-case letters without a region, and in an active market only its languages
+ * may be used. Taxes are all exclusive or all inclusive, and at most one is inclusive.
+ * {@code when} narrows a charge, minimum, surcharge or discount to some
  * variants, conditions ({@link PriceCondition}) and dimension tests ({@code equals}, {@code in},
  * {@code includes}, {@code atLeast}, {@code atMost}); every part must hold.</li>
  * <li>{@code testCases}: at least one; a sample input and its expected total, optionally its
  * expected lines (Design §5.6). A test case's input must be priceable by the book; whether its
- * expected price is met is checked when the version is published, not here, so a maker can save
- * a draft whose prices changed.</li>
+ * expected price is met is checked by the test run before the version is sent for approval and
+ * approved ({@link PricingAdministration}), not here, so a maker can save a draft whose prices
+ * changed.</li>
  * </ul>
  * <b>Bounds.</b> Percentages have at most 4 decimal places and lie in (0, 100] for surcharges and
  * discounts and [0, 100] for taxes; amounts have at most 15 integer digits. These are technical
@@ -115,7 +119,11 @@ final class PriceBookReader {
 	/** Dimension keys and their codes, as in the form definition format. */
 	private static final Pattern DIMENSION_ID = Pattern.compile("[a-z][a-z0-9_]{0,39}");
 
-	private static final Pattern LANGUAGE_TAG = Pattern.compile("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*");
+	/** A platform language code, as in the catalogue: two or three lower-case letters, no region. */
+	private static final Pattern LANGUAGE_CODE = Pattern.compile("[a-z]{2,3}");
+
+	/** The language every label must have, as in the catalogue. */
+	static final String REQUIRED_LANGUAGE = "en";
 
 	private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
 
@@ -144,16 +152,25 @@ final class PriceBookReader {
 			Set.of("increment", "mode", "lineMode"), PriceRuleType.TAX, Set.of("rate", "inclusive", "mode"));
 
 	/**
-	 * What the reader knows about currencies.
+	 * What the reader knows about currencies and the market.
 	 *
 	 * @param currencies the configured currencies
 	 * @param marketCurrency the current market's currency, if it is known where the check runs
+	 * @param marketLanguages the codes of the current market's languages, if it is known where the
+	 * check runs
 	 */
-	record CurrencyRules(CurrencyDefinitions currencies, Supplier<Optional<String>> marketCurrency) {
+	record MarketRules(CurrencyDefinitions currencies, Supplier<Optional<String>> marketCurrency,
+			Supplier<Optional<Set<String>>> marketLanguages) {
 
-		CurrencyRules {
+		MarketRules {
 			Objects.requireNonNull(currencies, "currencies");
 			Objects.requireNonNull(marketCurrency, "marketCurrency");
+			Objects.requireNonNull(marketLanguages, "marketLanguages");
+		}
+
+		/** The configured currencies, without a market. */
+		static MarketRules withoutMarket(CurrencyDefinitions currencies) {
+			return new MarketRules(currencies, Optional::empty, Optional::empty);
 		}
 
 	}
@@ -167,7 +184,7 @@ final class PriceBookReader {
 
 	}
 
-	private final CurrencyRules rules;
+	private final MarketRules rules;
 
 	private final List<String> problems = new ArrayList<>();
 
@@ -179,36 +196,47 @@ final class PriceBookReader {
 
 	private Set<String> ruleCodes = Set.of();
 
-	private PriceBookReader(CurrencyRules rules) {
+	private PriceBookReader(MarketRules rules) {
 		this.rules = rules;
 	}
 
 	/** Every problem in {@code content}, including test cases that cannot be priced. */
-	static List<String> problems(JsonNode content, CurrencyRules rules) {
+	static List<String> problems(JsonNode content, MarketRules rules) {
 		return read(content, rules).problems();
 	}
 
-	/** Reads content, with every problem found. */
-	static Result read(JsonNode content, CurrencyRules rules) {
+	/**
+	 * Reads content, with every problem found, including test cases that cannot be priced: the
+	 * check for content being saved.
+	 */
+	static Result read(JsonNode content, MarketRules rules) {
 		PriceBookReader reader = new PriceBookReader(Objects.requireNonNull(rules, "rules"));
 		PriceBook book = reader.readBook(content);
 		if (book != null && reader.problems.isEmpty()) {
 			reader.checkTestCasesCanBePriced(book);
 		}
-		return reader.problems.isEmpty() ? new Result(book, List.of()) : new Result(null, reader.problems);
+		return reader.result(book);
 	}
 
 	/**
-	 * Reads a stored version's content for evaluation.
+	 * Reads a stored version's content for evaluation. Unlike {@link #read}, it neither prices the
+	 * test cases (that was done when the content was saved, and the test run does it again before
+	 * approval) nor checks the market's currency and languages, so pricing with a stored version
+	 * stays cheap and never depends on its test cases.
 	 * @throws IllegalStateException if it has problems: a stored version passed the same checks
 	 * when it was saved, so this means the content or the configured currencies changed
 	 */
 	static PriceBook require(JsonNode content, CurrencyDefinitions currencies, ConfigVersionRef ref) {
-		Result result = read(content, new CurrencyRules(currencies, Optional::empty));
+		PriceBookReader reader = new PriceBookReader(MarketRules.withoutMarket(currencies));
+		Result result = reader.result(reader.readBook(content));
 		if (result.book() == null) {
 			throw new IllegalStateException("Price book " + ref + " cannot be read: " + result.problems());
 		}
 		return result.book();
+	}
+
+	private Result result(@Nullable PriceBook book) {
+		return problems.isEmpty() ? new Result(book, List.of()) : new Result(null, problems);
 	}
 
 	private @Nullable PriceBook readBook(JsonNode root) {
@@ -313,6 +341,7 @@ final class PriceBookReader {
 		int roundingRules = 0;
 		int charges = 0;
 		Boolean inclusiveTax = null;
+		int inclusiveTaxes = 0;
 		for (int i = 0; i < node.size(); i++) {
 			String at = "/rules/" + i;
 			JsonNode ruleNode = node.get(i);
@@ -375,6 +404,12 @@ final class PriceBookReader {
 									+ "tax exclusive");
 						}
 						inclusiveTax = tax.inclusive();
+						if (tax.inclusive() && ++inclusiveTaxes > 1) {
+							// OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q3; Plan §3
+							// decision D6): how several taxes contained in one price are extracted is not
+							// decided, so a price book may contain at most one.
+							problems.add(at + "/inclusive: a price book may include at most one tax in its prices");
+						}
 					}
 					yield tax;
 				}
@@ -831,10 +866,19 @@ final class PriceBookReader {
 			return Map.of();
 		}
 		Map<String, String> labels = new LinkedHashMap<>();
+		Optional<Set<String>> offered = rules.marketLanguages().get();
+		if (!node.has(REQUIRED_LANGUAGE)) {
+			problems.add(at + ": must give the text in English (\"" + REQUIRED_LANGUAGE + "\")");
+		}
 		for (String language : node.propertyNames()) {
 			JsonNode text = node.get(language);
-			if (!LANGUAGE_TAG.matcher(language).matches()) {
-				problems.add(at + "/" + language + ": must be a BCP 47 language tag, for example \"am\"");
+			if (!LANGUAGE_CODE.matcher(language).matches()) {
+				problems.add(at + "/" + language
+						+ ": must be a language code of two or three lower-case letters, without a region, for "
+						+ "example \"am\"");
+			}
+			else if (offered.isPresent() && !offered.get().contains(language)) {
+				problems.add(at + "/" + language + ": is not a language of the market");
 			}
 			else if (!text.isString() || text.stringValue().isBlank()
 					|| text.stringValue().codePointCount(0, text.stringValue().length()) > MAX_LABEL_LENGTH

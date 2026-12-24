@@ -12,10 +12,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+
+import com.homeservice.api.administration.versioning.ConfigVersionRef;
 
 /**
  * The price book format and its checks ({@link PriceBookReader}): there are no defaults, amounts
@@ -81,6 +84,17 @@ class PriceBookReaderTests {
 		assertThat(problems(json)).containsExactly(
 				"/rules/2/inclusive: must be true (the price includes the tax) or false (the tax is added)",
 				"/rules/2/mode: must be one of [CEILING, DOWN, FLOOR, HALF_DOWN, HALF_EVEN, HALF_UP, UP]");
+	}
+
+	@Test
+	void atMostOneTaxIsIncludedInThePrices() {
+		String one = book("ETB", Map.of(), List.of(base("visit", "500.00"), ROUNDING, tax("vat", "15", true, "HALF_UP")));
+		String two = book("ETB", Map.of(), List.of(base("visit", "500.00"), ROUNDING, tax("vat", "15", true, "HALF_UP"),
+				tax("levy", "2", true, "HALF_UP")));
+
+		assertThat(problems(one)).isEmpty();
+		assertThat(problems(two))
+			.containsExactly("/rules/3/inclusive: a price book may include at most one tax in its prices");
 	}
 
 	@Test
@@ -209,6 +223,45 @@ class PriceBookReaderTests {
 	void aTestCaseWhoseExpectedPriceDiffersIsNotAFormatProblem() {
 		// A maker may save a draft whose prices changed; publishing checks the expectations.
 		assertThat(problems(valid().replace("920.00", "1.00"))).isEmpty();
+	}
+
+	@Test
+	void storedContentIsReadWithoutPricingItsTestCases() {
+		String json = book("ETB", Map.of("bedrooms", "COUNT"),
+				List.of(rule("PER_UNIT", "bedrooms", "\"dimension\": \"bedrooms\", \"rate\": \"999999999.00\""), ROUNDING),
+				List.of(testCase("huge", "regular", "{\"bedrooms\": 9000000000}", "1.00")));
+
+		PriceBook book = PriceBookReader.require(PriceBookJson.tree(json), PriceBookJson.CURRENCIES,
+				new ConfigVersionRef("pricing.price-book", "stored", 1));
+
+		assertThat(book.testCases()).hasSize(1);
+		assertThat(problems(json)).hasSize(1);
+	}
+
+	static String labelled(String labels) {
+		return book("ETB", Map.of(), List.of("{\"type\": \"BASE\", \"code\": \"visit\", \"labels\": " + labels
+				+ ", \"amount\": \"5.00\"}", ROUNDING));
+	}
+
+	@Test
+	void labelsFollowTheCataloguesLanguageRule() {
+		assertThat(problems(labelled("{\"en\": \"Visit\", \"am\": \"ጉብኝት\"}"))).isEmpty();
+		assertThat(problems(labelled("{\"am\": \"ጉብኝት\"}")))
+			.containsExactly("/rules/0/labels: must give the text in English (\"en\")");
+		assertThat(problems(labelled("{\"en\": \"Visit\", \"fr-CA\": \"Visite\"}"))).containsExactly(
+				"/rules/0/labels/fr-CA: must be a language code of two or three lower-case letters, without a region, "
+						+ "for example \"am\"");
+		assertThat(problems(labelled("{\"en\": \"Visit\", \"EN\": \"Visit\"}"))).hasSize(1);
+	}
+
+	@Test
+	void inAMarketLabelsUseOnlyItsLanguages() {
+		String swahili = labelled("{\"en\": \"Visit\", \"sw\": \"Ziara\"}");
+
+		assertThat(problems(swahili)).isEmpty();
+		assertThat(problemsInMarketOf(swahili, "ETB", Set.of("en", "am")))
+			.containsExactly("/rules/0/labels/sw: is not a language of the market");
+		assertThat(problemsInMarketOf(swahili, "ETB", Set.of("en", "sw"))).isEmpty();
 	}
 
 	@Test

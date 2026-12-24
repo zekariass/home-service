@@ -17,8 +17,9 @@
  * {@link com.homeservice.api.pricing.PricingService#reproduce} calculates the same price from
  * them, years later.</li>
  * <li>{@link com.homeservice.api.pricing.PricingAdministration}: drafts, the Admin price preview,
- * price test cases that block publishing on an unexpected change unless a maker-checker approves
- * (Design §5.6), and publishing.</li>
+ * the price test run, and publishing through maker-checker approval (Design §9.2), where the
+ * checker approves the test run they reviewed, every changed or removed test case included
+ * (Design §5.6).</li>
  * <li>Their records ({@link com.homeservice.api.pricing.PriceRequest},
  * {@link com.homeservice.api.pricing.PriceInput}, {@link com.homeservice.api.pricing.PriceQuote},
  * {@link com.homeservice.api.pricing.PriceLine}, ...) and exceptions.</li>
@@ -28,7 +29,8 @@
  * <p>
  * <b>Price book and pay book are separate</b> (Design §10.8). Nothing here is read by provider
  * pay rules, and nothing here reads them: promotions, rounding and customer surcharges never
- * change provider pay.
+ * change provider pay. The pay rules module enforces this with its boundary test
+ * ({@code PayRulesDependencyTests}, P0.24).
  * <p>
  * <b>Internal</b>: {@code pricing.persistence} (the snapshot entity and repository). The boundary
  * test ({@code ModularityTests}) fails the build when another module uses it. There are no REST

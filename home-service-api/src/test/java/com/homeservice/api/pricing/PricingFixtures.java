@@ -105,17 +105,73 @@ final class PricingFixtures {
 
 	/** Creates the service and publishes the illustrative form for it, in effect now. */
 	PricingFixtures createServiceWithForm() {
+		return createServiceWithForm(seedForm());
+	}
+
+	/** Creates the service and publishes this form for it, in effect now. */
+	PricingFixtures createServiceWithForm(JsonNode form) {
 		createService();
-		inEthiopia(() -> {
-			ServiceFormView draft = forms.createDraft(serviceCode, seedForm(), "Test form", MAKER);
-			return forms.publish(serviceCode, draft.versionId(), null, MAKER);
-		});
+		publishForm(form);
 		return this;
 	}
 
-	/** {@link #ANSWERS} validated against the published form. */
+	/** Publishes the next version of the service's form, in effect now. */
+	ServiceFormView publishForm(JsonNode form) {
+		return inEthiopia(() -> {
+			ServiceFormView draft = forms.createDraft(serviceCode, form, "Test form", MAKER);
+			return forms.publish(serviceCode, draft.versionId(), null, MAKER);
+		});
+	}
+
+	/** {@link #ANSWERS} validated against version 1 of the form. */
 	AnsweredForm answers() {
-		return inEthiopia(() -> forms.answer(serviceCode, 1, json(ANSWERS)));
+		return answers(1);
+	}
+
+	/** {@link #ANSWERS} validated against a published version of the form. */
+	AnsweredForm answers(int formVersion) {
+		return inEthiopia(() -> forms.answer(serviceCode, formVersion, json(ANSWERS)));
+	}
+
+	/**
+	 * Publishes a price book version the usual way: the maker creates and submits it, the checker
+	 * reviews its test run and approves it.
+	 */
+	static PriceBookVersionView publish(PricingAdministration administration, String serviceCode, String content) {
+		return inEthiopia(() -> {
+			PriceBookVersionView draft = administration.createDraft(serviceCode, json(content), "Illustrative", MAKER);
+			administration.submitForApproval(serviceCode, draft.versionId(), null, MAKER);
+			return approve(administration, serviceCode, draft);
+		});
+	}
+
+	/** The checker reviews the version's test run and approves it. */
+	static PriceBookVersionView approve(PricingAdministration administration, String serviceCode,
+			PriceBookVersionView version) {
+		return inEthiopia(() -> {
+			PriceTestRun reviewed = administration.runTestCases(serviceCode, version.versionId());
+			return administration.approve(serviceCode, version.versionId(), reviewed.fingerprint(), CHECKER);
+		});
+	}
+
+	/** The seed form with its {@code bedrooms} question setting dimension {@code rooms} instead. */
+	static JsonNode formWithRoomsNotBedrooms() {
+		return editedSeedForm("\"unit\":\"room\",\"dimension\":\"bedrooms\"",
+				"\"unit\":\"room\",\"dimension\":\"rooms\"");
+	}
+
+	/** The seed form with its {@code bedrooms} question marked sensitive. */
+	static JsonNode formWithSensitiveBedrooms() {
+		return editedSeedForm("\"unit\":\"room\",\"dimension\":\"bedrooms\"",
+				"\"unit\":\"room\",\"dimension\":\"bedrooms\",\"sensitivity\":\"sensitive\"");
+	}
+
+	private static JsonNode editedSeedForm(String from, String to) {
+		String text = seedForm().toString();
+		if (!text.contains(from)) {
+			throw new AssertionError("The seed form no longer contains " + from);
+		}
+		return json(text.replace(from, to));
 	}
 
 	void deleteService() {

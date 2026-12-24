@@ -32,10 +32,15 @@ final class PriceBooks {
 	/** The price of {@code input} by a stored version of the service's price book. */
 	static PriceQuote calculate(ConfigVersion version, String serviceCode, PriceInput input,
 			CurrencyDefinitions currencies) {
+		return calculate(read(version, currencies), version, serviceCode, input);
+	}
+
+	/** The price of {@code input} by a price book already read from {@code version}. */
+	static PriceQuote calculate(PriceBook book, ConfigVersion version, String serviceCode, PriceInput input) {
 		if (!version.key().equals(serviceCode)) {
 			throw new IllegalArgumentException("Price book " + version.ref() + " is not the price book of " + serviceCode);
 		}
-		return PriceCalculator.calculate(read(version, currencies), versionOf(version), serviceCode, input);
+		return PriceCalculator.calculate(book, versionOf(version), serviceCode, input);
 	}
 
 }

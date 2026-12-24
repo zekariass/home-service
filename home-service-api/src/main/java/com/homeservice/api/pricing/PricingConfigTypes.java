@@ -2,7 +2,9 @@ package com.homeservice.api.pricing;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -10,9 +12,10 @@ import org.springframework.context.annotation.Configuration;
 import com.homeservice.api.administration.versioning.ConfigType;
 import com.homeservice.api.administration.versioning.ConfigType.PublishApproval;
 import com.homeservice.api.markets.CurrencyView;
+import com.homeservice.api.markets.LanguageView;
 import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.markets.MarketView;
-import com.homeservice.api.pricing.PriceBookReader.CurrencyRules;
+import com.homeservice.api.pricing.PriceBookReader.MarketRules;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 
@@ -24,15 +27,21 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * type, which would skip the price test cases.
  * <p>
  * The validator ({@link PriceBookReader}) checks the content against the configured currencies
- * and, when it runs in a market scope for an active market, against that market's currency.
+ * and, when it runs in a market scope for an active market, against that market's currency and
+ * languages.
  * <p>
- * <b>Approval.</b> Publishing needs no maker-checker approval when every price test case gives
- * its expected price; otherwise {@link PricingAdministration#publish} refuses, and the version
- * must be approved by a second staff member (Design §5.6). OPEN-QUESTION (P0.23,
- * https://github.com/zekariass/home-service/pull/33, Q5): Design §9.2 lists "pricing changes"
- * among the maker-checker actions, which may mean every price book version needs approval even
- * when its test cases pass. That is one {@code .publishApproval(PublishApproval.REQUIRED)} line
- * here.
+ * <b>Approval.</b> Every price book version is published through maker-checker approval
+ * ({@link PublishApproval#REQUIRED}): Design §9.2 lists "pricing changes" among the high-impact
+ * actions that use it. The price test cases (Design §5.6) are a second safeguard: the checker
+ * approves the test run they reviewed, which shows every changed, unpriced or removed test case
+ * ({@link PricingAdministration#approve}).
+ * <p>
+ * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q5): the owner may
+ * relax this so that a version whose test run passes is published without a checker (Design
+ * §5.6 alone would allow it). That would be {@link PublishApproval#OPTIONAL} here plus a direct
+ * publish in {@link PricingAdministration} that refuses unless {@link PriceTestRun#passed()};
+ * removed and changed test cases already count as failures, so it cannot be bypassed by
+ * replacing test cases first.
  * <p>
  * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q8; Plan §3 decision
  * D8): launch prices are not decided. No price book is seeded: a service has no price until one
@@ -46,9 +55,11 @@ class PricingConfigTypes {
 
 	@Bean
 	PriceBookType priceBookType(CurrencyDefinitions currencies, MarketService markets) {
-		CurrencyRules rules = new CurrencyRules(currencies, () -> marketCurrency(markets));
+		MarketRules rules = new MarketRules(currencies,
+				() -> activeMarket(markets).map(MarketView::defaultCurrency).map(CurrencyView::code),
+				() -> activeMarket(markets).map(PricingConfigTypes::languages));
 		return new PriceBookType(ConfigType.builder(PRICE_BOOK, PriceBookReader.SCHEMA_VERSION)
-			.publishApproval(PublishApproval.OPTIONAL)
+			.publishApproval(PublishApproval.REQUIRED)
 			.validator(content -> PriceBookReader.problems(content.tree(), rules))
 			.build());
 	}
@@ -59,21 +70,20 @@ class PricingConfigTypes {
 	}
 
 	/**
-	 * The current market's currency, if there is a current market and it is active. An inactive
-	 * market being set up is not in {@link MarketService#findActiveMarkets()}, so its currency is
+	 * The current market, if there is a current market and it is active. An inactive market being
+	 * set up is not in {@link MarketService#findActiveMarkets()}, so its currency and languages are
 	 * not checked here (a follow-up for when markets are set up through Admin).
 	 */
-	private static Optional<String> marketCurrency(MarketService markets) {
+	private static Optional<MarketView> activeMarket(MarketService markets) {
 		Optional<UUID> market = MarketScope.current();
 		if (market.isEmpty()) {
 			return Optional.empty();
 		}
-		return markets.findActiveMarkets()
-			.stream()
-			.filter(view -> view.id().equals(market.get()))
-			.findFirst()
-			.map(MarketView::defaultCurrency)
-			.map(CurrencyView::code);
+		return markets.findActiveMarkets().stream().filter(view -> view.id().equals(market.get())).findFirst();
+	}
+
+	private static Set<String> languages(MarketView market) {
+		return market.languages().stream().map(LanguageView::code).collect(Collectors.toUnmodifiableSet());
 	}
 
 	/** The registered price book type, for the pricing services. */

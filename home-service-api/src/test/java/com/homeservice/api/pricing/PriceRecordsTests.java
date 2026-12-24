@@ -13,6 +13,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import com.homeservice.api.administration.versioning.ConfigVersionRef;
 import com.homeservice.api.catalogue.forms.PricingDimensions;
 import com.homeservice.api.shared.money.Money;
 
@@ -67,6 +68,73 @@ class PriceRecordsTests {
 		assertThat(quote.toString()).doesNotContain("4321").contains("lines=1");
 		assertThat(quote.lines().get(0).toString()).doesNotContain("4321").contains("visit");
 		assertThat(input.toString()).doesNotContain("7").contains("bedrooms", "SAME_DAY");
+	}
+
+	static PriceQuote quote(String total, PriceLine... lines) {
+		return new PriceQuote(UNSAVED, "test-service", "regular", List.of(lines), Money.of(total, "ETB"), ROUNDING);
+	}
+
+	static final ConfigVersionRef SUPERSEDED = new ConfigVersionRef("pricing.price-book", "test-service", 1);
+
+	static final PriceBookVersion TESTED = new PriceBookVersion(
+			new ConfigVersionRef("pricing.price-book", "test-service", 2), "1".repeat(64));
+
+	static PriceTestRun run(PriceTestCaseResult... results) {
+		return new PriceTestRun(TESTED, SUPERSEDED, List.of(results));
+	}
+
+	static PriceTestCaseResult passed(String name, String total) {
+		return new PriceTestCaseResult(TESTED.ref(), name, PriceTestCaseResult.Outcome.PASSED, Money.of(total, "ETB"),
+				quote(total, line("visit", total, false)), null);
+	}
+
+	static PriceTestCaseResult removed(String name, String total) {
+		return new PriceTestCaseResult(SUPERSEDED, name, PriceTestCaseResult.Outcome.REMOVED, Money.of(total, "ETB"),
+				null, "gone");
+	}
+
+	@Test
+	void aTestRunsFingerprintChangesWithAnyOutcomeOrPrice() {
+		PriceTestRun run = run(passed("one", "8765.00"));
+
+		assertThat(run.fingerprint()).isEqualTo(run(passed("one", "8765.00")).fingerprint()).hasSize(64);
+		assertThat(run.fingerprint()).isNotEqualTo(run(passed("one", "8766.00")).fingerprint())
+			.isNotEqualTo(run(passed("one", "8765.00"), removed("two", "1.00")).fingerprint())
+			.isNotEqualTo(new PriceTestRun(TESTED, null, List.of(passed("one", "8765.00"))).fingerprint());
+	}
+
+	@Test
+	void aTestRunsSummaryNamesTheFailuresWithoutPrices() {
+		PriceTestRun run = run(passed("one", "8765.00"), removed("two", "4321.00"));
+
+		assertThat(run.passed()).isFalse();
+		assertThat(run.ownTestCasesPassed()).isTrue();
+		assertThat(run.summary()).contains(run.fingerprint(), "1 of 2 passed",
+				"pricing.price-book/test-service/1#two REMOVED").doesNotContain("8765", "4321");
+		assertThat(run.toString()).doesNotContain("8765", "4321");
+	}
+
+	@Test
+	void aTestCaseThatWasNotPricedHasNoPriceAndSaysWhy() {
+		assertThatIllegalArgumentException().isThrownBy(() -> new PriceTestCaseResult(SUPERSEDED, "two",
+				PriceTestCaseResult.Outcome.REMOVED, Money.of("1.00", "ETB"), quote("1.00", line("visit", "1.00", false)),
+				null));
+		assertThatIllegalArgumentException().isThrownBy(() -> new PriceTestCaseResult(SUPERSEDED, "two",
+				PriceTestCaseResult.Outcome.INPUT_CHANGED, Money.of("1.00", "ETB"), null, null));
+	}
+
+	@Test
+	void reproducingComparesEveryLineAndTheTotal() {
+		PriceQuote stored = quote("1150.00", line("visit", "1000.00", false), line("vat", "150.00", false));
+
+		assertThat(PricingService.differences(stored, quote("1150.00", line("visit", "1000.00", false),
+				line("vat", "150.00", false)))).isEmpty();
+		assertThat(PricingService.differences(stored, quote("1151.00", line("visit", "1000.00", false),
+				line("vat", "151.00", false)))).containsExactly("line 1 (vat)", "total");
+		assertThat(PricingService.differences(stored, quote("1000.00", line("visit", "1000.00", false))))
+			.containsExactly("line 1 (vat)", "total");
+		assertThat(PricingService.differences(stored, quote("1150.00", line("visit", "1000.00", false),
+				line("vat", "150.00", false), line("extra", "0.00", false)))).containsExactly("line 2 (extra)");
 	}
 
 	@Test

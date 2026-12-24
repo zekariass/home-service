@@ -90,19 +90,24 @@ final class PriceBookJson {
 
 	/** The problems the validator finds, outside any market. */
 	static List<String> problems(String json) {
-		return PriceBookReader.problems(tree(json), new PriceBookReader.CurrencyRules(CURRENCIES, Optional::empty));
+		return PriceBookReader.problems(tree(json), PriceBookReader.MarketRules.withoutMarket(CURRENCIES));
 	}
 
-	/** The problems the validator finds in a market with this currency. */
+	/** The problems the validator finds in a market with this currency, in English and Amharic. */
 	static List<String> problemsInMarketOf(String json, String marketCurrency) {
-		return PriceBookReader.problems(tree(json),
-				new PriceBookReader.CurrencyRules(CURRENCIES, () -> Optional.of(marketCurrency)));
+		return problemsInMarketOf(json, marketCurrency, Set.of("en", "am"));
+	}
+
+	/** The problems the validator finds in a market with this currency and these languages. */
+	static List<String> problemsInMarketOf(String json, String marketCurrency, Set<String> languages) {
+		return PriceBookReader.problems(tree(json), new PriceBookReader.MarketRules(CURRENCIES,
+				() -> Optional.of(marketCurrency), () -> Optional.of(languages)));
 	}
 
 	/** A valid book. */
 	static PriceBook read(String json) {
 		PriceBookReader.Result result = PriceBookReader.read(tree(json),
-				new PriceBookReader.CurrencyRules(CURRENCIES, Optional::empty));
+				PriceBookReader.MarketRules.withoutMarket(CURRENCIES));
 		if (result.book() == null) {
 			throw new AssertionError("Invalid illustrative price book: " + result.problems());
 		}

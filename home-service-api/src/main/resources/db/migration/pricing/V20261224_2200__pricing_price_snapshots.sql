@@ -16,14 +16,17 @@
 --   * A snapshot's lines are written only by the database transaction that wrote the snapshot
 --     (created_txid, the top-level transaction ID, set by a trigger whatever the insert says), so
 --     a line cannot be added to an old snapshot later.
---   * At commit (deferred constraint trigger), a snapshot's total equals the sum of its lines that
---     count towards it (all but informational lines, a tax already included in the price), its
---     line positions run 0, 1, 2, ... without gaps, and every amount is aligned to the currency's
+--   * At commit (deferred constraint triggers on both tables), a snapshot's total equals the sum
+--     of its lines that count towards it (all but informational lines, a tax already included in
+--     the price), its line positions run 0, 1, 2, ... without gaps, and every amount is aligned to the currency's
 --     exponent (no ETB 10.005, no UGX 0.5). A numeric(19,4) column rounds an input with more than
 --     four decimal places before any check sees it, so the application's Money.requireAligned is
---     the primary guard; the database checks the stored value.
+--     the primary guard; the database checks the stored value. The check runs for the snapshot
+--     and again for every line, so SET CONSTRAINTS ... IMMEDIATE cannot check a snapshot early
+--     and leave lines inserted afterwards unchecked.
 --   * A snapshot names a published (or since archived) price book version of its own service and
---     market, with that version's content hash, and a form version of the same service: checked
+--     market, with that version's content hash, and a published (or since archived) form version
+--     of the same service: checked
 --     against config_versions (including the market) on insert. There is no foreign key to
 --     config_versions: its rows can't be updated or deleted, and a foreign key would make
 --     TRUNCATE config_versions fail with feature_not_supported instead of its own restrict
@@ -133,8 +136,9 @@ BEGIN
           AND v.market_id = NEW.market_id
           AND v.config_type = 'catalogue.form'
           AND v.config_key = NEW.form_key
-          AND v.version_number = NEW.form_number) THEN
-        RAISE EXCEPTION 'price_snapshots: % is not version % of form %',
+          AND v.version_number = NEW.form_number
+          AND v.status IN ('PUBLISHED', 'ARCHIVED')) THEN
+        RAISE EXCEPTION 'price_snapshots: % is not published version % of form %',
             NEW.form_version_id, NEW.form_number, NEW.form_key
             USING ERRCODE = 'foreign_key_violation';
     END IF;
@@ -146,38 +150,49 @@ CREATE TRIGGER price_snapshots_insert
     BEFORE INSERT ON price_snapshots
     FOR EACH ROW EXECUTE FUNCTION price_snapshots_before_insert();
 
--- At commit: the total is the sum of the lines, positions have no gaps, amounts are aligned.
-CREATE FUNCTION price_snapshots_check_lines() RETURNS trigger
+-- The total is the sum of the lines, positions have no gaps, amounts are aligned.
+CREATE FUNCTION price_snapshots_verify(snapshot uuid) RETURNS void
     LANGUAGE plpgsql
 AS $$
 DECLARE
+    s price_snapshots%ROWTYPE;
     currency_exponent integer;
     line_sum  numeric;
     line_count integer;
     max_index integer;
     unaligned integer;
 BEGIN
-    SELECT c.exponent INTO currency_exponent FROM currencies c WHERE c.code = NEW.total_currency;
+    SELECT * INTO s FROM price_snapshots WHERE id = snapshot;
+    SELECT c.exponent INTO currency_exponent FROM currencies c WHERE c.code = s.total_currency;
     SELECT coalesce(sum(l.line_amount) FILTER (WHERE NOT l.informational), 0), count(*), max(l.line_index),
            count(*) FILTER (WHERE l.line_amount <> round(l.line_amount, currency_exponent)
                                OR l.unit_amount <> round(l.unit_amount, currency_exponent))
       INTO line_sum, line_count, max_index, unaligned
       FROM price_snapshot_lines l
-     WHERE l.snapshot_id = NEW.id;
-    IF line_sum <> NEW.total_amount THEN
-        RAISE EXCEPTION 'price_snapshots: the total of % is not the sum of its lines', NEW.id
+     WHERE l.snapshot_id = snapshot;
+    IF line_sum <> s.total_amount THEN
+        RAISE EXCEPTION 'price_snapshots: the total of % is not the sum of its lines', snapshot
             USING ERRCODE = 'check_violation';
     END IF;
     IF line_count > 0 AND max_index <> line_count - 1 THEN
-        RAISE EXCEPTION 'price_snapshots: the lines of % have gaps', NEW.id
+        RAISE EXCEPTION 'price_snapshots: the lines of % have gaps', snapshot
             USING ERRCODE = 'check_violation';
     END IF;
-    IF unaligned > 0 OR NEW.total_amount <> round(NEW.total_amount, currency_exponent)
-            OR NEW.rounding_increment <> round(NEW.rounding_increment, currency_exponent) THEN
-        RAISE EXCEPTION 'price_snapshots: an amount of % has more decimal places than % allows', NEW.id,
-            NEW.total_currency
+    IF unaligned > 0 OR s.total_amount <> round(s.total_amount, currency_exponent)
+            OR s.rounding_increment <> round(s.rounding_increment, currency_exponent) THEN
+        RAISE EXCEPTION 'price_snapshots: an amount of % has more decimal places than % allows', snapshot,
+            s.total_currency
             USING ERRCODE = 'check_violation';
     END IF;
+END;
+$$;
+
+-- At commit, for the snapshot ...
+CREATE FUNCTION price_snapshots_check_lines() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+BEGIN
+    PERFORM price_snapshots_verify(NEW.id);
     RETURN NULL;
 END;
 $$;
@@ -186,6 +201,21 @@ CREATE CONSTRAINT TRIGGER price_snapshots_lines_balance
     AFTER INSERT ON price_snapshots
     DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION price_snapshots_check_lines();
+
+-- ... and again for each line, so a line inserted after an early (IMMEDIATE) check is checked too.
+CREATE FUNCTION price_snapshot_lines_check_snapshot() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+BEGIN
+    PERFORM price_snapshots_verify(NEW.snapshot_id);
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER price_snapshot_lines_balance
+    AFTER INSERT ON price_snapshot_lines
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION price_snapshot_lines_check_snapshot();
 
 -- Lines only from the database transaction that wrote their snapshot.
 CREATE FUNCTION price_snapshot_lines_before_insert() RETURNS trigger

@@ -28,7 +28,6 @@ import com.homeservice.api.catalogue.ServiceForms;
 import com.homeservice.api.catalogue.ServiceFormView;
 import com.homeservice.api.catalogue.ServiceView;
 import com.homeservice.api.catalogue.VariantView;
-import com.homeservice.api.catalogue.forms.DimensionSpec;
 import com.homeservice.api.pricing.PricingConfigTypes.PriceBookType;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
@@ -40,18 +39,28 @@ import tools.jackson.databind.JsonNode;
  * book as versioned configuration (P0.20, type {@code pricing.price-book}, key = the service
  * code), previewing prices, running the price test cases, and publishing.
  * <p>
- * <b>Price test cases block publishing</b> (Design §5.6). {@link #publish} runs the version's own
- * test cases and those of the published version it would supersede ({@link #runTestCases}), and
- * refuses with {@link PriceTestCasesFailedException} when any of them does not give its expected
- * price. Such a version is published only through maker-checker approval:
- * {@link #submitForApproval}, then {@link #approve} by a second staff member, who sees the same
- * test run. Running the superseded version's test cases as well means a covered price cannot
- * change without approval, even when the maker edits the expected price in the draft.
+ * <b>Maker-checker approval.</b> Every version is published through approval (Design §9.2, open
+ * question Q5 in {@link PricingConfigTypes}): the maker sends it ({@link #submitForApproval}) and a
+ * second staff member approves it ({@link #approve}). There is no direct publish.
+ * <p>
+ * <b>Price test cases</b> (Design §5.6) are run against the version: its own and every one of the
+ * published version it would supersede ({@link #runTestCases}, {@link PriceTestRun}). A superseded
+ * test case that is gone, has another input under the same name, can no longer be priced or gives
+ * another price is a failure. Submitting refuses a version whose own test cases fail
+ * ({@link PriceTestCasesFailedException}), so its expectations describe its own prices. The
+ * superseded version's failures are the price changes the checker approves: {@link #approve}
+ * takes the {@link PriceTestRun#fingerprint() fingerprint} of the run the checker reviewed and
+ * refuses if the run now comes out differently, and the run's summary is recorded with the
+ * submission and the approval in the status history and audit log. Replacing the test cases in
+ * one version and changing the prices in the next is therefore visible to the checker at the
+ * first step.
  * <p>
  * <b>Catalogue checks.</b> A price book's variants must be variants of the service, and its
  * dimensions must be dimensions of the service's form in effect when it takes effect, with the
- * same kind and codes; publishing, submitting and approving refuse a book that does not match,
- * so no rule can silently never apply.
+ * same kind and codes, set by a question that is not marked sensitive
+ * ({@link PriceBookFormCheck}); submitting and approving refuse a book that does not match, so no
+ * rule can silently never apply. {@link PricingService} checks the same against the form version
+ * a request answered.
  * <p>
  * The preview ({@link #preview}) prices an input with any version, a draft included, without
  * storing anything. There is no HTTP endpoint yet: Admin endpoints follow once staff sign-in and
@@ -141,39 +150,19 @@ public class PricingAdministration {
 
 	/**
 	 * Runs the price test cases against a version: its own and, if the price book has a published
-	 * version other than this one, those of the latest such version.
+	 * version other than this one, every test case of the latest such version. The checker
+	 * reviews this run and passes its {@link PriceTestRun#fingerprint()} to {@link #approve}.
 	 */
 	public PriceTestRun runTestCases(String serviceCode, UUID versionId) {
 		return testRun(require(serviceCode, versionId));
 	}
 
 	/**
-	 * Publishes a draft directly, in effect from {@code effectiveFrom}, or from now if
-	 * {@code null}, if every price test case gives its expected price and the book matches the
-	 * catalogue.
-	 * @throws PriceTestCasesFailedException if a test case does not; the version stays a draft
-	 * and can be sent for approval instead
-	 * @throws InvalidConfigContentException if the book does not match the service's variants or
-	 * its form in effect at {@code effectiveFrom}
-	 */
-	@Transactional
-	public PriceBookVersionView publish(String serviceCode, UUID versionId, @Nullable Instant effectiveFrom,
-			ConfigAction action) {
-		ConfigVersion version = require(serviceCode, versionId);
-		checkCatalogue(serviceCode, PriceBooks.read(version, currencies), effectiveFrom);
-		PriceTestRun run = testRun(version);
-		if (!run.passed()) {
-			throw new PriceTestCasesFailedException(run);
-		}
-		ConfigVersion published = versions.publish(type.configType(), versionId, effectiveFrom, action);
-		// The version store locked the key and the version: make sure nothing changed since the run.
-		checkUnchangedSince(run, published);
-		return view(published);
-	}
-
-	/**
-	 * Sends a draft for maker-checker approval, for example because a price test case fails. Its
-	 * content is frozen from now on.
+	 * Sends a draft for maker-checker approval, in effect from {@code effectiveFrom} once
+	 * approved, or from approval if {@code null}. Its content is frozen from now on. The test
+	 * run's summary is recorded with the submission.
+	 * @throws PriceTestCasesFailedException if one of the version's own test cases does not give
+	 * its expected price; the version stays a draft for the maker to correct
 	 * @throws InvalidConfigContentException if the book does not match the catalogue
 	 */
 	@Transactional
@@ -181,22 +170,41 @@ public class PricingAdministration {
 			ConfigAction action) {
 		ConfigVersion version = require(serviceCode, versionId);
 		checkCatalogue(serviceCode, PriceBooks.read(version, currencies), effectiveFrom);
-		return view(versions.submitForApproval(type.configType(), versionId, effectiveFrom, action));
+		PriceTestRun run = testRun(version);
+		if (!run.ownTestCasesPassed()) {
+			throw new PriceTestCasesFailedException(run);
+		}
+		return view(versions.submitForApproval(type.configType(), versionId, effectiveFrom, withRun(action, run)));
 	}
 
 	/**
-	 * Approves a version awaiting approval, which publishes it, whatever its test run: the
-	 * approver has seen it ({@link #runTestCases}). Never by one of its makers.
+	 * Approves a version awaiting approval, which publishes it, with the test run the checker
+	 * reviewed ({@link #runTestCases}), whatever its failures: they are the price changes being
+	 * approved. The run's summary is recorded with the approval. Never by one of its makers.
+	 * @param reviewedTestRun the {@link PriceTestRun#fingerprint()} of the run the checker
+	 * reviewed
+	 * @throws ConfigVersionConflictException if the test run no longer comes out as reviewed, for
+	 * example because the published version it supersedes changed; review it again
 	 * @throws InvalidConfigContentException if the book no longer matches the catalogue
 	 */
 	@Transactional
-	public PriceBookVersionView approve(String serviceCode, UUID versionId, ConfigAction action) {
+	public PriceBookVersionView approve(String serviceCode, UUID versionId, String reviewedTestRun,
+			ConfigAction action) {
+		Objects.requireNonNull(reviewedTestRun, "reviewedTestRun");
 		ConfigVersion version = require(serviceCode, versionId);
 		Instant requested = version.requestedEffectiveFrom();
 		Instant now = clock.instant();
 		checkCatalogue(serviceCode, PriceBooks.read(version, currencies),
 				(requested == null || requested.isBefore(now)) ? null : requested);
-		return view(versions.approve(type.configType(), versionId, action));
+		PriceTestRun run = testRun(version);
+		if (!run.fingerprint().equals(reviewedTestRun)) {
+			throw new ConfigVersionConflictException("The price test run of " + version.ref()
+					+ " is not the one reviewed; run the test cases again and review them");
+		}
+		ConfigVersion published = versions.approve(type.configType(), versionId, withRun(action, run));
+		// The version store locked the key and the version: make sure nothing changed since the run.
+		checkUnchangedSince(run, published);
+		return view(published);
 	}
 
 	/** Refuses a version awaiting approval; the action's reason is required. */
@@ -232,11 +240,36 @@ public class PricingAdministration {
 		}
 		Optional<ConfigVersion> superseded = latestPublishedOtherThan(version);
 		if (superseded.isPresent()) {
+			Map<String, PriceBook.TestCase> own = book.testCases()
+				.stream()
+				.collect(Collectors.toMap(PriceBook.TestCase::name, testCase -> testCase));
 			for (PriceBook.TestCase testCase : PriceBooks.read(superseded.get(), currencies).testCases()) {
-				results.add(run(book, tested, version, testCase, superseded.get()));
+				PriceBook.TestCase kept = own.get(testCase.name());
+				if (kept == null) {
+					results.add(notPriced(superseded.get(), testCase, PriceTestCaseResult.Outcome.REMOVED,
+							"version " + version.number() + " has no test case of this name"));
+				}
+				else if (!kept.input().equals(testCase.input())) {
+					results.add(notPriced(superseded.get(), testCase, PriceTestCaseResult.Outcome.INPUT_CHANGED,
+							"version " + version.number() + " uses this name for another input"));
+				}
+				else {
+					results.add(run(book, tested, version, testCase, superseded.get()));
+				}
 			}
 		}
 		return new PriceTestRun(tested, superseded.map(ConfigVersion::ref).orElse(null), results);
+	}
+
+	private static PriceTestCaseResult notPriced(ConfigVersion definedIn, PriceBook.TestCase testCase,
+			PriceTestCaseResult.Outcome outcome, String problem) {
+		return new PriceTestCaseResult(definedIn.ref(), testCase.name(), outcome, testCase.expectedTotal(), null,
+				problem);
+	}
+
+	private static ConfigAction withRun(ConfigAction action, PriceTestRun run) {
+		String reason = action.reason();
+		return action.because((reason == null) ? run.summary() : reason + "\n" + run.summary());
 	}
 
 	private PriceTestCaseResult run(PriceBook book, PriceBookVersion tested, ConfigVersion version,
@@ -248,8 +281,8 @@ public class PricingAdministration {
 		catch (InvalidPriceInputException | IllegalArgumentException ex) {
 			// A superseded version's test case can name a variant, dimension or currency this one
 			// no longer has.
-			return new PriceTestCaseResult(definedIn.ref(), testCase.name(), PriceTestCaseResult.Outcome.NOT_PRICED,
-					testCase.expectedTotal(), null, ex.getMessage());
+			return notPriced(definedIn, testCase, PriceTestCaseResult.Outcome.NOT_PRICED,
+					String.valueOf(ex.getMessage()));
 		}
 		PriceTestCaseResult.Outcome outcome = testCase.matches(actual) ? PriceTestCaseResult.Outcome.PASSED
 				: PriceTestCaseResult.Outcome.CHANGED;
@@ -293,8 +326,7 @@ public class PricingAdministration {
 
 	/**
 	 * The book's variants are the service's, and its dimensions are dimensions of the form in
-	 * effect at {@code effectiveFrom} (or now), with the same kind and with the codes its rules
-	 * test.
+	 * effect at {@code effectiveFrom} (or now), as {@link PriceBookFormCheck} checks them.
 	 */
 	private void checkCatalogue(String serviceCode, PriceBook book, @Nullable Instant effectiveFrom) {
 		List<String> problems = new ArrayList<>(variantProblems(catalogue.getService(serviceCode), book));
@@ -306,52 +338,12 @@ public class PricingAdministration {
 						+ " to give these dimensions; publish its form first");
 			}
 			else {
-				problems.addAll(dimensionProblems(book, form.get()));
+				problems.addAll(PriceBookFormCheck.problems(book, form.get()));
 			}
 		}
 		if (!problems.isEmpty()) {
 			throw new InvalidConfigContentException(problems);
 		}
-	}
-
-	private static List<String> dimensionProblems(PriceBook book, ServiceFormView form) {
-		Map<String, DimensionSpec> specs = form.form()
-			.dimensions()
-			.stream()
-			.collect(Collectors.toMap(DimensionSpec::key, spec -> spec));
-		List<String> problems = new ArrayList<>();
-		book.dimensions().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
-			DimensionSpec spec = specs.get(entry.getKey());
-			if (spec == null) {
-				problems.add("/dimensions/" + entry.getKey() + ": form " + form.formVersion()
-						+ " has no such dimension");
-			}
-			else if (spec.kind() != entry.getValue()) {
-				problems.add("/dimensions/" + entry.getKey() + ": form " + form.formVersion() + " gives a "
-						+ spec.kind() + ", not a " + entry.getValue());
-			}
-		});
-		for (PriceBook.Rule rule : book.rules()) {
-			if (rule instanceof PriceBook.ConditionalRule conditional) {
-				for (PriceBook.DimensionTest test : conditional.when().dimensions()) {
-					DimensionSpec spec = specs.get(test.dimension());
-					Set<String> codes = switch (test) {
-						case PriceBook.CodeIn in -> in.codes();
-						case PriceBook.CodesInclude includes -> Set.of(includes.code());
-						default -> Set.of();
-					};
-					if (spec == null) {
-						continue;
-					}
-					codes.stream()
-						.filter(code -> !spec.codes().contains(code))
-						.sorted()
-						.forEach(code -> problems.add("rule " + rule.code() + ": dimension '" + test.dimension()
-								+ "' of form " + form.formVersion() + " has no code '" + code + "'"));
-				}
-			}
-		}
-		return problems;
 	}
 
 	private static PriceBookVersionView view(ConfigVersion version) {

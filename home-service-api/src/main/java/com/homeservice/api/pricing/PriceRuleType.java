@@ -71,6 +71,22 @@ public enum PriceRuleType {
 	 * a default rounding mode or increment, and markets have no rounding setting yet. Each price
 	 * book therefore must carry exactly one rounding rule with its increment and modes; nothing is
 	 * assumed when it is missing.
+	 * <p>
+	 * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q7): rounding comes
+	 * after the minimum and the discounts, so with mode {@code DOWN} (or {@code HALF_*} near the
+	 * edge) it can take a price below its minimum, for example a UGX 75 050 minimum rounded down
+	 * to UGX 75 000, or a small subtotal to zero. Whether rounding may go below the minimum or to
+	 * zero is not decided; the engine does what the configured mode says.
+	 * <p>
+	 * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q9): with an
+	 * exclusive tax the rounded subtotal is taxed afterwards, so the total the customer pays need
+	 * not be on the increment (UGX 85 100 + 18% = UGX 100 418), while Design §10.6 speaks of
+	 * rounding the price to the nearest UGX 100. Whether the total, rather than the subtotal
+	 * before tax, must be on the increment is not decided.
+	 * <p>
+	 * OPEN-QUESTION (P0.23, https://github.com/zekariass/home-service/pull/33, Q10): one line
+	 * rounding mode rounds every percentage surcharge (against the customer) and percentage
+	 * discount (for the customer). Whether they need separate modes is not decided.
 	 */
 	ROUNDING,
 
