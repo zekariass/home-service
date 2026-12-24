@@ -510,6 +510,526 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's requests
+         * @description The signed-in customer's requests, newest first, including drafts. Customers only (403 for staff and provider tokens).
+         */
+        get: operations["listMyRequests"];
+        put?: never;
+        /**
+         * Start a request (a draft)
+         * @description Creates a request in DRAFT for the signed-in customer, so the form can be saved and finished later (Design §6.1). Only `serviceCode` is needed now; the rest is checked at submission. The service must be active in the customer's market (422 otherwise). No payment is taken (Design §6.2). Not idempotent yet: a retried call can create a second draft. Customers only. OPEN-QUESTION (P1.A0-C, Q19): no Idempotency-Key convention is merged for create operations. Placeholder: none; a duplicate draft is harmless and can be withdrawn.
+         */
+        post: operations["createMyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in customer's requests
+         * @description The request with its answers, address, preferred schedule and status. While it is SUBMITTED or UNDER_REVIEW, `offerExpectedBy` is the quote SLA the customer sees as a countdown (Design §6.1). Customers only; another customer's request is answered with 404.
+         */
+        get: operations["getMyRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a draft request, or one awaiting clarification
+         * @description Changes the fields sent and keeps the others (RequestChanges): an omitted field, `form` included, is unchanged, and answers are changed one by one. A customer can change a request only while it is DRAFT or CLARIFICATION_REQUIRED (409 `booking-state-conflict` otherwise). `lockVersion` must be the request's current one (409 `concurrent-change` otherwise). The answers are kept with the form version they were given to (Design §5.6). Customers only.
+         */
+        patch: operations["updateMyRequest"];
+        trace?: never;
+    };
+    "/api/v1/requests/{requestId}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a draft request
+         * @description DRAFT to SUBMITTED. The request must be complete: a model the service allows, answers that pass validation against their form version (the same rules as `packages/forms`), an address by the market's address schema inside a coverage zone where the service is available, and a preferred schedule (422 with the problems otherwise). No payment is taken. Customers only.
+         */
+        post: operations["submitMyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/{requestId}/clarification-response": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer the operator's clarification question
+         * @description CLARIFICATION_REQUIRED to UNDER_REVIEW, with the customer's reply. Change the request's details first (`updateMyRequest`) if the clarification needs it. Customers only.
+         */
+        post: operations["respondToClarification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/{requestId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a request
+         * @description To WITHDRAWN, from DRAFT, SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED, OFFERED or EXPIRED (409 otherwise). An OFFERED request goes straight to WITHDRAWN; the offer's SENT version and its open draft, if any, are withdrawn with it (by the system). Nothing has been paid before acceptance, so nothing is charged. Customers only.
+         */
+        post: operations["withdrawMyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/{requestId}/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the offers for one of the customer's requests
+         * @description The request's offer, if it has been sent, with the versions the customer has been sent, newest first (never drafts). An offer with no sent version is not listed. Customers only.
+         */
+        get: operations["listMyRequestOffers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/offers/{offerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get an offer sent to the signed-in customer
+         * @description The offer with the versions the customer has been sent, newest first: confirmed scope, provider arrangement, schedule, inclusions, exclusions, price breakdown, policies and expiry (Design §6.1). Only `acceptableVersion` can be accepted. This is what a payment link opens (Design §6.2). Customers only; an offer the customer has not been sent is answered with 404. OPEN-QUESTION (P1.A0-C, Q12): how a customer who has no app and follows an SMS or WhatsApp payment link is signed in on the web checkout (Design §6.2) is not designed: a signed, single-purpose link token, or phone OTP sign-in. Placeholder: OTP sign-in (identity), no link token in this contract.
+         */
+        get: operations["getMyOffer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/offers/{offerId}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept the acceptable version of an offer
+         * @description Accepts `offerVersion`, which must be the offer's acceptable version (the one SENT) and not past its `expiresAt`: a superseded, expired, withdrawn or rejected version is answered with 409 `booking-state-conflict`, and so is an offer whose request was withdrawn. Acceptance creates exactly one agreement (through the scheduling module) from the accepted version's price snapshot, schedule and policy versions, and its first invoice (billing), and moves the request to ACCEPTED. An open draft revision is discarded (SUPERSEDED). The customer then pays the invoice by `paymentDueBy` (payments, not this contract). Repeating the acceptance of the same version answers 200 with the same agreement and invoice, so a retry on a poor connection never creates a second agreement. The acceptance is a version transition, so it bumps the offer's `lockVersion`; a staff change racing it gets 409 `concurrent-change`. Customers only: staff can never accept for a customer (Design §6.2). OPEN-QUESTION (P1.A0-C, Q13): whether acceptance must record the version of the terms (legal documents, markets module) the customer accepted is not settled. Placeholder: not recorded by this contract.
+         */
+        post: operations["acceptOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/offers/{offerId}/rejection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject the acceptable version of an offer
+         * @description SENT to REJECTED for `offerVersion`, which must be the offer's acceptable version (409 `booking-state-conflict` otherwise, for example when a revision superseded it meanwhile). The request goes back to UNDER_REVIEW, so staff can send a revision or decline it. Like every version transition it bumps the offer's `lockVersion`. The customer's `reason` is shown to staff and to the customer. Customers only.
+         */
+        post: operations["rejectOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The request queue (staff)
+         * @description The market's requests for the work queues of Design §8.3, ordered by `slaDueAt` (soonest first, those without one last), then oldest first. `status` keeps the requests in any of the given statuses (default: SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED and OFFERED; drafts are listed only when asked for). `reference` and `customerId` find the request a caller reads out, or one customer's requests (Design §15.9), in any status unless `status` is also given. These filters carry no personal data; to find a caller by phone number, use `searchAdminRequests`, which takes it in the body. Staff: `booking.view-requests` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminRequests"];
+        put?: never;
+        /**
+         * Start a request on behalf of a customer (staff)
+         * @description An assisted journey (Design §6.2): a customer called, or wrote on WhatsApp or Telegram, and an operator records the request for them, as a DRAFT of that customer's. `source` says how the customer reached us. The customer receives the offer later as a payment link and accepts it themselves. Not idempotent yet (Q19 on `createMyRequest`). Safeguarding answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the header). OPEN-QUESTION (P1.A0-C, Q3): how the operator finds or creates the customer's account for a caller who has none yet is not designed (accounts are created at OTP sign-in); `customerId` must name an existing customer of the market until it is.
+         */
+        post: operations["createRequestOnBehalf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find a caller's requests by phone number (staff)
+         * @description For a caller who does not know their reference: the requests of the market's customer whose account has `customerPhone`, in any status unless `status` is given, ordered like the queue (`listAdminRequests`). The phone number is in the body, not the query string, so it never reaches access logs, proxies or browser history; the server never logs it, the `nextCursor` never contains it, and clients must not put it in analytics or crash reports. A number with no customer gives an empty page, not 404. It changes nothing, so repeating it is safe. Every search is recorded in the AuditLog (who, when, how many requests were found) without the full number. Staff: `booking.view-requests` in the market named by `X-Market` (400 without the header). OPEN-QUESTION (P1.A0-C, Q22): how much of the number the audit entry keeps is not settled (Design §12.2 masks phone numbers in calls and chat, but says nothing about audit records). Placeholder: masked to its last two digits.
+         */
+        post: operations["searchAdminRequests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a request for review (staff)
+         * @description The request with everything needed to review it: answers, address, preferred schedule, recipient, source, SLA and clarification. Safeguarding answers follow AdminAnsweredForm. Staff: `booking.view-requests` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a request's details (staff)
+         * @description Staff record what a customer said on the phone (Design §6.2: staff log the call and update the request in Admin). Changes the fields sent and keeps the others (AdminRequestChanges): an omitted field, `form` included, is unchanged, and answers are changed one by one, so an answer the caller cannot see is never deleted. Without `booking.view-safeguarding-details` the safeguarding rules of FormAnswersChange apply (403, with the same generic body for every refusal). Allowed while the request is DRAFT, SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED (409 otherwise). Once the request is submitted, `reason` is required (400 without it) and kept in the request's history. Changing a request never changes a sent offer version: price, scope or schedule changes reach the customer as a revised offer. Safeguarding answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the header). OPEN-QUESTION (P1.A0-C, Q18): what an operator without `booking.view-safeguarding-details` may do with safeguarding answers is not settled (Design §12.2). (a) Recording a safeguarding answer the customer gives on the phone, without seeing the current one. Placeholder: no (403). (b) A change that would hide a `child_or_elderly` question through its `showIf` condition (changing the answer it depends on), which would leave its answer invalid or dropped. Placeholder: 403, as for naming it. (c) Whether Admin may show that a safeguarding answer exists without showing it. Placeholder: no; `withheldQuestions` lists every such question of the form version, answered or not, so the list, the 403s and the 422 pointers reveal nothing about the answers. The cost is that an operator cannot tell an answered safeguarding question from an unanswered one.
+         */
+        patch: operations["updateAdminRequest"];
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a request started on behalf of a customer (staff)
+         * @description DRAFT to SUBMITTED for a request staff started (`createRequestOnBehalf`), with the same completeness checks as the customer's submission (422). A customer's own draft is submitted only by the customer (409, Q2). Safeguarding answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["submitRequestOnBehalf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start (or resume) reviewing a request (staff)
+         * @description SUBMITTED to UNDER_REVIEW, which meets the first-response SLA; or CLARIFICATION_REQUIRED to UNDER_REVIEW when the customer clarified by phone (record it with `updateAdminRequest` first). Safeguarding answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["startRequestReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/clarification-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the customer for clarification (staff)
+         * @description UNDER_REVIEW to CLARIFICATION_REQUIRED, with the question the customer sees. The customer is notified (communications module). Safeguarding answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["requestClarification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline a request (staff)
+         * @description SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED to DECLINED: home-service cannot take the job, for example no capacity or outside what the service covers. An open draft offer version is withdrawn with it. `reason` is internal, required and kept in the history; the customer is told the request was declined (communications module) without it. Safeguarding answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["declineRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a request at the customer's wish (staff)
+         * @description The customer asked by phone to withdraw: the same transition as `withdrawMyRequest`, recorded with the staff user as actor and the internal reason. Safeguarding answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["withdrawRequestOnBehalf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a request's offers with every version (staff)
+         * @description The request's offer (at most one, Q15), with every version newest first, drafts included. Safeguarding answers follow AdminAnsweredForm. Staff: `booking.view-requests` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminRequestOffers"];
+        put?: never;
+        /**
+         * Start the offer for a request (staff offer builder)
+         * @description Creates the request's offer, with version 1 in DRAFT, for a request UNDER_REVIEW (409 otherwise, and when the request already has an offer: revise it instead, Q15). The backend calculates the price: a price snapshot from the service's price book in effect, for the variant, the request's answers (with `answerChanges`, if the operator corrected some) and the `conditions`, so the response is the price preview of the offer builder. The scope (inclusions and exclusions) is the service's and variant's from the catalogue, and the policy versions are those in force for the variant's policy key. `agreementKind` must be the kind of the request's model (ONE_TIME_VISIT gives ONE_TIME_ORDER, RECURRING_PLAN gives RECURRING_PLAN, PLACEMENT gives PLACEMENT; 422 otherwise). With a PROVISIONALLY_ALLOCATED provider, see ProviderArrangementInput. A request whose service has no price that can be calculated is answered with 422. A draft places no provider hold and does not check the provider's availability; that happens when it is sent (`sendOffer`). Safeguarding answers follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market` (400 without the header). OPEN-QUESTION (P1.A0-C, Q4): Design §5.3 has quote-only services ("price on request"), but the backend calculates every price and nothing says whether, or with which approval, an operator may set or adjust a price by hand. Placeholder: no manual price; the price always comes from the pricing engine. OPEN-QUESTION (P1.A0-C, Q5; P0.23 Q6): what makes work urgent, same-day or out of hours is not defined, so `conditions` are the operator's assertion for now, except PUBLIC_HOLIDAY, which the backend also sets from the market's holidays. OPEN-QUESTION (P1.A0-C, Q20): whether an offer may be for another model than the customer asked for (for example a recurring plan for a one-time request) is not settled. Placeholder: no, the kinds must correspond.
+         */
+        post: operations["createOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/offers/{offerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get an offer with every version (staff)
+         * @description The offer with every version, newest first, including an open draft. Safeguarding answers follow AdminAnsweredForm. Staff: `booking.view-requests` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminOffer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/offers/{offerId}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the offer's open draft version (staff offer builder)
+         * @description Replaces the operator's choices of the draft version `offerVersion` and calculates its price again (409 if that version is not the offer's open draft). Answers are not replaced: `answerChanges` changes named answers, and without it the answers are unchanged, so an answer the caller cannot see is never deleted (naming a withheld one needs `booking.view-safeguarding-details`, 403 without it). The response is the new price preview. The request must be UNDER_REVIEW, OFFERED, EXPIRED or CLARIFICATION_REQUIRED (409 `booking-state-conflict` otherwise, Q2). With a PROVISIONALLY_ALLOCATED provider, see ProviderArrangementInput: a draft places no hold. A price that cannot be calculated, or a provider arrangement that is not valid, is answered with 422. Safeguarding answers follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market` (400 without the header).
+         */
+        put: operations["updateOfferDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/offers/{offerId}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a revision of an offer (staff)
+         * @description Adds a new DRAFT version, a copy of version `fromVersion` with its price calculated again, when the offer has no open draft (409 otherwise). Without `fromVersion` the copy is of the SENT version if there is one, otherwise of the highest-numbered version that was sent. `fromVersion` must name a version that was sent (SENT, SUPERSEDED, REJECTED, WITHDRAWN after being sent, or EXPIRED); a discarded draft gives 409. The request must be UNDER_REVIEW, OFFERED, EXPIRED or CLARIFICATION_REQUIRED (409 `booking-state-conflict` otherwise, Q2). A SENT version stays acceptable until the revision is sent, which supersedes it (Q16); withdraw it first if the customer must not accept it meanwhile. Change the draft with `updateOfferDraft`. The new price is calculated from the price book in effect now, so a version whose service, variant or price can no longer be calculated, or whose provider arrangement is no longer valid, is answered with 422. Safeguarding answers follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["reviseOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/offers/{offerId}/sending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the open draft version to the customer (staff)
+         * @description DRAFT to SENT for `offerVersion`, which must be the offer's open draft (409 otherwise). The request must be UNDER_REVIEW, OFFERED or EXPIRED: an offer is not sent while the request awaits clarification (409 `booking-state-conflict`, Q2). The SENT version before it, if any, becomes SUPERSEDED and can no longer be accepted; the request becomes (or stays) OFFERED. The backend sets `expiresAt` from the configured payment window and starts the expiry timer of this version. A provider arrangement that is no longer valid when the version is sent (ProviderArrangementInput) is answered with 422. With a PROVISIONALLY_ALLOCATED provider the hold is placed now (ProviderArrangementInput; 409 `provider-hold-conflict` if the provider's time is no longer free). In the same transaction the hold of the SENT version being superseded, if any, is released first and the new one placed after it, so a revision with the same provider and slot never conflicts with its own previous hold. The customer is notified with a link to the offer (app, website, or an SMS or WhatsApp payment link). Safeguarding answers follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market` (400 without the header). OPEN-QUESTION (P1.A0-C, Q6): Admin configures the payment window (Design §6.2, §8.3, "for example 24 hours"), but no configuration for it exists yet. Placeholder: a named configuration value per market, labelled illustrative (24 hours).
+         */
+        post: operations["sendOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/offers/{offerId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a version of an offer (staff)
+         * @description To WITHDRAWN for `offerVersion`, which must be the offer's SENT version (for example when a price or schedule must not be accepted any more) or its open draft (discarding it); 409 otherwise. Withdrawing the SENT version returns the request to UNDER_REVIEW and releases a provider hold; an open draft stays and can still be sent. `reason` is internal and kept in the history; `messageToCustomer` is what the customer sees with a withdrawn SENT version. Safeguarding answers follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["withdrawOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1068,6 +1588,758 @@ export interface components {
             /** @description The definition, both layers, as published, except that translated texts carry no needsReview flag: that is an editorial marker, left out of the public API as for every catalogue text. The dimension keys and sensitivities are part of it. */
             definition: components["schemas"]["form-definition.schema"];
         };
+        /**
+         * @description A short, readable reference, unique in the market (AGENTS.md: reference codes), for example `RQ-4F7K-2M9X` for a request and `OF-8N2P-5T6V` for an offer. Read it out to the customer instead of the ID.
+         * @example RQ-4F7K-2M9X
+         */
+        Reference: string;
+        /**
+         * @description Where a request is in its own lifecycle (Design §8.5). Provider-search progress is on the assignment records, not here. SHORTLISTING and MEET_AND_GREET are for placements only.
+         * @enum {string}
+         */
+        RequestStatus: "DRAFT" | "SUBMITTED" | "UNDER_REVIEW" | "CLARIFICATION_REQUIRED" | "SHORTLISTING" | "MEET_AND_GREET" | "OFFERED" | "ACCEPTED" | "WITHDRAWN" | "DECLINED" | "EXPIRED";
+        /**
+         * @description How the request reached us: the customer's own app or website, or an operator recording a call or a WhatsApp or Telegram conversation (Design §6.2, assisted journeys).
+         * @enum {string}
+         */
+        RequestSource: "SELF_SERVICE" | "PHONE" | "WHATSAPP" | "TELEGRAM";
+        /**
+         * Format: date-time
+         * @description While SUBMITTED or UNDER_REVIEW: when the customer can expect the offer, the quote SLA shown as a countdown (Design §6.1, §8.3). OPEN-QUESTION (P1.A0-C, Q7): the SLA targets are configurable (Design §8.3 examples: first response within 30 minutes, offer within 2 business hours), but no configuration exists yet. Placeholder: named configuration values per market, labelled illustrative, in business time (market calendar).
+         */
+        OfferExpectedBy: string;
+        /** @description A request in the customer's list. */
+        CustomerRequestSummary: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["RequestStatus"];
+            serviceCode: components["schemas"]["Code"];
+            model?: components["schemas"]["ServiceModel"];
+            source: components["schemas"]["RequestSource"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            offerExpectedBy?: components["schemas"]["OfferExpectedBy"];
+            /** Format: uuid */
+            currentOfferId?: string;
+        };
+        CustomerRequestPage: {
+            items: components["schemas"]["CustomerRequestSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description Answers to a service's form, by question ID, in the format `packages/forms` validates against the form definition (`contracts/forms/form-definition.schema.json`). They may hold personal data and are never logged. */
+        FormAnswers: {
+            [key: string]: unknown;
+        };
+        /** @description All the answers of a new request and the form version they were given to (`getCatalogueServiceForm`'s `version`). */
+        FormAnswersInput: {
+            formVersion: number;
+            answers: components["schemas"]["FormAnswers"];
+        };
+        /** @description Where the service is: one value per field of the market's address schema (`getAddressSchema`), by field key. The map pin (`location`) is the primary input; there is no postcode (Design §13.2). Personal data, never logged. */
+        ServiceAddressInput: {
+            values: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * @description A local time of day at the service location, `HH:MM` on the 24-hour international clock. Clients display it with the market's convention (Design §13.2, for example "8:00 AM (2:00 local time)").
+         * @example 08:00
+         */
+        TimeOfDay: string;
+        /** @description One visit (a one-time order). */
+        OneTimeSchedule: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "ONE_TIME";
+            /**
+             * Format: date
+             * @description The local date at the service location.
+             */
+            date: string;
+            startTime: components["schemas"]["TimeOfDay"];
+            /** @description How long the visit lasts, in whole minutes (at most 24 hours, a limit of the model). */
+            durationMinutes: number;
+        };
+        /** @enum {string} */
+        Weekday: "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY";
+        /** @description The same weekdays at the same local time, every `intervalWeeks`-th week, from `startsOn` until `endsOn` (a recurring plan, Design §4.1). Weeks start on Monday. */
+        WeeklySchedule: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "WEEKLY";
+            /** Format: date */
+            startsOn: string;
+            /**
+             * Format: date
+             * @description The last date a visit can be on. Absent for no end.
+             */
+            endsOn?: string;
+            days: components["schemas"]["Weekday"][];
+            startTime: components["schemas"]["TimeOfDay"];
+            durationMinutes: number;
+            /** @description 1 for every week, 2 for every other week. */
+            intervalWeeks: number;
+        };
+        /** @description When the work is: one visit, or a weekly pattern. */
+        Schedule: components["schemas"]["OneTimeSchedule"] | components["schemas"]["WeeklySchedule"];
+        /** @description Someone other than the payer who receives the service and has no account of their own, for example a parent at home (Design §6.1 "book for someone else", §6.9). They get visit notifications at this number without an account. Personal data, never logged. OPEN-QUESTION (P1.A0-C, Q14): the scheduling module's agreement (NewAgreement) needs a recipient customer ID, and a gifted or diaspora booking's recipient (Design §6.9) may have no account. Whether acceptance creates an account for them, or the agreement records a contact, is not settled. Placeholder: the agreement's recipient is the payer, and the contact stays on the request for the visit notifications. */
+        RecipientContact: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "CONTACT";
+            name: string;
+            phoneNumber: components["schemas"]["PhoneNumber"];
+        };
+        /** @description A request's details. Only `serviceCode` is needed for a draft; submission checks that the rest is there and valid. Without `recipient`, the customer receives the service themselves. */
+        RequestInput: {
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            model?: components["schemas"]["ServiceModel"];
+            form?: components["schemas"]["FormAnswersInput"];
+            serviceAddress?: components["schemas"]["ServiceAddressInput"];
+            preferredSchedule?: components["schemas"]["Schedule"];
+            recipient?: components["schemas"]["RecipientContact"];
+            /** @description Anything else the customer wants operations to know. */
+            customerNotes?: string;
+        };
+        /** @description The customer's own answers, kept with their form version (Design §5.6, §15.7). */
+        CustomerAnsweredForm: {
+            formVersion: number;
+            /** Format: uuid */
+            formVersionId: string;
+            answers: components["schemas"]["FormAnswers"];
+        };
+        ServiceAddress: {
+            values: {
+                [key: string]: string;
+            };
+            /**
+             * Format: uuid
+             * @description The coverage zone the map pin falls in, once the backend has resolved it.
+             */
+            zoneId?: string;
+        };
+        /** @description As the payer sees a recipient with their own account: only that there is one. Their name comes from the customer module (Follow-ups), never another customer's ID. */
+        CustomerRecipientCustomer: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "CUSTOMER";
+        };
+        /** @description Who receives the service, if not the payer. */
+        CustomerRecipient: components["schemas"]["CustomerRecipientCustomer"] | components["schemas"]["RecipientContact"];
+        /** @description The latest clarification question, and the customer's reply once given. */
+        Clarification: {
+            message: string;
+            /** Format: date-time */
+            requestedAt: string;
+            response?: string;
+            /** Format: date-time */
+            respondedAt?: string;
+        };
+        /** @description The record's optimistic-lock version. Send the one you read with a change; a stale one is answered with 409 `concurrent-change` (reload and retry), so two operators never overwrite each other. */
+        LockVersion: number;
+        /** @description A customer's submitted service requirements, before an offer (glossary), as the customer sees them. */
+        CustomerRequest: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["RequestStatus"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            model?: components["schemas"]["ServiceModel"];
+            form?: components["schemas"]["CustomerAnsweredForm"];
+            serviceAddress?: components["schemas"]["ServiceAddress"];
+            preferredSchedule?: components["schemas"]["Schedule"];
+            recipient?: components["schemas"]["CustomerRecipient"];
+            customerNotes?: string;
+            source: components["schemas"]["RequestSource"];
+            clarification?: components["schemas"]["Clarification"];
+            offerExpectedBy?: components["schemas"]["OfferExpectedBy"];
+            /**
+             * Format: uuid
+             * @description The request's offer, once a version of it has been sent.
+             */
+            currentOfferId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        InputError: {
+            /** @description JSON pointer to the value in the request body, for example `/form/answers/bedrooms`. */
+            pointer: string;
+            /** @description A stable error code for the client's own translated message, for example `required`, `out_of_range`, `outside_coverage` or `provider_not_eligible`; form answers use the codes of `packages/forms`. */
+            code: string;
+        };
+        /** @description RFC 9457 problem details (shared Problem) with the list of what is wrong. */
+        InvalidInputProblem: components["schemas"]["Problem"] & {
+            errors: components["schemas"]["InputError"][];
+        };
+        /** @description A question's ID in the service's form definition. */
+        QuestionId: string;
+        /** @description A change to some answers; every answer it does not name is kept. `set` gives new answers by question ID, `remove` takes answers away; a question in both is a 400. `formVersion` is the form version the change was made against: the request's own, or a newer published version, to which the kept answers then move (answers to questions the newer version no longer has are dropped, and submission validates against it). For staff without `booking.view-safeguarding-details`, a change is refused with 403 if it names any `child_or_elderly` question of the form version in `set` or `remove` (answered or not), if it moves the answers to another form version while either version has such a question, or if it would hide such a question through a `showIf` condition (Q18). Every one of these refusals has the same generic body as the others, so it never tells whether an answer exists. */
+        FormAnswersChange: {
+            formVersion: number;
+            set?: components["schemas"]["FormAnswers"];
+            remove?: components["schemas"]["QuestionId"][];
+        };
+        /** @description The customer's changes to a request, with the lock version read. A field that is sent replaces the current value; a field that is left out is unchanged; `recipient` and `customerNotes` are removed with null. `form` changes only the answers it names. The service cannot be changed: start a new request instead. */
+        RequestChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            variantCode?: components["schemas"]["Code"];
+            model?: components["schemas"]["ServiceModel"];
+            form?: components["schemas"]["FormAnswersChange"];
+            serviceAddress?: components["schemas"]["ServiceAddressInput"];
+            preferredSchedule?: components["schemas"]["Schedule"];
+            recipient?: components["schemas"]["RecipientContact"] | null;
+            customerNotes?: string | null;
+        };
+        LockVersionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        ClarificationResponseInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            message: string;
+        };
+        WithdrawalInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description The customer's own reason, if they give one. */
+            reason?: string;
+        };
+        /**
+         * @description Where a version of an offer is in its lifecycle (Design §8.5).
+         * @enum {string}
+         */
+        OfferStatus: "DRAFT" | "SENT" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "WITHDRAWN" | "SUPERSEDED";
+        /**
+         * @description The commercial model the offer is for (Design §4); the agreement it creates has this kind. It corresponds to the request's model: ONE_TIME_VISIT to ONE_TIME_ORDER, RECURRING_PLAN to RECURRING_PLAN, PLACEMENT to PLACEMENT. Copied from scheduling's AgreementKind.
+         * @enum {string}
+         */
+        AgreementKind: "ONE_TIME_ORDER" | "RECURRING_PLAN" | "PLACEMENT";
+        /**
+         * @description An amount of money. `amount` is a decimal string with exactly the currency's exponent of decimal places (ETB 2, UGX 0), never a JSON number, so clients never parse it into floating point and UGX never shows minor units. Clients display it; they never calculate prices.
+         * @example {
+         *       "amount": "1250.00",
+         *       "currency": "ETB"
+         *     }
+         * @example {
+         *       "amount": "85000",
+         *       "currency": "UGX"
+         *     }
+         */
+        MoneyAmount: {
+            /** @example 1250.00 */
+            amount: string;
+            /**
+             * @description ISO 4217 code.
+             * @example ETB
+             */
+            currency: string;
+        };
+        /**
+         * @description The pricing rule type that made a price line (Design §5.6). Copied from pricing's PriceRuleType.
+         * @enum {string}
+         */
+        PriceRuleType: "BASE" | "PER_UNIT" | "TIERED" | "MINIMUM" | "SURCHARGE" | "DISCOUNT" | "ROUNDING" | "TAX";
+        /** @description One line of the price breakdown. */
+        OfferPriceLine: {
+            /** @description The code of the rule that made the line, unique in its price book. */
+            rule: string;
+            type: components["schemas"]["PriceRuleType"];
+            /** @description The line's text in each language, from the price book (the shape of catalogue names). */
+            labels: components["schemas"]["CatalogueName"][];
+            /** @description The units charged, for a per-unit or tiered line. */
+            quantity?: number;
+            unitAmount?: components["schemas"]["MoneyAmount"];
+            /** @description The percentage applied, for a percentage surcharge, discount or tax, as a decimal string. */
+            percent?: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /** @description A tax already included in the price, shown but not added to the total. */
+            informational: boolean;
+        };
+        PriceBookVersionRef: {
+            /** @description The price book's key, the service code. */
+            key: string;
+            version: number;
+        };
+        /**
+         * @description A fact about when the work happens that a surcharge can depend on (Design §5.2). Copied from pricing's PriceCondition.
+         * @enum {string}
+         */
+        PriceCondition: "URGENT" | "SAME_DAY" | "PUBLIC_HOLIDAY" | "OUT_OF_HOURS";
+        /** @description The offer version's price: its stored price snapshot (Design §10.6), which never changes once made. The total is the exact sum of the lines that count towards it. Clients display it and never calculate. OPEN-QUESTION (P1.A0-C, Q9): for a recurring plan, whether the offer's price is per visit, per cycle or for the whole plan, and the cycle length the customer pays in advance for (Design §4, "for example 4 weeks"), are not settled between pricing, scheduling (the agreed price of one occurrence) and billing. Placeholder: the snapshot prices one occurrence; the cycle is billing's (P0.26). */
+        OfferPrice: {
+            /** Format: uuid */
+            snapshotId: string;
+            total: components["schemas"]["MoneyAmount"];
+            lines: components["schemas"]["OfferPriceLine"][];
+            priceBook: components["schemas"]["PriceBookVersionRef"];
+            conditions: components["schemas"]["PriceCondition"][];
+            /** Format: date-time */
+            pricedAt: string;
+        };
+        /**
+         * @description Copied from scheduling's PolicyKind.
+         * @enum {string}
+         */
+        PolicyKind: "CANCELLATION" | "RESCHEDULING" | "REFUND" | "OVERTIME" | "REPLACEMENT";
+        /** @description A policy version in force for the offer (Design §5.6), which the agreement keeps: its kind, the key it is configured under (the variant's policy key, for example `house-cleaning.deep`) and its version. The offer screen shows the policy's terms before payment (Design §6.1, §12.1) by resolving this reference with the policy read operation (Follow-ups); clients show nothing they cannot resolve as accepted terms. */
+        PolicyVersionRef: {
+            kind: components["schemas"]["PolicyKind"];
+            key: string;
+            version: number;
+        };
+        /**
+         * @description `TO_BE_ASSIGNED`: operations assign a provider after payment. `PROVISIONALLY_ALLOCATED`: a provider is held for the offer until it expires (Design §8.6 holds), and assigned on acceptance and payment.
+         * @enum {string}
+         */
+        ProviderArrangementKind: "TO_BE_ASSIGNED" | "PROVISIONALLY_ALLOCATED";
+        /** @description The provider arrangement of an offer version, as the customer sees it: only its kind. OPEN-QUESTION (P1.A0-C, Q8): whether a customer sees anything about a provisionally allocated provider (first name, photo, badges, Design §6.1) before acceptance is not settled (privacy, Design §12.2). Placeholder: nothing but `kind`. */
+        CustomerProviderArrangement: {
+            kind: components["schemas"]["ProviderArrangementKind"];
+        };
+        /** @description One version of an offer that the customer was sent: home-service's confirmed scope, schedule, provider arrangement and price, with an expiry (glossary). A version never changes once sent; a change is a new version. */
+        CustomerOfferVersion: {
+            version: number;
+            status: components["schemas"]["OfferStatus"];
+            agreementKind: components["schemas"]["AgreementKind"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode: components["schemas"]["Code"];
+            schedule: components["schemas"]["Schedule"];
+            /**
+             * @description The IANA time zone of the service location, in which the schedule's dates and times are.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            form: components["schemas"]["CustomerAnsweredForm"];
+            price: components["schemas"]["OfferPrice"];
+            /** @description What is included, from the catalogue's service and variant, as they were when the version was made. */
+            inclusions: components["schemas"]["ScopeItem"][];
+            /** @description What is not included, as the inclusions. */
+            exclusions: components["schemas"]["ScopeItem"][];
+            policies: components["schemas"]["PolicyVersionRef"][];
+            providerArrangement: components["schemas"]["CustomerProviderArrangement"];
+            messageToCustomer?: string;
+            /** Format: date-time */
+            sentAt: string;
+            /**
+             * Format: date-time
+             * @description The deadline to accept and pay (Design §6.2 offer expiry).
+             */
+            expiresAt: string;
+            /**
+             * Format: date-time
+             * @description When it was accepted, rejected, withdrawn, superseded or expired.
+             */
+            decidedAt?: string;
+            /** @description The customer's own reason, when they rejected it. */
+            rejectionReason?: string;
+            /** @description What staff told the customer when they withdrew it. */
+            withdrawalMessage?: string;
+        };
+        /** @description An offer for one of the customer's requests, with the versions the customer was sent, newest first (Design §15.7: "Offer (versions)"). */
+        CustomerOffer: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            /** Format: uuid */
+            requestId: string;
+            /** @description The highest version number listed, whatever its status. */
+            latestVersion: number;
+            /** @description The version the customer can accept or reject now: the one SENT, while its `expiresAt` has not passed. Absent when none can be. */
+            acceptableVersion?: number;
+            versions: components["schemas"]["CustomerOfferVersion"][];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        CustomerOfferList: {
+            items: components["schemas"]["CustomerOffer"][];
+        };
+        OfferVersionInput: {
+            /** @description The version the customer saw and acts on; it must still be the acceptable version. */
+            offerVersion: number;
+        };
+        /**
+         * @description The agreement's status (Design §8.5); a new agreement is AWAITING_PAYMENT. Copied from scheduling's AgreementStatus.
+         * @enum {string}
+         */
+        AgreementStatus: "AWAITING_PAYMENT" | "ACTIVE" | "TRIAL" | "PAUSED" | "NOTICE_PERIOD" | "COMPLETED" | "CANCELLED";
+        AcceptedAgreement: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            kind: components["schemas"]["AgreementKind"];
+            status: components["schemas"]["AgreementStatus"];
+        };
+        /**
+         * @description The invoice's status (Design §8.5). Copied from billing's InvoiceStatus (`task/P0.26-billing` at ba5e159, PR
+         * @enum {string}
+         */
+        InvoiceStatus: "DRAFT" | "ISSUED" | "DUE" | "OVERDUE" | "PARTLY_PAID" | "PAID" | "VOID" | "WRITTEN_OFF";
+        /** @description The agreement's first invoice (Design §10.1, §10.11), which the customer pays next: a subset of the fields of billing's AdminInvoiceSummary (`task/P0.26-billing` at ba5e159, PR #39), the ones the customer needs to pay. The full invoice is billing's. Billing has no customer invoice read yet; once it publishes one (`/api/v1/invoices`), this schema becomes a reference to billing's customer invoice summary (Follow-ups). OPEN-QUESTION (P1.A0-C, Q10; decision D6): invoice numbering is billing's: `number` is given when the invoice is issued, and absent before. */
+        FirstInvoice: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["InvoiceStatus"];
+            /** @description Its number in the market's invoice series, once issued. */
+            number?: string;
+            total: components["schemas"]["MoneyAmount"];
+            /** @description What is left to pay. */
+            balance: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: date-time
+             * @description Billing's due date; see `paymentDueBy` on the acceptance for the offer's deadline.
+             */
+            dueAt?: string;
+        };
+        /** @description The result of accepting an offer version: the agreement and the first invoice. OPEN-QUESTION (P1.A0-C, Q11): what happens to an accepted offer that is not paid by `paymentDueBy` (the agreement cancelled, a held provider released, the request reopened), and to one whose payment is still pending at the gateway then (a pending mobile-money payment must not show as failed until the gateway confirms, Design §10.5), is not designed; P1.A1 and billing decide it with the owner. Which deadline wins when billing's invoice `dueAt` and `paymentDueBy` differ is part of it. Placeholder: the first invoice's `dueAt` is `paymentDueBy`, and an accepted offer whose `paymentDueBy` has passed can no longer be paid. */
+        OfferAcceptance: {
+            /** Format: uuid */
+            offerId: string;
+            offerVersion: number;
+            /** Format: date-time */
+            acceptedAt: string;
+            agreement: components["schemas"]["AcceptedAgreement"];
+            invoice: components["schemas"]["FirstInvoice"];
+            /**
+             * Format: date-time
+             * @description The accepted version's `expiresAt`. What happens when it passes unpaid is Q11.
+             */
+            paymentDueBy: string;
+        };
+        RejectionInput: {
+            offerVersion: number;
+            reason?: string;
+        };
+        /**
+         * @description Which service-level target `slaDueAt` refers to (Design §8.3): the first response to a new request, or the offer due on a request under review.
+         * @enum {string}
+         */
+        SlaKind: "FIRST_RESPONSE" | "QUOTE";
+        /** @description A request in the staff queue. */
+        AdminRequestSummary: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["RequestStatus"];
+            serviceCode: components["schemas"]["Code"];
+            model?: components["schemas"]["ServiceModel"];
+            source: components["schemas"]["RequestSource"];
+            /** Format: uuid */
+            customerId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            offerExpectedBy?: components["schemas"]["OfferExpectedBy"];
+            slaKind?: components["schemas"]["SlaKind"];
+            /** Format: date-time */
+            slaDueAt?: string;
+            /** Format: uuid */
+            currentOfferId?: string;
+        };
+        AdminRequestPage: {
+            items: components["schemas"]["AdminRequestSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
+         * @description How the customer reached the operator who records the request.
+         * @enum {string}
+         */
+        AssistedSource: "PHONE" | "WHATSAPP" | "TELEGRAM";
+        /** @description A recipient with their own customer account in the market, for example a relative who signed up; the agreement's recipient (NewAgreement.recipientCustomerId). */
+        RecipientCustomer: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "CUSTOMER";
+            /** Format: uuid */
+            customerId: string;
+        };
+        /** @description Who receives the service, if not the payer. */
+        AdminRecipient: components["schemas"]["RecipientCustomer"] | components["schemas"]["RecipientContact"];
+        /** @description A request recorded by an operator for a customer, as a draft. */
+        AdminRequestInput: {
+            /**
+             * Format: uuid
+             * @description The customer's account in the market (the payer).
+             */
+            customerId: string;
+            source: components["schemas"]["AssistedSource"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            model?: components["schemas"]["ServiceModel"];
+            form?: components["schemas"]["FormAnswersInput"];
+            serviceAddress?: components["schemas"]["ServiceAddressInput"];
+            preferredSchedule?: components["schemas"]["Schedule"];
+            recipient?: components["schemas"]["AdminRecipient"];
+            customerNotes?: string;
+        };
+        /** @description The answers kept with their form version (Design §5.6, §15.7), as staff see them. This rule applies to every staff operation that returns a request or an offer: answers to questions the form marks `child_or_elderly` (Design §5.5, §12.2, §12.4), free-text answers included, are included only for staff who also hold `booking.view-safeguarding-details`, and every response that includes one is recorded in the AuditLog as an access to it (who, which record, when; never the answer). For other staff those answers are left out of `answers` (not blanked or set to null), and `withheldQuestions` lists every `child_or_elderly` question of the form version, answered or not, so the response never tells whether an answer exists (Q18). Only form answers are classified: `customerNotes`, clarification messages and `rejectionReason` are free text that is not, so it is shown to every operator who can see the request. Changes never delete a withheld answer by leaving it out (FormAnswersChange). */
+        AdminAnsweredForm: {
+            formVersion: number;
+            /** Format: uuid */
+            formVersionId: string;
+            answers: components["schemas"]["FormAnswers"];
+            /** @description Every `child_or_elderly` question of the form version, answered or not, when the caller lacks `booking.view-safeguarding-details`. Absent for callers who hold it, and when the form version has no such question. */
+            withheldQuestions?: components["schemas"]["QuestionId"][];
+        };
+        /** @description A customer's submitted service requirements, before an offer (glossary), as staff see them. Safeguarding answers follow AdminAnsweredForm. */
+        AdminRequest: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["RequestStatus"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            model?: components["schemas"]["ServiceModel"];
+            form?: components["schemas"]["AdminAnsweredForm"];
+            serviceAddress?: components["schemas"]["ServiceAddress"];
+            preferredSchedule?: components["schemas"]["Schedule"];
+            recipient?: components["schemas"]["AdminRecipient"];
+            customerNotes?: string;
+            source: components["schemas"]["RequestSource"];
+            /**
+             * Format: uuid
+             * @description The customer (the payer).
+             */
+            customerId: string;
+            /**
+             * Format: uuid
+             * @description The operator who started it on the customer's behalf; absent for self-service.
+             */
+            createdByStaffId?: string;
+            clarification?: components["schemas"]["Clarification"];
+            offerExpectedBy?: components["schemas"]["OfferExpectedBy"];
+            slaKind?: components["schemas"]["SlaKind"];
+            /**
+             * Format: date-time
+             * @description When the current SLA target (`slaKind`) is due; absent when none applies.
+             */
+            slaDueAt?: string;
+            /**
+             * Format: uuid
+             * @description The request's offer, once one has been created.
+             */
+            currentOfferId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description A phone-number search (`searchAdminRequests`). `customerPhone` is personal data: never logged, and kept in the AuditLog only masked. */
+        AdminRequestSearch: {
+            customerPhone: components["schemas"]["PhoneNumber"];
+            /** @description Only requests in one of these statuses. Absent means every status. */
+            status?: components["schemas"]["RequestStatus"][];
+            serviceCode?: components["schemas"]["Code"];
+            /** @description The most items to return (default 50). */
+            limit?: number;
+            /** @description The `nextCursor` of the previous page, sent with the same `customerPhone`. */
+            cursor?: string;
+        };
+        /** @description Staff changes to a request, as RequestChanges, with the reason once it is submitted and a recipient that can be a customer account. */
+        AdminRequestChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why staff changed it, for example what the customer said on the phone. Internal; never include personal data. */
+            reason?: string;
+            variantCode?: components["schemas"]["Code"];
+            model?: components["schemas"]["ServiceModel"];
+            form?: components["schemas"]["FormAnswersChange"];
+            serviceAddress?: components["schemas"]["ServiceAddressInput"];
+            preferredSchedule?: components["schemas"]["Schedule"];
+            recipient?: components["schemas"]["AdminRecipient"] | null;
+            customerNotes?: string | null;
+        };
+        ClarificationRequestInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description The question the customer sees. */
+            message: string;
+        };
+        /** @description A staff action that needs a reason. */
+        ReasonInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, kept in the history. Internal, never shown to the customer; never include personal data. */
+            reason: string;
+        };
+        /** @description One line of the price breakdown, as staff see it. A line derived from a withheld answer (AdminAnsweredForm), for a caller without `booking.view-safeguarding-details`, has `withheld: true` and only its `type`, `amount` and `informational`: its `rule`, `labels`, `quantity`, `unitAmount` and `percent` are left out, so it does not tell the answer (Q21). Every other line has `rule` and `labels`, as OfferPriceLine. */
+        AdminOfferPriceLine: {
+            /** @description The code of the rule that made the line, unique in its price book. Absent on a withheld line. */
+            rule?: string;
+            type: components["schemas"]["PriceRuleType"];
+            /** @description The line's text in each language, from the price book. Absent on a withheld line. */
+            labels?: components["schemas"]["CatalogueName"][];
+            /** @description The units charged, for a per-unit or tiered line. */
+            quantity?: number;
+            unitAmount?: components["schemas"]["MoneyAmount"];
+            /** @description The percentage applied, for a percentage surcharge, discount or tax, as a decimal string. */
+            percent?: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /** @description A tax already included in the price, shown but not added to the total. */
+            informational: boolean;
+            /**
+             * @description True on a line derived from a withheld answer; the client shows a generic "withheld" label. Absent otherwise.
+             * @enum {boolean}
+             */
+            withheld?: true;
+        };
+        /** @description The offer version's price as staff see it: OfferPrice, with the lines as AdminOfferPriceLine. The total and every amount are always shown; for an operator without `booking.view-safeguarding-details`, the lines derived from a withheld answer show only their amount. OPEN-QUESTION (P1.A0-C, Q21): whether a `child_or_elderly` question may drive a pricing dimension at all (for example the number of children, or hours of elderly assistance), and what an operator without the permission then sees, is not settled (Design §5.2, §12.2, §12.4). An amount can still let someone infer the answer (a per-child line of three times the unit price). Placeholder: such lines keep their amount, and their rule, label and quantity are replaced by the generic `withheld` marker. */
+        AdminOfferPrice: {
+            /** Format: uuid */
+            snapshotId: string;
+            total: components["schemas"]["MoneyAmount"];
+            lines: components["schemas"]["AdminOfferPriceLine"][];
+            priceBook: components["schemas"]["PriceBookVersionRef"];
+            conditions: components["schemas"]["PriceCondition"][];
+            /** Format: date-time */
+            pricedAt: string;
+        };
+        /** @description The provider arrangement of an offer version, as staff see it. */
+        AdminProviderArrangement: {
+            kind: components["schemas"]["ProviderArrangementKind"];
+            /**
+             * Format: uuid
+             * @description The provider held, with PROVISIONALLY_ALLOCATED.
+             */
+            providerId?: string;
+        };
+        /** @description One version of an offer, as staff see it, drafts included. A version never changes once sent; a change is a new version. Besides what is listed, P1.A1 stores the pay-rule version the offer was priced with (Design §5.6), which this contract does not expose. Safeguarding answers follow AdminAnsweredForm, and price lines derived from them AdminOfferPrice. A WITHDRAWN version with no `sentAt` is a discarded draft. */
+        AdminOfferVersion: {
+            version: number;
+            status: components["schemas"]["OfferStatus"];
+            agreementKind: components["schemas"]["AgreementKind"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode: components["schemas"]["Code"];
+            schedule: components["schemas"]["Schedule"];
+            /**
+             * @description The IANA time zone of the service location, in which the schedule's dates and times are.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            form: components["schemas"]["AdminAnsweredForm"];
+            price: components["schemas"]["AdminOfferPrice"];
+            inclusions: components["schemas"]["ScopeItem"][];
+            exclusions: components["schemas"]["ScopeItem"][];
+            policies: components["schemas"]["PolicyVersionRef"][];
+            providerArrangement: components["schemas"]["AdminProviderArrangement"];
+            messageToCustomer?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            createdByStaffId: string;
+            /** Format: date-time */
+            sentAt?: string;
+            /**
+             * Format: date-time
+             * @description Once sent, the deadline to accept and pay (Design §6.2 offer expiry).
+             */
+            expiresAt?: string;
+            /**
+             * Format: date-time
+             * @description When it was accepted, rejected, withdrawn, superseded or expired.
+             */
+            decidedAt?: string;
+            /** @description The customer's reason, when they rejected it. */
+            rejectionReason?: string;
+            /** @description The internal reason staff gave when they withdrew it. Never shown to the customer. */
+            withdrawalReason?: string;
+            /** @description What the customer was told when it was withdrawn. */
+            withdrawalMessage?: string;
+        };
+        /** @description An offer for a request, with every version newest first (Design §15.7: "Offer (versions)"). At most one version is an open DRAFT and at most one is SENT. */
+        AdminOffer: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            /** Format: uuid */
+            requestId: string;
+            /** @description The highest version number, whatever its status. */
+            latestVersion: number;
+            /** @description The version the customer can accept or reject now: the one SENT, while its `expiresAt` has not passed. Absent when none can be. An open draft does not change it until it is sent. */
+            acceptableVersion?: number;
+            /** @description The open DRAFT version, if one is being prepared. */
+            draftVersion?: number;
+            versions: components["schemas"]["AdminOfferVersion"][];
+            /** Format: date-time */
+            createdAt: string;
+            /** @description The offer's optimistic-lock version. Every change of the offer bumps it: a draft saved, and every version transition, whoever makes it (sent, withdrawn, superseded, accepted, rejected or expired), so a staff action on a version the customer has just accepted or rejected gets 409 `concurrent-change`. */
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminOfferList: {
+            items: components["schemas"]["AdminOffer"][];
+        };
+        /** @description With PROVISIONALLY_ALLOCATED, `providerId` names the provider to hold. The backend makes the final eligibility decision (Design §8.1, assignment module) when the draft is saved and again when it is sent: an ineligible provider is answered with 422 (`provider_not_eligible` at `/providerArrangement/providerId`). Saving a draft only checks eligibility: it places no hold and does not check the provider's availability. The hold (Design §8.6) is placed when the version is sent (`sendOffer`) and lasts until its `expiresAt`; it is released when the version is superseded, withdrawn, rejected or expires, and becomes the assignment on acceptance and payment. Sending a revision releases the superseded version's hold before placing the new one, in the same transaction, so keeping the same provider and slot never conflicts with itself. A provider whose time is already held for other work is answered with 409 `provider-hold-conflict`, on `sendOffer` only. OPEN-QUESTION (P1.A0-C, Q17): which eligibility checks apply to a provisional allocation, and whether the hold is placed at draft or at send, are not settled (Design §8.1, §8.6). Placeholder: the assignment module's eligibility check, and the hold at send. */
+        ProviderArrangementInput: {
+            kind: components["schemas"]["ProviderArrangementKind"];
+            /**
+             * Format: uuid
+             * @description Required with PROVISIONALLY_ALLOCATED, absent otherwise.
+             */
+            providerId?: string;
+        };
+        /** @description The operator's choices for the first version of an offer. The price, scope and policy versions are not inputs: the backend works them out. The answers are the request's; `answerChanges` corrects named answers for the offer only (FormAnswersChange, with the request's form version). */
+        OfferDraftInput: {
+            variantCode: components["schemas"]["Code"];
+            agreementKind: components["schemas"]["AgreementKind"];
+            schedule: components["schemas"]["Schedule"];
+            answerChanges?: components["schemas"]["FormAnswersChange"];
+            conditions?: components["schemas"]["PriceCondition"][];
+            providerArrangement: components["schemas"]["ProviderArrangementInput"];
+            /** @description A note the customer sees with the offer. */
+            messageToCustomer?: string;
+        };
+        /** @description The open draft's new choices, replacing the current ones, with the offer's lock version and the draft's version number. The answers are kept unless `answerChanges` names them. */
+        OfferDraftUpdate: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description The open draft version this change is for. */
+            offerVersion: number;
+            variantCode: components["schemas"]["Code"];
+            agreementKind: components["schemas"]["AgreementKind"];
+            schedule: components["schemas"]["Schedule"];
+            answerChanges?: components["schemas"]["FormAnswersChange"];
+            conditions?: components["schemas"]["PriceCondition"][];
+            providerArrangement: components["schemas"]["ProviderArrangementInput"];
+            messageToCustomer?: string;
+        };
+        ReviseOfferInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description The version to copy, one that was sent. Absent: the SENT version if there is one, otherwise the highest-numbered version that was sent. */
+            fromVersion?: number;
+        };
+        AdminOfferVersionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description The version this action is for. */
+            offerVersion: number;
+        };
+        OfferWithdrawalInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description The SENT version, or the open draft, to withdraw. */
+            offerVersion: number;
+            /** @description Why, kept in the history. Internal, never shown to the customer; never include personal data. */
+            reason: string;
+            /** @description What the customer sees with a withdrawn SENT version. Absent for a draft. */
+            messageToCustomer?: string;
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -1197,6 +2469,54 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description Well-formed, but not acceptable: for example answers that fail their form version's validation, an address outside every coverage zone, or a service that is not active. */
+        InvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Unprocessable Content",
+                 *       "status": 422,
+                 *       "detail": "The request is not complete.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+                 *       "errors": [
+                 *         {
+                 *           "pointer": "/form/answers/bedrooms",
+                 *           "code": "required"
+                 *         },
+                 *         {
+                 *           "pointer": "/serviceAddress/values/location",
+                 *           "code": "outside_coverage"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
+        /** @description 409, with one of two problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:booking-state-conflict`: the record's current state does not allow this, for example accepting a superseded version or a customer changing a submitted request; retrying does not help, reload to see the state. */
+        BookingConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409, as the BookingConflict response, or `urn:home-service:problem:provider-hold-conflict`: the provisionally allocated provider's time is already held for other work (Design §8.6); choose another provider or TO_BE_ASSIGNED. */
+        OfferConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -1214,6 +2534,20 @@ export interface components {
          * @example house-cleaning
          */
         ServiceCode: components["schemas"]["Code"];
+        /** @description The most items to return (default 50). */
+        Limit: number;
+        /** @description The `nextCursor` of the previous page, to get the next one. */
+        Cursor: string;
+        RequestId: string;
+        OfferId: string;
+        /** @description Only requests in one of these statuses. */
+        RequestStatusFilter: components["schemas"]["RequestStatus"][];
+        /** @description Only requests for this service. */
+        ServiceCodeFilter: components["schemas"]["Code"];
+        /** @description Only the request with this reference, as the customer reads it out (Design §15.9). */
+        ReferenceFilter: components["schemas"]["Reference"];
+        /** @description Only this customer's requests (the payer). */
+        CustomerIdFilter: string;
     };
     requestBodies: never;
     headers: {
@@ -2466,6 +3800,1109 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listMyRequests: {
+        parameters: {
+            query?: {
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the customer's requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createMyRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestInput"];
+            };
+        };
+        responses: {
+            /** @description The new draft request. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    getMyRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateMyRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestChanges"];
+            };
+        };
+        responses: {
+            /** @description The changed request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    submitMyRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The submitted request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    respondToClarification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 4,
+                 *       "message": "There are two bathrooms, one of them small."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ClarificationResponseInput"];
+            };
+        };
+        responses: {
+            /** @description The request, back under review. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    withdrawMyRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "reason": "No longer needed."
+                 *     }
+                 */
+                "application/json": components["schemas"]["WithdrawalInput"];
+            };
+        };
+        responses: {
+            /** @description The withdrawn request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    listMyRequestOffers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request's offers. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOfferList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The offer. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOffer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    acceptOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "offerVersion": 2
+                 *     }
+                 */
+                "application/json": components["schemas"]["OfferVersionInput"];
+            };
+        };
+        responses: {
+            /** @description This version was already accepted; the same agreement and invoice. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferAcceptance"];
+                };
+            };
+            /** @description Accepted; the agreement and its first invoice were created. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferAcceptance"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    rejectOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "offerVersion": 2,
+                 *       "reason": "The time does not suit us."
+                 *     }
+                 */
+                "application/json": components["schemas"]["RejectionInput"];
+            };
+        };
+        responses: {
+            /** @description The offer, with the version rejected. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOffer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    listAdminRequests: {
+        parameters: {
+            query?: {
+                /** @description Only requests in one of these statuses. */
+                status?: components["parameters"]["RequestStatusFilter"];
+                /** @description Only requests for this service. */
+                serviceCode?: components["parameters"]["ServiceCodeFilter"];
+                /** @description Only the request with this reference, as the customer reads it out (Design §15.9). */
+                reference?: components["parameters"]["ReferenceFilter"];
+                /** @description Only this customer's requests (the payer). */
+                customerId?: components["parameters"]["CustomerIdFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the queue. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createRequestOnBehalf: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The new draft request. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    searchAdminRequests: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "customerPhone": "+251900000001",
+                 *       "status": [
+                 *         "SUBMITTED",
+                 *         "UNDER_REVIEW",
+                 *         "OFFERED"
+                 *       ],
+                 *       "limit": 20
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminRequestSearch"];
+            };
+        };
+        responses: {
+            /** @description A page of the caller's requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAdminRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRequestChanges"];
+            };
+        };
+        responses: {
+            /** @description The changed request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    submitRequestOnBehalf: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The submitted request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    startRequestReview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The request, under review. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    requestClarification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "message": "How many bathrooms does the home have?"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ClarificationRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The request, awaiting clarification. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    declineRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "reason": "No provider is available in this zone on the requested dates."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ReasonInput"];
+            };
+        };
+        responses: {
+            /** @description The declined request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    withdrawRequestOnBehalf: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "reason": "The customer called to say the visit is no longer needed."
+                 *     }
+                 */
+                "application/json": components["schemas"]["ReasonInput"];
+            };
+        };
+        responses: {
+            /** @description The withdrawn request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    listAdminRequestOffers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request's offers. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOfferList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfferDraftInput"];
+            };
+        };
+        responses: {
+            /** @description The new offer, with its draft version and calculated price. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOffer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    getAdminOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The offer. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOffer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateOfferDraft: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfferDraftUpdate"];
+            };
+        };
+        responses: {
+            /** @description The offer, with the changed draft and its price. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOffer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    reviseOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "fromVersion": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["ReviseOfferInput"];
+            };
+        };
+        responses: {
+            /** @description The offer, with the new draft version. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOffer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    sendOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1,
+                 *       "offerVersion": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminOfferVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The offer, with the version sent. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOffer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OfferConflict"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    withdrawOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "offerVersion": 1,
+                 *       "reason": "The provisionally allocated provider is no longer available.",
+                 *       "messageToCustomer": "We need to change this offer and will send you a new one shortly."
+                 *     }
+                 */
+                "application/json": components["schemas"]["OfferWithdrawalInput"];
+            };
+        };
+        responses: {
+            /** @description The offer, with the version withdrawn. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOffer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
         };
     };
 }
