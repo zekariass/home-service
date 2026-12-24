@@ -17,8 +17,9 @@
 //   - Removing an operation, or deprecating it, without a sunset date at least the deprecation window
 //     ahead (x-sunset on the operation; DEPRECATION_DAYS below). Removing an operation after its
 //     sunset date is not breaking.
-// The base contract is copied out of git into a temporary folder, so the module files that the
-// root file references resolve on every operating system.
+// The base's contracts/ folder is copied out of git into a temporary folder, so the module files
+// that the root file references, and the JSON Schemas outside contracts/openapi/ that modules refer
+// to (contracts/forms/), resolve on every operating system.
 // Exit codes: 0 fine, 1 breaking change without a version bump, 2 cannot compare (for example an
 // unknown base ref, oasdiff not installed, or a contract that does not load).
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -28,6 +29,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const CONTRACT_ROOT = 'contracts/openapi/';
+/**
+ * The folder exported from the base: the contract and the JSON Schemas outside it that it refers
+ * to, such as contracts/forms/form-definition.schema.json.
+ */
+export const CONTRACTS = 'contracts/';
 export const ROOT_FILE = `${CONTRACT_ROOT}openapi.yaml`;
 export const DEFAULT_BASE_REF = 'origin/main';
 
@@ -53,9 +59,9 @@ function git(args, cwd, encoding = 'utf8') {
   return execFileSync('git', args, { cwd, encoding, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
 }
 
-/** Copies every file under contracts/openapi/ at `commit` into `target`, keeping the layout. */
+/** Copies every file under contracts/ at `commit` into `target`, keeping the layout. */
 export function exportContract(commit, cwd, target) {
-  const files = git(['ls-tree', '-r', '--name-only', '-z', commit, '--', CONTRACT_ROOT], cwd).split('\0').filter(Boolean);
+  const files = git(['ls-tree', '-r', '--name-only', '-z', commit, '--', CONTRACTS], cwd).split('\0').filter(Boolean);
   for (const file of files) {
     const destination = join(target, file);
     mkdirSync(dirname(destination), { recursive: true });

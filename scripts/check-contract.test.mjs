@@ -199,6 +199,28 @@ describe('run, against a temporary git repository', () => {
       assert.equal(code, 0, output);
     });
 
+    test('resolves references to JSON Schemas outside contracts/openapi/ in both contracts', () => {
+      const schema = 'contracts/forms/thing.schema.json';
+      const withSchema = (required) => thingsModule({ extra: "\n        details:\n          $ref: '../../forms/thing.schema.json#'" })
+        .replace('required: [id, name]', `required: ${required}`);
+      git('switch', '-q', '-c', 'external', 'main');
+      try {
+        write(schema, '{ "type": "object", "properties": { "size": { "type": "integer" } } }\n');
+        write(MODULE_FILE, withSchema('[id, name, details]'));
+        git('add', '-A');
+        git('commit', '-q', '-m', 'refer to an external schema');
+        let result = runIn(['external']);
+        assert.equal(result.code, 0, result.output);
+        write(MODULE_FILE, withSchema('[id, name]'));
+        result = runIn(['external']);
+        assert.equal(result.code, 1, result.output);
+        assert.match(result.output, /`details` became optional/);
+      } finally {
+        git('switch', '-q', '--force', 'main');
+        git('branch', '-q', '-D', 'external');
+      }
+    });
+
     test('fails a breaking change without a version bump', () => {
       write(MODULE_FILE, thingsModule({ required: '[id]' }));
       const { code, output } = runIn([]);
