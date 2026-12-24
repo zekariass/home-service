@@ -9,7 +9,6 @@ import java.util.Set;
 import jakarta.persistence.OptimisticLockException;
 
 import org.hibernate.StaleStateException;
-import org.hibernate.exception.ConstraintViolationException;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -35,8 +34,9 @@ import com.homeservice.api.shared.persistence.ConcurrentChangeConflict;
  * concurrent transaction won the race, and a retry gets the module's own answer.</li>
  * </ul>
  * The walk stops at the first exception that declares its own status (with
- * {@link ResponseStatus}, or as an {@link ErrorResponse}): a module that has answered a lost race
- * with its own exception keeps that decision, even when another exception wraps it.
+ * {@link ResponseStatus}, or as an {@link ErrorResponse}), even one that is also marked
+ * {@link ConcurrentChangeConflict}: a module that has answered a lost race with its own exception
+ * keeps that decision, even when another exception wraps it.
  * <p>
  * Unique-constraint violations (SQLState 23505) are deliberately not included: they also report
  * duplicates a retry cannot fix (a code that already exists) and programming errors, and modules
@@ -59,11 +59,12 @@ final class ConcurrentChanges {
 	static @Nullable Throwable find(Throwable exception) {
 		Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
 		for (Throwable current = exception; current != null && seen.add(current); current = current.getCause()) {
-			if (isConcurrentChange(current)) {
-				return current;
-			}
+			// Its own status first: an exception that declares one keeps it even if it is also marked.
 			if (declaresItsOwnStatus(current)) {
 				return null;
+			}
+			if (isConcurrentChange(current)) {
+				return current;
 			}
 		}
 		return null;
@@ -75,12 +76,12 @@ final class ConcurrentChanges {
 	 * exclusion constraint (schema metadata). Never an exception message that can carry SQL or key
 	 * values. Empty when there is nothing safe to add.
 	 */
-	static String diagnostic(Throwable exception, Throwable conflict) {
+	static String diagnostic(Throwable conflict) {
 		if (conflict instanceof ConcurrentChangeConflict && conflict.getMessage() != null) {
 			return conflict.getMessage();
 		}
 		if (conflict instanceof SQLException sql) {
-			String constraint = constraintName(exception, sql);
+			String constraint = serverErrorConstraint(sql);
 			return (constraint != null) ? "constraint " + constraint : "";
 		}
 		return "";
@@ -97,21 +98,12 @@ final class ConcurrentChanges {
 				|| AnnotatedElementUtils.findMergedAnnotation(exception.getClass(), ResponseStatus.class) != null;
 	}
 
-	/** Hibernate's constraint name if it translated the violation, else the PostgreSQL driver's. */
-	private static @Nullable String constraintName(Throwable exception, SQLException violation) {
-		Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-		for (Throwable current = exception; current != null && seen.add(current); current = current.getCause()) {
-			if (current instanceof ConstraintViolationException hibernate && hibernate.getConstraintName() != null) {
-				return hibernate.getConstraintName();
-			}
-		}
-		return serverErrorConstraint(violation);
-	}
-
 	/**
 	 * {@code PSQLException.getServerErrorMessage().getConstraint()}, the constraint name PostgreSQL
 	 * reports in its own field (not parsed from the localised message). Called reflectively
-	 * because the driver is a runtime-only dependency; any other driver gives null.
+	 * because the driver is a runtime-only dependency; any other driver gives null. Hibernate's
+	 * {@code ConstraintViolationException} is not consulted: it gives no name for an exclusion
+	 * violation on PostgreSQL.
 	 */
 	private static @Nullable String serverErrorConstraint(SQLException violation) {
 		try {
