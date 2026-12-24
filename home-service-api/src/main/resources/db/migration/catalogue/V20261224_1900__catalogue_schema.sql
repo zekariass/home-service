@@ -22,6 +22,8 @@ ALTER TABLE coverage_zones ADD CONSTRAINT coverage_zones_id_market_id_key UNIQUE
 -- Risk tiers (Design §3.2): each service has one, and it drives provider requirements and
 -- workflow. Which checks a tier requires in each market (for example a police clearance "where the
 -- market offers one") belongs to provider vetting and is not modelled here.
+-- OPEN-QUESTION (P0.21 PR, "risk tier requirements"): the requirements and workflow each tier
+-- implies in each market are not settled by Design §3.2; tiers are data only, with no behaviour.
 CREATE TABLE risk_tiers (
     id         uuid        PRIMARY KEY,
     market_id  uuid        NOT NULL REFERENCES markets (id),
@@ -132,6 +134,8 @@ CREATE TABLE service_variant_texts (
 -- always sees ... what is excluded"). variant_id NULL means every variant of the service; a
 -- variant's items come in addition to the service's. Add-ons with a charge are form options and
 -- pricing rules, not scope items.
+-- OPEN-QUESTION (P0.21 PR, "scope items"): whether an exclusion means more than what the customer
+-- is shown (for example in disputes or provider instructions) is not settled; items are display data.
 CREATE TABLE service_scope_items (
     id         uuid        PRIMARY KEY,
     market_id  uuid        NOT NULL REFERENCES markets (id),
