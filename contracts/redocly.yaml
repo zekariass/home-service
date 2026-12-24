@@ -1,0 +1,35 @@
+# Lint rules for the OpenAPI contract (Plan P0.06). `npm run contract:lint` from the repository
+# root, and the `contract` CI job, run `redocly lint` with this file. Rules are those of Redocly's
+# `recommended` set, with the changes below. A warning does not fail the lint, so every rule that
+# protects clients is an error here.
+extends:
+  - recommended
+
+rules:
+  # Examples are what the mock server (Prism) answers and what the documentation shows, so an
+  # example that does not match its own schema misleads every frontend built against it.
+  no-invalid-media-type-examples: error
+  no-invalid-schema-examples: error
+  no-invalid-parameter-examples: error
+  # Generated clients name their functions after operationId and their types after schema names.
+  # Module files are bundled into one document, so a schema name used by two modules would clash.
+  operation-operationId: error
+  operation-operationId-unique: error
+  operation-operationId-url-safe: error
+  component-name-unique: error
+  operation-summary: error
+  operation-tag-defined: error
+  # Errors are RFC 9457 problem details; every operation documents at least one.
+  operation-4xx-response: error
+  operation-4xx-problem-details-rfc7807: error
+  paths-kebab-case: error
+  no-path-trailing-slash: error
+
+  # Identity and access (P0.12) adds the security schemes. Until then no operation can declare
+  # any, and the temporary security configuration denies everything not marked public in the
+  # root file's description. P0.12 sets this back to error.
+  security-defined: off
+  # The licence of the API is the owner's decision; the repository has none yet.
+  info-license: off
+  # The only server listed is local development, on purpose.
+  no-server-example.com: off

@@ -2,7 +2,7 @@
   "name": "home-service",
   "private": true,
   "scripts": {
-    "install:all": "npm --prefix home-mobile install && npm --prefix home-website install",
+    "install:all": "npm --prefix home-mobile install && npm --prefix home-website install && npm --prefix contracts install",
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
     "infra:reset": "docker compose down --volumes",
@@ -15,6 +15,10 @@
     "api:test": "node scripts/mvnw.mjs test",
     "api:build": "node scripts/mvnw.mjs package",
     "check:migrations": "node scripts/check-migrations.mjs",
+    "contract:lint": "npm --prefix contracts run lint",
+    "contract:breaking": "node scripts/check-contract.mjs",
+    "contract:mock": "npm --prefix contracts run mock",
+    "contract:bundle": "npm --prefix contracts run bundle",
     "scripts:test": "node --test \"scripts/*.test.mjs\""
   }
 }

@@ -42,6 +42,8 @@
 		     placeholder syntax as packages/i18n; not managed by Spring Boot. Plain Java with no
 		     dependencies of its own (baseline Java 11), so it runs on Java 25. -->
 		<icu4j.version>79.1</icu4j.version>
+		<!-- Contract check (P0.06): the 3.3.x line is built against Spring Boot 4.2. Test scope only. -->
+		<springdoc.version>3.3.1</springdoc.version>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -233,6 +235,15 @@
 			<groupId>org.threeten</groupId>
 			<artifactId>threeten-extra</artifactId>
 			<version>${threeten-extra.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<!-- Contract check only (ApiContractIntegrationTest): derives the implemented API's OpenAPI
+		     document from the controllers, which the test compares with contracts/openapi/. Test
+		     scope, so the deployed API neither ships nor serves it. -->
+		<dependency>
+			<groupId>org.springdoc</groupId>
+			<artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+			<version>${springdoc.version}</version>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>
