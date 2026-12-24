@@ -12,7 +12,7 @@ import org.jspecify.annotations.Nullable;
  * @param id the message's ID
  * @param source who sent it
  * @param externalEventId the sender's ID for the event
- * @param marketId the market the handler runs in, or {@code null} if the adapter could not tell
+ * @param marketId the market the handler runs in, as the adapter resolved it
  * @param headers the stored (redacted) headers, names in lower case
  * @param payload the stored (redacted) body
  * @param receivedAt when it was stored
@@ -21,7 +21,7 @@ import org.jspecify.annotations.Nullable;
  * @param lastError the last failure, if any
  * @param processedAt when the handler succeeded
  */
-public record WebhookMessage(UUID id, String source, String externalEventId, @Nullable UUID marketId,
+public record WebhookMessage(UUID id, String source, String externalEventId, UUID marketId,
 		Map<String, String> headers,
 		String payload, Instant receivedAt, WebhookStatus status, int attempts, @Nullable String lastError,
 		@Nullable Instant processedAt) {

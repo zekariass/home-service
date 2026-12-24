@@ -17,6 +17,12 @@ package com.homeservice.api.shared.inbox;
  * the message waits that long. The lease does not help either: other instances skip a locked row
  * whether or not its lease has run out. Make outside calls through a dispatch record or an
  * event listener instead, or give them a client timeout well below the execution timeout.
+ * <p>
+ * <b>What the lock covers.</b> The row lock, and the "processed exactly once" guarantee, cover
+ * only the handler's own transaction. Work the handler starts in a {@code REQUIRES_NEW}
+ * transaction commits on its own and is not rolled back with a failed attempt, and work it hands
+ * to another thread ({@code @Async}, an executor) runs outside the lock and may run again on a
+ * retry. Keep both out of handlers, or make them idempotent.
  */
 public interface WebhookHandler {
 

@@ -23,7 +23,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.homeservice.api.shared.id.UuidV7;
-import com.homeservice.api.shared.market.MarketScope;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -73,7 +72,7 @@ class JdbcWebhookInbox implements WebhookInbox {
 			.param("id", id)
 			.param("source", redacted.source())
 			.param("externalEventId", redacted.externalEventId())
-			.param("marketId", redacted.marketId() != null ? redacted.marketId() : MarketScope.current().orElse(null))
+			.param("marketId", redacted.marketId())
 			.param("headers", jsonMapper.writeValueAsString(redacted.headers()))
 			.param("payload", redacted.payload())
 			.param("payloadSha256", payloadSha256)

@@ -13,7 +13,7 @@ import org.jspecify.annotations.Nullable;
  * @param target the record it is about
  * @param action the handler it runs
  * @param marketId the market the handler runs in: the current market when it was scheduled, or
- *     {@code null} for a platform-wide timer
+ *     {@code null} for a timer scheduled through {@link Timers#platformWide()}
  * @param payload the handler's data
  * @param idempotencyKey the key it was scheduled with, if any
  * @param dueAt when it was due

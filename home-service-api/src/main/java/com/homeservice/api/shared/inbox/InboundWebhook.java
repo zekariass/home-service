@@ -2,10 +2,9 @@ package com.homeservice.api.shared.inbox;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.UUID;
-
-import org.jspecify.annotations.Nullable;
 
 /**
  * A webhook as received, before it is stored.
@@ -20,20 +19,17 @@ import org.jspecify.annotations.Nullable;
  *     the charset the sender declares (UTF-8 for the JSON gateways in scope); the inbox stores this
  *     string, after redaction, so the stored body is the decoded text, not the exact received
  *     bytes. The payload hash is taken over its UTF-8 encoding, before redaction
- * @param marketId the market the webhook belongs to, as the adapter resolved it (from the
- *     endpoint or the credentials that verified it); the handler runs in it. If {@code null}, the
- *     current market scope at {@link WebhookInbox#store} is used, and failing that the message is
- *     platform-wide and the handler must resolve the market itself.
+ * @param marketId the market the webhook belongs to, required. The gateway adapter (P0.28)
+ *     resolves it before storing, from the endpoint or the credentials that verified the request;
+ *     the handler runs in it. It cannot be left to the handler: the handler runs inside a
+ *     transaction, where a market scope can no longer be entered. A webhook whose market the
+ *     adapter cannot tell is rejected, not stored.
  */
 public record InboundWebhook(String source, String externalEventId, Map<String, String> headers, String payload,
-		@Nullable UUID marketId) {
-
-	/** A webhook whose market is the current market scope, if any. */
-	public InboundWebhook(String source, String externalEventId, Map<String, String> headers, String payload) {
-		this(source, externalEventId, headers, payload, null);
-	}
+		UUID marketId) {
 
 	public InboundWebhook {
+		Objects.requireNonNull(marketId, "marketId: the adapter must resolve the webhook's market before storing it");
 		if (source.isBlank()) {
 			throw new IllegalArgumentException("source must not be blank");
 		}

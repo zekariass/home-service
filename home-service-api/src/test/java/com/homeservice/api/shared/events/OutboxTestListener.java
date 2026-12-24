@@ -14,7 +14,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
- * Listens to {@link OutboxTestEvent}s the way another module does, and records what happened.
+ * Listens to {@link OutboxTestEvent}s and {@link OutboxPlatformTestEvent}s the way another module does, and records what happened.
  * Test-only bean, found by component scanning of the test classpath.
  */
 @Component
@@ -41,6 +41,15 @@ public class OutboxTestListener {
 	OutboxTestListener(ProcessedEvents processedEvents, JdbcClient jdbc) {
 		this.processedEvents = processedEvents;
 		this.jdbc = jdbc;
+	}
+
+	@ApplicationModuleListener
+	void on(OutboxPlatformTestEvent event) {
+		deliveries.computeIfAbsent(event.eventId(), id -> new AtomicInteger()).incrementAndGet();
+		marketAtDelivery.put(event.eventId(), MarketScope.current());
+		transactionAtDelivery.put(event.eventId(), TransactionSynchronizationManager.isActualTransactionActive());
+		processedEvents.processOnce(CONSUMER, event,
+				() -> sideEffects.computeIfAbsent(event.eventId(), id -> new AtomicInteger()).incrementAndGet());
 	}
 
 	@ApplicationModuleListener

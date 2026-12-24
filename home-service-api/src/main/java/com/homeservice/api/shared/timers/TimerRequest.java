@@ -7,13 +7,15 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A timer to schedule. It belongs to the current market ({@code MarketScope}) when it is
- * scheduled, and its handler runs in that market; scheduled outside a market scope, it is
- * platform-wide.
+ * A timer to schedule. Scheduled through {@link Timers}, it belongs to the current market
+ * ({@code MarketScope}), which is required, and its handler runs in that market; scheduled through
+ * {@link Timers#platformWide()}, it belongs to no market.
  *
  * @param target the record the timer is about
  * @param action the {@link TimerHandler#action()} to run, for example {@code booking.offer.expire}
- * @param dueAt when it is due; kept to the microsecond, the precision PostgreSQL stores
+ * @param dueAt when it is due; kept to the microsecond, the precision PostgreSQL stores. With an
+ *     idempotency key, take it from stored data, not from a fresh {@code clock.instant()}: a
+ *     repeat is compared to the stored due time exactly
  * @param payload small, flat data for the handler; IDs and codes, never personal data
  * @param idempotencyKey optional name of one logical deadline, unique across all timers, for
  *     example {@code billing.invoice.reminder:<invoice id>:1}. Scheduling again with the same key

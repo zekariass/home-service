@@ -5,7 +5,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Publishes {@link OutboxTestEvent}s the way a module's application service does: inside its
+ * Publishes test events the way a module's application service does: inside its
  * transaction. Test-only bean, found by component scanning of the test classpath.
  */
 @Component
@@ -18,7 +18,7 @@ public class OutboxTestPublisher {
 	}
 
 	@Transactional
-	public void publish(OutboxTestEvent event) {
+	public void publish(DomainEvent event) {
 		events.publishEvent(event);
 	}
 

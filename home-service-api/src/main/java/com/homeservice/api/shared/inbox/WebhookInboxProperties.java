@@ -27,9 +27,10 @@ class WebhookInboxProperties {
 	private Duration lease = Duration.ofMinutes(5);
 
 	/**
-	 * The longest a handler's transaction may run, kept shorter than the lease. It is checked only
-	 * when a statement runs: it cannot interrupt a slow outside call, but the next statement after
-	 * the deadline fails, which rolls the handler back and schedules a retry. Illustrative.
+	 * The transaction timeout of one handler run. It is checked only when the next statement runs:
+	 * it cannot interrupt a slow outside call, but the first statement after the deadline (at the
+	 * latest the final "done" update) fails, which rolls the handler back and schedules a retry.
+	 * Must be shorter than the lease, which is checked at startup. Illustrative.
 	 */
 	private Duration executionTimeout = Duration.ofMinutes(4);
 

@@ -10,8 +10,8 @@ CREATE TABLE shared_timer
     target_id       UUID                     NOT NULL,
     -- The registered TimerHandler that runs when the timer is due, for example 'booking.offer.expire'.
     action          TEXT                     NOT NULL,
-    -- The market the handler runs in (entered before its transaction), taken from the market
-    -- scope when the timer was scheduled. NULL for platform-wide timers.
+    -- The market the handler runs in (entered before its transaction): the current market, which
+    -- scheduling requires. NULL only for timers scheduled explicitly through Timers.platformWide().
     market_id       UUID,
     -- Small, flat key-value data for the handler. Never personal data.
     payload         JSONB                    NOT NULL DEFAULT '{}'::jsonb,

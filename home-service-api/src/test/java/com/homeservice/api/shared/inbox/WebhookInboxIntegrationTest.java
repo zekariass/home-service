@@ -1,6 +1,7 @@
 package com.homeservice.api.shared.inbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Clock;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
@@ -69,6 +71,9 @@ class WebhookInboxIntegrationTest {
 	MeterRegistry meterRegistry;
 
 	private final String source = "test-gateway-" + UUID.randomUUID();
+
+	/** The market the test's webhooks belong to, as a gateway adapter would resolve it. */
+	private final UUID market = UuidV7.next();
 
 	private final Map<String, AtomicInteger> processed = new ConcurrentHashMap<>();
 
@@ -197,20 +202,45 @@ class WebhookInboxIntegrationTest {
 
 	@Test
 	void handlerRunsInTheWebhooksMarket() {
-		UUID market = UuidV7.next();
-		UUID scopedAtStore = UuidV7.next();
-		inbox.store(new InboundWebhook(source, "evt-market", Map.of(), "{}", market));
-		MarketScope.run(scopedAtStore, () -> inbox.store(webhook("evt-scope", "{}")));
-		inbox.store(webhook("evt-no-market", "{}"));
+		UUID otherMarket = UuidV7.next();
+		inbox.store(webhook("evt-market", "{}"));
+		// Stored from a request in another market: the message keeps the market the adapter resolved.
+		MarketScope.run(UuidV7.next(), () -> inbox.store(new InboundWebhook(source, "evt-other-market", Map.of(), "{}",
+				otherMarket)));
 		Map<String, Optional<UUID>> marketAtProcessing = new ConcurrentHashMap<>();
-		processor("instance-a", fastRetries(),
-				message -> marketAtProcessing.put(message.externalEventId(), MarketScope.current()))
-			.processWaitingMessages();
+		Map<String, Boolean> transactionAtProcessing = new ConcurrentHashMap<>();
+		processor("instance-a", fastRetries(), message -> {
+			marketAtProcessing.put(message.externalEventId(), MarketScope.current());
+			transactionAtProcessing.put(message.externalEventId(),
+					TransactionSynchronizationManager.isActualTransactionActive());
+		}).processWaitingMessages();
 
 		assertThat(marketAtProcessing).containsEntry("evt-market", Optional.of(market))
-			.containsEntry("evt-scope", Optional.of(scopedAtStore))
-			.containsEntry("evt-no-market", Optional.empty());
+			.containsEntry("evt-other-market", Optional.of(otherMarket));
+		assertThat(transactionAtProcessing).containsEntry("evt-market", true);
 		assertThat(inbox.find(source, "evt-market").orElseThrow().marketId()).isEqualTo(market);
+		assertThat(inbox.find(source, "evt-other-market").orElseThrow().marketId()).isEqualTo(otherMarket);
+	}
+
+	@Test
+	void aWebhookWithoutAMarketIsRejectedBeforeItIsStored() {
+		// The handler runs inside a transaction and cannot enter a market there, so the adapter must
+		// resolve the market first; there is no platform-wide fallback.
+		assertThatNullPointerException()
+			.isThrownBy(() -> new InboundWebhook(source, "evt-no-market", Map.of(), "{}", null))
+			.withMessageContaining("marketId");
+		assertThat(inbox.find(source, "evt-no-market")).isEmpty();
+	}
+
+	@Test
+	void overdueMessagesAreReportedByALagGauge() {
+		WebhookReceipt receipt = inbox.store(webhook("evt-overdue", "{}"));
+		// No processor handles this test's source; make the message an hour overdue.
+		jdbc.sql("UPDATE shared_webhook_inbox SET next_attempt_at = now() - interval '1 hour' WHERE id = :id")
+			.param("id", receipt.messageId())
+			.update();
+
+		assertThat(meterRegistry.get("homeservice.inbox.lag").gauge().value()).isGreaterThanOrEqualTo(3500.0);
 	}
 
 	@Test
@@ -233,7 +263,7 @@ class WebhookInboxIntegrationTest {
 
 		WebhookReceipt receipt = redactingInbox.store(new InboundWebhook(source, "evt-redact",
 				Map.of("Authorization", "Bearer fake-token", "Cookie", "session=fake", "X-Gateway-Signature", "sig"),
-				"{\"account\":\"1000123456789\",\"status\":\"success\"}"));
+				"{\"account\":\"1000123456789\",\"status\":\"success\"}", market));
 
 		WebhookMessage stored = inbox.find(receipt.messageId()).orElseThrow();
 		assertThat(stored.headers()).containsOnlyKeys("x-gateway-signature");
@@ -251,7 +281,8 @@ class WebhookInboxIntegrationTest {
 	}
 
 	private InboundWebhook webhook(String externalEventId, String payload) {
-		return new InboundWebhook(source, externalEventId, Map.of("X-Gateway-Signature", "fake-signature"), payload);
+		return new InboundWebhook(source, externalEventId, Map.of("X-Gateway-Signature", "fake-signature"), payload,
+				market);
 	}
 
 	private WebhookInboxProcessor processor(String name, RetryPolicy retryPolicy, Consumer<WebhookMessage> work) {

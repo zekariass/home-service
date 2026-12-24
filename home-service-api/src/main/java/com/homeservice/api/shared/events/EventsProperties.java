@@ -28,6 +28,13 @@ class EventsProperties {
 	/** Growth of the wait per failed attempt. Illustrative. */
 	private double resubmitMultiplier = 2.0;
 
+	/**
+	 * Most failed publications read per resubmission run, oldest first, before the backoff filter
+	 * picks the due ones. If more than this many are failed at once, newer ones wait until older
+	 * ones are resubmitted or abandoned. Illustrative.
+	 */
+	private int resubmitBatchSize = 1000;
+
 	/** How often old records are purged. Illustrative. */
 	private Duration purgeInterval = Duration.ofHours(1);
 
@@ -78,6 +85,14 @@ class EventsProperties {
 
 	public void setResubmitMultiplier(double resubmitMultiplier) {
 		this.resubmitMultiplier = resubmitMultiplier;
+	}
+
+	public int getResubmitBatchSize() {
+		return resubmitBatchSize;
+	}
+
+	public void setResubmitBatchSize(int resubmitBatchSize) {
+		this.resubmitBatchSize = resubmitBatchSize;
 	}
 
 	public Duration getPurgeInterval() {

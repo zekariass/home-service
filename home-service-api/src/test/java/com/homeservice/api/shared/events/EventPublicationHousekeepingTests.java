@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.modulith.events.CompletedEventPublications;
 import org.springframework.modulith.events.EventPublication;
+import org.springframework.modulith.events.FailedEventPublications;
+import org.springframework.modulith.events.ResubmissionOptions;
 
 import com.homeservice.api.shared.work.RetryPolicy;
 
@@ -38,6 +42,23 @@ class EventPublicationHousekeepingTests {
 			retrying = retrying.plus(BACKOFF.backoffAfter(failedAttempts));
 		}
 		assertThat(retrying).isGreaterThan(Duration.ofHours(8));
+	}
+
+	@Test
+	void readsUpToTheConfiguredBatchOfFailedPublications() {
+		EventsProperties properties = new EventsProperties();
+		properties.setResubmitBatchSize(750);
+		EventPublicationHousekeeping housekeeping = new EventPublicationHousekeeping(
+				mock(FailedEventPublications.class), mock(CompletedEventPublications.class),
+				mock(JdbcProcessedEvents.class), properties, Clock.systemUTC());
+
+		ResubmissionOptions options = housekeeping.resubmissionOptions(LAST_DELIVERY);
+
+		// Spring Modulith reads min(maxInFlight, batchSize) rows before the backoff filter; its default
+		// batch of 100 would let 100 not-yet-due publications hold back every newer one.
+		assertThat(options.getBatchSize()).isEqualTo(750);
+		assertThat(options.getMaxInFlight()).isGreaterThanOrEqualTo(750);
+		assertThat(options.getMinAge()).isZero();
 	}
 
 	private static boolean due(int completionAttempts, Duration sinceLastDelivery) {

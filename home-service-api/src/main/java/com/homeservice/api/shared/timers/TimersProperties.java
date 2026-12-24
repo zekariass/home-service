@@ -24,14 +24,18 @@ class TimersProperties {
 	private int batchSize = 20;
 
 	/**
-	 * How long a claim lasts before another instance may take the timer over. Illustrative.
+	 * How long a claim lasts. When it runs out, another instance may take over a timer that was
+	 * claimed but not started (its instance crashed or stalled). A running handler is never taken
+	 * over, whatever the lease says: its transaction holds the row lock, and claims skip locked
+	 * rows. Illustrative.
 	 */
 	private Duration lease = Duration.ofMinutes(5);
 
 	/**
-	 * The longest a handler's transaction may run, kept shorter than the lease. It is checked only
-	 * when a statement runs: it cannot interrupt a slow outside call, but the next statement after
-	 * the deadline fails, which rolls the handler back and schedules a retry. Illustrative.
+	 * The transaction timeout of one handler run. It is checked only when the next statement runs:
+	 * it cannot interrupt a slow outside call, but the first statement after the deadline (at the
+	 * latest the final "done" update) fails, which rolls the handler back and schedules a retry.
+	 * Must be shorter than the lease, which is checked at startup. Illustrative.
 	 */
 	private Duration executionTimeout = Duration.ofMinutes(4);
 

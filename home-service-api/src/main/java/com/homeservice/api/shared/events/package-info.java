@@ -2,9 +2,12 @@
  * Domain events between modules, through a transactional outbox, and idempotent consumers
  * (Design §15.8, §15.2).
  * <p>
- * <b>Publishing.</b> A module defines its events as records implementing
- * {@link com.homeservice.api.shared.events.DomainEvent} in its published API, and publishes them
- * with Spring's {@code ApplicationEventPublisher} inside the transaction that changes its state:
+ * <b>Publishing.</b> A module defines its events as records in its published API, each
+ * implementing {@link com.homeservice.api.shared.events.MarketEvent} (it happened in a market:
+ * nearly every event) or {@link com.homeservice.api.shared.events.PlatformEvent} (it belongs to no
+ * market); {@link com.homeservice.api.shared.events.DomainEvent} is sealed to these two. It
+ * publishes them with Spring's {@code ApplicationEventPublisher} inside the transaction that
+ * changes its state:
  * <pre>{@code
  * @Transactional
  * public void accept(OfferId id) {
@@ -20,9 +23,10 @@
  * <p>
  * <b>Listening.</b> Another module listens with {@code @ApplicationModuleListener} (asynchronous,
  * after commit, in its own transaction). The listener runs in the event's
- * {@link com.homeservice.api.shared.events.DomainEvent#marketId() market}, entered before that
- * transaction starts, so its JPA queries are scoped as usual. The publication is marked complete in that transaction,
- * so a listener that throws is retried later. Because delivery is at least once, every listener
+ * {@link com.homeservice.api.shared.events.MarketEvent#marketId() market}, entered before that
+ * transaction starts, so its JPA queries are scoped as usual; a platform event's listener runs
+ * without a market, and a listener on anything that is not a {@code DomainEvent} fails. The
+ * publication is marked complete in that transaction, so a listener that throws is retried later. Because delivery is at least once, every listener
  * records its work through {@link com.homeservice.api.shared.events.ProcessedEvents}:
  * <pre>{@code
  * @ApplicationModuleListener
@@ -35,7 +39,9 @@
  * (SMS, gateway) is not covered by the transaction: make it with the event ID as the provider's
  * idempotency key, or after committing a dispatch record (see {@code ProcessedEvents}).
  * <p>
- * Events carry IDs, not personal data or whole aggregates: they are stored as JSON.
+ * Events carry IDs, not personal data or whole aggregates: they are stored as JSON. The
+ * {@code homeservice.events.failed} and {@code homeservice.events.abandoned} gauges report the
+ * resubmission backlog and the publications that gave up.
  */
 @NamedInterface("events")
 @NullMarked

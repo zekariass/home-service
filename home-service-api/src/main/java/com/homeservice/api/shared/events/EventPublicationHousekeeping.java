@@ -23,8 +23,16 @@ import com.homeservice.api.shared.work.RetryPolicy;
  * dependency outage of half an hour or more is survived.
  * <p>
  * This is infrastructure housekeeping, not a business deadline, so it uses {@code @Scheduled}.
- * Every instance runs it; a publication resubmitted by two instances at once is delivered twice,
- * which idempotent consumers ({@link ProcessedEvents}) absorb.
+ * Every instance runs it. Spring Modulith marks a publication {@code RESUBMITTED} with a
+ * conditional update (only if it is not already {@code RESUBMITTED}) before delivering it, so when
+ * two instances pick the same failed publication only one of them delivers it. A duplicate is still
+ * possible if a delivery fails again between one instance's read and the other's update; idempotent
+ * consumers ({@link ProcessedEvents}) absorb it.
+ * <p>
+ * <b>Batch cap.</b> Each run reads at most {@code homeservice.events.resubmit-batch-size} failed
+ * publications, oldest first, and only then applies the backoff filter. If more are failed at
+ * once, newer publications that are already due wait behind older ones that are not, until those
+ * are resubmitted or abandoned; the {@code homeservice.events.failed} gauge shows the backlog.
  */
 class EventPublicationHousekeeping {
 
@@ -62,9 +70,15 @@ class EventPublicationHousekeeping {
 			return;
 		}
 		Instant now = clock.instant();
-		failedPublications.resubmit(ResubmissionOptions.defaults()
+		failedPublications.resubmit(resubmissionOptions(now));
+	}
+
+	/** What one run resubmits: up to the batch size of the oldest failed publications, if due. */
+	ResubmissionOptions resubmissionOptions(Instant now) {
+		return ResubmissionOptions.defaults()
 			.withMinAge(Duration.ZERO)
-			.withFilter(publication -> isDueForResubmission(publication, now, backoff)));
+			.withBatchSize(properties.getResubmitBatchSize())
+			.withFilter(publication -> isDueForResubmission(publication, now, backoff));
 	}
 
 	/**

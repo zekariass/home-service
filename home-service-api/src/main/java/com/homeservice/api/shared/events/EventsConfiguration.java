@@ -55,4 +55,12 @@ class EventsConfiguration {
 				"SELECT count(*) FROM event_publication WHERE status = 'ABANDONED'"));
 	}
 
+	/** The resubmission backlog: a growing value means a listener keeps failing. */
+	@Bean
+	SmartInitializingSingleton failedPublicationsGauge(ObjectProvider<MeterRegistry> registry, JdbcClient jdbc) {
+		return () -> registry.ifAvailable(meters -> StuckWorkGauge.register(meters, "homeservice.events.failed",
+				"Event publications whose listener failed and that wait for resubmission", jdbc,
+				"SELECT count(*) FROM event_publication WHERE status = 'FAILED'"));
+	}
+
 }

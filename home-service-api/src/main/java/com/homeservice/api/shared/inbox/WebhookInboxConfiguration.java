@@ -50,6 +50,17 @@ class WebhookInboxConfiguration {
 				"SELECT count(*) FROM shared_webhook_inbox WHERE status = 'DEAD'"));
 	}
 
+	/** How far behind the inbox processors are; uses the due index. */
+	@Bean
+	SmartInitializingSingleton webhookLagGauge(ObjectProvider<MeterRegistry> registry, JdbcClient jdbc) {
+		return () -> registry.ifAvailable(meters -> StuckWorkGauge.register(meters, "homeservice.inbox.lag",
+				"How overdue the oldest waiting inbox message is (database time); 0 when none is due", "seconds",
+				jdbc, """
+				SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(next_attempt_at)), 0) FROM shared_webhook_inbox
+				WHERE status = 'RECEIVED' AND next_attempt_at <= now()
+				"""));
+	}
+
 	static QueueWorker.Settings settings(WebhookInboxProperties properties, String workerId) {
 		return new QueueWorker.Settings(workerId, properties.getPollInterval(), properties.getBatchSize(),
 				properties.getLease(), properties.getExecutionTimeout(), properties.getRetry().toPolicy(),

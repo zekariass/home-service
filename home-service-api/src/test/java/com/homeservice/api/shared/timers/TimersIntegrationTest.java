@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -37,6 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.market.MarketScopeRequiredException;
 import com.homeservice.api.shared.work.DurableWorkQueue;
 import com.homeservice.api.shared.work.QueueWorker;
 import com.homeservice.api.shared.work.RetryPolicy;
@@ -48,6 +50,9 @@ import io.micrometer.core.instrument.MeterRegistry;
  * Durable, cluster-safe timers (Design §15.8). Each test runs its own scheduler instances (as
  * separate API instances would) against the shared test database, with handlers for actions only
  * that test uses, so the application's own scheduler never takes its timers.
+ * <p>
+ * The mechanics tests use platform-wide timers ({@link Timers#platformWide()}), which need no
+ * market scope; the market tests use the market view, {@code marketTimers}.
  */
 @IntegrationTest
 class TimersIntegrationTest {
@@ -57,7 +62,9 @@ class TimersIntegrationTest {
 	private static final RetryPolicy FAST_RETRIES = new RetryPolicy(3, Duration.ZERO, Duration.ZERO, 1.0);
 
 	@Autowired
-	Timers timers;
+	Timers marketTimers;
+
+	private Timers timers;
 
 	@Autowired
 	DurableWorkQueue<Timer> timerQueue;
@@ -79,6 +86,11 @@ class TimersIntegrationTest {
 	private final String action = "test.timers." + UUID.randomUUID();
 
 	private final Map<UUID, AtomicInteger> firings = new ConcurrentHashMap<>();
+
+	@BeforeEach
+	void usePlatformWideTimers() {
+		timers = marketTimers.platformWide();
+	}
 
 	@AfterEach
 	void stopSchedulers() {
@@ -104,7 +116,7 @@ class TimersIntegrationTest {
 	@Test
 	void handlerRunsInTheMarketTheTimerWasScheduledIn() {
 		UUID market = UuidV7.next();
-		UUID scoped = MarketScope.call(market, () -> timers.schedule(request(clock.instant())).id());
+		UUID scoped = MarketScope.call(market, () -> marketTimers.schedule(request(clock.instant())).id());
 		UUID platformWide = timers.schedule(request(clock.instant())).id();
 		Map<UUID, Optional<UUID>> marketAtFiring = new ConcurrentHashMap<>();
 		Map<UUID, Boolean> transactionActive = new ConcurrentHashMap<>();
@@ -115,7 +127,7 @@ class TimersIntegrationTest {
 
 		scheduler.fireDueTimers();
 
-		assertThat(timers.find(scoped).orElseThrow().marketId()).isEqualTo(market);
+		assertThat(MarketScope.call(market, () -> marketTimers.find(scoped)).orElseThrow().marketId()).isEqualTo(market);
 		assertThat(timers.find(platformWide).orElseThrow().marketId()).isNull();
 		assertThat(marketAtFiring).containsEntry(scoped, Optional.of(market))
 			.containsEntry(platformWide, Optional.empty());
@@ -226,7 +238,7 @@ class TimersIntegrationTest {
 	}
 
 	@Test
-	void handlerOutlivingItsLeaseKeepsTheTimerAndFiresOnce() throws Exception {
+	void handlerOutlivingItsLeaseIsNeverTakenOverAndItsExecutionTimeoutRollsItBack() throws Exception {
 		UUID id = timers.schedule(request(clock.instant())).id();
 		TimerTarget followUp = TimerTarget.of("test.follow-up", UUID.randomUUID());
 		CountDownLatch handlerStarted = new CountDownLatch(1);
@@ -234,17 +246,19 @@ class TimersIntegrationTest {
 		AtomicInteger invocations = new AtomicInteger();
 		Consumer<Timer> work = timer -> {
 			if (invocations.incrementAndGet() == 1) {
+				// A slow outside call: the transaction timeout cannot interrupt it.
 				handlerStarted.countDown();
 				waitFor(releaseHandler);
 			}
-			// The handler's database effect: exactly one of these may ever commit.
+			// The handler's database effect: it may commit only with the attempt that fires the timer.
 			timers.schedule(TimerRequest.of(followUp, action, clock.instant().plus(Duration.ofDays(1))));
 		};
-		Duration shortLease = Duration.ofSeconds(1);
+		Duration lease = Duration.ofSeconds(2);
+		Duration executionTimeout = Duration.ofSeconds(1);
 		TimerScheduler first = new TimerScheduler(timerQueue, List.of(handler(action, work)),
-				settings("instance-a", defaultRetries(), 1, shortLease), false);
+				settings("instance-a", defaultRetries(), 1, lease, executionTimeout), false);
 		TimerScheduler second = new TimerScheduler(timerQueue, List.of(handler(action, work)),
-				settings("instance-b", defaultRetries(), 1, shortLease), false);
+				settings("instance-b", defaultRetries(), 1, lease, executionTimeout), false);
 		ExecutorService pool = Executors.newSingleThreadExecutor();
 		try {
 			Future<Integer> firstRun = pool.submit(first::fireDueTimers);
@@ -264,9 +278,23 @@ class TimersIntegrationTest {
 			pool.shutdownNow();
 		}
 
+		// The handler's first statement after its execution timeout failed, so the attempt was
+		// rolled back and a retry scheduled; nothing it did was committed.
+		Timer retried = timers.find(id).orElseThrow();
+		assertThat(retried.status()).isEqualTo(TimerStatus.SCHEDULED);
+		assertThat(retried.attempts()).isEqualTo(1);
+		assertThat(retried.lastError()).containsIgnoringCase("timed out");
+		assertThat(timers.findByTarget(followUp)).as("the timed-out attempt was rolled back").isEmpty();
+
+		// Once the backoff has passed, the retry fires it, once.
+		jdbc.sql("UPDATE shared_timer SET next_attempt_at = :now WHERE id = :id")
+			.param("now", SqlTimestamps.timestamp(clock.instant()))
+			.param("id", id)
+			.update();
+		assertThat(second.fireDueTimers()).isEqualTo(1);
 		assertThat(status(id)).isEqualTo(TimerStatus.FIRED);
 		assertThat(timers.findByTarget(followUp)).as("the handler's effect committed once").hasSize(1);
-		assertThat(invocations).hasValue(1);
+		assertThat(invocations).hasValue(2);
 	}
 
 	@Test
@@ -522,6 +550,86 @@ class TimersIntegrationTest {
 					false));
 	}
 
+	@Test
+	void theMarketViewRequiresAMarketScope() {
+		TimerTarget target = TimerTarget.of("test.offer", UUID.randomUUID());
+
+		assertThatExceptionOfType(MarketScopeRequiredException.class)
+			.isThrownBy(() -> marketTimers.schedule(request(clock.instant())));
+		assertThatExceptionOfType(MarketScopeRequiredException.class)
+			.isThrownBy(() -> marketTimers.find(UUID.randomUUID()));
+		assertThatExceptionOfType(MarketScopeRequiredException.class)
+			.isThrownBy(() -> marketTimers.findByTarget(target));
+		assertThatExceptionOfType(MarketScopeRequiredException.class)
+			.isThrownBy(() -> marketTimers.findDue(clock.instant(), 10));
+		assertThatExceptionOfType(MarketScopeRequiredException.class)
+			.isThrownBy(() -> marketTimers.cancel(UUID.randomUUID()));
+		assertThatExceptionOfType(MarketScopeRequiredException.class).isThrownBy(() -> marketTimers.cancel(target, action));
+		assertThatExceptionOfType(MarketScopeRequiredException.class)
+			.isThrownBy(() -> marketTimers.reschedule(UUID.randomUUID(), clock.instant()));
+		assertThat(timers.findByTarget(target)).as("nothing was stored as platform-wide").isEmpty();
+	}
+
+	@Test
+	void aMarketCannotSeeOrChangeAnotherMarketsTimers() {
+		UUID marketA = UuidV7.next();
+		UUID marketB = UuidV7.next();
+		TimerTarget target = TimerTarget.of("test.offer", UUID.randomUUID());
+		Instant due = clock.instant().minusSeconds(1);
+		Timer timerOfA = MarketScope.call(marketA, () -> marketTimers.schedule(TimerRequest.of(target, action, due)));
+
+		MarketScope.run(marketB, () -> {
+			assertThat(marketTimers.find(timerOfA.id())).isEmpty();
+			assertThat(marketTimers.findByTarget(target)).isEmpty();
+			assertThat(marketTimers.findDue(clock.instant(), 10_000)).extracting(Timer::id).doesNotContain(timerOfA.id());
+			assertThat(marketTimers.cancel(timerOfA.id())).isFalse();
+			assertThat(marketTimers.cancel(target, action)).isZero();
+			assertThatIllegalArgumentException().isThrownBy(() -> marketTimers.reschedule(timerOfA.id(), due));
+		});
+		assertThat(timers.find(timerOfA.id())).as("the platform-wide view sees no market timers").isEmpty();
+		assertThat(timers.cancel(target, action)).isZero();
+
+		MarketScope.run(marketA, () -> {
+			assertThat(marketTimers.find(timerOfA.id())).map(Timer::status).contains(TimerStatus.SCHEDULED);
+			assertThat(marketTimers.findByTarget(target)).extracting(Timer::id).containsExactly(timerOfA.id());
+			assertThat(marketTimers.findDue(clock.instant(), 10_000)).extracting(Timer::id).contains(timerOfA.id());
+		});
+	}
+
+	@Test
+	void theMarketViewSeesNoPlatformWideTimers() {
+		TimerTarget target = TimerTarget.of("test.platform-job", UUID.randomUUID());
+		Timer platformTimer = timers.schedule(TimerRequest.of(target, action, clock.instant().plusSeconds(60)));
+
+		MarketScope.run(UuidV7.next(), () -> {
+			assertThat(marketTimers.find(platformTimer.id())).isEmpty();
+			assertThat(marketTimers.cancel(platformTimer.id())).isFalse();
+			// The platform-wide view works inside a market scope too, and only on platform-wide timers.
+			assertThat(marketTimers.platformWide().find(platformTimer.id())).isPresent();
+		});
+		assertThat(status(platformTimer.id())).isEqualTo(TimerStatus.SCHEDULED);
+	}
+
+	@Test
+	void aKeyUsedInAnotherMarketIsAConflict() {
+		TimerTarget target = TimerTarget.of("test.invoice", UUID.randomUUID());
+		Instant due = clock.instant().plus(Duration.ofDays(3));
+		TimerRequest request = TimerRequest.of(target, action, due).withIdempotencyKey(action + ":" + target.id());
+		MarketScope.call(UuidV7.next(), () -> marketTimers.schedule(request));
+
+		assertThatExceptionOfType(TimerKeyConflictException.class)
+			.isThrownBy(() -> MarketScope.call(UuidV7.next(), () -> marketTimers.schedule(request)));
+		assertThatExceptionOfType(TimerKeyConflictException.class).isThrownBy(() -> timers.schedule(request));
+	}
+
+	@Test
+	void overdueTimersAreReportedByALagGauge() {
+		// No scheduler handles this test's action, so the timer stays an hour overdue.
+		timers.schedule(request(clock.instant().minus(Duration.ofHours(1))));
+
+		assertThat(meterRegistry.get("homeservice.timers.lag").gauge().value()).isGreaterThanOrEqualTo(3500.0);
+	}
+
 	private TimerRequest request(Instant dueAt) {
 		return TimerRequest.of(TimerTarget.of("test.record", UUID.randomUUID()), action, dueAt);
 	}
@@ -546,12 +654,13 @@ class TimersIntegrationTest {
 	}
 
 	private static QueueWorker.Settings settings(String name, RetryPolicy retryPolicy, int batchSize) {
-		return settings(name, retryPolicy, batchSize, Duration.ofMinutes(1));
+		return settings(name, retryPolicy, batchSize, Duration.ofMinutes(1), Duration.ofSeconds(30));
 	}
 
-	private static QueueWorker.Settings settings(String name, RetryPolicy retryPolicy, int batchSize, Duration lease) {
+	private static QueueWorker.Settings settings(String name, RetryPolicy retryPolicy, int batchSize, Duration lease,
+			Duration executionTimeout) {
 		return new QueueWorker.Settings(QueueWorker.newWorkerId(name), Duration.ofMillis(20), batchSize, lease,
-				Duration.ofSeconds(30), retryPolicy, Duration.ofSeconds(10));
+				executionTimeout, retryPolicy, Duration.ofSeconds(10));
 	}
 
 	private static RetryPolicy defaultRetries() {
@@ -578,8 +687,12 @@ class TimersIntegrationTest {
 		firings.computeIfAbsent(timer.id(), id -> new AtomicInteger()).incrementAndGet();
 	}
 
+	/** A timer's status, in any market. */
 	private TimerStatus status(UUID id) {
-		return timers.find(id).orElseThrow().status();
+		return TimerStatus.valueOf(jdbc.sql("SELECT status FROM shared_timer WHERE id = :id")
+			.param("id", id)
+			.query(String.class)
+			.single());
 	}
 
 	private int countInStatus(List<UUID> ids, TimerStatus status) {

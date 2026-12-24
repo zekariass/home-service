@@ -10,7 +10,9 @@
  * captured request cannot be replayed later. The inbox does neither; it trusts what it is given.
  * The controller then calls {@link com.homeservice.api.shared.inbox.WebhookInbox#store} with the
  * source, the sender's own per-event ID (not a payment or transaction reference), the headers worth
- * keeping and the raw body, and answers 2xx as soon as it returns. It does no other work. A
+ * keeping, the raw body and the webhook's market, and answers 2xx as soon as it returns. The market
+ * is required: the controller resolves it from the endpoint or the credentials that verified the
+ * request, because the handler runs inside a transaction and can no longer enter one. It does no other work. A
  * redelivered webhook (same source and event ID) is stored once and reported as a duplicate; one
  * whose body differs is also flagged and logged. The controller still answers 2xx.
  * <p>
@@ -21,10 +23,11 @@
  * <p>
  * <b>Processing.</b> Register one {@link com.homeservice.api.shared.inbox.WebhookHandler} bean per
  * source. It runs in the message's market (entered before its transaction starts), inside the
- * transaction that marks the message processed, so its database
- * changes commit exactly once; if it throws, they roll back and the message is retried with
- * backoff, then marked {@code DEAD} after the configured number of attempts. Handlers must
- * tolerate events arriving out of order and late.
+ * transaction that marks the message processed, so its database changes commit exactly once; if
+ * it throws, they roll back and the message is retried with backoff, then marked {@code DEAD}
+ * after the configured number of attempts. Handlers must tolerate events arriving out of order
+ * and late. The {@code homeservice.inbox.dead} and {@code homeservice.inbox.lag} gauges report
+ * dead messages and how overdue the oldest waiting one is.
  */
 @NamedInterface("inbox")
 @NullMarked

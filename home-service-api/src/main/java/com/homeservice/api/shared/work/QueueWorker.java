@@ -36,12 +36,27 @@ public final class QueueWorker<T> {
 	 * @param pollInterval wait between polls when there is no more due work
 	 * @param batchSize most items claimed per poll
 	 * @param lease how long a claim lasts
-	 * @param executionTimeout transaction timeout of one item; shorter than the lease
+	 * @param executionTimeout transaction timeout of one item, in whole seconds (at least one);
+	 *     shorter than the lease. It is checked only when a statement runs (see
+	 *     {@link DurableWorkQueue#execute})
 	 * @param retryPolicy retries and backoff for failing items
 	 * @param shutdownTimeout how long {@link #stop()} waits for the item in progress
+	 * @throws IllegalArgumentException at startup if the execution timeout is not shorter than the
+	 *     lease, or the batch size is not positive
 	 */
 	public record Settings(String workerId, Duration pollInterval, int batchSize, Duration lease,
 			Duration executionTimeout, RetryPolicy retryPolicy, Duration shutdownTimeout) {
+
+		public Settings {
+			if (batchSize < 1) {
+				throw new IllegalArgumentException(workerId + ": batch size must be positive, was " + batchSize);
+			}
+			if (executionTimeout.compareTo(Duration.ofSeconds(1)) < 0 || executionTimeout.compareTo(lease) >= 0) {
+				throw new IllegalArgumentException(workerId + ": execution timeout " + executionTimeout
+						+ " must be at least one second and shorter than the lease " + lease);
+			}
+		}
+
 	}
 
 	private final DurableWorkQueue<T> queue;

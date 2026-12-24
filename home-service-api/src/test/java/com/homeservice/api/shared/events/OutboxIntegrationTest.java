@@ -17,6 +17,8 @@ import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 /**
  * The transactional outbox (Design §15.8): events are stored with the publishing transaction,
  * delivered after it commits, never delivered for a rollback, retried when a listener fails, and
@@ -39,6 +41,9 @@ class OutboxIntegrationTest {
 	@Autowired
 	JdbcClient jdbc;
 
+	@Autowired
+	MeterRegistry meterRegistry;
+
 	@Test
 	void eventIsDeliveredAfterTheTransactionCommits() {
 		OutboxTestEvent event = OutboxTestEvent.create();
@@ -57,7 +62,7 @@ class OutboxIntegrationTest {
 	void listenerRunsInTheEventsMarketInsideItsTransaction() {
 		UUID market = UuidV7.next();
 		OutboxTestEvent scoped = OutboxTestEvent.inMarket(market);
-		OutboxTestEvent platformWide = OutboxTestEvent.create();
+		OutboxPlatformTestEvent platformWide = OutboxPlatformTestEvent.create();
 
 		// Published from a request in another market: the listener follows the event, not the publisher.
 		MarketScope.run(UuidV7.next(), () -> publisher.publish(scoped));
@@ -71,6 +76,7 @@ class OutboxIntegrationTest {
 		assertThat(listener.marketAtDelivery(scoped.eventId())).contains(market);
 		assertThat(listener.transactionAtDelivery(scoped.eventId())).isTrue();
 		assertThat(listener.marketAtDelivery(platformWide.eventId())).isEmpty();
+		assertThat(listener.transactionAtDelivery(platformWide.eventId())).isTrue();
 	}
 
 	@Test
@@ -98,12 +104,16 @@ class OutboxIntegrationTest {
 
 		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(status(event.eventId())).isEqualTo("FAILED"));
 		assertThat(listener.sideEffects(event.eventId())).isZero();
+		assertThat(meterRegistry.get("homeservice.events.failed").gauge().value()).isGreaterThanOrEqualTo(1.0);
 
+		// Resubmitted from a thread with no market scope: the listener still runs in the event's market.
 		failedPublications.resubmit(ResubmissionOptions.defaults().withMinAge(Duration.ZERO));
 
 		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(status(event.eventId())).isEqualTo("COMPLETED"));
 		assertThat(listener.deliveries(event.eventId())).isEqualTo(2);
 		assertThat(listener.sideEffects(event.eventId())).isEqualTo(1);
+		assertThat(listener.marketAtDelivery(event.eventId())).contains(event.marketId());
+		assertThat(listener.transactionAtDelivery(event.eventId())).isTrue();
 	}
 
 	@Test
