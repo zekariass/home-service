@@ -84,7 +84,7 @@ formatTimeWithEthiopianLocalTime('am', time); // "2:00 ጥዋት (08:00)"
 | `formatTimeWithEthiopianLocalTime` | Both conventions, so the time cannot be misread |
 | `formatTwelveHourTime`, `formatEthiopianLocalTime`, `ethiopianMonthName`, `ethiopianDayPeriodName` | The parts on their own |
 
-Only Gregorian dates from 1900-01-01 to 2199-12-31 convert; others throw a `RangeError`, as in the backend. The Amharic names are CLDR 49.1's, the same as the backend's, and `needs-review`. The Amharic time layout and the date-with-Gregorian layout copy the backend's placeholders and are open questions (PR #10, issue #24).
+Only Gregorian dates from 1900-01-01 to 2199-12-31 convert; others throw a `RangeError`, as in the backend. The Amharic names are CLDR 49.1's, the same as the backend's, and `needs-review`. The Amharic time layout and the date-with-Gregorian layout copy the backend's placeholders and are open questions (PR #10, issue #24). `wallClockAt` and `formatEthiopianDateWithGregorian` rely on `Intl.DateTimeFormat` features Hermes does not document; `wallClockAt` checks the engine's answer and throws rather than show a wrong date, but both must be verified on iOS and Android before the mobile app uses them ([#45](https://github.com/zekariass/home-service/issues/45)).
 
 ## Checks
 

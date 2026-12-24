@@ -13,13 +13,19 @@ import {
   ethiopianFromGregorian,
   ethiopianLocalTime,
   ethiopianMonthName,
+  formatTimeWithEthiopianLocalTime,
   gregorianFromEthiopian,
   isEthiopianLeapYear,
   toEthiopianLocalTime,
-  formatTimeWithEthiopianLocalTime,
 } from '../src/index';
 
-import { asDayOfWeek, asDayPeriod, calendarVectors as vectors, section } from './ethiopian-calendar-vectors';
+import {
+  asDayOfWeek,
+  asDayPeriod,
+  calendarVectors as vectors,
+  section,
+  SUPPORTED_SCHEMA_VERSION,
+} from './ethiopian-calendar-vectors';
 
 const dateConversions = section(vectors.dateConversions, 'dateConversions');
 const localTimes = section(vectors.localTimes, 'localTimes');
@@ -112,6 +118,10 @@ describe('shared vectors: dayPeriods', () => {
 });
 
 describe('shared vectors: the file itself', () => {
+  it('has the schema version these tests read', () => {
+    expect(vectors.schemaVersion).toBe(SUPPORTED_SCHEMA_VERSION);
+  });
+
   it('every cited source is declared', () => {
     const declared = new Set(section(vectors.sources, 'sources').map((s) => s.id));
     for (const vector of [...dateConversions, ...localTimes, ...monthNames, ...dayPeriods]) {

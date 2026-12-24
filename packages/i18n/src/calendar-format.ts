@@ -14,13 +14,13 @@ import {
   gregorianFromEthiopian,
   toEthiopianLocalTime,
   toWallClockTime,
-  twoDigits,
   type EthiopianDate,
   type EthiopianDayPeriod,
   type IsoDate,
   type WallClockTime,
 } from './calendar';
-import { createTranslator, type Locale } from './translator';
+import { plainSpaces, twoDigits } from './text';
+import { createTranslator, isLocale, type Locale, type Translator } from './translator';
 
 /**
  * How each language shows a time with its Ethiopian local time. English puts the international
@@ -59,6 +59,40 @@ const MONTH_KEYS = [
   'month.13',
 ] as const;
 
+/** A RangeError, like the rest of this module, for a locale the package has no messages for. */
+function requireLocale(locale: Locale): Locale {
+  if (!isLocale(locale)) {
+    throw new RangeError(`Unsupported locale ${String(locale)}`);
+  }
+  return locale;
+}
+
+function messages(locale: Locale): Translator<'calendar'> {
+  return createTranslator(requireLocale(locale), 'calendar');
+}
+
+const gregorianDateFormatters = new Map<Locale, Intl.DateTimeFormat>();
+
+/**
+ * The engine's long Gregorian date format for a language, one per language. Hermes (Expo) does
+ * not document `dateStyle`, and on iOS ignores `numberingSystem` and does not recognise
+ * `calendar: 'gregory'`: verify on a device before mobile uses this
+ * (https://github.com/zekariass/home-service/issues/45).
+ */
+function gregorianDateFormatter(locale: Locale): Intl.DateTimeFormat {
+  let formatter = gregorianDateFormatters.get(locale);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      dateStyle: 'long',
+      calendar: 'gregory',
+      numberingSystem: 'latn',
+      timeZone: 'UTC',
+    });
+    gregorianDateFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /**
  * The name of an Ethiopian month, for example "Meskerem" or "መስከረም".
  * @param month 1 (Meskerem) to 13 (Pagume)
@@ -69,7 +103,7 @@ export function ethiopianMonthName(locale: Locale, month: number): string {
   if (key === undefined) {
     throw new RangeError(`Invalid Ethiopian month ${month}: must be 1 to 13`);
   }
-  return createTranslator(locale, 'calendar')(key);
+  return messages(locale)(key);
 }
 
 /** The name of a day period, for example "morning" or "ጥዋት". */
@@ -78,7 +112,7 @@ export function ethiopianDayPeriodName(locale: Locale, dayPeriod: EthiopianDayPe
   if (key === undefined) {
     throw new RangeError(`Invalid day period ${String(dayPeriod)}`);
   }
-  return createTranslator(locale, 'calendar')(key);
+  return messages(locale)(key);
 }
 
 /**
@@ -93,7 +127,7 @@ export function formatEthiopianDate(locale: Locale, date: IsoDate | EthiopianDat
   }
   const ethiopian = typeof date === 'string' ? ethiopianFromGregorian(date) : date;
   // Day and year as text: ICU would group the year's digits ("2,019").
-  return createTranslator(locale, 'calendar')('date.ethiopian', {
+  return messages(locale)('date.ethiopian', {
     month: ethiopianMonthName(locale, ethiopian.month),
     day: String(ethiopian.day),
     year: String(ethiopian.year),
@@ -111,13 +145,8 @@ export function formatEthiopianDate(locale: Locale, date: IsoDate | EthiopianDat
 export function formatEthiopianDateWithGregorian(locale: Locale, date: IsoDate): string {
   const ethiopianDate = formatEthiopianDate(locale, date);
   const [year, month, day] = date.split('-').map(Number) as [number, number, number];
-  const gregorianDate = new Intl.DateTimeFormat(locale, {
-    dateStyle: 'long',
-    calendar: 'gregory',
-    numberingSystem: 'latn',
-    timeZone: 'UTC',
-  }).format(new Date(Date.UTC(year, month - 1, day)));
-  return createTranslator(locale, 'calendar')('date.ethiopianWithGregorian', {
+  const gregorianDate = gregorianDateFormatter(locale).format(new Date(Date.UTC(year, month - 1, day)));
+  return messages(locale)('date.ethiopianWithGregorian', {
     ethiopianDate,
     gregorianDate: plainSpaces(gregorianDate),
   });
@@ -131,7 +160,7 @@ export function formatEthiopianDateWithGregorian(locale: Locale, date: IsoDate):
 export function formatTwelveHourTime(locale: Locale, time: WallClockTime | string): string {
   const { hour, minute } = toWallClockTime(time);
   const twelve = hour % 12;
-  return createTranslator(locale, 'calendar')('time.twelveHour', {
+  return messages(locale)('time.twelveHour', {
     time: `${twelve === 0 ? 12 : twelve}:${twoDigits(minute)}`,
     meridiem: hour < 12 ? 'am' : 'pm',
   });
@@ -143,7 +172,7 @@ export function formatTwelveHourTime(locale: Locale, time: WallClockTime | strin
  */
 export function formatEthiopianLocalTime(locale: Locale, time: WallClockTime | string): string {
   const local = toEthiopianLocalTime(time);
-  return createTranslator(locale, 'calendar')('time.localWithDayPeriod', {
+  return messages(locale)('time.localWithDayPeriod', {
     time: `${local.hour}:${twoDigits(local.minute)}`,
     dayPeriod: ethiopianDayPeriodName(locale, local.dayPeriod),
   });
@@ -157,7 +186,7 @@ export function formatEthiopianLocalTime(locale: Locale, time: WallClockTime | s
 export function formatTimeWithEthiopianLocalTime(locale: Locale, time: WallClockTime | string): string {
   const wallClock = toWallClockTime(time);
   const local = toEthiopianLocalTime(wallClock);
-  const layout = TIME_LAYOUT[locale];
+  const layout = TIME_LAYOUT[requireLocale(locale)];
   const internationalTime =
     layout.internationalClock === 'twelveHour'
       ? formatTwelveHourTime(locale, wallClock)
@@ -165,13 +194,5 @@ export function formatTimeWithEthiopianLocalTime(locale: Locale, time: WallClock
   const localTime = layout.localDayPeriod
     ? formatEthiopianLocalTime(locale, wallClock)
     : `${local.hour}:${twoDigits(local.minute)}`;
-  return createTranslator(locale, 'calendar')('time.withLocal', { internationalTime, localTime });
-}
-
-/**
- * CLDR puts no-break spaces (U+202F, U+00A0) in some formats. They are replaced, as the backend
- * does, so a text copied into an SMS stays in the GSM 7-bit alphabet.
- */
-function plainSpaces(text: string): string {
-  return text.replace(/[\u202f\u00a0]/g, ' ');
+  return messages(locale)('time.withLocal', { internationalTime, localTime });
 }

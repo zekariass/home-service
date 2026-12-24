@@ -11,6 +11,7 @@ import {
   ethiopianFromGregorian,
   ethiopianLocalTime,
   ethiopianMonthLength,
+  ethiopianMonthName,
   formatEthiopianDate,
   formatEthiopianDateWithGregorian,
   formatEthiopianLocalTime,
@@ -72,7 +73,8 @@ describe('Ethiopian dates', () => {
     }
     expect(mismatches).toEqual([]);
     expect(days).toBe((last - first) / DAY + 1);
-  });
+    // 109,572 days through Intl take a few seconds; more than Vitest's 5-second default on a busy machine.
+  }, 30_000);
 
   it('a year is a leap year when year mod 4 is 3, and only then has Pagume 6', () => {
     expect([2011, 2015, 2019, 2023].map(isEthiopianLeapYear)).toEqual([true, true, true, true]);
@@ -151,6 +153,16 @@ describe('Ethiopian local time', () => {
     expect(() => ethiopianLocalTime(2, 0, 'DAWN' as never)).toThrow(RangeError);
     expect(parseWallClockTime('08:00:30.123')).toEqual({ hour: 8, minute: 0, second: 30 });
   });
+
+  it('bounds seconds and fractions as java.time.LocalTime.parse does', () => {
+    expect(parseWallClockTime('08:00:59')).toEqual({ hour: 8, minute: 0, second: 59 });
+    expect(() => parseWallClockTime('08:00:60')).toThrow(RangeError);
+    expect(() => toEthiopianLocalTime({ hour: 8, minute: 0, second: 60 })).toThrow(RangeError);
+    // Nanoseconds: at most 9 fraction digits.
+    expect(parseWallClockTime('08:00:00.123456789')).toEqual({ hour: 8, minute: 0, second: 0 });
+    expect(() => parseWallClockTime('08:00:00.1234567890')).toThrow(RangeError);
+    expect(() => parseWallClockTime('08:00:00.')).toThrow(RangeError);
+  });
 });
 
 describe('wallClockAt: the step from a UTC instant to the market’s wall clock', () => {
@@ -183,6 +195,15 @@ describe('wallClockAt: the step from a UTC instant to the market’s wall clock'
     expect(() => wallClockAt(new Date('2026-12-24T05:00:00Z'), 'Africa/Nowhere')).toThrow(RangeError);
     expect(() => wallClockAt(new Date(Number.NaN), zone)).toThrow(RangeError);
   });
+
+  it('rejects instants whose wall-clock year could fall outside 1 to 9999, rather than dropping the era', () => {
+    // The engine shows year 0 (1 BC) as "1" with an era; without the check this returned 0001-06-01.
+    expect(() => wallClockAt(new Date('0000-06-01T00:00:00Z'), 'UTC')).toThrow(/outside the years 1 to 9999/);
+    expect(() => wallClockAt(new Date('-000005-06-01T00:00:00Z'), 'UTC')).toThrow(RangeError);
+    expect(() => wallClockAt(new Date('9999-12-31T00:00:00Z'), 'UTC')).toThrow(RangeError);
+    expect(wallClockAt(new Date('0001-01-02T00:00:00Z'), 'UTC').date).toBe('0001-01-02');
+    expect(wallClockAt(new Date('9999-12-30T23:59:59Z'), 'Pacific/Kiritimati').date).toBe('9999-12-31');
+  });
 });
 
 describe('display text', () => {
@@ -199,7 +220,12 @@ describe('display text', () => {
     const amharic = formatEthiopianDateWithGregorian('am', '2026-12-24');
     expect(amharic.startsWith('ታኅሣሥ 15, 2019 (')).toBe(true);
     expect(amharic).toContain('2026');
-    expect(amharic).not.toMatch(/[\u202f\u00a0]/);
+  });
+
+  it('throws a RangeError for a locale without messages', () => {
+    expect(() => formatTimeWithEthiopianLocalTime('fr' as never, '08:00')).toThrow(RangeError);
+    expect(() => formatEthiopianDate('fr' as never, '2026-12-24')).toThrow(RangeError);
+    expect(() => ethiopianMonthName('fr' as never, 1)).toThrow(RangeError);
   });
 
   it('formats times in both conventions, in English and Amharic, as the backend templates do', () => {

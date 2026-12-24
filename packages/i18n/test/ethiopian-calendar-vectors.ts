@@ -61,6 +61,16 @@ export const calendarVectors: {
   }[];
 } = vectors;
 
+/** The vector-file format this code reads. A new format must be consumed in full, so any other fails. */
+export const SUPPORTED_SCHEMA_VERSION = 1;
+
+if (calendarVectors.schemaVersion !== SUPPORTED_SCHEMA_VERSION) {
+  throw new Error(
+    `contracts/test-vectors/ethiopian-calendar.json has schemaVersion ${calendarVectors.schemaVersion}; ` +
+      `these tests read version ${SUPPORTED_SCHEMA_VERSION}. Update them to the new format.`,
+  );
+}
+
 /** Fails the test run, rather than passing vacuously, when a section of the file is missing or empty. */
 export function section<T>(items: readonly T[] | undefined, name: string): readonly T[] {
   if (!Array.isArray(items) || items.length === 0) {

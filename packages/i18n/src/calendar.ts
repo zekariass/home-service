@@ -10,6 +10,8 @@
 //
 // Errors are RangeErrors, where the Java half throws DateTimeException.
 
+import { twoDigits } from './text';
+
 /** An ISO 8601 calendar date in the Gregorian calendar, `YYYY-MM-DD`, as the API sends it. */
 export type IsoDate = string;
 
@@ -330,44 +332,91 @@ export function toEthiopianLocalTime(time: WallClockTime | string): EthiopianLoc
   return ethiopianLocalTime(local === 0 ? 12 : local, minute, dayPeriodOf({ hour, minute }));
 }
 
+/** The instants whose wall-clock date is in years 1 to 9999 in every time zone (offsets stay within 18 hours). */
+const FIRST_INSTANT = Date.parse('0001-01-02T00:00:00Z');
+const LAST_INSTANT = Date.parse('9999-12-30T23:59:59.999Z');
+const MAX_ZONE_OFFSET_MS = 18 * 3_600_000;
+
+const wallClockFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function wallClockFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = wallClockFormatters.get(timeZone);
+  if (formatter === undefined) {
+    // Throws a RangeError for an unknown time zone; nothing is cached then.
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      calendar: 'gregory',
+      numberingSystem: 'latn',
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    wallClockFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 /**
  * The wall-clock date and time of an instant in an IANA time zone, for example the market's
  * "Africa/Addis_Ababa". This is the step before every display function here: the API sends UTC
  * instants, and Ethiopian dates and local times are of the wall clock at the service location.
  * Uses the engine's time-zone data (`Intl.DateTimeFormat`).
- * @throws RangeError if the time zone is unknown or the instant is not a valid date
+ *
+ * The engine's answer is checked, not trusted: every part must be Latin digits, the date and time
+ * must exist, and they must lie within 18 hours of the instant (so a part the engine labelled
+ * wrongly fails here instead of showing a wrong date). An hour of 24, which some engines give
+ * for midnight despite `hourCycle: 'h23'`, is read as 0 of the same date.
+ *
+ * Hermes (Expo) does not document `formatToParts`, and its iOS implementation labels parts by
+ * their position in the pattern: verify on a device before mobile uses this
+ * (https://github.com/zekariass/home-service/issues/45).
+ * @throws RangeError if the time zone is unknown, the instant is invalid or outside years 1 to
+ * 9999, or the engine's answer fails the checks above
  */
 export function wallClockAt(instant: Date, timeZone: string): { readonly date: IsoDate; readonly time: WallClockTime } {
-  if (Number.isNaN(instant.getTime())) {
+  const time = instant.getTime();
+  if (Number.isNaN(time)) {
     throw new RangeError('Invalid instant');
   }
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    calendar: 'gregory',
-    numberingSystem: 'latn',
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(instant);
+  if (time < FIRST_INSTANT || time > LAST_INSTANT) {
+    throw new RangeError(`Instant ${instant.toISOString()} is outside the years 1 to 9999`);
+  }
+  const parts = wallClockFormatter(timeZone).formatToParts(instant);
+  const fail = (why: string): never => {
+    throw new RangeError(`Cannot read the wall clock of ${instant.toISOString()} in ${timeZone}: ${why}`);
+  };
   const part = (type: Intl.DateTimeFormatPartTypes): number => {
-    const value = parts.find((p) => p.type === type)?.value;
-    if (value === undefined) {
-      throw new RangeError(`Cannot read the ${type} of ${instant.toISOString()} in ${timeZone}`);
+    const found = parts.filter((p) => p.type === type);
+    const value = found[0]?.value;
+    if (found.length !== 1 || value === undefined || !/^\d{1,4}$/.test(value)) {
+      return fail(`the engine gave ${type} ${JSON.stringify(found.map((p) => p.value))}`);
     }
     return Number(value);
   };
-  const date = `${String(part('year')).padStart(4, '0')}-${twoDigits(part('month'))}-${twoDigits(part('day'))}`;
-  return Object.freeze({
-    date,
-    time: Object.freeze({ hour: part('hour'), minute: part('minute'), second: part('second') }),
-  });
-}
-
-/** Two digits, for minutes and the 24-hour clock. Not part of the package's API. */
-export function twoDigits(value: number): string {
-  return value < 10 ? `0${value}` : String(value);
+  const year = part('year');
+  const month = part('month');
+  const day = part('day');
+  const rawHour = part('hour');
+  const date = `${String(year).padStart(4, '0')}-${twoDigits(month)}-${twoDigits(day)}`;
+  let epochDay: number;
+  let wallClockTime: WallClockTime;
+  try {
+    epochDay = epochDayOfIsoDate(date);
+    wallClockTime = toWallClockTime({ hour: rawHour === 24 ? 0 : rawHour, minute: part('minute'), second: part('second') });
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+  const wallMs =
+    epochDay * 86_400_000 +
+    wallClockTime.hour * 3_600_000 +
+    wallClockTime.minute * 60_000 +
+    (wallClockTime.second ?? 0) * 1000;
+  if (Math.abs(wallMs - Math.floor(time / 1000) * 1000) > MAX_ZONE_OFFSET_MS) {
+    fail(`${date} ${twoDigits(wallClockTime.hour)}:${twoDigits(wallClockTime.minute)} is more than 18 hours from it`);
+  }
+  return Object.freeze({ date, time: wallClockTime });
 }
