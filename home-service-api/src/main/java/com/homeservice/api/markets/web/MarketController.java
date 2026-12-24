@@ -44,4 +44,23 @@ class MarketController {
 		return CityListResponse.from(MarketScope.call(marketId, markets::findActiveCities));
 	}
 
+	/** An unknown city, or one of another market, is a 404 problem ({@code CityNotFoundException}). */
+	@GetMapping("/{code}/cities/{cityId}/sub-cities")
+	SubCityListResponse listSubCities(@PathVariable String code, @PathVariable UUID cityId) {
+		UUID marketId = markets.getActiveMarket(code).id();
+		return SubCityListResponse.from(MarketScope.call(marketId, () -> markets.findActiveSubCities(cityId)));
+	}
+
+	@GetMapping("/{code}/address-schema")
+	AddressSchemaResponse getAddressSchema(@PathVariable String code) {
+		UUID marketId = markets.getActiveMarket(code).id();
+		return AddressSchemaResponse.from(MarketScope.call(marketId, markets::getAddressSchema));
+	}
+
+	@GetMapping("/{code}/id-types")
+	IdTypeListResponse listIdTypes(@PathVariable String code) {
+		UUID marketId = markets.getActiveMarket(code).id();
+		return IdTypeListResponse.from(MarketScope.call(marketId, markets::findActiveIdTypes));
+	}
+
 }

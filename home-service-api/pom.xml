@@ -35,6 +35,9 @@
 		<!-- AWS SDK for Java v2, for S3-compatible private object storage (shared.storage). Needs
 		     Java 8 or later and has no Spring dependency, so it is independent of the Boot version. -->
 		<aws-sdk.version>2.61.7</aws-sdk.version>
+		<!-- Phone number parsing and validation (markets, Design §13.2); not managed by Spring Boot.
+		     Plain Java with no dependencies of its own; 9.x runs on Java 25. -->
+		<libphonenumber.version>9.0.46</libphonenumber.version>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
@@ -136,6 +139,12 @@
 					<artifactId>netty-nio-client</artifactId>
 				</exclusion>
 			</exclusions>
+		</dependency>
+
+		<dependency>
+			<groupId>com.googlecode.libphonenumber</groupId>
+			<artifactId>libphonenumber</artifactId>
+			<version>${libphonenumber.version}</version>
 		</dependency>
 
 		<dependency>

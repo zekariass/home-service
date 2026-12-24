@@ -31,3 +31,13 @@ paths:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D'
   /api/v1/markets/{code}/cities:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1cities'
+  /api/v1/markets/{code}/cities/{cityId}/sub-cities:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1cities~1%7BcityId%7D~1sub-cities'
+  /api/v1/markets/{code}/coverage:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1coverage'
+  /api/v1/markets/{code}/address-schema:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1address-schema'
+  /api/v1/markets/{code}/id-types:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1id-types'
+  /api/v1/markets/{code}/legal-documents/{type}:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1legal-documents~1%7Btype%7D'
