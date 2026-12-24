@@ -1,0 +1,8 @@
+{
+  "title": "ግባ",
+  "placeholder.heading": "መግቢያ ገና ዝግጁ አይደለም",
+  "placeholder.body": "በስልክ ቁጥርዎ እና በኤስኤምኤስ ኮድ መግባት በሚቀጥለው የመተግበሪያው ስሪት ይመጣል።",
+  "placeholder.developmentOnly": "ሳይገቡ ይቀጥሉ (ለልማት ብቻ)",
+  "placeholder.developmentNote": "ይህ ቁልፍ በልማት ግንባታዎች ብቻ ይገኛል። እውነተኛ ሳይሆን ጊዜያዊ ክፍለ ጊዜ ያስቀምጣል።",
+  "placeholder.developmentTitle": "የልማት ግንባታ"
+}

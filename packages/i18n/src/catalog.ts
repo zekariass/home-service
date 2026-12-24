@@ -8,10 +8,14 @@ import enAdminMarkets from '../en/adminMarkets.json';
 import enAdminShell from '../en/adminShell.json';
 import enCalendar from '../en/calendar.json';
 import enCommon from '../en/common.json';
+import enProviderShell from '../en/providerShell.json';
+import enProviderSignIn from '../en/providerSignIn.json';
 import amAdminMarkets from '../am/adminMarkets.json';
 import amAdminShell from '../am/adminShell.json';
 import amCalendar from '../am/calendar.json';
 import amCommon from '../am/common.json';
+import amProviderShell from '../am/providerShell.json';
+import amProviderSignIn from '../am/providerSignIn.json';
 
 /** The languages this package has messages for, English (the reference) first. */
 export const locales = ['en', 'am'] as const;
@@ -21,6 +25,8 @@ export const en = {
   adminShell: enAdminShell,
   calendar: enCalendar,
   common: enCommon,
+  providerShell: enProviderShell,
+  providerSignIn: enProviderSignIn,
 };
 
 /** The shape every language must have: the same namespaces and keys as English. */
@@ -33,6 +39,8 @@ export const am = {
   adminShell: amAdminShell,
   calendar: amCalendar,
   common: amCommon,
+  providerShell: amProviderShell,
+  providerSignIn: amProviderSignIn,
 } satisfies CatalogShape;
 
 export const catalogs = { en, am } as const satisfies Record<(typeof locales)[number], CatalogShape>;

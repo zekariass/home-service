@@ -5,6 +5,7 @@
     "home-website",
     "home-admin",
     "home-mobile",
+    "home-provider",
     "packages/*"
   ],
   "scripts": {
@@ -16,6 +17,11 @@
     "mobile": "npm run start -w home-mobile",
     "mobile:lint": "npm run lint -w home-mobile",
     "mobile:typecheck": "npm run typecheck -w home-mobile",
+    "provider": "npm run start -w home-provider",
+    "provider:lint": "npm run lint -w home-provider",
+    "provider:typecheck": "npm run typecheck -w home-provider",
+    "provider:test": "npm run test -w home-provider",
+    "provider:export": "npm run export:android -w home-provider",
     "web": "npm run dev -w home-website",
     "web:build": "npm run build -w home-website",
     "web:lint": "npm run lint -w home-website",
