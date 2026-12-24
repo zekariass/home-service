@@ -52,7 +52,116 @@ class MarketControllerIntegrationTest {
 
 		assertThat(response.status()).isEqualTo(200);
 		assertThat(response.body()).isEqualTo(Map.of("items", List.of(Map.of("id",
-				"01a2a257-e902-720c-ae6b-21560f08ddbf", "name", "Addis Ababa", "timeZone", "Africa/Addis_Ababa"))));
+				"01a2a257-e902-720c-ae6b-21560f08ddbf", "name", "Addis Ababa", "timeZone", "Africa/Addis_Ababa", "names",
+				List.of(Map.of("language", "am", "text", "አዲስ አበባ"), Map.of("language", "en", "text", "Addis Ababa"))))));
+	}
+
+	@Test
+	void listsTheSubCitiesOfACity() {
+		Response response = get("/api/v1/markets/ET/cities/01a2a257-e902-720c-ae6b-21560f08ddbf/sub-cities");
+
+		assertThat(response.status()).isEqualTo(200);
+		assertThat(response.body()).extractingByKey("items").asList().hasSize(11).contains(Map.of("id",
+				"01a2a7ec-2203-7072-8f15-adc36221eb3e", "name", "Bole", "names",
+				List.of(Map.of("language", "am", "text", "ቦሌ"), Map.of("language", "en", "text", "Bole"))));
+	}
+
+	@Test
+	void subCitiesOfAnotherMarketsOrAnUnknownCityAreNotFound() {
+		assertThat(get("/api/v1/markets/ET/cities/01a2a257-e903-72f8-b839-5895b816ef90/sub-cities").status())
+			.isEqualTo(404);
+		Response unknown = get("/api/v1/markets/ET/cities/01a2a7ec-2300-7000-8000-000000000000/sub-cities");
+		assertThat(unknown.status()).isEqualTo(404);
+		assertThat(unknown.body()).containsEntry("detail", "The market has no active city with this ID.");
+		assertThat(get("/api/v1/markets/ET/cities/not-a-uuid/sub-cities").status()).isEqualTo(400);
+	}
+
+	@Test
+	void getsTheAddressSchemaInDisplayOrder() {
+		Response response = get("/api/v1/markets/ET/address-schema");
+
+		assertThat(response.status()).isEqualTo(200);
+		List<Map<String, Object>> fields = fields(response);
+		assertThat(fields).extracting(field -> field.get("key"))
+			.containsExactly("location", "city", "sub_city", "woreda", "house_number", "landmark", "building", "floor",
+					"apartment");
+		assertThat(fields.getFirst()).containsEntry("inputType", "LOCATION")
+			.containsEntry("required", true)
+			.containsEntry("maxLength", null);
+		assertThat(fields.get(4)).containsEntry("key", "house_number")
+			.containsEntry("inputType", "TEXT")
+			.containsEntry("required", false)
+			.containsEntry("maxLength", 200);
+	}
+
+	@Test
+	void listsTheIdTypes() {
+		Response response = get("/api/v1/markets/ET/id-types");
+
+		assertThat(response.status()).isEqualTo(200);
+		assertThat(response.body()).extractingByKey("items").asList().first().isEqualTo(Map.of("code", "FAYDA", "names",
+				List.of(Map.of("language", "am", "text", "ፋይዳ ብሔራዊ መታወቂያ"),
+						Map.of("language", "en", "text", "Fayda national ID"))));
+		assertThat(response.body()).extractingByKey("items").asList().hasSize(4);
+	}
+
+	@Test
+	void aPointInAZoneIsCoveredByThatZone() {
+		Response response = get("/api/v1/markets/ET/coverage?latitude=8.995&longitude=38.8");
+
+		assertThat(response.status()).isEqualTo(200);
+		assertThat(response.body()).containsEntry("covered", true);
+		assertThat(response.body()).extractingByKey("zones").asList().singleElement().isEqualTo(Map.of("id",
+				"01a2a7ec-220b-7d81-a9ce-c1ff83b759d3", "cityId", "01a2a257-e902-720c-ae6b-21560f08ddbf", "name",
+				"Bole (illustrative)", "illustrative", true, "names",
+				List.of(Map.of("language", "am", "text", "ቦሌ (ለማሳያ)"),
+						Map.of("language", "en", "text", "Bole (illustrative)"))));
+	}
+
+	@Test
+	void aPointOutsideEveryZoneIsNotCovered() {
+		Response response = get("/api/v1/markets/ET/coverage?latitude=9.1&longitude=38.6");
+
+		assertThat(response.status()).isEqualTo(200);
+		assertThat(response.body()).isEqualTo(Map.of("covered", false, "zones", List.of()));
+	}
+
+	@Test
+	void badCoordinatesAreA400Problem() {
+		Response outOfRange = get("/api/v1/markets/ET/coverage?latitude=91&longitude=38.8");
+
+		assertThat(outOfRange.status()).isEqualTo(400);
+		assertThat(outOfRange.contentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(outOfRange.body()).containsEntry("detail",
+				"Coordinates must be a latitude from -90 to 90 and a longitude from -180 to 180.");
+		assertThat(get("/api/v1/markets/ET/coverage?latitude=9.0").status()).isEqualTo(400);
+		assertThat(get("/api/v1/markets/ET/coverage?latitude=north&longitude=38.8").status()).isEqualTo(400);
+	}
+
+	@Test
+	void legalDocumentsThatAreNotPublishedOrUnknownAreNotFound() {
+		Response none = get("/api/v1/markets/ET/legal-documents/terms?language=en");
+
+		assertThat(none.status()).isEqualTo(404);
+		assertThat(none.body()).containsEntry("detail",
+				"The market has no version of this document in effect in this language.");
+		assertThat(get("/api/v1/markets/ET/legal-documents/cookies?language=en").status()).isEqualTo(404);
+		assertThat(get("/api/v1/markets/ET/legal-documents/terms").status()).isEqualTo(400);
+	}
+
+	@Test
+	void theConfigurationOfAnInactiveMarketIsNotPublic() {
+		assertThat(get("/api/v1/markets/UG/address-schema").status()).isEqualTo(404);
+		assertThat(get("/api/v1/markets/UG/id-types").status()).isEqualTo(404);
+		assertThat(get("/api/v1/markets/UG/coverage?latitude=0.35&longitude=32.58").status()).isEqualTo(404);
+		assertThat(get("/api/v1/markets/UG/legal-documents/terms?language=en").status()).isEqualTo(404);
+		assertThat(get("/api/v1/markets/UG/cities/01a2a257-e903-72f8-b839-5895b816ef90/sub-cities").status())
+			.isEqualTo(404);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> fields(Response response) {
+		return (List<Map<String, Object>>) response.body().get("fields");
 	}
 
 	@Test

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import com.homeservice.api.markets.CityView;
 import com.homeservice.api.markets.CurrencyView;
 import com.homeservice.api.markets.LanguageView;
+import com.homeservice.api.markets.LocalizedName;
 import com.homeservice.api.markets.MarketView;
 
 /** The hand-written mapping from the service's views to the contract's response records. */
@@ -35,12 +36,13 @@ class MarketResponseTests {
 	}
 
 	@Test
-	void aCityMapsItsIdNameAndTimeZone() {
+	void aCityMapsItsIdNameTimeZoneAndNames() {
 		UUID id = UUID.fromString("01a2a257-e903-72f8-b839-5895b816ef90");
-		CityView kampala = new CityView(id, UGANDA.id(), "Kampala", ZoneId.of("Africa/Kampala"), true);
+		CityView kampala = new CityView(id, UGANDA.id(), "Kampala", ZoneId.of("Africa/Kampala"), true,
+				List.of(new LocalizedName("en", "Kampala", false)));
 
-		assertThat(CityListResponse.from(List.of(kampala)).items())
-			.containsExactly(new CityResponse(id, "Kampala", "Africa/Kampala"));
+		assertThat(CityListResponse.from(List.of(kampala)).items()).containsExactly(
+				new CityResponse(id, "Kampala", "Africa/Kampala", List.of(new LocalizedNameResponse("en", "Kampala"))));
 	}
 
 }

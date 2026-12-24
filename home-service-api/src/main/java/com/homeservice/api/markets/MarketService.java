@@ -1,12 +1,16 @@
 package com.homeservice.api.markets;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.homeservice.api.markets.persistence.AddressFieldRepository;
 import com.homeservice.api.markets.persistence.CityRepository;
+import com.homeservice.api.markets.persistence.IdTypeRepository;
 import com.homeservice.api.markets.persistence.MarketRepository;
+import com.homeservice.api.markets.persistence.SubCityRepository;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -20,9 +24,19 @@ public class MarketService {
 
 	private final CityRepository cities;
 
-	MarketService(MarketRepository markets, CityRepository cities) {
+	private final SubCityRepository subCities;
+
+	private final AddressFieldRepository addressFields;
+
+	private final IdTypeRepository idTypes;
+
+	MarketService(MarketRepository markets, CityRepository cities, SubCityRepository subCities,
+			AddressFieldRepository addressFields, IdTypeRepository idTypes) {
 		this.markets = markets;
 		this.cities = cities;
+		this.subCities = subCities;
+		this.addressFields = addressFields;
+		this.idTypes = idTypes;
 	}
 
 	/** Active markets, ordered by code. */
@@ -54,6 +68,33 @@ public class MarketService {
 	public List<CityView> findActiveCities() {
 		MarketScope.require();
 		return cities.findByActiveTrueOrderByName().stream().map(MarketViews::of).toList();
+	}
+
+	/**
+	 * Active sub-cities of an active city of the current market, ordered by name.
+	 * @throws CityNotFoundException if the current market has no active city with this ID
+	 */
+	@Transactional(readOnly = true)
+	public List<SubCityView> findActiveSubCities(UUID cityId) {
+		MarketScope.require();
+		if (!cities.existsByIdAndActiveTrue(cityId)) {
+			throw new CityNotFoundException(cityId);
+		}
+		return subCities.findByCityIdAndActiveTrueOrderByName(cityId).stream().map(MarketViews::of).toList();
+	}
+
+	/** The current market's address schema: its address fields in display order. */
+	@Transactional(readOnly = true)
+	public AddressSchemaView getAddressSchema() {
+		MarketScope.require();
+		return new AddressSchemaView(addressFields.findAllByOrderBySortOrder().stream().map(MarketViews::of).toList());
+	}
+
+	/** The identity document types the current market accepts, in display order. */
+	@Transactional(readOnly = true)
+	public List<IdTypeView> findActiveIdTypes() {
+		MarketScope.require();
+		return idTypes.findByActiveTrueOrderBySortOrder().stream().map(MarketViews::of).toList();
 	}
 
 }

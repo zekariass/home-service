@@ -33,7 +33,20 @@ class MarketsContractIntegrationTest {
 	@CsvSource({ "/api/v1/markets, /api/v1/markets, , 200", "/api/v1/markets, /api/v1/markets, ZZ, 400",
 			"/api/v1/markets/{code}, /api/v1/markets/ET, , 200", "/api/v1/markets/{code}, /api/v1/markets/ZZ, , 404",
 			"/api/v1/markets/{code}/cities, /api/v1/markets/ET/cities, , 200",
-			"/api/v1/markets/{code}/cities, /api/v1/markets/UG/cities, , 404" })
+			"/api/v1/markets/{code}/cities, /api/v1/markets/UG/cities, , 404",
+			"/api/v1/markets/{code}/cities/{cityId}/sub-cities, /api/v1/markets/ET/cities/01a2a257-e902-720c-ae6b-21560f08ddbf/sub-cities, , 200",
+			"/api/v1/markets/{code}/cities/{cityId}/sub-cities, /api/v1/markets/ET/cities/01a2a257-e903-72f8-b839-5895b816ef90/sub-cities, , 404",
+			"/api/v1/markets/{code}/cities/{cityId}/sub-cities, /api/v1/markets/ET/cities/not-a-uuid/sub-cities, , 400",
+			"/api/v1/markets/{code}/coverage, /api/v1/markets/ET/coverage?latitude=8.995&longitude=38.8, , 200",
+			"/api/v1/markets/{code}/coverage, /api/v1/markets/ET/coverage?latitude=9.1&longitude=38.6, , 200",
+			"/api/v1/markets/{code}/coverage, /api/v1/markets/ET/coverage?latitude=91&longitude=38.8, , 400",
+			"/api/v1/markets/{code}/coverage, /api/v1/markets/UG/coverage?latitude=0.35&longitude=32.58, , 404",
+			"/api/v1/markets/{code}/address-schema, /api/v1/markets/ET/address-schema, , 200",
+			"/api/v1/markets/{code}/address-schema, /api/v1/markets/UG/address-schema, , 404",
+			"/api/v1/markets/{code}/id-types, /api/v1/markets/ET/id-types, , 200",
+			"/api/v1/markets/{code}/id-types, /api/v1/markets/UG/id-types, , 404",
+			"/api/v1/markets/{code}/legal-documents/{type}, /api/v1/markets/ET/legal-documents/terms?language=en, , 404",
+			"/api/v1/markets/{code}/legal-documents/{type}, /api/v1/markets/ET/legal-documents/terms, , 400" })
 	void responsesMatchTheContract(String contractPath, String requestPath, @Nullable String market, int status) {
 		OpenApiContract.Response documented = contract.response("GET", contractPath, status);
 
@@ -48,7 +61,10 @@ class MarketsContractIntegrationTest {
 
 	@ParameterizedTest(name = "{0} {1}")
 	@CsvSource({ "/api/v1/markets, 200", "/api/v1/markets/{code}, 200", "/api/v1/markets/{code}, 404",
-			"/api/v1/markets/{code}/cities, 200", "/api/v1/markets/{code}/cities, 400" })
+			"/api/v1/markets/{code}/cities, 200", "/api/v1/markets/{code}/cities, 400",
+			"/api/v1/markets/{code}/cities/{cityId}/sub-cities, 200", "/api/v1/markets/{code}/coverage, 200",
+			"/api/v1/markets/{code}/address-schema, 200", "/api/v1/markets/{code}/id-types, 200",
+			"/api/v1/markets/{code}/legal-documents/{type}, 200" })
 	void documentedExamplesMatchTheirSchemas(String contractPath, int status) {
 		OpenApiContract.Response documented = contract.response("GET", contractPath, status);
 		String mediaType = documented.mediaTypes().iterator().next();
