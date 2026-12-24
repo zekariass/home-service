@@ -2,7 +2,7 @@
   "name": "@home-service/api-client",
   "version": "0.0.0",
   "private": true,
-  "description": "TypeScript client generated from the OpenAPI contract (skeleton; filled in by P0.06)",
+  "description": "TypeScript types of the home-service API, generated from the OpenAPI contract",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

@@ -195,7 +195,8 @@ jobs:
 
   # The OpenAPI contract (Plan §1.4, P0.06). Whether the implementation matches the contract is
   # checked in the api job (ApiContractIntegrationTest); this job checks the contract itself:
-  # lint, no breaking change without a version bump, and a mock server that starts from it.
+  # lint, no breaking change without a version bump, a mock server that starts from it, and the
+  # TypeScript types generated from it (packages/api-client) being current.
   # The base for the breaking-change check is chosen as in the migrations job.
   contract:
     name: contract
@@ -221,7 +222,12 @@ jobs:
         working-directory: contracts
       - name: Test the checker
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: node --test scripts/check-contract.test.mjs scripts/contract-lint.test.mjs
+        run: node --test scripts/check-contract.test.mjs scripts/contract-lint.test.mjs scripts/generate-api-client.test.mjs
+      # packages/api-client/src/generated/openapi.ts is generated from the contract and committed,
+      # so a contract change must come with the regenerated types (npm run api-client:generate).
+      - name: API client is up to date
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node scripts/generate-api-client.mjs --check
       - name: Check for breaking changes against the base
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:

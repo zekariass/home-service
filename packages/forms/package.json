@@ -2,15 +2,21 @@
   "name": "@home-service/forms",
   "version": "0.0.0",
   "private": true,
-  "description": "Shared form schema and validator (skeleton; filled in by P0.21)",
+  "description": "The shared form definition format (JSON Schema and types) and, from P0.21, its answer validator",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "typescript": "~6.0.3"
+    "ajv": "^8.20.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@home-service/api-client": "*"
   }
 }

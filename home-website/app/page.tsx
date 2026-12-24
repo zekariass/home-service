@@ -1,9 +1,14 @@
+import type { Schema } from "@home-service/api-client";
 import { color, fontStack } from "@home-service/design-tokens";
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n";
 import Image from "next/image";
 
-const english = createTranslator("en", "common");
-const amharic = createTranslator("am", "common");
+// The greeting's languages, typed both as app locales and as the API contract's language tags
+// (Language.code, a type generated into @home-service/api-client).
+const languages = { english: "en", amharic: "am" } as const satisfies Record<string, Locale & Schema<"Language">["code"]>;
+
+const english = createTranslator(languages.english, "common");
+const amharic = createTranslator(languages.amharic, "common");
 
 export default function Home() {
   return (
@@ -20,9 +25,9 @@ export default function Home() {
         <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
           {/* Shared packages: a translation from @home-service/i18n in both languages, coloured with a design token. */}
           <p className="text-2xl font-semibold" style={{ color: color.primary }}>
-            <span lang="en">{english("welcome")}</span>
+            <span lang={languages.english}>{english("welcome")}</span>
             {" · "}
-            <span lang="am" style={{ fontFamily: fontStack.ethiopic }}>
+            <span lang={languages.amharic} style={{ fontFamily: fontStack.ethiopic }}>
               {amharic("welcome")}
             </span>
           </p>

@@ -4,6 +4,7 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.2.1",
+    "@home-service/api-client": "*",
     "@home-service/design-tokens": "*",
     "@home-service/i18n": "*",
     "expo": "~58.1.5",

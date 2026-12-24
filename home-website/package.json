@@ -10,6 +10,7 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@home-service/api-client": "*",
     "@home-service/design-tokens": "*",
     "@home-service/i18n": "*",
     "next": "16.5.1",

@@ -8,7 +8,7 @@ Managed home-services platform, kept in a single repository.
 | [`home-website/`](home-website/) | Customer website | Next.js |
 | [`home-service-api/`](home-service-api/) | Backend REST API | Spring Boot, Java 25 |
 | [`contracts/`](contracts/) | OpenAPI contract of the API, and its tooling | OpenAPI 3.1 |
-| [`packages/`](packages/) | Shared TypeScript packages for the JavaScript apps: [`i18n`](packages/i18n/) (English and Amharic messages), [`design-tokens`](packages/design-tokens/) (placeholder until the brand is decided), [`forms`](packages/forms/) and [`api-client`](packages/api-client/) (skeletons) | TypeScript |
+| [`packages/`](packages/) | Shared TypeScript packages for the JavaScript apps: [`i18n`](packages/i18n/) (English and Amharic messages), [`design-tokens`](packages/design-tokens/) (placeholder until the brand is decided), [`api-client`](packages/api-client/) (API types generated from the contract) and [`forms`](packages/forms/) (the form definition format; validator to come) | TypeScript |
 | [`docs/`](docs/) | Design requirements and implementation plan | |
 
 ## Prerequisites
@@ -66,6 +66,7 @@ Run these from the repository root.
 | `npm run contract:breaking` | Check the contract for breaking changes against `origin/main` (or the ref given after `--`), as CI does. It compares the working tree with the commit the branch started from, so `git fetch origin` first. |
 | `npm run contract:mock` | Start a mock API (Prism) on `http://127.0.0.1:4010` that answers from the contract's examples |
 | `npm run contract:bundle` | Bundle the contract into one file, `contracts/dist/openapi.yaml` (git-ignored) |
+| `npm run api-client:generate` / `api-client:check` | Regenerate the API types in `packages/api-client/src/generated/openapi.ts` from the contract, or check that they are current, as CI does. Needs the contract tooling (`npm run install:all`). |
 | `npm run scripts:test` | Test the repository scripts in `scripts/` |
 
 The website, the mobile app and the shared packages share one lockfile (see "JavaScript workspace" below). `contracts/` keeps its own lockfile, and the API is built with Maven.
@@ -73,6 +74,8 @@ The website, the mobile app and the shared packages share one lockfile (see "Jav
 ## JavaScript workspace
 
 The website, the mobile app and `packages/*` form one [npm workspace](https://docs.npmjs.com/cli/using-npm/workspaces), declared in the root `package.json`, with **one lockfile**, the root `package-lock.json`. Install from the repository root, never inside an app (that would create a second lockfile). To add a dependency to one app or package, run `npm install <name> -w <workspace>` from the root; in the mobile app use `npx expo install <name>` inside `home-mobile/`, which picks SDK-compatible versions and updates the root lockfile. When `home-admin/` and `home-provider/` are created, add them to `workspaces`.
+
+The API types in `packages/api-client` are generated from the contract (`npm run api-client:generate`) and committed, so the apps compile without a generation step.
 
 Apps depend on a shared package with `"@home-service/<name>": "*"` and import its TypeScript source directly, with no build step: Next.js 16 (Turbopack) compiles workspace packages itself, and Expo's Metro resolves workspaces without configuration since SDK 52. Two rules keep this working:
 
@@ -104,6 +107,8 @@ Four checks keep the contract and the code together:
 
 Once a merged frontend uses a planned operation, the breaking-change check still ignores changes to it, by design. What protects that frontend is the typecheck against the generated client (P0.07): a contract change that breaks the app then fails the app's build.
 
+**A contract change comes with its regenerated TypeScript types.** Run `npm run api-client:generate` and commit `packages/api-client/src/generated/openapi.ts` with the contract; the `contract` job fails while it is out of date. On a merge conflict in that file, regenerate it.
+
 For frontend work, `npm run contract:mock` serves the contract's examples on port 4010, so the apps can be built before the backend exists. Prism validates requests against the contract, and the `Prefer: code=404` request header selects another documented response.
 
 ## Continuous integration
@@ -117,4 +122,4 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 | `mobile` | Root `npm ci`, then `npx expo lint`, `npx tsc --noEmit` and `npx expo export --platform web` in `home-mobile/` |
 | `packages` | Root `npm ci`, then typecheck and test every package in `packages/`, the message catalogue check (`npm run i18n:check`) and the single-React check (`npm run check:react`) |
 | `migrations` | The script tests, then `scripts/check-migrations.mjs`: on a pull request against its base branch, on a push to `main` against `main` before the push |
-| `contract` | `npm ci` in `contracts/`, the contract lint, the checker's tests, `scripts/check-contract.mjs` (breaking changes, against the same base as `migrations`) and a mock-server smoke test |
+| `contract` | `npm ci` in `contracts/`, the contract lint, the checker's tests, `scripts/check-contract.mjs` (breaking changes, against the same base as `migrations`), a mock-server smoke test, and that the generated API types in `packages/api-client` are current |
