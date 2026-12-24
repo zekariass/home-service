@@ -329,7 +329,7 @@ class AgreementSchedulingIntegrationTest {
 			.satisfies(entry -> {
 				assertThat(entry.newStatus()).isEqualTo("CANCELLED");
 				assertThat(entry.reason()).isEqualTo("plan-changed");
-				assertThat(entry.actor()).isEqualTo(STAFF);
+				assertThat(entry.actor()).isEqualTo(ChangeRequestService.APPLIER);
 			});
 	}
 
