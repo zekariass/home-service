@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -16,13 +17,20 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import com.homeservice.api.administration.versioning.ConfigBundle;
 import com.homeservice.api.administration.versioning.ConfigContent;
 import com.homeservice.api.administration.versioning.ConfigVersion;
 import com.homeservice.api.administration.versioning.ConfigVersion.ImportProvenance;
+import com.homeservice.api.administration.versioning.ConfigVersion.SourceMakers;
 import com.homeservice.api.administration.versioning.ConfigVersionConflictException;
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Plain SQL on {@code config_versions} (Design §15.3): versions are inserted and moved through
@@ -36,12 +44,15 @@ class ConfigVersionRepository {
 	private static final int LOCK_CLASS = 0x434E4656;
 
 	private static final String COLUMNS = """
-			id, market_id, config_type, config_key, version_number, status, schema_version, content, content_hash,
-			based_on_number, change_summary, revision, source_environment, source_version_id, source_version_number,
+			id, market_id, config_type, config_key, version_number, status, approval_required, schema_version, content,
+			content_hash, based_on_number, change_summary, revision, source_environment, source_version_id,
+			source_version_number, source_makers::text as source_makers,
 			created_by_type, created_by_id, created_at, updated_by_type, updated_by_id, updated_at,
 			requested_effective_from, submitted_by_type, submitted_by_id, submitted_at,
 			effective_from, published_by_type, published_by_id, published_at,
 			closed_by_type, closed_by_id, closed_at, closed_reason""";
+
+	private static final JsonMapper MAKERS_MAPPER = JsonMapper.builder().build();
 
 	private final JdbcClient jdbc;
 
@@ -168,13 +179,13 @@ class ConfigVersionRepository {
 	void insert(NewVersion version) {
 		try {
 			this.jdbc.sql("insert into config_versions (" + """
-					id, market_id, config_type, config_key, version_number, status, schema_version, content,
-					content_hash, based_on_number, change_summary, revision, source_environment, source_version_id,
-					source_version_number, created_by_type, created_by_id, created_at, updated_by_type, updated_by_id,
+					id, market_id, config_type, config_key, version_number, status, approval_required, schema_version,
+					content, content_hash, based_on_number, change_summary, revision, source_environment,
+					source_version_id, source_version_number, source_makers, created_by_type, created_by_id, created_at, updated_by_type, updated_by_id,
 					updated_at, requested_effective_from, submitted_by_type, submitted_by_id, submitted_at)
-					values (:id, :marketId, :type, :key, :number, :status, :schemaVersion, :content,
-					:contentHash, :basedOnNumber, :changeSummary, 0, :sourceEnvironment, :sourceVersionId,
-					:sourceVersionNumber, :actorType, :actorId, :at, :actorType, :actorId,
+					values (:id, :marketId, :type, :key, :number, :status, :approvalRequired, :schemaVersion,
+					:content, :contentHash, :basedOnNumber, :changeSummary, 0, :sourceEnvironment,
+					:sourceVersionId, :sourceVersionNumber, cast(:sourceMakers as jsonb), :actorType, :actorId, :at, :actorType, :actorId,
 					:at, :requestedEffectiveFrom, :submittedByType, :submittedById, :submittedAt)""")
 				.param("id", version.id())
 				.param("marketId", version.marketId())
@@ -182,6 +193,7 @@ class ConfigVersionRepository {
 				.param("key", version.key())
 				.param("number", version.number())
 				.param("status", version.status().name())
+				.param("approvalRequired", version.approvalRequired())
 				.param("schemaVersion", version.schemaVersion())
 				.param("content", version.content().json())
 				.param("contentHash", version.content().hash())
@@ -191,6 +203,8 @@ class ConfigVersionRepository {
 				.param("sourceVersionId", (version.imported() != null) ? version.imported().sourceVersionId() : null)
 				.param("sourceVersionNumber",
 						(version.imported() != null) ? version.imported().sourceVersionNumber() : null)
+				.param("sourceMakers",
+						(version.imported() != null) ? makersJson(version.imported().sourceMakers()) : null)
 				.param("actorType", version.actor().type().name())
 				.param("actorId", version.actor().id())
 				.param("at", utc(version.at()))
@@ -295,16 +309,17 @@ class ConfigVersionRepository {
 
 	private static ConfigVersion version(ResultSet rs, int rowNum) throws SQLException {
 		UUID id = rs.getObject("id", UUID.class);
-		ConfigContent content = ConfigContent.parse(rs.getString("content"));
-		if (!content.hash().equals(rs.getString("content_hash"))) {
-			throw new IllegalStateException("Stored content of config version " + id + " is not in canonical form");
-		}
+		// Kept as stored: the database checks that content_hash is its hash, and re-canonicalising
+		// it here would tie old versions to the current code's canonical form.
+		ConfigContent content = ConfigContent.ofStored(rs.getString("content"));
 		String sourceEnvironment = rs.getString("source_environment");
-		ImportProvenance imported = (sourceEnvironment != null) ? new ImportProvenance(sourceEnvironment,
-				rs.getObject("source_version_id", UUID.class), rs.getInt("source_version_number")) : null;
+		ImportProvenance imported = (sourceEnvironment != null)
+				? new ImportProvenance(sourceEnvironment, rs.getObject("source_version_id", UUID.class),
+						rs.getInt("source_version_number"), makers(rs.getString("source_makers")))
+				: null;
 		return new ConfigVersion(id, rs.getObject("market_id", UUID.class), rs.getString("config_type"),
 				rs.getString("config_key"), rs.getInt("version_number"), Status.valueOf(rs.getString("status")),
-				rs.getInt("schema_version"), content, rs.getObject("based_on_number", Integer.class),
+				rs.getBoolean("approval_required"), rs.getInt("schema_version"), content, rs.getObject("based_on_number", Integer.class),
 				rs.getString("change_summary"), rs.getLong("revision"),
 				Objects.requireNonNull(actor(rs, "created_by")), instant(rs, "created_at"),
 				Objects.requireNonNull(actor(rs, "updated_by")), instant(rs, "updated_at"),
@@ -328,10 +343,55 @@ class ConfigVersionRepository {
 		return (value != null) ? value.toInstant() : null;
 	}
 
+	/** Everyone who created or edited the version, in the order of their first revision. */
+	List<Actor> editors(UUID marketId, UUID versionId) {
+		return this.jdbc.sql("""
+				select actor_type, actor_id from config_version_edits
+				where market_id = :marketId and version_id = :versionId
+				group by actor_type, actor_id
+				order by min(revision)""")
+			.param("marketId", marketId)
+			.param("versionId", versionId)
+			.query((rs, rowNum) -> new Actor(ActorType.valueOf(rs.getString("actor_type")), rs.getString("actor_id")))
+			.list();
+	}
+
+	/** Whether the source version was already imported for this key, and not rejected. */
+	boolean alreadyImported(UUID marketId, String type, String key, UUID sourceVersionId) {
+		return this.jdbc.sql("""
+				select count(*) from config_versions
+				where market_id = :marketId and config_type = :type and config_key = :key
+				  and source_version_id = :sourceVersionId and status <> 'REJECTED'""")
+			.param("marketId", marketId)
+			.param("type", type)
+			.param("key", key)
+			.param("sourceVersionId", sourceVersionId)
+			.query(Long.class)
+			.single() > 0;
+	}
+
+	private static String makersJson(SourceMakers makers) {
+		ObjectNode json = MAKERS_MAPPER.createObjectNode();
+		json.put("createdBy", ConfigBundle.actorText(makers.createdBy()));
+		ArrayNode editors = json.putArray("editors");
+		makers.editors().forEach(editor -> editors.add(ConfigBundle.actorText(editor)));
+		json.put("publishedBy", ConfigBundle.actorText(makers.publishedBy()));
+		return MAKERS_MAPPER.writeValueAsString(json);
+	}
+
+	private static SourceMakers makers(String json) {
+		JsonNode node = MAKERS_MAPPER.readTree(json);
+		List<Actor> editors = new ArrayList<>();
+		node.get("editors").values().forEach(editor -> editors.add(ConfigBundle.parseActor(editor.asString())));
+		return new SourceMakers(ConfigBundle.parseActor(node.get("createdBy").asString()), editors,
+				ConfigBundle.parseActor(node.get("publishedBy").asString()));
+	}
+
 	/**
 	 * A version to insert: a draft, or an import awaiting approval ({@code submitted}).
 	 */
-	record NewVersion(UUID id, UUID marketId, String type, String key, int number, Status status, int schemaVersion,
+	record NewVersion(UUID id, UUID marketId, String type, String key, int number, Status status,
+			boolean approvalRequired, int schemaVersion,
 			ConfigContent content, @Nullable Integer basedOnNumber, @Nullable String changeSummary,
 			@Nullable ImportProvenance imported, Actor actor, Instant at, boolean submitted,
 			@Nullable Instant requestedEffectiveFrom) {

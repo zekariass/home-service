@@ -7,23 +7,27 @@ import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+
+import org.jspecify.annotations.Nullable;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataAccessException;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.AuditEntry;
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.StatusHistoryEntry;
-import com.homeservice.api.administration.versioning.ConfigType.PublishApproval;
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
@@ -35,7 +39,8 @@ import com.homeservice.api.shared.time.TestClock;
 
 /**
  * Versioned configuration against a real database (Design §5.6), through the published
- * {@link ConfigVersions} API, plus the database's own immutability rules through plain SQL.
+ * {@link ConfigVersions} API. The database's own rules are tested through plain SQL in
+ * {@code ConfigVersionsDatabaseIntegrationTest}.
  * <p>
  * Versions, their status history and their audit entries are kept for good, so tests never delete
  * them (AGENTS.md section 6). Every test uses a fresh key, and the shared test clock is fixed per
@@ -49,15 +54,9 @@ class ConfigVersionsIntegrationTest {
 
 	static final UUID UGANDA = UUID.fromString("01a2a257-e901-71c7-8714-5553c9e209db");
 
-	/** A type that can be published directly; its content needs a name. */
-	static final ConfigType POLICY = ConfigType.builder("administration.test-policy", 1)
-		.validator(content -> content.tree().has("name") ? List.of() : List.of("name is required"))
-		.build();
+	static final ConfigType POLICY = TestConfigTypes.POLICY;
 
-	/** A type whose every version needs maker-checker approval. */
-	static final ConfigType APPROVED = ConfigType.builder("administration.test-approved", 1)
-		.publishApproval(PublishApproval.REQUIRED)
-		.build();
+	static final ConfigType APPROVED = TestConfigTypes.APPROVED;
 
 	static final ConfigAction MAKER = ConfigAction.by(Actor.staff("staff-maker"), "admin-console");
 
@@ -73,7 +72,10 @@ class ConfigVersionsIntegrationTest {
 	AuditLog auditLog;
 
 	@Autowired
-	JdbcClient jdbc;
+	ConfigPromotion promotion;
+
+	@Autowired
+	ConfigVersionPublishedRecorder publishedEvents;
 
 	@Autowired
 	TestClock clock;
@@ -113,48 +115,6 @@ class ConfigVersionsIntegrationTest {
 	}
 
 	@Test
-	void theDatabaseRejectsEveryChangeToAPublishedVersionExceptArchiving() {
-		ConfigVersion published = publishedVersion(content("Illustrative v1"));
-		ConfigContent other = content("Changed behind the API");
-
-		assertRejected("update config_versions set content = :content, content_hash = :hash where id = :id",
-				Map.of("content", other.json(), "hash", other.hash(), "id", published.id()));
-		assertRejected("update config_versions set change_summary = 'rewritten' where id = :id",
-				Map.of("id", published.id()));
-		assertRejected("update config_versions set effective_from = effective_from + interval '1 day' where id = :id",
-				Map.of("id", published.id()));
-		assertRejected("update config_versions set status = 'DRAFT' where id = :id", Map.of("id", published.id()));
-		assertRejected("update config_versions set version_number = 99 where id = :id", Map.of("id", published.id()));
-		assertRejected("delete from config_versions where id = :id", Map.of("id", published.id()));
-		// Archiving is allowed, but not together with any other change.
-		assertRejected("""
-				update config_versions set status = 'ARCHIVED', closed_by_type = 'STAFF', closed_by_id = 'staff-x',
-				  closed_at = now(), change_summary = 'rewritten while archiving' where id = :id""",
-				Map.of("id", published.id()));
-
-		assertThat(this.jdbc.sql("select content from config_versions where id = :id")
-			.param("id", published.id())
-			.query(String.class)
-			.single()).isEqualTo(content("Illustrative v1").json());
-	}
-
-	@Test
-	void theDatabaseLetsADraftChangeButChecksItsHash() {
-		ConfigVersion draft = inEthiopia(
-				() -> this.versions.createDraft(POLICY, this.key, content("Illustrative v1"), null, MAKER));
-		ConfigContent other = content("Edited in SQL");
-
-		assertThat(this.jdbc.sql("update config_versions set content = :content, content_hash = :hash where id = :id")
-			.param("content", other.json())
-			.param("hash", other.hash())
-			.param("id", draft.id())
-			.update()).isEqualTo(1);
-		assertRejected("update config_versions set content = :content where id = :id",
-				Map.of("content", content("Hash not updated").json(), "id", draft.id()));
-		assertRejected("delete from config_versions where id = :id", Map.of("id", draft.id()));
-	}
-
-	@Test
 	void contentAwaitingApprovalIsFrozenToo() {
 		ConfigVersion draft = inEthiopia(
 				() -> this.versions.createDraft(APPROVED, this.key, content("Illustrative v1"), null, MAKER));
@@ -163,8 +123,6 @@ class ConfigVersionsIntegrationTest {
 
 		assertThatExceptionOfType(ConfigVersionNotEditableException.class).isThrownBy(() -> inEthiopia(
 				() -> this.versions.updateDraft(APPROVED, pending.id(), pending.revision(), other, null, MAKER)));
-		assertRejected("update config_versions set content = :content, content_hash = :hash where id = :id",
-				Map.of("content", other.json(), "hash", other.hash(), "id", pending.id()));
 	}
 
 	// --- Done when: a record referencing version 3 still reads version 3 after version 4 publishes ---
@@ -414,6 +372,152 @@ class ConfigVersionsIntegrationTest {
 			.isThrownBy(() -> this.versions.find(POLICY, v1.id()));
 	}
 
+	// --- Maker-checker covers every editor ---
+
+	@Test
+	void nobodyWhoEditedADraftCanApproveIt() {
+		ConfigAction other = ConfigAction.by(Actor.staff("staff-third"), "admin-console");
+		// A creates, B changes the rate, A edits trivially and submits: B must not approve.
+		ConfigVersion created = inEthiopia(
+				() -> this.versions.createDraft(APPROVED, this.key, rate("100.00"), null, MAKER));
+		ConfigVersion byB = inEthiopia(
+				() -> this.versions.updateDraft(APPROVED, created.id(), created.revision(), rate("150.00"), null, CHECKER));
+		ConfigVersion byA = inEthiopia(() -> this.versions.updateDraft(APPROVED, created.id(), byB.revision(),
+				rate("150.00"), "typo fixed", MAKER));
+		inEthiopia(() -> this.versions.submitForApproval(APPROVED, byA.id(), null, MAKER));
+
+		assertThatExceptionOfType(TransitionRejectedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.versions.approve(APPROVED, created.id(), CHECKER)))
+			.satisfies(ex -> assertThat(ex.guard()).isEqualTo("approver-is-not-maker"));
+		assertThat(inEthiopia(() -> this.versions.makers(APPROVED, created.id())))
+			.containsExactlyInAnyOrder(MAKER.actor(), CHECKER.actor());
+
+		ConfigVersion approved = inEthiopia(() -> this.versions.approve(APPROVED, created.id(), other));
+		assertThat(approved.publishedBy()).isEqualTo(other.actor());
+	}
+
+	// --- Only the registered type counts ---
+
+	@Test
+	void aTypeBuiltAdHocWithARegisteredNameCannotSkipApprovalOrValidation() {
+		ConfigType lenientCopy = ConfigType.builder(APPROVED.name(), 1).build();
+		ConfigType unvalidatedCopy = ConfigType.builder(POLICY.name(), 1).build();
+		ConfigType unregistered = ConfigType.builder("administration.test-unregistered", 1).build();
+
+		assertThatExceptionOfType(UnknownConfigTypeException.class).isThrownBy(() -> inEthiopia(
+				() -> this.versions.createDraft(lenientCopy, this.key, content("Illustrative"), null, MAKER)));
+		assertThatExceptionOfType(UnknownConfigTypeException.class).isThrownBy(() -> inEthiopia(
+				() -> this.versions.createDraft(unvalidatedCopy, this.key, ConfigContent.parse("{}"), null, MAKER)));
+		assertThatExceptionOfType(UnknownConfigTypeException.class).isThrownBy(() -> inEthiopia(
+				() -> this.versions.createDraft(unregistered, this.key, content("Illustrative"), null, MAKER)));
+	}
+
+	@Test
+	void aVersionRemembersThatItsTypeRequiredApproval() {
+		ConfigVersion draft = inEthiopia(
+				() -> this.versions.createDraft(APPROVED, this.key, content("Illustrative v1"), null, MAKER));
+
+		assertThat(draft.approvalRequired()).isTrue();
+		assertThat(inEthiopia(() -> this.versions.createDraft(POLICY, this.key, content("Illustrative"), null, MAKER))
+			.approvalRequired()).isFalse();
+	}
+
+	@Test
+	void onlyStaffOrTheSystemCreateAndEditDrafts() {
+		ConfigAction customer = ConfigAction.by(Actor.customer("customer-1"), "customer-app");
+
+		assertThatIllegalArgumentException().isThrownBy(
+				() -> inEthiopia(() -> this.versions.createDraft(POLICY, this.key, content("Illustrative"), null, customer)));
+		ConfigVersion draft = inEthiopia(() -> this.versions.createDraft(POLICY, this.key, content("Illustrative"),
+				null, ConfigAction.by(Actor.system("config-seed"), "seed")));
+		assertThatIllegalArgumentException().isThrownBy(() -> inEthiopia(() -> this.versions.updateDraft(POLICY,
+				draft.id(), draft.revision(), content("Changed"), null, customer)));
+	}
+
+	// --- Events ---
+
+	@Test
+	void publishingAndApprovingPublishTheVersionPublishedEvent() {
+		ConfigVersion published = publishedVersion(content("Illustrative v1"));
+		ConfigVersion draft = inEthiopia(
+				() -> this.versions.createDraft(APPROVED, this.key, content("Illustrative v1"), null, MAKER));
+		inEthiopia(() -> this.versions.submitForApproval(APPROVED, draft.id(), null, MAKER));
+		ConfigVersion approved = inEthiopia(() -> this.versions.approve(APPROVED, draft.id(), CHECKER));
+
+		assertThat(this.publishedEvents.eventsFor(published.id())).singleElement().satisfies(event -> {
+			assertThat(event.marketId()).isEqualTo(ETHIOPIA);
+			assertThat(event.ref()).isEqualTo(published.ref());
+			assertThat(event.effectiveFrom()).isEqualTo(published.effectiveFrom());
+		});
+		assertThat(this.publishedEvents.eventsFor(approved.id())).singleElement()
+			.satisfies(event -> assertThat(event.type()).isEqualTo(APPROVED.name()));
+		assertThat(this.publishedEvents.eventsFor(draft.id())).hasSize(1);
+	}
+
+	@Test
+	void aRefusedPublicationPublishesNoEvent() {
+		ConfigVersion draft = inEthiopia(
+				() -> this.versions.createDraft(APPROVED, this.key, content("Illustrative v1"), null, MAKER));
+
+		assertThatExceptionOfType(TransitionRejectedException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.versions.publish(APPROVED, draft.id(), null, MAKER)));
+		assertThat(this.publishedEvents.eventsFor(draft.id())).isEmpty();
+	}
+
+	// --- Concurrency on one key ---
+
+	@Test
+	void ofTwoConcurrentDraftsForOneKeyExactlyOneIsCreated() throws Exception {
+		List<Outcome> outcomes = concurrently(
+				() -> this.versions.createDraft(POLICY, this.key, content("Draft A"), null, MAKER),
+				() -> this.versions.createDraft(POLICY, this.key, content("Draft B"), null, CHECKER));
+
+		assertThat(outcomes).filteredOn(Outcome::succeeded).hasSize(1);
+		assertThat(outcomes).filteredOn(outcome -> !outcome.succeeded())
+			.singleElement()
+			.satisfies(outcome -> assertThat(outcome.failure()).isInstanceOf(ConfigVersionConflictException.class));
+		assertThat(inEthiopia(() -> this.versions.history(POLICY, this.key))).hasSize(1);
+	}
+
+	@Test
+	void aConcurrentDraftAndImportForOneKeyCannotBothOpenAVersion() throws Exception {
+		ConfigVersion v1 = publishedVersion(content("Illustrative v1"));
+		ConfigBundle bundle = inEthiopia(() -> this.promotion.export(POLICY, v1.id()));
+		this.clock.advance(Duration.ofMinutes(1));
+		publishedVersion(content("Illustrative v2"));
+
+		List<Outcome> outcomes = concurrently(
+				() -> this.versions.createDraft(POLICY, this.key, content("Draft"), null, MAKER),
+				() -> this.promotion.importForApproval(POLICY, bundle, null, CHECKER));
+
+		assertThat(outcomes).filteredOn(Outcome::succeeded).hasSize(1);
+		assertThat(outcomes).filteredOn(outcome -> !outcome.succeeded())
+			.singleElement()
+			.satisfies(outcome -> assertThat(outcome.failure()).isInstanceOf(ConfigVersionConflictException.class));
+		assertThat(inEthiopia(() -> this.versions.history(POLICY, this.key)))
+			.filteredOn(version -> version.status() == Status.DRAFT || version.status() == Status.PENDING_APPROVAL)
+			.hasSize(1);
+	}
+
+	@Test
+	void aConcurrentPublishAndArchiveNeverLeaveTheKeyWithoutAnActiveVersion() throws Exception {
+		ConfigVersion v1 = publishedVersion(content("Illustrative v1"));
+		ConfigVersion v2 = inEthiopia(
+				() -> this.versions.createDraft(POLICY, this.key, content("Illustrative v2"), null, MAKER));
+
+		List<Outcome> outcomes = concurrently(() -> this.versions.publish(POLICY, v2.id(), null, MAKER),
+				() -> this.versions.archive(POLICY, v1.id(), CHECKER.because("Illustrative clean-up")));
+
+		assertThat(outcomes.get(0).succeeded()).isTrue();
+		Outcome archive = outcomes.get(1);
+		if (!archive.succeeded()) {
+			// The archive ran first, while version 1 was still the active one.
+			assertThat(archive.failure()).isInstanceOfSatisfying(TransitionRejectedException.class,
+					ex -> assertThat(ex.guard()).isEqualTo("not-currently-active"));
+		}
+		assertThat(activeNumberAt(this.clock.instant())).isEqualTo(v2.number());
+	}
+
 	private ConfigVersion publishedVersion(ConfigContent content) {
 		return inEthiopia(() -> {
 			ConfigVersion draft = this.versions.createDraft(POLICY, this.key, content, null, MAKER);
@@ -425,9 +529,46 @@ class ConfigVersionsIntegrationTest {
 		return inEthiopia(() -> this.versions.activeAt(POLICY, this.key, at)).map(ConfigVersion::number).orElse(null);
 	}
 
-	private void assertRejected(String sql, Map<String, ?> params) {
-		assertThatExceptionOfType(DataAccessException.class)
-			.isThrownBy(() -> this.jdbc.sql(sql).params(params).update());
+	/** Runs both operations in Ethiopia at the same time, on two threads. */
+	private List<Outcome> concurrently(Supplier<?> first, Supplier<?> second) throws Exception {
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			CountDownLatch start = new CountDownLatch(1);
+			List<Future<Outcome>> futures = new ArrayList<>();
+			for (Supplier<?> operation : List.of(first, second)) {
+				futures.add(executor.submit(() -> {
+					start.await();
+					try {
+						inEthiopia(operation);
+						return new Outcome(null);
+					}
+					catch (RuntimeException ex) {
+						return new Outcome(ex);
+					}
+				}));
+			}
+			start.countDown();
+			List<Outcome> outcomes = new ArrayList<>();
+			for (Future<Outcome> future : futures) {
+				outcomes.add(future.get(30, TimeUnit.SECONDS));
+			}
+			return outcomes;
+		}
+		finally {
+			executor.shutdownNow();
+		}
+	}
+
+	record Outcome(@Nullable RuntimeException failure) {
+
+		boolean succeeded() {
+			return this.failure == null;
+		}
+
+	}
+
+	private static ConfigContent rate(String amount) {
+		return ConfigContent.parse("{\"name\": \"Illustrative rate\", \"rate\": \"" + amount + "\"}");
 	}
 
 	private static ConfigContent content(String name) {

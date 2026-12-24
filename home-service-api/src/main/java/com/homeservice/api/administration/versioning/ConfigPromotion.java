@@ -12,7 +12,9 @@ import org.jspecify.annotations.Nullable;
  * approval. Approving it with {@link ConfigVersions#approve} publishes a version with exactly the
  * exported content and hash. This replaces re-typing changes by hand in production.
  * <p>
- * Market scope and transactions work as in {@link ConfigVersions}.
+ * Bundles carry a content hash, which detects changes, but no signature: see {@link ConfigBundle}
+ * on integrity and authenticity. Market scope, transactions, types and locks work as in
+ * {@link ConfigVersions}.
  */
 public interface ConfigPromotion {
 
@@ -38,7 +40,10 @@ public interface ConfigPromotion {
 	 * @throws InvalidConfigBundleException if the bundle does not match {@code type}, its schema
 	 * version or the current market
 	 * @throws InvalidConfigContentException if the type's validator rejects the content
-	 * @throws ConfigVersionConflictException if the key already has an open version here
+	 * @throws ConfigVersionConflictException if the key already has an open version here, the
+	 * bundle's content is already in effect here, or the same source version was already imported
+	 * here (and not rejected): a bundle is imported once
+	 * @throws IllegalArgumentException if the actor is not staff or the system
 	 * @throws IllegalArgumentException if {@code effectiveFrom} is in the past
 	 */
 	ConfigVersion importForApproval(ConfigType type, ConfigBundle bundle, @Nullable Instant effectiveFrom,

@@ -160,6 +160,8 @@ spring:
   # Mail settings (Mailpit on port 51025) are added with the email adapter in P0.14.
 
 home-service:
+  # This deployment's environment, recorded on exported configuration bundles (P0.20).
+  environment: local
   # The fake geocoder (markets module) until the maps and geocoding provider is chosen (D4).
   # Staging and production set no provider, so they refuse to start until the real one exists.
   markets:
@@ -201,6 +203,7 @@ spring:
       host: localhost
 
 home-service:
+  environment: test
   markets:
     geocoding:
       provider: fake
@@ -226,6 +229,9 @@ spring:
     activate:
       on-profile: staging
 
+home-service:
+  environment: staging
+
 logging:
   structured:
     format:
@@ -245,6 +251,9 @@ spring:
   config:
     activate:
       on-profile: prod
+
+home-service:
+  environment: prod
 
 logging:
   structured:

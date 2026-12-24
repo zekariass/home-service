@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -45,9 +44,7 @@ class ConfigPromotionIntegrationTest {
 
 	static final UUID ETHIOPIA = UUID.fromString("01a2a257-e900-707e-b680-b0b449442485");
 
-	static final ConfigType RULES = ConfigType.builder("administration.test-promoted-rules", 1)
-		.validator(content -> content.tree().has("rules") ? List.of() : List.of("rules are required"))
-		.build();
+	static final ConfigType RULES = TestConfigTypes.RULES;
 
 	static final ConfigAction MAKER = ConfigAction.by(Actor.staff("staff-maker"), "admin-console");
 
@@ -101,8 +98,16 @@ class ConfigPromotionIntegrationTest {
 			ConfigVersion imported = inEthiopia(
 					() -> targetPromotion.importForApproval(RULES, received, null, IMPORTER));
 			assertThat(imported.status()).isEqualTo(Status.PENDING_APPROVAL);
+			// The source's makers are shown to the approver, and neither they nor the importer may approve.
+			assertThat(imported.imported().sourceMakers().createdBy()).isEqualTo(MAKER.actor());
+			assertThat(imported.imported().sourceMakers().editors()).containsExactly(MAKER.actor());
+			assertThat(imported.imported().sourceMakers().publishedBy()).isEqualTo(MAKER.actor());
+			assertThat(inEthiopia(() -> targetVersions.makers(RULES, imported.id())))
+				.containsExactlyInAnyOrder(IMPORTER.actor(), MAKER.actor());
 			assertThatExceptionOfType(TransitionRejectedException.class)
 				.isThrownBy(() -> inEthiopia(() -> targetVersions.approve(RULES, imported.id(), IMPORTER)));
+			assertThatExceptionOfType(TransitionRejectedException.class)
+				.isThrownBy(() -> inEthiopia(() -> targetVersions.approve(RULES, imported.id(), MAKER)));
 			ConfigVersion approved = inEthiopia(() -> targetVersions.approve(RULES, imported.id(), APPROVER));
 
 			// The same version: type, key, schema version, content and hash.
@@ -113,8 +118,9 @@ class ConfigPromotionIntegrationTest {
 			assertThat(approved.content()).isEqualTo(source.content());
 			assertThat(approved.content().hash()).isEqualTo(source.content().hash());
 			assertThat(approved.content().read(Map.class)).isEqualTo(source.content().read(Map.class));
-			assertThat(approved.imported())
-				.isEqualTo(new ConfigVersion.ImportProvenance("test", source.id(), source.number()));
+			assertThat(approved.imported().sourceEnvironment()).isEqualTo("test");
+			assertThat(approved.imported().sourceVersionId()).isEqualTo(source.id());
+			assertThat(approved.imported().sourceVersionNumber()).isEqualTo(source.number());
 			// Numbers are per environment: the target had no version of this key yet.
 			assertThat(approved.number()).isEqualTo(1);
 
@@ -126,7 +132,11 @@ class ConfigPromotionIntegrationTest {
 			ConfigBundle reExported = inEthiopia(() -> targetPromotion.export(RULES, approved.id()));
 			assertThat(reExported.content()).isEqualTo(received.content());
 			assertThat(reExported.contentHash()).isEqualTo(received.contentHash());
+			assertThat(reExported.sourceEnvironment()).isEqualTo("promotion-target");
 			assertThat(inEthiopia(() -> targetPromotion.preview(RULES, received)).unchanged()).isTrue();
+			// A bundle is imported once.
+			assertThatExceptionOfType(ConfigVersionConflictException.class)
+				.isThrownBy(() -> inEthiopia(() -> targetPromotion.importForApproval(RULES, received, null, IMPORTER)));
 
 			// The import and its approval are recorded in the target environment.
 			assertThat(inEthiopia(() -> targetVersions.timeline(RULES, approved.id())))
@@ -149,13 +159,18 @@ class ConfigPromotionIntegrationTest {
 		String key = "test-" + UuidV7.next();
 		ConfigVersion published = inEthiopia(() -> publish(this.versions, key, RULES_V2));
 		ConfigBundle bundle = inEthiopia(() -> this.promotion.export(RULES, published.id()));
-		ConfigType other = ConfigType.builder("administration.test-other", 1).build();
-		ConfigType newerSchema = ConfigType.builder(RULES.name(), 2).build();
+		ConfigBundle newerSchema = new ConfigBundle(bundle.sourceEnvironment(), bundle.exportedAt(), bundle.marketId(),
+				bundle.type(), bundle.key(), bundle.sourceVersionId(), bundle.sourceVersionNumber(), 2,
+				bundle.sourceEffectiveFrom(), bundle.changeSummary(), bundle.sourceMakers(), bundle.content());
 
 		assertThatExceptionOfType(InvalidConfigBundleException.class)
-			.isThrownBy(() -> inEthiopia(() -> this.promotion.preview(other, bundle)));
+			.isThrownBy(() -> inEthiopia(() -> this.promotion.preview(TestConfigTypes.OTHER, bundle)));
 		assertThatExceptionOfType(InvalidConfigBundleException.class)
-			.isThrownBy(() -> inEthiopia(() -> this.promotion.importForApproval(newerSchema, bundle, null, IMPORTER)));
+			.isThrownBy(() -> inEthiopia(() -> this.promotion.importForApproval(RULES, newerSchema, null, IMPORTER)));
+		// Its content is what is in effect here already: nothing to import.
+		assertThatExceptionOfType(ConfigVersionConflictException.class)
+			.isThrownBy(() -> inEthiopia(() -> this.promotion.importForApproval(RULES, bundle, null, IMPORTER)));
+		assertThat(inEthiopia(() -> this.promotion.preview(RULES, bundle)).unchanged()).isTrue();
 		assertThatExceptionOfType(InvalidConfigBundleException.class).isThrownBy(() -> MarketScope.call(
 				UUID.fromString("01a2a257-e901-71c7-8714-5553c9e209db"), () -> this.promotion.preview(RULES, bundle)));
 
@@ -182,6 +197,7 @@ class ConfigPromotionIntegrationTest {
 				"--spring.datasource.password=" + this.postgres.getPassword(),
 				"--spring.data.redis.host=" + this.redis.getHost(),
 				"--spring.data.redis.port=" + this.redis.getMappedPort(6379), "--server.port=0",
+				"--home-service.environment=promotion-target",
 				"--spring.main.banner-mode=off");
 	}
 

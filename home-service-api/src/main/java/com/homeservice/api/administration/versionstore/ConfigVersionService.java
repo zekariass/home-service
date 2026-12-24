@@ -3,14 +3,17 @@ package com.homeservice.api.administration.versionstore;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,6 +24,7 @@ import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.administration.versioning.ConfigAction;
 import com.homeservice.api.administration.versioning.ConfigApprovalAuthority;
+import com.homeservice.api.administration.versioning.ConfigBundle;
 import com.homeservice.api.administration.versioning.ConfigContent;
 import com.homeservice.api.administration.versioning.ConfigDiff;
 import com.homeservice.api.administration.versioning.ConfigType;
@@ -33,19 +37,25 @@ import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Even
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
 import com.homeservice.api.administration.versioning.ConfigVersionNotEditableException;
 import com.homeservice.api.administration.versioning.ConfigVersionNotFoundException;
+import com.homeservice.api.administration.versioning.ConfigVersionPublished;
 import com.homeservice.api.administration.versioning.ConfigVersionRef;
 import com.homeservice.api.administration.versioning.ConfigVersions;
 import com.homeservice.api.administration.versionstore.ConfigVersionRepository.NewVersion;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.ActorType;
+import com.homeservice.api.shared.statemachine.SideEffect;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 
 /**
  * {@link ConfigVersions} on the {@code config_versions} table. Every status change goes through
  * {@link ConfigVersionLifecycle#TABLE} and writes, in the same transaction, the new status, one
- * status-history row and (for publication, submission, approval, rejection and archiving) one
- * audit entry.
+ * status-history row, (for publication, submission, approval, rejection and archiving) one audit
+ * entry, and the events of the row's side effects.
+ * <p>
+ * <b>Types.</b> Every call resolves its {@link ConfigType} through the {@link ConfigTypeRegistry},
+ * so the approval rule and validator always come from the registered bean.
  * <p>
  * <b>Concurrency.</b> Changes to one key's versions take a transaction-scoped advisory lock on the
  * key first, then lock the version's row, so numbering, the one-open-version rule and the order
@@ -54,49 +64,49 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
 @Service
 class ConfigVersionService implements ConfigVersions {
 
-	/**
-	 * PROVISIONAL until P0.12 (identity and access) supplies a {@link ConfigApprovalAuthority}
-	 * bean with roles and market-scoped permissions: any staff member other than the maker may
-	 * approve. The lifecycle table already limits approval to staff and refuses the maker.
-	 */
-	private static final ConfigApprovalAuthority ANY_OTHER_STAFF_MEMBER = (approver, version) -> {
-	};
-
 	private final ConfigVersionRepository repository;
+
+	private final ConfigTypeRegistry types;
 
 	private final StatusHistory statusHistory;
 
 	private final AuditLog auditLog;
 
-	private final ObjectProvider<ConfigApprovalAuthority> approvalAuthority;
+	private final ApplicationEventPublisher events;
+
+	private final ObjectProvider<ConfigApprovalAuthority> approvalAuthorities;
 
 	private final Clock clock;
 
-	ConfigVersionService(ConfigVersionRepository repository, StatusHistory statusHistory, AuditLog auditLog,
-			ObjectProvider<ConfigApprovalAuthority> approvalAuthority, Clock clock) {
+	ConfigVersionService(ConfigVersionRepository repository, ConfigTypeRegistry types, StatusHistory statusHistory,
+			AuditLog auditLog, ApplicationEventPublisher events,
+			ObjectProvider<ConfigApprovalAuthority> approvalAuthorities, Clock clock) {
 		this.repository = repository;
+		this.types = types;
 		this.statusHistory = statusHistory;
 		this.auditLog = auditLog;
-		this.approvalAuthority = approvalAuthority;
+		this.events = events;
+		this.approvalAuthorities = approvalAuthorities;
 		this.clock = clock;
 	}
 
 	@Override
 	@Transactional
-	public ConfigVersion createDraft(ConfigType type, String key, ConfigContent content, @Nullable String changeSummary,
-			ConfigAction action) {
-		Objects.requireNonNull(type, "type");
+	public ConfigVersion createDraft(ConfigType argument, String key, ConfigContent content,
+			@Nullable String changeSummary, ConfigAction action) {
+		ConfigType type = this.types.resolve(argument);
 		ConfigVersionRef.checkKey(key);
 		Objects.requireNonNull(content, "content");
-		Objects.requireNonNull(action, "action");
+		requireStaffOrSystem(action, "create a config draft");
 		UUID marketId = MarketScope.require();
 		type.validate(content);
 		Instant now = now();
 		this.repository.lockKey(marketId, type.name(), key);
-		requireNoOpenVersion(marketId, type, key);
+		requireNoOpenVersion(this.repository, marketId, type.name(), key);
 		UUID id = UuidV7.next();
 		this.repository.insert(new NewVersion(id, marketId, type.name(), key,
-				this.repository.nextNumber(marketId, type.name(), key), Status.DRAFT, type.schemaVersion(), content,
+				this.repository.nextNumber(marketId, type.name(), key), Status.DRAFT,
+				type.publishApproval() == PublishApproval.REQUIRED, type.schemaVersion(), content,
 				activeNumber(marketId, type, key, now), changeSummary, null, action.actor(), now, false, null));
 		this.statusHistory.recordTransition(StatusChange.created(ConfigVersionLifecycle.RECORD_TYPE, id, marketId,
 				Status.DRAFT, "CREATE", action.actor(), action.source(), action.reason(), now));
@@ -105,9 +115,11 @@ class ConfigVersionService implements ConfigVersions {
 
 	@Override
 	@Transactional
-	public ConfigVersion updateDraft(ConfigType type, UUID versionId, long expectedRevision, ConfigContent content,
+	public ConfigVersion updateDraft(ConfigType argument, UUID versionId, long expectedRevision, ConfigContent content,
 			@Nullable String changeSummary, ConfigAction action) {
+		ConfigType type = this.types.resolve(argument);
 		Objects.requireNonNull(content, "content");
+		requireStaffOrSystem(action, "edit a config draft");
 		UUID marketId = MarketScope.require();
 		ConfigVersion version = lockVersion(marketId, type, versionId);
 		if (!version.editable()) {
@@ -119,6 +131,7 @@ class ConfigVersionService implements ConfigVersions {
 						.formatted(versionId, version.revision(), expectedRevision));
 		}
 		type.validate(content);
+		// The database records the editor of the new revision in config_version_edits.
 		if (!this.repository.updateDraft(marketId, versionId, expectedRevision, content, changeSummary,
 				action.actor(), now())) {
 			throw new ConfigVersionConflictException("Draft " + versionId + " changed while it was being edited");
@@ -128,46 +141,50 @@ class ConfigVersionService implements ConfigVersions {
 
 	@Override
 	@Transactional
-	public ConfigVersion publish(ConfigType type, UUID versionId, @Nullable Instant effectiveFrom,
+	public ConfigVersion publish(ConfigType argument, UUID versionId, @Nullable Instant effectiveFrom,
 			ConfigAction action) {
+		ConfigType type = this.types.resolve(argument);
 		UUID marketId = MarketScope.require();
 		Instant now = now();
 		Instant effective = notInThePast(effectiveFrom, now);
 		ConfigVersion version = lockVersionAndKey(marketId, type, versionId);
 		TransitionResult<Status, Event> result = apply(version, Event.PUBLISH, action, type, now);
-		requireEffectiveAfterPublished(marketId, type, version, effective);
+		requireEffectiveAfterPublished(marketId, version, effective);
 		this.repository.markPublished(marketId, versionId, version.status(), effective, action.actor(), now);
 		return recorded(marketId, type, versionId, result, action, now, "config.version.published");
 	}
 
 	@Override
 	@Transactional
-	public ConfigVersion submitForApproval(ConfigType type, UUID versionId, @Nullable Instant effectiveFrom,
+	public ConfigVersion submitForApproval(ConfigType argument, UUID versionId, @Nullable Instant effectiveFrom,
 			ConfigAction action) {
+		ConfigType type = this.types.resolve(argument);
 		UUID marketId = MarketScope.require();
 		Instant now = now();
-		if (effectiveFrom != null) {
-			notInThePast(effectiveFrom, now);
-		}
+		Instant requested = (effectiveFrom != null) ? notInThePast(effectiveFrom, now) : null;
 		ConfigVersion version = lockVersionAndKey(marketId, type, versionId);
 		TransitionResult<Status, Event> result = apply(version, Event.SUBMIT_FOR_APPROVAL, action, type, now);
-		this.repository.markSubmitted(marketId, versionId, effectiveFrom, action.actor(), now);
+		if (requested != null) {
+			requireEffectiveAfterPublished(marketId, version, requested);
+		}
+		this.repository.markSubmitted(marketId, versionId, requested, action.actor(), now);
 		return recorded(marketId, type, versionId, result, action, now, "config.version.submitted");
 	}
 
 	@Override
 	@Transactional
-	public ConfigVersion approve(ConfigType type, UUID versionId, ConfigAction action) {
+	public ConfigVersion approve(ConfigType argument, UUID versionId, ConfigAction action) {
+		ConfigType type = this.types.resolve(argument);
 		UUID marketId = MarketScope.require();
 		Instant now = now();
 		ConfigVersion version = lockVersionAndKey(marketId, type, versionId);
 		TransitionResult<Status, Event> result = apply(version, Event.APPROVE, action, type, now);
-		this.approvalAuthority.getIfAvailable(() -> ANY_OTHER_STAFF_MEMBER).checkMayApprove(action.actor(), version);
+		approvalAuthority().checkMayApprove(action.actor(), version);
 		// A version never takes effect retroactively: if the requested time has passed, it takes
 		// effect now.
 		Instant requested = version.requestedEffectiveFrom();
 		Instant effective = (requested != null && requested.isAfter(now)) ? requested : now;
-		requireEffectiveAfterPublished(marketId, type, version, effective);
+		requireEffectiveAfterPublished(marketId, version, effective);
 		this.repository.markPublished(marketId, versionId, version.status(), effective, action.actor(), now);
 		return recorded(marketId, type, versionId, result, action, now, "config.version.approved");
 	}
@@ -194,8 +211,8 @@ class ConfigVersionService implements ConfigVersions {
 
 	@Override
 	@Transactional(readOnly = true)
-	public Optional<ConfigVersion> find(ConfigType type, UUID versionId) {
-		Objects.requireNonNull(type, "type");
+	public Optional<ConfigVersion> find(ConfigType argument, UUID versionId) {
+		ConfigType type = this.types.resolve(argument);
 		Objects.requireNonNull(versionId, "versionId");
 		return this.repository.find(MarketScope.require(), versionId)
 			.filter(version -> version.type().equals(type.name()));
@@ -203,8 +220,8 @@ class ConfigVersionService implements ConfigVersions {
 
 	@Override
 	@Transactional(readOnly = true)
-	public ConfigVersion get(ConfigType type, ConfigVersionRef ref) {
-		Objects.requireNonNull(type, "type");
+	public ConfigVersion get(ConfigType argument, ConfigVersionRef ref) {
+		ConfigType type = this.types.resolve(argument);
 		Objects.requireNonNull(ref, "ref");
 		if (!ref.type().equals(type.name())) {
 			throw new ConfigVersionNotFoundException("Config version " + ref + " is not of type " + type.name());
@@ -216,22 +233,31 @@ class ConfigVersionService implements ConfigVersions {
 
 	@Override
 	@Transactional(readOnly = true)
-	public Optional<ConfigVersion> activeAt(ConfigType type, String key, Instant at) {
-		Objects.requireNonNull(type, "type");
+	public Optional<ConfigVersion> activeAt(ConfigType argument, String key, Instant at) {
+		ConfigType type = this.types.resolve(argument);
 		Objects.requireNonNull(at, "at");
 		return this.repository.activeAt(MarketScope.require(), type.name(), ConfigVersionRef.checkKey(key), at);
 	}
 
 	@Override
 	@Transactional(readOnly = true)
-	public List<ConfigVersion> history(ConfigType type, String key) {
-		Objects.requireNonNull(type, "type");
+	public List<ConfigVersion> history(ConfigType argument, String key) {
+		ConfigType type = this.types.resolve(argument);
 		return this.repository.history(MarketScope.require(), type.name(), ConfigVersionRef.checkKey(key));
 	}
 
 	@Override
 	@Transactional(readOnly = true)
-	public List<StatusHistoryEntry> timeline(ConfigType type, UUID versionId) {
+	public Set<Actor> makers(ConfigType argument, UUID versionId) {
+		ConfigType type = this.types.resolve(argument);
+		UUID marketId = MarketScope.require();
+		return makers(load(marketId, type, versionId));
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public List<StatusHistoryEntry> timeline(ConfigType argument, UUID versionId) {
+		ConfigType type = this.types.resolve(argument);
 		UUID marketId = MarketScope.require();
 		load(marketId, type, versionId);
 		return this.statusHistory.timeline(marketId, ConfigVersionLifecycle.RECORD_TYPE, versionId);
@@ -239,7 +265,8 @@ class ConfigVersionService implements ConfigVersions {
 
 	@Override
 	@Transactional(readOnly = true)
-	public ConfigDiff diff(ConfigType type, UUID fromVersionId, UUID toVersionId) {
+	public ConfigDiff diff(ConfigType argument, UUID fromVersionId, UUID toVersionId) {
+		ConfigType type = this.types.resolve(argument);
 		UUID marketId = MarketScope.require();
 		ConfigVersion from = load(marketId, type, fromVersionId);
 		ConfigVersion to = load(marketId, type, toVersionId);
@@ -250,8 +277,9 @@ class ConfigVersionService implements ConfigVersions {
 		return ConfigDiff.between(from.content(), to.content());
 	}
 
-	private ConfigVersion close(ConfigType type, UUID versionId, Event event, ConfigAction action,
+	private ConfigVersion close(ConfigType argument, UUID versionId, Event event, ConfigAction action,
 			@Nullable String auditAction) {
+		ConfigType type = this.types.resolve(argument);
 		UUID marketId = MarketScope.require();
 		Instant now = now();
 		ConfigVersion version = lockVersionAndKey(marketId, type, versionId);
@@ -267,12 +295,15 @@ class ConfigVersionService implements ConfigVersions {
 		boolean currentlyActive = this.repository.activeAt(version.marketId(), version.type(), version.key(), now)
 			.map(active -> active.id().equals(version.id()))
 			.orElse(false);
-		Context context = new Context(type.publishApproval() == PublishApproval.REQUIRED,
-				isMaker(action.actor(), version), currentlyActive);
+		boolean approvalRequired = version.approvalRequired() || type.publishApproval() == PublishApproval.REQUIRED;
+		Context context = new Context(approvalRequired, makers(version).contains(action.actor()), currentlyActive);
 		return ConfigVersionLifecycle.TABLE.apply(version.status(), event, action.actor(), context);
 	}
 
-	/** Writes the status-history row and, if given, the audit entry, and returns the version. */
+	/**
+	 * Writes the status-history row, the audit entry (if any) and the side effects' events, and
+	 * returns the version.
+	 */
 	private ConfigVersion recorded(UUID marketId, ConfigType type, UUID versionId,
 			TransitionResult<Status, Event> result, ConfigAction action, Instant now, @Nullable String auditAction) {
 		this.statusHistory.recordTransition(ConfigVersionLifecycle.RECORD_TYPE, versionId, marketId, result,
@@ -281,6 +312,13 @@ class ConfigVersionService implements ConfigVersions {
 		if (auditAction != null) {
 			this.auditLog.append(new AuditRecord(action.actor(), auditAction, ConfigVersionLifecycle.RECORD_TYPE,
 					versionId.toString(), marketId, auditDetails(version, result, action)));
+		}
+		for (SideEffect sideEffect : result.sideEffects()) {
+			if (!sideEffect.equals(ConfigVersionLifecycle.VERSION_PUBLISHED)) {
+				throw new IllegalStateException("No handler for side effect " + sideEffect + " of " + result);
+			}
+			this.events.publishEvent(new ConfigVersionPublished(UuidV7.next(), marketId, versionId, version.type(),
+					version.key(), version.number(), Objects.requireNonNull(version.effectiveFrom())));
 		}
 		return version;
 	}
@@ -298,7 +336,7 @@ class ConfigVersionService implements ConfigVersions {
 			details.put("effectiveFrom", version.effectiveFrom().toString());
 		}
 		if (version.submittedBy() != null) {
-			details.put("submittedBy", version.submittedBy().type().name() + ":" + version.submittedBy().id());
+			details.put("submittedBy", ConfigBundle.actorText(version.submittedBy()));
 		}
 		if (version.imported() != null) {
 			details.put("sourceEnvironment", version.imported().sourceEnvironment());
@@ -311,16 +349,47 @@ class ConfigVersionService implements ConfigVersions {
 		return details;
 	}
 
-	/** Whether the actor created, last edited, submitted or imported the version. */
-	private static boolean isMaker(Actor actor, ConfigVersion version) {
-		return actor.equals(version.createdBy()) || actor.equals(version.updatedBy())
-				|| actor.equals(version.submittedBy());
+	/**
+	 * Everyone who may not approve the version: its creator, every editor, its submitter and, for
+	 * an import, the source environment's creator and editors.
+	 */
+	private Set<Actor> makers(ConfigVersion version) {
+		Set<Actor> makers = new LinkedHashSet<>();
+		makers.add(version.createdBy());
+		makers.addAll(this.repository.editors(version.marketId(), version.id()));
+		makers.add(version.updatedBy());
+		if (version.submittedBy() != null) {
+			makers.add(version.submittedBy());
+		}
+		if (version.imported() != null) {
+			makers.add(version.imported().sourceMakers().createdBy());
+			makers.addAll(version.imported().sourceMakers().editors());
+		}
+		return Set.copyOf(makers);
 	}
 
-	private void requireNoOpenVersion(UUID marketId, ConfigType type, String key) {
-		if (this.repository.hasOpenVersion(marketId, type.name(), key)) {
+	/** P0.12's authority if it registered one, otherwise the provisional one. */
+	private ConfigApprovalAuthority approvalAuthority() {
+		List<ConfigApprovalAuthority> all = this.approvalAuthorities.orderedStream().toList();
+		return all.stream()
+			.filter(authority -> !(authority instanceof ProvisionalConfigApprovalAuthority))
+			.findFirst()
+			.or(() -> all.stream().findFirst())
+			.orElseThrow(() -> new IllegalStateException("No ConfigApprovalAuthority is registered"));
+	}
+
+	static void requireStaffOrSystem(ConfigAction action, String what) {
+		Objects.requireNonNull(action, "action");
+		ActorType type = action.actor().type();
+		if (type != ActorType.STAFF && type != ActorType.SYSTEM) {
+			throw new IllegalArgumentException("Only staff or the system may " + what + ", not " + type);
+		}
+	}
+
+	static void requireNoOpenVersion(ConfigVersionRepository repository, UUID marketId, String type, String key) {
+		if (repository.hasOpenVersion(marketId, type, key)) {
 			throw new ConfigVersionConflictException(("Config %s/%s already has an open version (a draft or one "
-					+ "awaiting approval): finish or discard it first").formatted(type.name(), key));
+					+ "awaiting approval): finish or discard it first").formatted(type, key));
 		}
 	}
 
@@ -329,9 +398,8 @@ class ConfigVersionService implements ConfigVersions {
 	 * is always the latest one published, and a scheduled change cannot be overtaken by accident:
 	 * to publish earlier, archive the scheduled version first.
 	 */
-	private void requireEffectiveAfterPublished(UUID marketId, ConfigType type, ConfigVersion version,
-			Instant effective) {
-		this.repository.latestPublished(marketId, type.name(), version.key())
+	private void requireEffectiveAfterPublished(UUID marketId, ConfigVersion version, Instant effective) {
+		this.repository.latestPublished(marketId, version.type(), version.key())
 			.filter(latest -> latest.effectiveFrom() != null && latest.effectiveFrom().isAfter(effective))
 			.ifPresent(latest -> {
 				throw new ConfigVersionConflictException(("Config version %s would take effect at %s, before version %d "
@@ -340,14 +408,15 @@ class ConfigVersionService implements ConfigVersions {
 			});
 	}
 
-	private static Instant notInThePast(@Nullable Instant effectiveFrom, Instant now) {
+	/** {@code effectiveFrom} to the microsecond, or {@code now} if {@code null}; never in the past. */
+	static Instant notInThePast(@Nullable Instant effectiveFrom, Instant now) {
 		if (effectiveFrom == null) {
 			return now;
 		}
 		Instant effective = ConfigVersionRepository.micros(effectiveFrom);
 		if (effective.isBefore(now)) {
 			throw new IllegalArgumentException("A config version cannot take effect in the past (" + effective
-					+ " is before " + now + "): leave the time empty to publish now");
+					+ " is before " + now + "): leave the time empty for now");
 		}
 		return effective;
 	}
@@ -370,7 +439,6 @@ class ConfigVersionService implements ConfigVersions {
 	}
 
 	private ConfigVersion lockVersion(UUID marketId, ConfigType type, UUID versionId) {
-		Objects.requireNonNull(type, "type");
 		Objects.requireNonNull(versionId, "versionId");
 		return this.repository.findForUpdate(marketId, versionId)
 			.filter(version -> version.type().equals(type.name()))
@@ -378,7 +446,6 @@ class ConfigVersionService implements ConfigVersions {
 	}
 
 	private ConfigVersion load(UUID marketId, ConfigType type, UUID versionId) {
-		Objects.requireNonNull(type, "type");
 		Objects.requireNonNull(versionId, "versionId");
 		return this.repository.find(marketId, versionId)
 			.filter(version -> version.type().equals(type.name()))

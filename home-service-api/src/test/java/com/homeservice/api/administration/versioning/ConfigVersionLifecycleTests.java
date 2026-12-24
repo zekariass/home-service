@@ -25,7 +25,8 @@ class ConfigVersionLifecycleTests {
 	/** All facts false: every guard of the table holds. */
 	private static final Context PASSING = new Context(false, false, false);
 
-	private static final TransitionTableTestFactory.Fixtures<Status, Event, Context> FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+	/** Also used by {@code ConfigVersionLifecycleIntegrationTest}, which runs the same cases through the service. */
+	static final TransitionTableTestFactory.Fixtures<Status, Event, Context> FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
 
 		@Override
 		public Context passingContext(Transition<Status, Event, Context> row) {

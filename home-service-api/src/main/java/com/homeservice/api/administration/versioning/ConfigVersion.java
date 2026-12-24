@@ -1,6 +1,7 @@
 package com.homeservice.api.administration.versioning;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -19,6 +20,8 @@ import com.homeservice.api.shared.statemachine.Actor;
  * @param number its version number for that key, from 1. Numbers are never reused; a discarded or
  * rejected draft keeps its number, so published numbers can have gaps.
  * @param status where it is in its lifecycle
+ * @param approvalRequired whether its type required approval when it was created; such a version
+ * is never published directly
  * @param schemaVersion the format version of its content
  * @param content its content; never changes once it leaves {@code DRAFT}
  * @param basedOnNumber the published version that was the latest one when this draft was created,
@@ -42,7 +45,7 @@ import com.homeservice.api.shared.statemachine.Actor;
  * @param imported where it came from, if it was imported from another environment
  */
 public record ConfigVersion(UUID id, UUID marketId, String type, String key, int number, Status status,
-		int schemaVersion, ConfigContent content, @Nullable Integer basedOnNumber, @Nullable String changeSummary,
+		boolean approvalRequired, int schemaVersion, ConfigContent content, @Nullable Integer basedOnNumber, @Nullable String changeSummary,
 		long revision, Actor createdBy, Instant createdAt, Actor updatedBy, Instant updatedAt,
 		@Nullable Instant requestedEffectiveFrom, @Nullable Actor submittedBy, @Nullable Instant submittedAt,
 		@Nullable Instant effectiveFrom, @Nullable Actor publishedBy, @Nullable Instant publishedAt,
@@ -72,14 +75,41 @@ public record ConfigVersion(UUID id, UUID marketId, String type, String key, int
 	}
 
 	/**
-	 * Where an imported version came from.
+	 * Where an imported version came from, shown to its approver. The source's creator and
+	 * editors count as its makers here too, so none of them can approve the import.
 	 *
 	 * @param sourceEnvironment the environment it was exported from, for example {@code staging}
 	 * @param sourceVersionId the version's ID there
 	 * @param sourceVersionNumber its version number there; numbers are per environment, so this
 	 * one may differ
+	 * @param sourceMakers who created, edited and published it there
 	 */
-	public record ImportProvenance(String sourceEnvironment, UUID sourceVersionId, int sourceVersionNumber) {
+	public record ImportProvenance(String sourceEnvironment, UUID sourceVersionId, int sourceVersionNumber,
+			SourceMakers sourceMakers) {
+
+		public ImportProvenance {
+			Objects.requireNonNull(sourceEnvironment, "sourceEnvironment");
+			Objects.requireNonNull(sourceVersionId, "sourceVersionId");
+			Objects.requireNonNull(sourceMakers, "sourceMakers");
+		}
+
+	}
+
+	/**
+	 * The people (internal IDs, never personal data) who made a version in its source
+	 * environment.
+	 *
+	 * @param createdBy who created it
+	 * @param editors everyone who created or edited it, in revision order, without repeats
+	 * @param publishedBy who published or approved it
+	 */
+	public record SourceMakers(Actor createdBy, List<Actor> editors, Actor publishedBy) {
+
+		public SourceMakers {
+			Objects.requireNonNull(createdBy, "createdBy");
+			editors = List.copyOf(editors);
+			Objects.requireNonNull(publishedBy, "publishedBy");
+		}
 
 	}
 

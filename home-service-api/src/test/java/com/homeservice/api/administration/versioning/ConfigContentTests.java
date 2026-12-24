@@ -64,6 +64,46 @@ class ConfigContentTests {
 			.isThrownBy(() -> ConfigContent.parse("{\"a\": 1, \"a\": 2}"));
 	}
 
+	@Test
+	void controlCharactersAreEscapedByFixedRules() {
+		ConfigContent content = ConfigContent.parse("{\"a\": \"tab\\tbell\\u0007quote\\\"slash\\/\"}");
+
+		assertThat(content.json()).isEqualTo("{\"a\":\"tab\\tbell\\u0007quote\\\"slash/\"}");
+	}
+
+	@Test
+	void floatingPointValuesAreRefused() {
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> ConfigContent.from(new Floating("rate", 0.1)))
+			.satisfies(ex -> assertThat(ex.problems().get(0)).contains("floating-point"));
+	}
+
+	@Test
+	void hugeOrOverlyPreciseNumbersAreRefused() {
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> ConfigContent.parse("{\"n\": 1e999999999}"));
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> ConfigContent.parse("{\"n\": 1e-999999999}"));
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> ConfigContent.parse("{\"n\": 1" + "0".repeat(30) + "}"));
+		assertThatExceptionOfType(InvalidConfigContentException.class)
+			.isThrownBy(() -> ConfigContent.parse("{\"n\": 0." + "1".repeat(19) + "}"));
+		assertThat(ConfigContent.parse("{\"n\": " + "9".repeat(30) + "." + "1".repeat(18) + "}").json())
+			.isEqualTo("{\"n\":" + "9".repeat(30) + "." + "1".repeat(18) + "}");
+	}
+
+	@Test
+	void storedContentKeepsItsTextAndHash() {
+		String stored = "{\"b\":1,\"a\":2}";
+
+		assertThat(ConfigContent.ofStored(stored).json()).isEqualTo(stored);
+		assertThat(ConfigContent.ofStored(stored).hash()).isNotEqualTo(ConfigContent.parse(stored).hash());
+	}
+
+	record Floating(String name, double value) {
+
+	}
+
 	record Sample(String code, BigDecimal hours, List<String> addOns) {
 
 	}

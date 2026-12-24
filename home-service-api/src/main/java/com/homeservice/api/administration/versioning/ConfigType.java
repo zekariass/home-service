@@ -5,19 +5,28 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * A kind of versioned configuration, declared once by the module that owns it, usually as a
- * constant, and passed to every {@link ConfigVersions} and {@link ConfigPromotion} call:
+ * A kind of versioned configuration, declared once by the module that owns it as a constant,
+ * <b>registered as a Spring bean</b>, and passed to every {@link ConfigVersions} and
+ * {@link ConfigPromotion} call:
  *
  * <pre>{@code
  * static final ConfigType CANCELLATION_POLICY = ConfigType
  *     .builder("policies.cancellation", 1)
  *     .validator(content -> CancellationPolicyValidator.problems(content))
  *     .build();
+ *
+ * @Bean
+ * ConfigType cancellationPolicyConfigType() {
+ *     return CANCELLATION_POLICY;
+ * }
  * }</pre>
  *
- * Passing the type, rather than looking it up by name, keeps each module in charge of its own
- * versions: a call fails with {@link ConfigVersionNotFoundException} when the version belongs to
- * another type.
+ * <b>The registered bean is what counts.</b> At start-up the application refuses two types with
+ * the same name, and a name whose first part is not an application module. Every call looks the
+ * type up by name and uses the registered instance's approval rule and validator; passing a
+ * different instance with a registered name (for example one built ad hoc as
+ * {@link PublishApproval#OPTIONAL}) fails with {@link UnknownConfigTypeException}. A call on a
+ * version of another type fails with {@link ConfigVersionNotFoundException}.
  *
  * @param name the type's name, lower case with dots and hyphens and starting with the owning
  * module's name, for example {@code pricing.rule-set} or {@code catalogue.form}

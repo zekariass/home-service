@@ -7,9 +7,14 @@ import com.homeservice.api.shared.statemachine.Actor;
  * own maker-checker rule (the approver is never the version's maker, see
  * {@link ConfigVersionLifecycle#APPROVER_IS_NOT_MAKER}).
  * <p>
- * The identity and access module (P0.12) is expected to implement it with its roles,
- * market-scoped permissions and maker-checker primitive, as a Spring bean. Until a bean exists,
- * {@link ConfigVersions} lets any staff member other than the maker approve.
+ * The approval always runs in the version's market (its {@code MarketScope}); an implementation
+ * checks the approver's permission for {@link ConfigVersion#marketId()}.
+ * <p>
+ * OPEN-QUESTION: which staff may approve which configuration type in which market is undecided
+ * (https://github.com/zekariass/home-service/issues/22). The identity and access module (P0.12)
+ * is expected to implement this interface as a Spring bean with its roles, market-scoped
+ * permissions and maker-checker primitive. Until then the administration module registers a
+ * provisional bean that lets any staff member who is not a maker approve.
  */
 @FunctionalInterface
 public interface ConfigApprovalAuthority {

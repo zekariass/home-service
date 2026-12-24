@@ -3,11 +3,13 @@ package com.homeservice.api.administration.versioning;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.shared.statemachine.Actor;
 
 /**
  * Versioned configuration (Design §5.6): drafts, publication from a set time, maker-checker
@@ -23,7 +25,25 @@ import com.homeservice.api.administration.StatusHistoryEntry;
  * <p>
  * <b>Errors.</b> A status change the lifecycle does not allow throws the engine's
  * {@link com.homeservice.api.shared.statemachine.TransitionRejectedException}; a version of
- * another type or market throws {@link ConfigVersionNotFoundException}.
+ * another type or market throws {@link ConfigVersionNotFoundException}; a type that is not the
+ * registered bean throws {@link UnknownConfigTypeException}.
+ * <p>
+ * <b>Who.</b> Drafts are created and edited only by staff or the system
+ * ({@link IllegalArgumentException} otherwise); the lifecycle table says who may apply each
+ * status change. The <em>makers</em> of a version are its creator, everyone who edited it, the
+ * staff member who submitted it and, for an import, the source environment's creator and
+ * editors; none of them can approve it.
+ * <p>
+ * <b>Times.</b> Effective times are {@link Instant}s. Admin works in the market's local time
+ * (for example 00:00 in Addis Ababa); the calling module converts that wall-clock time to an
+ * instant with the market's IANA time zone before calling.
+ * <p>
+ * <b>Locks.</b> Every change locks its key (a transaction-scoped advisory lock) and then the
+ * version's row. A transaction that changes versions of several keys must change them in one
+ * fixed order (by type name, then key), or two such transactions can deadlock.
+ * <p>
+ * <b>Events.</b> Publication, directly or by approval, publishes {@link ConfigVersionPublished}
+ * in the same transaction.
  */
 public interface ConfigVersions {
 
@@ -59,6 +79,8 @@ public interface ConfigVersions {
 	 * Sends a draft for maker-checker approval, asking for it to be active from
 	 * {@code effectiveFrom}, or from approval if {@code null}. Its content is frozen from now on.
 	 * @throws IllegalArgumentException if {@code effectiveFrom} is in the past
+	 * @throws ConfigVersionConflictException if another published version of the key takes effect
+	 * after {@code effectiveFrom}
 	 */
 	ConfigVersion submitForApproval(ConfigType type, UUID versionId, @Nullable Instant effectiveFrom,
 			ConfigAction action);
@@ -108,6 +130,12 @@ public interface ConfigVersions {
 
 	/** Every version of {@code key}, oldest first: its readable history. */
 	List<ConfigVersion> history(ConfigType type, String key);
+
+	/**
+	 * The makers of a version: everyone who may not approve it (creator, editors, submitter and,
+	 * for an import, the source's creator and editors), for showing to the approver.
+	 */
+	Set<Actor> makers(ConfigType type, UUID versionId);
 
 	/** The status timeline of one version, from its creation (status history, Design §8.5). */
 	List<StatusHistoryEntry> timeline(ConfigType type, UUID versionId);
