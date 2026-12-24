@@ -147,6 +147,17 @@ Copy the `markets` module (`home-service-api/src/main/java/com/homeservice/api/m
 
    Integration tests share one context and database, so delete the rows a test creates in `@AfterEach`, and don't add `@MockitoBean`. Don't use `@DataJpaTest`: it leaves out the market-scoping configuration. Fix time with the injected `TestClock`, and release it afterwards.
 
+### State machines, history and audit
+
+Every status domain (Design §8.5) is one transition table, and every status change goes through it. Never set a status field directly.
+
+1. **Define the table** in your module with the engine in `shared.statemachine`: a state enum, an event enum, a context record for the guards, and one `TransitionTable` constant built row by row with `.transition(from, event, to)`, `.allowedActors(...)`, `.guard(Guard.of("name", predicate))` and `.sideEffects(SideEffect.named("name"))`. Each (state, event) pair has at most one row; if the outcome depends on a condition, use two events. The sample is `SampleDoor` in the test sources.
+2. **Apply transitions inside your transaction:** in your application service, in one `@Transactional` method, call `TABLE.apply(currentStatus, event, actor, context)`. It throws `TransitionRejectedException` (with a `reason()`: no such row, actor not allowed, or guard failed) or returns a `TransitionResult`. Then store `result.to()` on your record, call `StatusHistory.recordTransition(recordType, recordId, marketId, result, source, reason, occurredAt)` from the `administration` module, and run or publish `result.sideEffects()`. The history requires the active transaction, so the status and its history row commit or roll back together, and it refuses a transition that doesn't start from the record's last recorded status. Read the time from the injected `Clock`.
+3. **Test the table** with a `@TestFactory` that returns `TransitionTableTestFactory.forTable(TABLE, fixtures).tests()`. It generates a test for every row, every guard, every disallowed actor type and every (state, event) pair without a row. Pass `.executor(...)` to run the same tests through your service.
+4. **Audit high-impact administrative and financial actions** (Design §15.5; for example the maker-checker actions of §9.2: refunds, payout batches, pricing changes, enhanced-tier assignment overrides and manual payment-status changes) with `AuditLog.append(new AuditRecord(actor, action, targetType, targetId, marketId, details))` in the same transaction. Entries are hash-chained per market, `AuditLog.verifyChain(marketId)` detects a changed or deleted entry, and the correlation ID comes from the MDC. Details are JSON after redaction: credential-like keys are masked automatically, and a module adds an `AuditDetailsRedactor` bean for anything else it must not keep. Keep audited transactions short, because appends to one market's chain wait for each other.
+
+Both tables are append-only: the database rejects `UPDATE`, `DELETE` and `TRUNCATE`.
+
 ## 7. Conventions
 
 - **Domain terms** use the design document's words and spelling, in code as well as in docs, for example `catalogue`, `fulfilment` and `occurrence`.
