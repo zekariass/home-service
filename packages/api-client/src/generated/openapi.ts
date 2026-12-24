@@ -2053,7 +2053,7 @@ export interface paths {
         put?: never;
         /**
          * Record the outcome of a pipeline stage (staff)
-         * @description Records PASSED or FAILED for a stage, with who and when (Design §7.3), following the stage outcome transitions of the file header (Q3): a retake or a correction replaces the stage's latest outcome, and the history keeps every one. A FAILED outcome needs a `note` (400 without it); replacing an earlier outcome also needs one (422 `note_required`). The document stages pass only on the provider's VERIFIED document of their kind, checked under the provider lock (422 `document_not_verified`); its `expiresOn` is stored as the stage's `validUntil`. Recording the stage again on a newer document moves the check onto it. A FAILED outcome rests on no document (a `documentId` sent with it is kept only as a reference) and has no `validUntil`. The timers of the document an earlier PASSED outcome rested on are cancelled once no PASSED stage rests on it (file header, "Document expiry"). Allowed while the provider is APPLICANT, ACTIVE or SUSPENDED (409 otherwise). A FAILED check of an ACTIVE provider makes them ineligible for the services that need it, without changing their status, and publishes `ProviderEligibilityChanged` (Q26). Vetting outcomes are recorded in the AuditLog, and are subject to Q27. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, or for POLICE_CLEARANCE and HEALTH_CHECK `provider.manage-vetting` and `provider.view-vetting-details`. The response follows the withholding rules. OPEN-QUESTION (P1.B0-C, Q23): whether referees' names and contact details are stored for the reference checks is not settled (third parties' personal data). Placeholder: not stored; the outcome's note says how many were reached.
+         * @description Records PASSED or FAILED for a stage, with who and when (Design §7.3), following the stage outcome transitions of the file header (Q3): a retake or a correction replaces the stage's latest outcome, and the history keeps every one. A FAILED outcome needs a `note` (400 without it); replacing an earlier outcome also needs one (422 `note_required`). The document stages pass only on the provider's VERIFIED document of their kind, checked under the provider lock (422 `document_not_verified`); its `expiresOn` is stored as the stage's `validUntil`. Recording the stage again on a newer document moves the check onto it. A FAILED outcome rests on no document (a `documentId` sent with it is kept only as a reference) and has no `validUntil`. A `documentId`, with either outcome, must name a document of this provider (422 `unknown_document` otherwise). The timers of the document an earlier PASSED outcome rested on are cancelled once no PASSED stage rests on it (file header, "Document expiry"). Allowed while the provider is APPLICANT, ACTIVE or SUSPENDED (409 otherwise). A FAILED check of an ACTIVE provider makes them ineligible for the services that need it, without changing their status, and publishes `ProviderEligibilityChanged` (Q26). Vetting outcomes are recorded in the AuditLog, and are subject to Q27. Staff, in the market named by `X-Market` (400 without the header): `provider.manage-pipeline`, or for POLICE_CLEARANCE and HEALTH_CHECK `provider.manage-vetting` and `provider.view-vetting-details`. The response follows the withholding rules. OPEN-QUESTION (P1.B0-C, Q23): whether referees' names and contact details are stored for the reference checks is not settled (third parties' personal data). Placeholder: not stored; the outcome's note says how many were reached.
          */
         post: operations["recordProviderStageOutcome"];
         delete?: never;
@@ -6765,13 +6765,13 @@ export interface components {
             note?: string;
         };
         AdminPipeline: {
-            /** @description The earliest stage the applicant still needs that is not PASSED (Q3); absent once the provider is activated, and for closed applications. Left out when it is POLICE_CLEARANCE or HEALTH_CHECK and the caller lacks `provider.view-vetting-details` (Q25). */
+            /** @description The earliest stage the applicant still needs that is not PASSED (Q3); absent once the provider is activated, and for closed applications. Left out when it is POLICE_CLEARANCE or a later stage (HEALTH_CHECK, TRAINING, ACTIVATION) and the caller lacks `provider.view-vetting-details`: a later stage would show that the vetting stages passed (Q25, file header). */
             currentStage?: components["schemas"]["PipelineStage"];
             /** @description The recorded stages in pipeline order. POLICE_CLEARANCE and HEALTH_CHECK are left out for callers without `provider.view-vetting-details` (listed in `withheld`). */
             stages: components["schemas"]["AdminStageRecord"][];
         };
         /**
-         * @description A section left out of the response because the caller lacks its permission. VETTING_DETAILS (`provider.view-vetting-details`): the POLICE_CLEARANCE and HEALTH_CHECK stage records and checks, a `currentStage` that is one of them, their `stage` in eligibility reasons and an `eligibleUntil` that depends on them, and documents of kinds POLICE_CLEARANCE and HEALTH_CERTIFICATE (Q25). IDENTITY_DOCUMENT_NUMBERS (`provider.view-identity-documents`): `documentNumber` of identity documents.
+         * @description A section left out of the response because the caller lacks its permission. VETTING_DETAILS (`provider.view-vetting-details`): the POLICE_CLEARANCE and HEALTH_CHECK stage records and checks, a `currentStage` that is one of them or a later stage, their `stage` in eligibility reasons and an `eligibleUntil` that depends on them, and documents of kinds POLICE_CLEARANCE and HEALTH_CERTIFICATE (Q25). IDENTITY_DOCUMENT_NUMBERS (`provider.view-identity-documents`): `documentNumber` of identity documents.
          * @enum {string}
          */
         WithheldSection: "VETTING_DETAILS" | "IDENTITY_DOCUMENT_NUMBERS";
@@ -6892,7 +6892,7 @@ export interface components {
             outcome: components["schemas"]["StageOutcome"];
             /**
              * Format: uuid
-             * @description Required to pass IDENTITY_AND_DOCUMENT_VERIFICATION, POLICE_CLEARANCE and HEALTH_CHECK: the provider's VERIFIED document of kind IDENTITY_DOCUMENT, POLICE_CLEARANCE or HEALTH_CERTIFICATE, checked under the provider lock (422 `document_not_verified` at `/documentId` otherwise). Not allowed for the other stages.
+             * @description Required to pass IDENTITY_AND_DOCUMENT_VERIFICATION, POLICE_CLEARANCE and HEALTH_CHECK: the provider's VERIFIED document of kind IDENTITY_DOCUMENT, POLICE_CLEARANCE or HEALTH_CERTIFICATE, checked under the provider lock (422 `document_not_verified` at `/documentId` otherwise). Not allowed for the other stages. With either outcome, a document of this provider (422 `unknown_document` at `/documentId` otherwise).
              */
             documentId?: string;
             /** @description Internal. Required when recording FAILED (400 without it) and when replacing an earlier outcome (422 `note_required`). Never health details, ID numbers or referees' contact details. */
@@ -10433,7 +10433,7 @@ export interface components {
         LeaveRequestId: string;
         /** @description Only providers in one of these statuses. Default: APPLICANT, ACTIVE and SUSPENDED. */
         ProviderStatusFilter: components["schemas"]["ProviderStatus"][];
-        /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). POLICE_CLEARANCE and HEALTH_CHECK need `provider.view-vetting-details` (403 without it, the same body as every refusal; Q25). */
+        /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). POLICE_CLEARANCE and every later stage (HEALTH_CHECK, TRAINING, ACTIVATION) need `provider.view-vetting-details` (403 without it, the same body as every refusal; Q25), as their `currentStage` is withheld without it. */
         PipelineStageFilter: components["schemas"]["PipelineStage"];
         /** @description Only providers activated for this category, or applying for it. */
         ActivatedCategoryFilter: components["schemas"]["Code"];
@@ -10559,7 +10559,7 @@ export interface components {
          * @example no-cache
          */
         PragmaNoCache: "no-cache";
-        /** @description `no-store`: the response holds a signed URL or exact coordinates, which no browser, proxy or app cache may keep. */
+        /** @description `no-store`: the response holds a signed URL, exact coordinates or a document number, which no browser, proxy or app cache may keep. */
         NoStore: "no-store";
         /**
          * @description Always `no-referrer`: a response to a request that carried a payment-link token. The website's checkout pages, whose URL holds the token, must send the same header (file header, "PAYMENT-LINK TOKEN"), so the token never leaves in a Referer.
@@ -16168,7 +16168,7 @@ export interface operations {
             query?: {
                 /** @description Only providers in one of these statuses. Default: APPLICANT, ACTIVE and SUSPENDED. */
                 status?: components["parameters"]["ProviderStatusFilter"];
-                /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). POLICE_CLEARANCE and HEALTH_CHECK need `provider.view-vetting-details` (403 without it, the same body as every refusal; Q25). */
+                /** @description Only applicants whose `pipeline.currentStage` is this stage: one column of the pipeline board (P1.B2). POLICE_CLEARANCE and every later stage (HEALTH_CHECK, TRAINING, ACTIVATION) need `provider.view-vetting-details` (403 without it, the same body as every refusal; Q25), as their `currentStage` is withheld without it. */
                 stage?: components["parameters"]["PipelineStageFilter"];
                 /** @description Only providers activated for this category, or applying for it. */
                 categoryCode?: components["parameters"]["ActivatedCategoryFilter"];
@@ -16923,6 +16923,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -16959,6 +16960,7 @@ export interface operations {
             201: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -17002,6 +17004,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -17033,6 +17036,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -17106,6 +17110,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -17185,6 +17190,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -17223,6 +17229,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -17261,6 +17268,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -17304,6 +17312,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -17347,6 +17356,7 @@ export interface operations {
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
                     [name: string]: unknown;
                 };
                 content: {

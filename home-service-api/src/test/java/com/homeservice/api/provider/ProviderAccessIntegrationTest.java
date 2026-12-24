@@ -262,22 +262,23 @@ class ProviderAccessIntegrationTest {
 	@Test
 	void anEligibilityResultThatDependsOnVettingIsAuditedForTheVettingPermission() {
 		UUID id = this.fixtures.activeCleaner(EXPIRES_ON).id();
+		long before = accesses(VETTING_READ, id);
 
 		inEthiopia(() -> this.fixtures.eligibility.check(id, "house-cleaning", VETTING_VIEWER, STAFF));
-		assertThat(accesses(VETTING_READ, id)).as("no vetting check is needed").isZero();
+		assertThat(accesses(VETTING_READ, id)).as("no vetting check is needed").isEqualTo(before);
 
 		requirePoliceClearanceForCleaning();
 		inEthiopia(() -> this.fixtures.eligibility.check(id, "house-cleaning", VIEWER, STAFF));
-		assertThat(accesses(VETTING_READ, id)).as("nothing of vetting is shown").isZero();
+		assertThat(accesses(VETTING_READ, id)).as("nothing of vetting is shown").isEqualTo(before);
 
 		ProviderEligibilityView eligibility = inEthiopia(
 				() -> this.fixtures.eligibility.check(id, "house-cleaning", VETTING_VIEWER, STAFF));
 		assertThat(eligibility.reasons()).extracting(EligibilityReason::stage)
 			.containsExactly(PipelineStage.POLICE_CLEARANCE);
-		assertThat(accesses(VETTING_READ, id)).isOne();
+		assertThat(accesses(VETTING_READ, id)).isEqualTo(before + 1);
 
 		inEthiopia(() -> this.fixtures.eligibility.check(id, "house-cleaning"));
-		assertThat(accesses(VETTING_READ, id)).as("backend callers are not audited").isOne();
+		assertThat(accesses(VETTING_READ, id)).as("backend callers are not audited").isEqualTo(before + 1);
 	}
 
 	// --- Markets ---
