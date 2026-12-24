@@ -7,12 +7,15 @@
 #   checkout), with the Customer* schemas. A customer acts in the market of their access token (an
 #   X-Market header naming another market is answered with 403) and sees only their own requests
 #   and offers; another customer's request is answered with 404, a staff or provider token with 403.
-# - /api/v1/admin/...: STAFF in Admin, with the Staff* schemas, in the market named by `X-Market`
+# - /api/v1/admin/...: STAFF in Admin, with the Admin* schemas, in the market named by `X-Market`
 #   (required: a missing header is answered with 400), with the permission each operation names
 #   (403 without it). Permissions are limited to a market (Design §9.2). The /api/v1/admin/ prefix
 #   is for staff operations on resources customers also have (requests, offers, invoices);
 #   staff-only resources with no customer counterpart, such as identity's /api/v1/approvals, keep
-#   their own paths.
+#   their own paths. The staff reads and updates of such shared resources also carry `Admin` in
+#   their operationIds (`listAdminRequests`, `getAdminOffer`, as billing's `listAdminInvoices`),
+#   so generated clients never have two `getOffer`s. Personal data is never a query parameter: a
+#   lookup by phone number is a POST with the number in the body (`searchAdminRequests`).
 #   OPEN-QUESTION (P1.A0-C, Q1): which roles hold these permissions is open (identity seeds no
 #   roles); the permission codes `booking.view-requests`, `booking.manage-requests`,
 #   `booking.manage-offers` and `booking.view-safeguarding-details` are proposed here.
@@ -32,12 +35,30 @@
 # version. A draft does not change what the customer can accept until it is sent. Every operation
 # on a version names it (`offerVersion`), and is answered with 409 if that version is not in the
 # state the operation needs; no operation acts on "the latest" version implicitly.
+# Every version transition (send, accept, reject, withdraw, expiry, supersede), whoever or whatever
+# causes it, changes the offer's `lockVersion`. Staff actions send the lockVersion they read;
+# customer accept and reject send the version they act on and are answered with 409 if it is no
+# longer the SENT one. So of an accept and a send racing each other, one wins and the other gets
+# 409, and an offer never has two acceptable versions. Guidance for P1.A1: back "at most one SENT
+# and at most one DRAFT version per offer" with partial unique indexes, and give each version's
+# expiry timer an idempotency key that names the version (for example
+# `booking.offer-expiry:<offerId>:<version>`).
+# Request states for the offer operations: `createOffer` needs the request UNDER_REVIEW;
+# `sendOffer` needs it UNDER_REVIEW, OFFERED or EXPIRED; `reviseOffer` and `updateOfferDraft`
+# also work while it is CLARIFICATION_REQUIRED (a draft can be prepared while the customer
+# clarifies, and sent once the request is back under review). Any other request state is a 409
+# `booking-state-conflict` (Q2).
 #
 # Safeguarding answers. Answers to questions a form marks `child_or_elderly` (Design §5.5, §12.2,
-# §12.4) are left out of every staff response, not blanked, unless the caller also holds
-# `booking.view-safeguarding-details`, and every response that includes them is logged as an access
-# (StaffAnsweredForm). Changes name the answers they change (FormAnswersChange), so an answer the
-# caller cannot see is never deleted by leaving it out.
+# §12.4), free-text answers included, are left out of every staff response, not blanked, unless
+# the caller also holds `booking.view-safeguarding-details`, and every response that includes them
+# is recorded in the AuditLog as an access (AdminAnsweredForm). Changes name the answers they
+# change (FormAnswersChange), so an answer the caller cannot see is never deleted by leaving it
+# out, and a caller without the permission learns nothing about whether such a question was
+# answered: `withheldQuestions` lists every such question of the form version, and every refusal
+# is the same generic 403. Price lines derived from such an answer show only their amount
+# (AdminOfferPrice, Q21). Only form answers are classified; free-text fields such as
+# `customerNotes` are not.
 #
 # Status domains (Design §8.5). A request's status covers only the request's own lifecycle; each
 # version of an offer has the offer statuses. Proposed transitions, the input to P1.A1's transition
@@ -58,8 +79,10 @@
 #             OFFERED -offer-rejected-> UNDER_REVIEW [system];
 #             OFFERED -offer-withdrawn-> UNDER_REVIEW [system, when staff withdraw the SENT version];
 #             OFFERED -offer-expired-> EXPIRED [system];
-#             DRAFT, SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED or OFFERED -withdraw->
-#               WITHDRAWN [customer, or staff recording the customer's wish];
+#             DRAFT, SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED, OFFERED or EXPIRED -withdraw->
+#               WITHDRAWN [customer, or staff recording the customer's wish]; from OFFERED it goes
+#               straight to WITHDRAWN: the versions withdrawn with it (system rows below) do not
+#               fire OFFERED -offer-withdrawn-> UNDER_REVIEW on the request;
 #             SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED -decline-> DECLINED [staff].
 #             SHORTLISTING and MEET_AND_GREET are the placement steps (Design §4.2); placements are
 #             not in Phase 1a, so this contract has no operation for them yet.
@@ -71,15 +94,17 @@
 #             SENT -accept-> ACCEPTED [customer; guard: not past its expiresAt];
 #             SENT -reject-> REJECTED [customer];
 #             SENT -expire-> EXPIRED [system, at expiresAt; an open draft stays a draft];
-#             SENT -withdraw-> WITHDRAWN [staff; system when the customer withdraws the request];
+#             SENT -withdraw-> WITHDRAWN [staff; system when the request is withdrawn];
 #             DRAFT -withdraw-> WITHDRAWN [staff, discarding the draft; system when the request is
 #               withdrawn or declined].
 #   OPEN-QUESTION (P1.A0-C, Q2): the design lists the states but not these transitions. In
 #   particular: that a rejected or withdrawn version returns the request to review (so staff can
 #   revise or decline it), that a revision can follow a rejected, withdrawn or expired version,
-#   that an expired request is reopened by sending a revision, that a request awaiting
-#   clarification never expires, and that accepting discards an open draft, are proposals for the
-#   owner to confirm.
+#   that an expired request is reopened by sending a revision and can be withdrawn by the
+#   customer, that a request awaiting clarification never expires, that accepting discards an open
+#   draft, that a draft can be prepared but not sent while the request awaits clarification, and
+#   that a customer's own draft is submitted only by the customer (staff submit only drafts they
+#   started), are proposals for the owner to confirm.
 #   OPEN-QUESTION (P1.A0-C, Q15): whether a request can have more than one offer (for example
 #   alternatives to choose from) is not settled. Placeholder: one offer per request; every change
 #   is a version of it.
@@ -384,9 +409,10 @@ paths:
       tags: [booking]
       summary: Withdraw a request
       description: >-
-        To WITHDRAWN, from DRAFT, SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED or OFFERED (409
-        otherwise). The offer's SENT version and its open draft, if any, are withdrawn with it (by
-        the system). Nothing has been paid before acceptance, so nothing is charged. Customers only.
+        To WITHDRAWN, from DRAFT, SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED, OFFERED or
+        EXPIRED (409 otherwise). An OFFERED request goes straight to WITHDRAWN; the offer's SENT
+        version and its open draft, if any, are withdrawn with it (by the system). Nothing has been
+        paid before acceptance, so nothing is charged. Customers only.
       security:
         - bearerAuth: []
       parameters:
@@ -522,8 +548,9 @@ paths:
         request to ACCEPTED. An open draft revision is discarded (SUPERSEDED). The customer then
         pays the invoice by `paymentDueBy` (payments, not this contract). Repeating the acceptance
         of the same version answers 200 with the same agreement and invoice, so a retry on a poor
-        connection never creates a second agreement. Customers only: staff can never accept for a
-        customer (Design §6.2).
+        connection never creates a second agreement. The acceptance is a version transition, so it
+        bumps the offer's `lockVersion`; a staff change racing it gets 409 `concurrent-change`.
+        Customers only: staff can never accept for a customer (Design §6.2).
         OPEN-QUESTION (P1.A0-C, Q13): whether acceptance must record the version of the terms
         (legal documents, markets module) the customer accepted is not settled. Placeholder: not
         recorded by this contract.
@@ -585,8 +612,10 @@ paths:
       summary: Reject the acceptable version of an offer
       description: >-
         SENT to REJECTED for `offerVersion`, which must be the offer's acceptable version (409
-        otherwise). The request goes back to UNDER_REVIEW, so staff can send a revision or decline
-        it. The customer's `reason` is shown to staff and to the customer. Customers only.
+        `booking-state-conflict` otherwise, for example when a revision superseded it meanwhile).
+        The request goes back to UNDER_REVIEW, so staff can send a revision or decline it. Like
+        every version transition it bumps the offer's `lockVersion`. The customer's `reason` is
+        shown to staff and to the customer. Customers only.
       security:
         - bearerAuth: []
       parameters:
@@ -626,7 +655,7 @@ paths:
           $ref: '#/components/responses/BookingConflict'
   /api/v1/admin/requests:
     get:
-      operationId: listRequests
+      operationId: listAdminRequests
       x-implementation: planned
       tags: [booking]
       summary: The request queue (staff)
@@ -634,10 +663,11 @@ paths:
         The market's requests for the work queues of Design §8.3, ordered by `slaDueAt` (soonest
         first, those without one last), then oldest first. `status` keeps the requests in any of the
         given statuses (default: SUBMITTED, UNDER_REVIEW, CLARIFICATION_REQUIRED and OFFERED; drafts
-        are listed only when asked for). `reference`, `customerId` and `customerPhone` find the
-        request a caller reads out, or one customer's requests (Design §15.9), in any status unless
-        `status` is also given. Staff: `booking.view-requests` in the market named by `X-Market`
-        (400 without the header).
+        are listed only when asked for). `reference` and `customerId` find the request a caller
+        reads out, or one customer's requests (Design §15.9), in any status unless `status` is also
+        given. These filters carry no personal data; to find a caller by phone number, use
+        `searchAdminRequests`, which takes it in the body. Staff: `booking.view-requests` in the
+        market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -647,7 +677,6 @@ paths:
         - $ref: '#/components/parameters/ServiceCodeFilter'
         - $ref: '#/components/parameters/ReferenceFilter'
         - $ref: '#/components/parameters/CustomerIdFilter'
-        - $ref: '#/components/parameters/CustomerPhoneFilter'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
       responses:
@@ -659,10 +688,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffRequestPage'
+                $ref: '#/components/schemas/AdminRequestPage'
               examples:
                 queue:
-                  $ref: '#/components/examples/StaffRequestPage'
+                  $ref: '#/components/examples/AdminRequestPage'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -678,8 +707,9 @@ paths:
         An assisted journey (Design §6.2): a customer called, or wrote on WhatsApp or Telegram, and
         an operator records the request for them, as a DRAFT of that customer's. `source` says how
         the customer reached us. The customer receives the offer later as a payment link and accepts
-        it themselves. Not idempotent yet (Q19 on `createMyRequest`). Staff:
-        `booking.manage-requests` in the market named by `X-Market` (400 without the header).
+        it themselves. Not idempotent yet (Q19 on `createMyRequest`). Safeguarding answers in the
+        response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by
+        `X-Market` (400 without the header).
         OPEN-QUESTION (P1.A0-C, Q3): how the operator finds or creates the customer's account for a
         caller who has none yet is not designed (accounts are created at OTP sign-in); `customerId`
         must name an existing customer of the market until it is.
@@ -693,10 +723,10 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StaffRequestInput'
+              $ref: '#/components/schemas/AdminRequestInput'
             examples:
               byPhone:
-                $ref: '#/components/examples/StaffRequestInput'
+                $ref: '#/components/examples/AdminRequestInput'
       responses:
         '201':
           description: The new draft request.
@@ -706,10 +736,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffRequest'
+                $ref: '#/components/schemas/AdminRequest'
               examples:
                 onBehalf:
-                  $ref: '#/components/examples/StaffRequestOnBehalf'
+                  $ref: '#/components/examples/AdminRequestOnBehalf'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -718,17 +748,70 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/InvalidInput'
+  /api/v1/admin/requests/search:
+    post:
+      operationId: searchAdminRequests
+      x-implementation: planned
+      tags: [booking]
+      summary: Find a caller's requests by phone number (staff)
+      description: >-
+        For a caller who does not know their reference: the requests of the market's customer whose
+        account has `customerPhone`, in any status unless `status` is given, ordered like the queue
+        (`listAdminRequests`). The phone number is in the body, not the query string, so it never
+        reaches access logs, proxies or browser history; the server never logs it, the `nextCursor`
+        never contains it, and clients must not put it in analytics or crash reports. A number with
+        no customer gives an empty page, not 404. It changes nothing, so repeating it is safe. Every
+        search is recorded in the AuditLog (who, when, how many requests were found) without the
+        full number. Staff: `booking.view-requests` in the market named by `X-Market` (400 without
+        the header).
+        OPEN-QUESTION (P1.A0-C, Q22): how much of the number the audit entry keeps is not settled
+        (Design §12.2 masks phone numbers in calls and chat, but says nothing about audit records).
+        Placeholder: masked to its last two digits.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRequestSearch'
+            example:
+              customerPhone: '+251900000001'
+              status: [SUBMITTED, UNDER_REVIEW, OFFERED]
+              limit: 20
+      responses:
+        '200':
+          description: A page of the caller's requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRequestPage'
+              examples:
+                found:
+                  $ref: '#/components/examples/AdminRequestSearchResult'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
   /api/v1/admin/requests/{requestId}:
     parameters:
       - $ref: '#/components/parameters/RequestId'
     get:
-      operationId: getRequest
+      operationId: getAdminRequest
       x-implementation: planned
       tags: [booking]
       summary: Get a request for review (staff)
       description: >-
         The request with everything needed to review it: answers, address, preferred schedule,
-        recipient, source, SLA and clarification. Safeguarding answers follow StaffAnsweredForm.
+        recipient, source, SLA and clarification. Safeguarding answers follow AdminAnsweredForm.
         Staff: `booking.view-requests` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -744,10 +827,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffRequest'
+                $ref: '#/components/schemas/AdminRequest'
               examples:
                 underReview:
-                  $ref: '#/components/examples/StaffRequestUnderReview'
+                  $ref: '#/components/examples/AdminRequestUnderReview'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -757,27 +840,33 @@ paths:
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
     patch:
-      operationId: updateRequest
+      operationId: updateAdminRequest
       x-implementation: planned
       tags: [booking]
       summary: Change a request's details (staff)
       description: >-
         Staff record what a customer said on the phone (Design §6.2: staff log the call and update
-        the request in Admin). Changes the fields sent and keeps the others (StaffRequestChanges):
+        the request in Admin). Changes the fields sent and keeps the others (AdminRequestChanges):
         an omitted field, `form` included, is unchanged, and answers are changed one by one, so an
-        answer the caller cannot see is never deleted. Naming a withheld answer in `form.set` or
-        `form.remove`, or moving a request with withheld answers to another form version, needs
-        `booking.view-safeguarding-details` (403 without it). Allowed while the request is DRAFT,
+        answer the caller cannot see is never deleted. Without `booking.view-safeguarding-details`
+        the safeguarding rules of FormAnswersChange apply (403, with the same generic body for every
+        refusal). Allowed while the request is DRAFT,
         SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED (409 otherwise). Once the request is
         submitted, `reason` is required (400 without it) and kept in the request's history.
         Changing a request never changes a sent offer version: price, scope or schedule changes
         reach the customer as a revised offer. Safeguarding answers in the response follow
-        StaffAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400
+        AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400
         without the header).
-        OPEN-QUESTION (P1.A0-C, Q18): whether an operator without
-        `booking.view-safeguarding-details` may record a safeguarding answer the customer gives on
-        the phone (without seeing the current one) is not settled (Design §12.2). Placeholder: no
-        (403).
+        OPEN-QUESTION (P1.A0-C, Q18): what an operator without `booking.view-safeguarding-details`
+        may do with safeguarding answers is not settled (Design §12.2). (a) Recording a
+        safeguarding answer the customer gives on the phone, without seeing the current one.
+        Placeholder: no (403). (b) A change that would hide a `child_or_elderly` question through
+        its `showIf` condition (changing the answer it depends on), which would leave its answer
+        invalid or dropped. Placeholder: 403, as for naming it. (c) Whether Admin may show that a
+        safeguarding answer exists without showing it. Placeholder: no; `withheldQuestions` lists
+        every such question of the form version, answered or not, so the list, the 403s and the
+        422 pointers reveal nothing about the answers. The cost is that an operator cannot tell an
+        answered safeguarding question from an unanswered one.
       security:
         - bearerAuth: []
       parameters:
@@ -788,10 +877,10 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StaffRequestChanges'
+              $ref: '#/components/schemas/AdminRequestChanges'
             examples:
               afterCall:
-                $ref: '#/components/examples/StaffRequestChanges'
+                $ref: '#/components/examples/AdminRequestChanges'
       responses:
         '200':
           description: The changed request.
@@ -801,10 +890,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffRequest'
+                $ref: '#/components/schemas/AdminRequest'
               examples:
                 underReview:
-                  $ref: '#/components/examples/StaffRequestUnderReview'
+                  $ref: '#/components/examples/AdminRequestUnderReview'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -828,7 +917,7 @@ paths:
       description: >-
         DRAFT to SUBMITTED for a request staff started (`createRequestOnBehalf`), with the same
         completeness checks as the customer's submission (422). A customer's own draft is submitted
-        only by the customer (409). Safeguarding answers in the response follow StaffAnsweredForm.
+        only by the customer (409, Q2). Safeguarding answers in the response follow AdminAnsweredForm.
         Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the
         header).
       security:
@@ -853,10 +942,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffRequest'
+                $ref: '#/components/schemas/AdminRequest'
               examples:
                 submitted:
-                  $ref: '#/components/examples/StaffRequestSubmitted'
+                  $ref: '#/components/examples/AdminRequestSubmitted'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -879,8 +968,8 @@ paths:
       summary: Start (or resume) reviewing a request (staff)
       description: >-
         SUBMITTED to UNDER_REVIEW, which meets the first-response SLA; or CLARIFICATION_REQUIRED to
-        UNDER_REVIEW when the customer clarified by phone (record it with `updateRequest` first).
-        Safeguarding answers in the response follow StaffAnsweredForm. Staff:
+        UNDER_REVIEW when the customer clarified by phone (record it with `updateAdminRequest` first).
+        Safeguarding answers in the response follow AdminAnsweredForm. Staff:
         `booking.manage-requests` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -904,10 +993,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffRequest'
+                $ref: '#/components/schemas/AdminRequest'
               examples:
                 underReview:
-                  $ref: '#/components/examples/StaffRequestUnderReview'
+                  $ref: '#/components/examples/AdminRequestUnderReview'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -929,7 +1018,7 @@ paths:
       description: >-
         UNDER_REVIEW to CLARIFICATION_REQUIRED, with the question the customer sees. The customer is
         notified (communications module). Safeguarding answers in the response follow
-        StaffAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400
+        AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400
         without the header).
       security:
         - bearerAuth: []
@@ -954,10 +1043,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffRequest'
+                $ref: '#/components/schemas/AdminRequest'
               examples:
                 clarificationRequired:
-                  $ref: '#/components/examples/StaffRequestClarificationRequired'
+                  $ref: '#/components/examples/AdminRequestClarificationRequired'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -981,7 +1070,7 @@ paths:
         job, for example no capacity or outside what the service covers. An open draft offer
         version is withdrawn with it. `reason` is internal, required and kept in the history; the
         customer is told the request was declined (communications module) without it. Safeguarding
-        answers in the response follow StaffAnsweredForm. Staff: `booking.manage-requests` in the
+        answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the
         market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -1006,10 +1095,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffRequest'
+                $ref: '#/components/schemas/AdminRequest'
               examples:
                 declined:
-                  $ref: '#/components/examples/StaffRequestDeclined'
+                  $ref: '#/components/examples/AdminRequestDeclined'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1031,7 +1120,7 @@ paths:
       description: >-
         The customer asked by phone to withdraw: the same transition as `withdrawMyRequest`,
         recorded with the staff user as actor and the internal reason. Safeguarding answers in the
-        response follow StaffAnsweredForm. Staff: `booking.manage-requests` in the market named by
+        response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by
         `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -1056,10 +1145,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffRequest'
+                $ref: '#/components/schemas/AdminRequest'
               examples:
                 withdrawn:
-                  $ref: '#/components/examples/StaffRequestWithdrawn'
+                  $ref: '#/components/examples/AdminRequestWithdrawn'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1074,13 +1163,13 @@ paths:
     parameters:
       - $ref: '#/components/parameters/RequestId'
     get:
-      operationId: listRequestOffers
+      operationId: listAdminRequestOffers
       x-implementation: planned
       tags: [booking]
       summary: List a request's offers with every version (staff)
       description: >-
         The request's offer (at most one, Q15), with every version newest first, drafts included.
-        Safeguarding answers follow StaffAnsweredForm. Staff: `booking.view-requests` in the market
+        Safeguarding answers follow AdminAnsweredForm. Staff: `booking.view-requests` in the market
         named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -1096,10 +1185,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffOfferList'
+                $ref: '#/components/schemas/AdminOfferList'
               examples:
                 draft:
-                  $ref: '#/components/examples/StaffOfferList'
+                  $ref: '#/components/examples/AdminOfferList'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1124,8 +1213,10 @@ paths:
         the kind of the request's model (ONE_TIME_VISIT gives ONE_TIME_ORDER, RECURRING_PLAN gives
         RECURRING_PLAN, PLACEMENT gives PLACEMENT; 422 otherwise). With a PROVISIONALLY_ALLOCATED
         provider, see ProviderArrangementInput. A request whose service has no price that can be
-        calculated is answered with 422. Safeguarding answers follow StaffAnsweredForm. Staff:
-        `booking.manage-offers` in the market named by `X-Market` (400 without the header).
+        calculated is answered with 422. A draft places no provider hold and does not check the
+        provider's availability; that happens when it is sent (`sendOffer`). Safeguarding answers
+        follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market`
+        (400 without the header).
         OPEN-QUESTION (P1.A0-C, Q4): Design §5.3 has quote-only services ("price on request"), but
         the backend calculates every price and nothing says whether, or with which approval, an
         operator may set or adjust a price by hand. Placeholder: no manual price; the price always
@@ -1159,10 +1250,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffOffer'
+                $ref: '#/components/schemas/AdminOffer'
               examples:
                 draft:
-                  $ref: '#/components/examples/StaffOfferDraft'
+                  $ref: '#/components/examples/AdminOfferDraft'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1172,20 +1263,20 @@ paths:
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/OfferConflict'
+          $ref: '#/components/responses/BookingConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
   /api/v1/admin/offers/{offerId}:
     parameters:
       - $ref: '#/components/parameters/OfferId'
     get:
-      operationId: getOffer
+      operationId: getAdminOffer
       x-implementation: planned
       tags: [booking]
       summary: Get an offer with every version (staff)
       description: >-
         The offer with every version, newest first, including an open draft. Safeguarding answers
-        follow StaffAnsweredForm. Staff: `booking.view-requests` in the market named by `X-Market`
+        follow AdminAnsweredForm. Staff: `booking.view-requests` in the market named by `X-Market`
         (400 without the header).
       security:
         - bearerAuth: []
@@ -1201,10 +1292,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffOffer'
+                $ref: '#/components/schemas/AdminOffer'
               examples:
                 revision:
-                  $ref: '#/components/examples/StaffOfferRevisionDraft'
+                  $ref: '#/components/examples/AdminOfferRevisionDraft'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1227,9 +1318,12 @@ paths:
         `answerChanges` changes named answers, and without it the answers are unchanged, so an
         answer the caller cannot see is never deleted (naming a withheld one needs
         `booking.view-safeguarding-details`, 403 without it). The response is the new price
-        preview. With a PROVISIONALLY_ALLOCATED provider, see ProviderArrangementInput.
-        Safeguarding answers follow StaffAnsweredForm. Staff: `booking.manage-offers` in the market
-        named by `X-Market` (400 without the header).
+        preview. The request must be UNDER_REVIEW, OFFERED, EXPIRED or CLARIFICATION_REQUIRED (409
+        `booking-state-conflict` otherwise, Q2). With a PROVISIONALLY_ALLOCATED provider, see
+        ProviderArrangementInput: a draft places no hold. A price that cannot be calculated, or a
+        provider arrangement that is not valid, is answered with 422. Safeguarding answers follow
+        AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market` (400
+        without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1253,10 +1347,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffOffer'
+                $ref: '#/components/schemas/AdminOffer'
               examples:
                 revision:
-                  $ref: '#/components/examples/StaffOfferRevisionDraft'
+                  $ref: '#/components/examples/AdminOfferRevisionDraft'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1266,7 +1360,7 @@ paths:
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/OfferConflict'
+          $ref: '#/components/responses/BookingConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
   /api/v1/admin/offers/{offerId}/revisions:
@@ -1278,13 +1372,19 @@ paths:
       tags: [booking]
       summary: Start a revision of an offer (staff)
       description: >-
-        Adds a new DRAFT version, a copy of the offer's highest-numbered version with its price
-        calculated again, when the offer has no open draft and that version is SENT, REJECTED,
-        WITHDRAWN or EXPIRED (409 otherwise, and while the request is withdrawn, declined or
-        accepted). A SENT version stays acceptable until the revision is sent, which supersedes it
-        (Q16); withdraw it first if the customer must not accept it meanwhile. Change the draft
-        with `updateOfferDraft`. Safeguarding answers follow StaffAnsweredForm. Staff:
-        `booking.manage-offers` in the market named by `X-Market` (400 without the header).
+        Adds a new DRAFT version, a copy of version `fromVersion` with its price calculated again,
+        when the offer has no open draft (409 otherwise). Without `fromVersion` the copy is of the
+        SENT version if there is one, otherwise of the highest-numbered version that was sent.
+        `fromVersion` must name a version that was sent (SENT, SUPERSEDED, REJECTED, WITHDRAWN after
+        being sent, or EXPIRED); a discarded draft gives 409. The request must be UNDER_REVIEW,
+        OFFERED, EXPIRED or CLARIFICATION_REQUIRED (409 `booking-state-conflict` otherwise, Q2). A
+        SENT version stays acceptable until the revision is sent, which supersedes it (Q16);
+        withdraw it first if the customer must not accept it meanwhile. Change the draft with
+        `updateOfferDraft`. The new price is calculated from the price book in effect now, so a
+        version whose service, variant or price can no longer be calculated, or whose provider
+        arrangement is no longer valid, is answered with 422. Safeguarding answers follow
+        AdminAnsweredForm. Staff: `booking.manage-offers` in the market named by `X-Market` (400
+        without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1295,9 +1395,10 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/LockVersionInput'
+              $ref: '#/components/schemas/ReviseOfferInput'
             example:
               lockVersion: 2
+              fromVersion: 1
       responses:
         '201':
           description: The offer, with the new draft version.
@@ -1307,10 +1408,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffOffer'
+                $ref: '#/components/schemas/AdminOffer'
               examples:
                 revision:
-                  $ref: '#/components/examples/StaffOfferRevisionDraft'
+                  $ref: '#/components/examples/AdminOfferRevisionDraft'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1321,6 +1422,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/BookingConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
   /api/v1/admin/offers/{offerId}/sending:
     parameters:
       - $ref: '#/components/parameters/OfferId'
@@ -1331,12 +1434,17 @@ paths:
       summary: Send the open draft version to the customer (staff)
       description: >-
         DRAFT to SENT for `offerVersion`, which must be the offer's open draft (409 otherwise). The
-        SENT version before it, if any, becomes SUPERSEDED and can no longer be accepted; the
-        request becomes (or stays) OFFERED. The backend sets `expiresAt` from the configured payment
-        window and starts the expiry timer. With a PROVISIONALLY_ALLOCATED provider the hold is
-        placed now (ProviderArrangementInput; 409 `provider-hold-conflict` if the provider's time is
-        no longer free). The customer is notified with a link to the offer (app, website, or an SMS
-        or WhatsApp payment link). Safeguarding answers follow StaffAnsweredForm. Staff:
+        request must be UNDER_REVIEW, OFFERED or EXPIRED: an offer is not sent while the request
+        awaits clarification (409 `booking-state-conflict`, Q2). The SENT version before it, if any,
+        becomes SUPERSEDED and can no longer be accepted; the request becomes (or stays) OFFERED.
+        The backend sets `expiresAt` from the configured payment window and starts the expiry timer
+        of this version. A provider arrangement that is no longer valid when the version is sent
+        (ProviderArrangementInput) is answered with 422. With a PROVISIONALLY_ALLOCATED provider the hold is placed now (ProviderArrangementInput;
+        409 `provider-hold-conflict` if the provider's time is no longer free). In the same
+        transaction the hold of the SENT version being superseded, if any, is released first and
+        the new one placed after it, so a revision with the same provider and slot never conflicts
+        with its own previous hold. The customer is notified with a link to the offer (app, website, or an SMS
+        or WhatsApp payment link). Safeguarding answers follow AdminAnsweredForm. Staff:
         `booking.manage-offers` in the market named by `X-Market` (400 without the header).
         OPEN-QUESTION (P1.A0-C, Q6): Admin configures the payment window (Design §6.2, §8.3, "for
         example 24 hours"), but no configuration for it exists yet. Placeholder: a named
@@ -1351,7 +1459,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StaffOfferVersionInput'
+              $ref: '#/components/schemas/AdminOfferVersionInput'
             example:
               lockVersion: 1
               offerVersion: 1
@@ -1364,10 +1472,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffOffer'
+                $ref: '#/components/schemas/AdminOffer'
               examples:
                 sent:
-                  $ref: '#/components/examples/StaffOfferSent'
+                  $ref: '#/components/examples/AdminOfferSent'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1378,6 +1486,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/OfferConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
   /api/v1/admin/offers/{offerId}/withdrawal:
     parameters:
       - $ref: '#/components/parameters/OfferId'
@@ -1392,7 +1502,7 @@ paths:
         otherwise. Withdrawing the SENT version returns the request to UNDER_REVIEW and releases a
         provider hold; an open draft stays and can still be sent. `reason` is internal and kept in
         the history; `messageToCustomer` is what the customer sees with a withdrawn SENT version.
-        Safeguarding answers follow StaffAnsweredForm. Staff: `booking.manage-offers` in the market
+        Safeguarding answers follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market
         named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -1419,10 +1529,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StaffOffer'
+                $ref: '#/components/schemas/AdminOffer'
               examples:
                 withdrawn:
-                  $ref: '#/components/examples/StaffOfferWithdrawn'
+                  $ref: '#/components/examples/AdminOfferWithdrawn'
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1499,16 +1609,6 @@ components:
       schema:
         type: string
         format: uuid
-    CustomerPhoneFilter:
-      name: customerPhone
-      in: query
-      required: false
-      description: >-
-        Only the requests of the customer whose account has this phone number (E.164), for a caller
-        who does not know their reference. Personal data: the server never logs this parameter's
-        value, and clients must not put it in analytics or crash reports.
-      schema:
-        $ref: './identity.yaml#/components/schemas/PhoneNumber'
   schemas:
     RequestStatus:
       type: string
@@ -1578,10 +1678,13 @@ components:
         question ID, `remove` takes answers away; a question in both is a 400. `formVersion` is the
         form version the change was made against: the request's own, or a newer published version,
         to which the kept answers then move (answers to questions the newer version no longer has
-        are dropped, and submission validates against it). For staff, a withheld answer (see
-        StaffAnsweredForm) can be named in `set` or `remove`, and a request with withheld answers
-        moved to another form version, only with `booking.view-safeguarding-details` (403
-        otherwise).
+        are dropped, and submission validates against it). For staff without
+        `booking.view-safeguarding-details`, a change is refused with 403 if it names any
+        `child_or_elderly` question of the form version in `set` or `remove` (answered or not), if
+        it moves the answers to another form version while either version has such a question, or
+        if it would hide such a question through a `showIf` condition (Q18). Every one of these
+        refusals has the same generic body as the others, so it never tells whether an answer
+        exists.
       required: [formVersion]
       additionalProperties: false
       properties:
@@ -1609,17 +1712,21 @@ components:
           format: uuid
         answers:
           $ref: '#/components/schemas/FormAnswers'
-    StaffAnsweredForm:
+    AdminAnsweredForm:
       type: object
       description: >-
         The answers kept with their form version (Design §5.6, §15.7), as staff see them. This rule
         applies to every staff operation that returns a request or an offer: answers to questions
-        the form marks `child_or_elderly` (Design §5.5, §12.2, §12.4) are included only for staff
-        who also hold `booking.view-safeguarding-details`, and every response that includes one is
-        logged as an access to it (who, which record, when; never the answer). For other staff those
-        answers are left out of `answers` (not blanked or set to null) and their question IDs are
-        listed in `withheldQuestions`, so a client can show that an answer exists without showing
-        it. Changes never delete a withheld answer by leaving it out (FormAnswersChange).
+        the form marks `child_or_elderly` (Design §5.5, §12.2, §12.4), free-text answers included,
+        are included only for staff who also hold `booking.view-safeguarding-details`, and every
+        response that includes one is recorded in the AuditLog as an access to it (who, which
+        record, when; never the answer). For other staff those answers are left out of `answers`
+        (not blanked or set to null), and `withheldQuestions` lists every `child_or_elderly`
+        question of the form version, answered or not, so the response never tells whether an
+        answer exists (Q18). Only form answers are classified: `customerNotes`, clarification
+        messages and `rejectionReason` are free text that is not, so it is shown to every operator
+        who can see the request. Changes never delete a withheld answer by leaving it out
+        (FormAnswersChange).
       required: [formVersion, formVersionId, answers]
       additionalProperties: false
       properties:
@@ -1633,7 +1740,10 @@ components:
           $ref: '#/components/schemas/FormAnswers'
         withheldQuestions:
           type: array
-          description: The questions whose answers are left out for this caller. Absent when nothing is withheld.
+          description: >-
+            Every `child_or_elderly` question of the form version, answered or not, when the caller
+            lacks `booking.view-safeguarding-details`. Absent for callers who hold it, and when the
+            form version has no such question.
           minItems: 1
           items:
             $ref: '#/components/schemas/QuestionId'
@@ -1792,7 +1902,7 @@ components:
         type:
           type: string
           enum: [CUSTOMER]
-    StaffRecipient:
+    AdminRecipient:
       description: Who receives the service, if not the payer.
       oneOf:
         - $ref: '#/components/schemas/RecipientCustomer'
@@ -1867,7 +1977,7 @@ components:
         customerNotes:
           type: [string, 'null']
           maxLength: 1000
-    StaffRequestChanges:
+    AdminRequestChanges:
       type: object
       description: >-
         Staff changes to a request, as RequestChanges, with the reason once it is submitted and a
@@ -1894,12 +2004,12 @@ components:
           $ref: '#/components/schemas/Schedule'
         recipient:
           oneOf:
-            - $ref: '#/components/schemas/StaffRecipient'
+            - $ref: '#/components/schemas/AdminRecipient'
             - type: 'null'
         customerNotes:
           type: [string, 'null']
           maxLength: 1000
-    StaffRequestInput:
+    AdminRequestInput:
       type: object
       description: A request recorded by an operator for a customer, as a draft.
       required: [customerId, source, serviceCode]
@@ -1924,7 +2034,7 @@ components:
         preferredSchedule:
           $ref: '#/components/schemas/Schedule'
         recipient:
-          $ref: '#/components/schemas/StaffRecipient'
+          $ref: '#/components/schemas/AdminRecipient'
         customerNotes:
           type: string
           maxLength: 1000
@@ -1935,6 +2045,19 @@ components:
       properties:
         lockVersion:
           $ref: '#/components/schemas/LockVersion'
+    ReviseOfferInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        fromVersion:
+          type: integer
+          minimum: 1
+          description: >-
+            The version to copy, one that was sent. Absent: the SENT version if there is one,
+            otherwise the highest-numbered version that was sent.
     WithdrawalInput:
       type: object
       required: [lockVersion]
@@ -2064,11 +2187,11 @@ components:
           format: date-time
         lockVersion:
           $ref: '#/components/schemas/LockVersion'
-    StaffRequest:
+    AdminRequest:
       type: object
       description: >-
         A customer's submitted service requirements, before an offer (glossary), as staff see them.
-        Safeguarding answers follow StaffAnsweredForm.
+        Safeguarding answers follow AdminAnsweredForm.
       required: [id, reference, status, serviceCode, source, customerId, createdAt, updatedAt, lockVersion]
       additionalProperties: false
       properties:
@@ -2086,13 +2209,13 @@ components:
         model:
           $ref: './catalogue.yaml#/components/schemas/ServiceModel'
         form:
-          $ref: '#/components/schemas/StaffAnsweredForm'
+          $ref: '#/components/schemas/AdminAnsweredForm'
         serviceAddress:
           $ref: '#/components/schemas/ServiceAddress'
         preferredSchedule:
           $ref: '#/components/schemas/Schedule'
         recipient:
-          $ref: '#/components/schemas/StaffRecipient'
+          $ref: '#/components/schemas/AdminRecipient'
         customerNotes:
           type: string
         source:
@@ -2160,7 +2283,7 @@ components:
         currentOfferId:
           type: string
           format: uuid
-    StaffRequestSummary:
+    AdminRequestSummary:
       type: object
       description: A request in the staff queue.
       required: [id, reference, status, serviceCode, source, customerId, createdAt]
@@ -2210,7 +2333,35 @@ components:
         nextCursor:
           type: string
           description: Pass it as `cursor` for the next page. Absent on the last page.
-    StaffRequestPage:
+    AdminRequestSearch:
+      type: object
+      description: >-
+        A phone-number search (`searchAdminRequests`). `customerPhone` is personal data: never logged,
+        and kept in the AuditLog only masked.
+      required: [customerPhone]
+      additionalProperties: false
+      properties:
+        customerPhone:
+          $ref: './identity.yaml#/components/schemas/PhoneNumber'
+        status:
+          type: array
+          description: Only requests in one of these statuses. Absent means every status.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/RequestStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        limit:
+          type: integer
+          description: The most items to return (default 50).
+          minimum: 1
+          maximum: 100
+        cursor:
+          type: string
+          description: The `nextCursor` of the previous page, sent with the same `customerPhone`.
+          maxLength: 200
+    AdminRequestPage:
       type: object
       required: [items]
       additionalProperties: false
@@ -2218,7 +2369,7 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/StaffRequestSummary'
+            $ref: '#/components/schemas/AdminRequestSummary'
         nextCursor:
           type: string
           description: Pass it as `cursor` for the next page. Absent on the last page.
@@ -2246,10 +2397,14 @@ components:
         With PROVISIONALLY_ALLOCATED, `providerId` names the provider to hold. The backend makes the
         final eligibility decision (Design §8.1, assignment module) when the draft is saved and
         again when it is sent: an ineligible provider is answered with 422 (`provider_not_eligible`
-        at `/providerArrangement/providerId`). The hold (Design §8.6) is placed when the version is
-        sent and lasts until its `expiresAt`; it is released when the version is superseded,
-        withdrawn, rejected or expires, and becomes the assignment on acceptance and payment. A
-        provider whose time is already held is answered with 409 `provider-hold-conflict`.
+        at `/providerArrangement/providerId`). Saving a draft only checks eligibility: it places no
+        hold and does not check the provider's availability. The hold (Design §8.6) is placed when
+        the version is sent (`sendOffer`) and lasts until its `expiresAt`; it is released when the
+        version is superseded, withdrawn, rejected or expires, and becomes the assignment on
+        acceptance and payment. Sending a revision releases the superseded version's hold before
+        placing the new one, in the same transaction, so keeping the same provider and slot never
+        conflicts with itself. A provider whose time is already held for other work is answered
+        with 409 `provider-hold-conflict`, on `sendOffer` only.
         OPEN-QUESTION (P1.A0-C, Q17): which eligibility checks apply to a provisional allocation,
         and whether the hold is placed at draft or at send, are not settled (Design §8.1, §8.6).
         Placeholder: the assignment module's eligibility check, and the hold at send.
@@ -2274,7 +2429,7 @@ components:
       properties:
         kind:
           $ref: '#/components/schemas/ProviderArrangementKind'
-    StaffProviderArrangement:
+    AdminProviderArrangement:
       type: object
       description: The provider arrangement of an offer version, as staff see it.
       required: [kind]
@@ -2381,6 +2536,45 @@ components:
         informational:
           type: boolean
           description: A tax already included in the price, shown but not added to the total.
+    AdminOfferPriceLine:
+      type: object
+      description: >-
+        One line of the price breakdown, as staff see it. A line derived from a withheld answer
+        (AdminAnsweredForm), for a caller without `booking.view-safeguarding-details`, has
+        `withheld: true` and only its `type`, `amount` and `informational`: its `rule`, `labels`,
+        `quantity`, `unitAmount` and `percent` are left out, so it does not tell the answer (Q21).
+        Every other line has `rule` and `labels`, as OfferPriceLine.
+      required: [type, amount, informational]
+      additionalProperties: false
+      properties:
+        rule:
+          type: string
+          description: The code of the rule that made the line, unique in its price book. Absent on a withheld line.
+        type:
+          $ref: '#/components/schemas/PriceRuleType'
+        labels:
+          type: array
+          description: The line's text in each language, from the price book. Absent on a withheld line.
+          items:
+            $ref: './catalogue.yaml#/components/schemas/CatalogueName'
+        quantity:
+          type: integer
+          description: The units charged, for a per-unit or tiered line.
+        unitAmount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        percent:
+          type: string
+          pattern: '^[0-9]+(\.[0-9]+)?$'
+          description: The percentage applied, for a percentage surcharge, discount or tax, as a decimal string.
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        informational:
+          type: boolean
+          description: A tax already included in the price, shown but not added to the total.
+        withheld:
+          type: boolean
+          description: True on a line derived from a withheld answer; the client shows a generic "withheld" label. Absent otherwise.
+          enum: [true]
     PriceBookVersionRef:
       type: object
       required: [key, version]
@@ -2424,6 +2618,40 @@ components:
         pricedAt:
           type: string
           format: date-time
+    AdminOfferPrice:
+      type: object
+      description: >-
+        The offer version's price as staff see it: OfferPrice, with the lines as AdminOfferPriceLine.
+        The total and every amount are always shown; for an operator without
+        `booking.view-safeguarding-details`, the lines derived from a withheld answer show only
+        their amount.
+        OPEN-QUESTION (P1.A0-C, Q21): whether a `child_or_elderly` question may drive a pricing
+        dimension at all (for example the number of children, or hours of elderly assistance), and
+        what an operator without the permission then sees, is not settled (Design §5.2, §12.2,
+        §12.4). An amount can still let someone infer the answer (a per-child line of three times
+        the unit price). Placeholder: such lines keep their amount, and their rule, label and
+        quantity are replaced by the generic `withheld` marker.
+      required: [snapshotId, total, lines, priceBook, conditions, pricedAt]
+      additionalProperties: false
+      properties:
+        snapshotId:
+          type: string
+          format: uuid
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminOfferPriceLine'
+        priceBook:
+          $ref: '#/components/schemas/PriceBookVersionRef'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PriceCondition'
+        pricedAt:
+          type: string
+          format: date-time
     PolicyKind:
       type: string
       description: Copied from scheduling's PolicyKind.
@@ -2432,7 +2660,7 @@ components:
       type: object
       description: >-
         A policy version in force for the offer (Design §5.6), which the agreement keeps: its kind,
-        the key it is configured under (the variant's policy key, for example `cleaning.deep`) and
+        the key it is configured under (the variant's policy key, for example `house-cleaning.deep`) and
         its version. The offer screen shows the policy's terms before payment (Design §6.1, §12.1)
         by resolving this reference with the policy read operation (Follow-ups); clients show
         nothing they cannot resolve as accepted terms.
@@ -2512,13 +2740,14 @@ components:
         withdrawalMessage:
           type: string
           description: What staff told the customer when they withdrew it.
-    StaffOfferVersion:
+    AdminOfferVersion:
       type: object
       description: >-
         One version of an offer, as staff see it, drafts included. A version never changes once
         sent; a change is a new version. Besides what is listed, P1.A1 stores the pay-rule version
         the offer was priced with (Design §5.6), which this contract does not expose. Safeguarding
-        answers follow StaffAnsweredForm.
+        answers follow AdminAnsweredForm, and price lines derived from them AdminOfferPrice. A
+        WITHDRAWN version with no `sentAt` is a discarded draft.
       required: [version, status, agreementKind, serviceCode, variantCode, schedule, timeZone, form, price, inclusions, exclusions, policies, providerArrangement, createdAt, createdByStaffId]
       additionalProperties: false
       properties:
@@ -2540,9 +2769,9 @@ components:
           description: The IANA time zone of the service location, in which the schedule's dates and times are.
           example: Africa/Addis_Ababa
         form:
-          $ref: '#/components/schemas/StaffAnsweredForm'
+          $ref: '#/components/schemas/AdminAnsweredForm'
         price:
-          $ref: '#/components/schemas/OfferPrice'
+          $ref: '#/components/schemas/AdminOfferPrice'
         inclusions:
           type: array
           items:
@@ -2556,7 +2785,7 @@ components:
           items:
             $ref: '#/components/schemas/PolicyVersionRef'
         providerArrangement:
-          $ref: '#/components/schemas/StaffProviderArrangement'
+          $ref: '#/components/schemas/AdminProviderArrangement'
         messageToCustomer:
           type: string
         createdAt:
@@ -2619,7 +2848,7 @@ components:
         createdAt:
           type: string
           format: date-time
-    StaffOffer:
+    AdminOffer:
       type: object
       description: >-
         An offer for a request, with every version newest first (Design §15.7: "Offer (versions)").
@@ -2654,12 +2883,17 @@ components:
           type: array
           minItems: 1
           items:
-            $ref: '#/components/schemas/StaffOfferVersion'
+            $ref: '#/components/schemas/AdminOfferVersion'
         createdAt:
           type: string
           format: date-time
         lockVersion:
           $ref: '#/components/schemas/LockVersion'
+          description: >-
+            The offer's optimistic-lock version. Every change of the offer bumps it: a draft saved,
+            and every version transition, whoever makes it (sent, withdrawn, superseded, accepted,
+            rejected or expired), so a staff action on a version the customer has just accepted or
+            rejected gets 409 `concurrent-change`.
     CustomerOfferList:
       type: object
       required: [items]
@@ -2669,7 +2903,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CustomerOffer'
-    StaffOfferList:
+    AdminOfferList:
       type: object
       required: [items]
       additionalProperties: false
@@ -2677,7 +2911,7 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/StaffOffer'
+            $ref: '#/components/schemas/AdminOffer'
     OfferVersionInput:
       type: object
       required: [offerVersion]
@@ -2698,7 +2932,7 @@ components:
         reason:
           type: string
           maxLength: 500
-    StaffOfferVersionInput:
+    AdminOfferVersionInput:
       type: object
       required: [lockVersion, offerVersion]
       additionalProperties: false
@@ -2749,13 +2983,16 @@ components:
           $ref: '#/components/schemas/AgreementStatus'
     InvoiceStatus:
       type: string
-      description: The invoice's status (Design §8.5). Copied from billing's InvoiceStatus (PR #39).
+      description: The invoice's status (Design §8.5). Copied from billing's InvoiceStatus (`task/P0.26-billing` at ba5e159, PR #39).
       enum: [DRAFT, ISSUED, DUE, OVERDUE, PARTLY_PAID, PAID, VOID, WRITTEN_OFF]
     FirstInvoice:
       type: object
       description: >-
-        The agreement's first invoice (Design §10.1, §10.11), which the customer pays next, with the
-        fields of billing's InvoiceSummary (PR #39). The full invoice is billing's.
+        The agreement's first invoice (Design §10.1, §10.11), which the customer pays next: a subset
+        of the fields of billing's AdminInvoiceSummary (`task/P0.26-billing` at ba5e159, PR #39),
+        the ones the customer needs to pay. The full invoice is billing's. Billing has no customer
+        invoice read yet; once it publishes one (`/api/v1/invoices`), this schema becomes a
+        reference to billing's customer invoice summary (Follow-ups).
         OPEN-QUESTION (P1.A0-C, Q10; decision D6): invoice numbering is billing's: `number` is
         given when the invoice is issued, and absent before.
       required: [id, status, total, balance]
@@ -2789,7 +3026,7 @@ components:
         payment must not show as failed until the gateway confirms, Design §10.5), is not designed;
         P1.A1 and billing decide it with the owner. Which deadline wins when billing's invoice
         `dueAt` and `paymentDueBy` differ is part of it. Placeholder: the first invoice's `dueAt` is
-        `paymentDueBy`.
+        `paymentDueBy`, and an accepted offer whose `paymentDueBy` has passed can no longer be paid.
       required: [offerId, offerVersion, acceptedAt, agreement, invoice, paymentDueBy]
       additionalProperties: false
       properties:
@@ -2809,7 +3046,7 @@ components:
         paymentDueBy:
           type: string
           format: date-time
-          description: The accepted version's `expiresAt`. An expired offer can't be paid.
+          description: The accepted version's `expiresAt`. What happens when it passes unpaid is Q11.
     InputError:
       type: object
       required: [pointer, code]
@@ -2954,7 +3191,7 @@ components:
           date: '2027-01-10'
           startTime: '08:00'
           durationMinutes: 240
-    StaffRequestChanges:
+    AdminRequestChanges:
       summary: An operator records what the customer said on the phone
       value:
         lockVersion: 3
@@ -2964,7 +3201,7 @@ components:
           set:
             bathrooms: 2
         customerNotes: Two bathrooms, one of them small.
-    StaffRequestInput:
+    AdminRequestInput:
       summary: An operator records a request from a phone call (fake recipient)
       value:
         customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
@@ -3090,7 +3327,7 @@ components:
             createdAt: '2027-01-05T07:00:00Z'
             submittedAt: '2027-01-05T07:10:00Z'
             offerExpectedBy: '2027-01-05T09:10:00Z'
-    StaffRequestPage:
+    AdminRequestPage:
       summary: The staff queue, with SLAs
       value:
         items:
@@ -3119,7 +3356,23 @@ components:
             slaKind: FIRST_RESPONSE
             slaDueAt: '2027-01-05T08:30:00Z'
         nextCursor: eyJhZnRlciI6IjAxOTQyYTEwIn0
-    StaffRequestOnBehalf:
+    AdminRequestSearchResult:
+      summary: The open requests of the caller with a fake phone number
+      value:
+        items:
+          - id: 01942a10-0000-7a00-8000-000000000101
+            reference: RQ-4F7K-2M9X
+            status: UNDER_REVIEW
+            serviceCode: house-cleaning
+            model: ONE_TIME_VISIT
+            source: SELF_SERVICE
+            customerId: 01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f
+            createdAt: '2027-01-05T07:00:00Z'
+            submittedAt: '2027-01-05T07:10:00Z'
+            offerExpectedBy: '2027-01-05T09:10:00Z'
+            slaKind: QUOTE
+            slaDueAt: '2027-01-05T09:10:00Z'
+    AdminRequestOnBehalf:
       summary: A draft an operator started from a phone call (fake recipient)
       value:
         id: 01942a10-0000-7a00-8000-000000000102
@@ -3137,7 +3390,7 @@ components:
         createdAt: '2027-01-05T07:00:00Z'
         updatedAt: '2027-01-05T07:00:00Z'
         lockVersion: 1
-    StaffRequestSubmitted:
+    AdminRequestSubmitted:
       summary: A request staff submitted for the customer, with the first-response SLA
       value:
         id: 01942a10-0000-7a00-8000-000000000102
@@ -3176,7 +3429,7 @@ components:
         submittedAt: '2027-01-05T07:20:00Z'
         updatedAt: '2027-01-05T07:20:00Z'
         lockVersion: 2
-    StaffRequestUnderReview:
+    AdminRequestUnderReview:
       summary: A request under review, as staff see it
       value:
         id: 01942a10-0000-7a00-8000-000000000101
@@ -3211,7 +3464,7 @@ components:
         submittedAt: '2027-01-05T07:10:00Z'
         updatedAt: '2027-01-05T07:25:00Z'
         lockVersion: 3
-    StaffRequestClarificationRequired:
+    AdminRequestClarificationRequired:
       summary: A request awaiting the customer's clarification
       value:
         id: 01942a10-0000-7a00-8000-000000000101
@@ -3229,7 +3482,7 @@ components:
         submittedAt: '2027-01-05T07:10:00Z'
         updatedAt: '2027-01-05T07:40:00Z'
         lockVersion: 4
-    StaffRequestDeclined:
+    AdminRequestDeclined:
       summary: A declined request
       value:
         id: 01942a10-0000-7a00-8000-000000000101
@@ -3242,7 +3495,7 @@ components:
         submittedAt: '2027-01-05T07:10:00Z'
         updatedAt: '2027-01-05T07:50:00Z'
         lockVersion: 4
-    StaffRequestWithdrawn:
+    AdminRequestWithdrawn:
       summary: A request withdrawn at the customer's wish, as staff see it
       value:
         id: 01942a10-0000-7a00-8000-000000000101
@@ -3284,7 +3537,7 @@ components:
         conditions: []
         providerArrangement:
           kind: TO_BE_ASSIGNED
-    StaffOfferDraft:
+    AdminOfferDraft:
       summary: A new offer with its draft version and calculated price (illustrative prices)
       value:
         id: 01942a10-0000-7a00-8000-000000000201
@@ -3383,7 +3636,7 @@ components:
             createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
         createdAt: '2027-01-05T07:30:00Z'
         lockVersion: 1
-    StaffOfferList:
+    AdminOfferList:
       summary: A request's offer, as staff see it (illustrative price)
       value:
         items:
@@ -3442,7 +3695,7 @@ components:
                 createdByStaffId: 01941f6d-0000-7a00-8b00-0c0d0e0f3033
             createdAt: '2027-01-05T07:30:00Z'
             lockVersion: 1
-    StaffOfferSent:
+    AdminOfferSent:
       summary: An offer whose first version was sent and can be accepted (illustrative price)
       value:
         id: 01942a10-0000-7a00-8000-000000000201
@@ -3506,7 +3759,7 @@ components:
             expiresAt: '2027-01-06T07:45:00Z'
         createdAt: '2027-01-05T07:30:00Z'
         lockVersion: 2
-    StaffOfferRevisionDraft:
+    AdminOfferRevisionDraft:
       summary: A revision in draft; version 1 stays the acceptable version until the revision is sent (illustrative prices)
       value:
         id: 01942a10-0000-7a00-8000-000000000201
@@ -3614,7 +3867,7 @@ components:
             expiresAt: '2027-01-06T07:45:00Z'
         createdAt: '2027-01-05T07:30:00Z'
         lockVersion: 3
-    StaffOfferWithdrawn:
+    AdminOfferWithdrawn:
       summary: An offer whose sent version was withdrawn; none can be accepted (illustrative price)
       value:
         id: 01942a10-0000-7a00-8000-000000000201

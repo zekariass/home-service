@@ -100,6 +100,8 @@ paths:
     $ref: './modules/booking.yaml#/paths/~1api~1v1~1offers~1%7BofferId%7D~1rejection'
   /api/v1/admin/requests:
     $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests'
+  /api/v1/admin/requests/search:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1search'
   /api/v1/admin/requests/{requestId}:
     $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D'
   /api/v1/admin/requests/{requestId}/submission:
