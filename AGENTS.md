@@ -158,6 +158,16 @@ Every status domain (Design §8.5) is one transition table, and every status cha
 
 Both tables are append-only: the database rejects `UPDATE`, `DELETE` and `TRUNCATE`. Tests therefore can't delete their rows in `@AfterEach`. Use fresh record IDs (`UuidV7.next()`), make assertions relative to the current chain head, and tamper only inside a transaction that rolls back (see `AuditLogIntegrationTest`).
 
+### Events, timers and webhooks
+
+Design §15.8. The `shared` module publishes three APIs for this; the package documentation of each has examples.
+
+- **Publishing an event** (`shared.events`): define the event as a record implementing `DomainEvent` (it carries its own `eventId`) in your module's API package, with IDs rather than personal data. Publish it with `ApplicationEventPublisher` inside the transaction that changes your state. It is stored in `event_publication` in that transaction and delivered only after commit, never after a rollback.
+- **Consuming an event:** annotate the listener with `@ApplicationModuleListener` (asynchronous, after commit, in its own transaction). Delivery is at least once: a failing listener is retried, and a crash or restart can deliver an event again. So wrap every side effect in `ProcessedEvents.processOnce("<module>.<listener-name>", event, () -> ...)`, which runs it once per consumer and event. Never call another module's tables or internals from a listener.
+- **Timers** (`shared.timers`): for any business deadline (expiry, response window, SLA, reminder), call `Timers.schedule(TimerRequest.of(target, action, dueAt))` in the same transaction as the change; add `withIdempotencyKey(...)` when the same deadline may be scheduled twice. Cancel with `Timers.cancel(...)`. Implement one `TimerHandler` bean per action, named `<module>.<record>.<action>`. The handler runs inside the transaction that marks the timer fired: re-check the record's state first, keep external calls out of it (publish an event instead), and throw to retry. Never use `@Scheduled` or in-memory scheduling for business deadlines.
+- **Inbound webhooks** (`shared.inbox`): the controller verifies the signature, calls `WebhookInbox.store(new InboundWebhook(source, externalEventId, headers, body))` and answers 2xx at once, duplicates included. Processing happens in one `WebhookHandler` bean per source, which must tolerate duplicates, late and out-of-order events. Register a `WebhookRedactor` for the source if its payload has sensitive fields; credential headers are never stored.
+- Failing timers and webhooks are retried with backoff and end in the `DEAD` status after the configured attempts (`homeservice.timers.retry.*`, `homeservice.inbox.retry.*`); failing event listeners end `ABANDONED` (`spring.modulith.events.resubmission.abandon-after-attempts`). In tests, prove your handler's behaviour with `@IntegrationTest` and poll with Awaitility rather than sleeping.
+
 ## 7. Conventions
 
 - **Domain terms** use the design document's words and spelling, in code as well as in docs, for example `catalogue`, `fulfilment` and `occurrence`.

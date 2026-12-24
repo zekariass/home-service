@@ -1,0 +1,45 @@
+package com.homeservice.api.shared.timers;
+
+import java.time.Clock;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import com.homeservice.api.shared.work.DurableWorkQueue;
+import com.homeservice.api.shared.work.QueueWorker;
+
+import tools.jackson.databind.json.JsonMapper;
+
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(TimersProperties.class)
+class TimersConfiguration {
+
+	@Bean
+	JdbcTimers timers(JdbcClient jdbc, Clock clock, JsonMapper jsonMapper, TimersProperties properties) {
+		return new JdbcTimers(jdbc, clock, jsonMapper, new TimerRowMapper(jsonMapper), properties.getMaxPayloadBytes());
+	}
+
+	@Bean
+	DurableWorkQueue<Timer> timerQueue(JdbcClient jdbc, PlatformTransactionManager transactionManager, Clock clock,
+			JsonMapper jsonMapper) {
+		return new DurableWorkQueue<>(TimerScheduler.TABLE, jdbc, transactionManager, clock,
+				new TimerRowMapper(jsonMapper));
+	}
+
+	@Bean
+	TimerScheduler timerScheduler(DurableWorkQueue<Timer> timerQueue, ObjectProvider<TimerHandler> handlers,
+			TimersProperties properties) {
+		return new TimerScheduler(timerQueue, handlers.orderedStream().toList(),
+				settings(properties, QueueWorker.newWorkerId("timers")), properties.isEnabled());
+	}
+
+	static QueueWorker.Settings settings(TimersProperties properties, String workerId) {
+		return new QueueWorker.Settings(workerId, properties.getPollInterval(), properties.getBatchSize(),
+				properties.getLease(), properties.getRetry().toPolicy(), properties.getShutdownTimeout());
+	}
+
+}

@@ -1,0 +1,113 @@
+package com.homeservice.api.shared.events;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.awaitility.Awaitility.await;
+
+import java.time.Duration;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.modulith.events.FailedEventPublications;
+import org.springframework.modulith.events.ResubmissionOptions;
+
+import com.homeservice.api.IntegrationTest;
+
+/**
+ * The transactional outbox (Design §15.8): events are stored with the publishing transaction,
+ * delivered after it commits, never delivered for a rollback, retried when a listener fails, and
+ * a redelivery's side effects run once.
+ */
+@IntegrationTest
+class OutboxIntegrationTest {
+
+	private static final Duration TIMEOUT = Duration.ofSeconds(20);
+
+	@Autowired
+	OutboxTestPublisher publisher;
+
+	@Autowired
+	OutboxTestListener listener;
+
+	@Autowired
+	FailedEventPublications failedPublications;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	@Test
+	void eventIsDeliveredAfterTheTransactionCommits() {
+		OutboxTestEvent event = OutboxTestEvent.create();
+
+		publisher.publish(event);
+
+		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(status(event.eventId())).isEqualTo("COMPLETED"));
+		assertThat(listener.deliveries(event.eventId())).isEqualTo(1);
+		assertThat(listener.sideEffects(event.eventId())).isEqualTo(1);
+		assertThat(listener.committedAtDelivery(event.eventId()))
+			.as("the listener ran only after the publishing transaction committed")
+			.isTrue();
+	}
+
+	@Test
+	void eventIsNotDeliveredWhenTheTransactionRollsBack() {
+		OutboxTestEvent rolledBack = OutboxTestEvent.create();
+
+		assertThatExceptionOfType(OutboxTestPublisher.SimulatedFailure.class)
+			.isThrownBy(() -> publisher.publishAndFail(rolledBack));
+
+		// Nothing was stored, so nothing can be delivered later either (not even after a restart).
+		assertThat(listener.publicationRows(rolledBack.eventId())).isZero();
+		// A later event is delivered; the rolled-back one still is not.
+		OutboxTestEvent later = OutboxTestEvent.create();
+		publisher.publish(later);
+		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(status(later.eventId())).isEqualTo("COMPLETED"));
+		assertThat(listener.deliveries(rolledBack.eventId())).isZero();
+	}
+
+	@Test
+	void eventIsKeptAndDeliveredAgainWhenTheListenerFails() {
+		OutboxTestEvent event = OutboxTestEvent.create();
+		listener.failNextDeliveries(event.eventId(), 1);
+
+		publisher.publish(event);
+
+		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(status(event.eventId())).isEqualTo("FAILED"));
+		assertThat(listener.sideEffects(event.eventId())).isZero();
+
+		failedPublications.resubmit(ResubmissionOptions.defaults().withMinAge(Duration.ZERO));
+
+		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(status(event.eventId())).isEqualTo("COMPLETED"));
+		assertThat(listener.deliveries(event.eventId())).isEqualTo(2);
+		assertThat(listener.sideEffects(event.eventId())).isEqualTo(1);
+	}
+
+	@Test
+	void redeliveredEventRunsItsSideEffectsOnce() {
+		OutboxTestEvent event = OutboxTestEvent.create();
+		publisher.publish(event);
+		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(status(event.eventId())).isEqualTo("COMPLETED"));
+
+		// Make the registry deliver it again, as it does after a crash or a stale publication.
+		jdbc.sql("""
+				UPDATE event_publication SET status = 'FAILED', completion_date = NULL
+				WHERE serialized_event LIKE :pattern
+				""").param("pattern", "%" + event.eventId() + "%").update();
+		failedPublications.resubmit(ResubmissionOptions.defaults().withMinAge(Duration.ZERO));
+
+		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(listener.deliveries(event.eventId())).isEqualTo(2));
+		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(status(event.eventId())).isEqualTo("COMPLETED"));
+		assertThat(listener.sideEffects(event.eventId())).isEqualTo(1);
+	}
+
+	private String status(UUID eventId) {
+		return jdbc.sql("SELECT status FROM event_publication WHERE serialized_event LIKE :pattern")
+			.param("pattern", "%" + eventId + "%")
+			.query(String.class)
+			.optional()
+			.orElse("NONE");
+	}
+
+}

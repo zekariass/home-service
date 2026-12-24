@@ -32,6 +32,31 @@ spring:
     redis:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT:6379}
+  # Transactional outbox: Spring Modulith's event publication registry (P0.10, Design §15.8).
+  # See shared/events/package-info.java. Durations and counts are illustrative.
+  modulith:
+    events:
+      jdbc:
+        schema-initialization:
+          # Flyway owns event_publication (db/migration/shared/).
+          enabled: false
+      # Completed publications stay in event_publication until housekeeping purges them
+      # (homeservice.events.completed-retention).
+      completion-mode: update
+      # Deliver incomplete publications again when an instance starts (crash recovery). With
+      # several instances this can redeliver one that another instance is processing, so
+      # listeners use ProcessedEvents.
+      republish-outstanding-events-on-restart: true
+      # Publications stuck in these states (a crash or a hung listener) are marked FAILED, and
+      # then resubmitted by housekeeping. Illustrative.
+      staleness:
+        published: PT10M
+        processing: PT15M
+        resubmitted: PT15M
+        check-interval: PT1M
+      resubmission:
+        # Give up on a publication (status ABANDONED) after this many failed attempts. Illustrative.
+        abandon-after-attempts: 10
 
 server:
   port: ${SERVER_PORT:8080}
