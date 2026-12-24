@@ -18,6 +18,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Limit;
 
+import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.market.MarketScopeRequiredException;
 import com.homeservice.api.shared.storage.FileAccessEvent.Outcome;
 import com.homeservice.api.shared.storage.ObjectStore.ObjectTooLargeException;
 import com.homeservice.api.shared.storage.ObjectStore.PresignedUpload;
@@ -27,6 +29,10 @@ import com.homeservice.api.shared.storage.UploadRejectedException.Reason;
 /**
  * Stores files in the private bucket, validates them, issues short-lived download URLs through
  * the {@link FileAccessPolicy}, and deletes them when their retention ends.
+ * <p>
+ * Works in the caller's market scope ({@link MarketScope}) and never enters one: every method
+ * throws {@link MarketScopeRequiredException} without a current market, and files of other
+ * markets are never found.
  * <p>
  * Two ways in: {@link #store} takes the bytes through the API and validates them before anything
  * is written; {@link #requestUpload} lets a client upload straight to the store with a presigned
@@ -68,6 +74,7 @@ public class FileStorageService {
 	 * @throws UploadRejectedException if the file breaks the purpose's rules; nothing is stored
 	 */
 	public StoredFile store(NewFile file, InputStream content) {
+		MarketScope.require();
 		PurposeRules rules = this.properties.rulesFor(file.purpose());
 		FileContentType declared = checkDeclaration(file, rules);
 		byte[] bytes = readAtMost(file, content, rules.maxSize().toBytes());
@@ -87,7 +94,7 @@ public class FileStorageService {
 		}
 		entity.markAvailable(detected, bytes.length, HexFormat.of().formatHex(sha256));
 		entity = this.files.saveAndFlush(entity);
-		log.info("Stored file {} (purpose {}, classification {}, {} bytes)", entity.id(), file.purpose(),
+		log.info("Stored file {} (purpose {}, classification {}, {} bytes)", entity.getId(), file.purpose(),
 				file.classification(), bytes.length);
 		return entity.toStoredFile();
 	}
@@ -98,6 +105,7 @@ public class FileStorageService {
 	 * @throws UploadRejectedException if the declaration breaks the purpose's rules
 	 */
 	public UploadSlot requestUpload(NewFile file, long sizeBytes) {
+		MarketScope.require();
 		PurposeRules rules = this.properties.rulesFor(file.purpose());
 		FileContentType declared = checkDeclaration(file, rules);
 		if (sizeBytes <= 0) {
@@ -109,23 +117,23 @@ public class FileStorageService {
 		StoredFileEntity entity = this.files.saveAndFlush(newEntity(file, declared, sizeBytes));
 		PresignedUpload upload = this.objects.presignPut(entity.storageKey(), this.properties.uploadUrlExpiry(),
 				declared, sizeBytes);
-		log.info("Issued upload URL for file {} (purpose {}, classification {})", entity.id(), file.purpose(),
+		log.info("Issued upload URL for file {} (purpose {}, classification {})", entity.getId(), file.purpose(),
 				file.classification());
-		return new UploadSlot(entity.id(), upload.url(), upload.signedHeaders());
+		return new UploadSlot(entity.toStoredFile().id(), upload.url(), upload.signedHeaders());
 	}
 
 	/**
 	 * Validates a file uploaded with {@link #requestUpload} and makes it available. Calling it
 	 * again for an available file returns it unchanged.
 	 * @throws StoredFileNotFoundException if there is no pending or available file with this ID
-	 * in the market
+	 * in the current market
 	 * @throws UploadRejectedException if the content breaks the purpose's rules (the object is
 	 * deleted and the file rejected), or nothing was uploaded yet ({@link Reason#NOT_UPLOADED},
 	 * the file stays pending)
 	 */
-	public StoredFile completeUpload(UUID marketId, UUID fileId) {
-		StoredFileEntity entity = this.files.findByIdAndMarketId(fileId, marketId)
-			.orElseThrow(() -> new StoredFileNotFoundException(fileId));
+	public StoredFile completeUpload(UUID fileId) {
+		MarketScope.require();
+		StoredFileEntity entity = this.files.findById(fileId).orElseThrow(() -> new StoredFileNotFoundException(fileId));
 		if (entity.status() == FileStatus.AVAILABLE) {
 			return entity.toStoredFile();
 		}
@@ -133,8 +141,8 @@ public class FileStorageService {
 			throw new StoredFileNotFoundException(fileId);
 		}
 		StoredFile pending = entity.toStoredFile();
-		NewFile declaration = new NewFile(pending.marketId(), pending.owner(), pending.purpose(),
-				pending.classification(), entity.contentType().mediaType());
+		NewFile declaration = new NewFile(pending.owner(), pending.purpose(), pending.classification(),
+				entity.contentType().mediaType());
 		PurposeRules rules = this.properties.rulesFor(entity.purpose());
 		try {
 			byte[] bytes = this.objects.read(entity.storageKey(), rules.maxSize().toBytes())
@@ -160,9 +168,10 @@ public class FileStorageService {
 		}
 	}
 
-	/** The file's metadata, if it exists in this market. */
-	public Optional<StoredFile> find(UUID marketId, UUID fileId) {
-		return this.files.findByIdAndMarketId(fileId, marketId).map(StoredFileEntity::toStoredFile);
+	/** The file's metadata, if it exists in the current market. */
+	public Optional<StoredFile> find(UUID fileId) {
+		MarketScope.require();
+		return this.files.findById(fileId).map(StoredFileEntity::toStoredFile);
 	}
 
 	/**
@@ -170,11 +179,12 @@ public class FileStorageService {
 	 * child-or-elderly file, the request is recorded with the {@link FileAccessRecorder} whether it
 	 * is granted or denied, and a granted URL is returned only after it was recorded.
 	 * @throws StoredFileNotFoundException if there is no available file with this ID in the
-	 * request's market
+	 * current market
 	 * @throws FileAccessDeniedException if the policy refuses
 	 */
 	public PresignedUrl issueDownloadUrl(FileAccessRequest request, UUID fileId) {
-		StoredFileEntity entity = this.files.findByIdAndMarketId(fileId, request.marketId())
+		MarketScope.require();
+		StoredFileEntity entity = this.files.findById(fileId)
 			.filter(candidate -> candidate.status() == FileStatus.AVAILABLE)
 			.orElseThrow(() -> new StoredFileNotFoundException(fileId));
 		StoredFile file = entity.toStoredFile();
@@ -196,9 +206,9 @@ public class FileStorageService {
 	}
 
 	/** Deletes the file's object and marks it deleted. Deleting a deleted file does nothing. */
-	public void delete(UUID marketId, UUID fileId) {
-		StoredFileEntity entity = this.files.findByIdAndMarketId(fileId, marketId)
-			.orElseThrow(() -> new StoredFileNotFoundException(fileId));
+	public void delete(UUID fileId) {
+		MarketScope.require();
+		StoredFileEntity entity = this.files.findById(fileId).orElseThrow(() -> new StoredFileNotFoundException(fileId));
 		if (entity.deletedAt() != null) {
 			return;
 		}
@@ -209,14 +219,16 @@ public class FileStorageService {
 	}
 
 	/**
-	 * Retention (Design §15.5): deletes the objects of up to {@code limit} files whose retention
-	 * date has passed, and of presigned uploads abandoned for longer than
+	 * Retention (Design §15.5): in the current market, deletes the objects of up to {@code limit}
+	 * files whose retention date has passed, and of presigned uploads abandoned for longer than
 	 * {@code abandoned-upload-after}, and marks them deleted. The metadata row is kept, without
-	 * the content. Not scheduled here: the durable timers of P0.10 call it. A file that fails is
-	 * logged and retried on the next run.
+	 * the content. Not scheduled here: the durable timers of P0.10 call it once per market, inside
+	 * that market's scope (AGENTS.md section 6). A file that fails is logged and retried on the
+	 * next run.
 	 * @return how many files were deleted
 	 */
 	public int purgeExpired(int limit) {
+		MarketScope.require();
 		Instant now = this.clock.instant();
 		List<StoredFileEntity> due = this.files.findDueForDeletion(now,
 				now.minus(this.properties.abandonedUploadAfter()), FileStatus.PENDING, Limit.of(limit));
@@ -229,7 +241,7 @@ public class FileStorageService {
 				deleted++;
 			}
 			catch (RuntimeException ex) {
-				log.warn("Could not purge file {}; it is retried on the next run", entity.id(), ex);
+				log.warn("Could not purge file {}; it is retried on the next run", entity.getId(), ex);
 			}
 		}
 		if (deleted > 0) {
@@ -268,8 +280,8 @@ public class FileStorageService {
 	private StoredFileEntity newEntity(NewFile file, FileContentType contentType, long sizeBytes) {
 		Instant now = this.clock.instant();
 		Instant retentionUntil = now.plus(this.properties.retention().periodFor(file.classification()));
-		return new StoredFileEntity(UuidV7.next(this.clock), file, contentType, sizeBytes,
-				newStorageKey(file.classification()), now, retentionUntil);
+		return new StoredFileEntity(file, contentType, sizeBytes, newStorageKey(file.classification()),
+				retentionUntil);
 	}
 
 	/**
@@ -282,7 +294,7 @@ public class FileStorageService {
 
 	/** A neutral name for the downloaded file, for example {@code police-clearance-<id>.pdf}. */
 	private static String downloadName(StoredFileEntity entity) {
-		return entity.purpose().name().toLowerCase(Locale.ROOT).replace('_', '-') + "-" + entity.id() + "."
+		return entity.purpose().name().toLowerCase(Locale.ROOT).replace('_', '-') + "-" + entity.getId() + "."
 				+ entity.contentType().extension();
 	}
 
@@ -301,7 +313,7 @@ public class FileStorageService {
 			this.files.saveAndFlush(entity);
 		}
 		catch (RuntimeException ex) {
-			log.warn("Could not clean up file {} after a failed upload; it is purged as abandoned", entity.id(), ex);
+			log.warn("Could not clean up file {} after a failed upload; it is purged as abandoned", entity.getId(), ex);
 		}
 	}
 

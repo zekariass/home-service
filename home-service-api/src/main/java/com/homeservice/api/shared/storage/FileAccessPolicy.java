@@ -15,7 +15,7 @@ public interface FileAccessPolicy {
 
 	/**
 	 * Whether {@code request} may receive a download URL for {@code file}. Only called for
-	 * available files of the request's market.
+	 * available files of the current market.
 	 */
 	boolean mayIssueDownloadUrl(StoredFile file, FileAccessRequest request);
 

@@ -8,7 +8,7 @@ import java.util.UUID;
  * A presigned upload: the client sends the file with an HTTP {@code PUT} to {@code url.uri()},
  * with exactly the {@code requiredHeaders}, before {@code url.expiresAt()}. The file stays
  * {@link FileStatus#PENDING} and can't be downloaded until
- * {@link FileStorageService#completeUpload(UUID, UUID)} has checked its content.
+ * {@link FileStorageService#completeUpload(UUID)} has checked its content.
  *
  * @param fileId the new file's ID
  * @param url the signed upload URL

@@ -20,31 +20,24 @@ class OwnerOnlyFileAccessPolicyTests {
 	@Test
 	void allowsTheOwnerANormalFile() {
 		assertThat(this.policy.mayIssueDownloadUrl(file(FileClassification.NORMAL),
-				new FileAccessRequest(MARKET, OWNER)))
+				new FileAccessRequest(OWNER)))
 			.isTrue();
 	}
 
 	@Test
 	void deniesSomeoneElseANormalFile() {
 		assertThat(this.policy.mayIssueDownloadUrl(file(FileClassification.NORMAL),
-				new FileAccessRequest(MARKET, new OwnerReference("provider", UUID.randomUUID()))))
+				new FileAccessRequest(new OwnerReference("provider", UUID.randomUUID()))))
 			.isFalse();
 		assertThat(this.policy.mayIssueDownloadUrl(file(FileClassification.NORMAL),
-				new FileAccessRequest(MARKET, new OwnerReference("customer", OWNER.id()))))
-			.isFalse();
-	}
-
-	@Test
-	void deniesTheOwnerInAnotherMarket() {
-		assertThat(this.policy.mayIssueDownloadUrl(file(FileClassification.NORMAL),
-				new FileAccessRequest(UUID.randomUUID(), OWNER)))
+				new FileAccessRequest(new OwnerReference("customer", OWNER.id()))))
 			.isFalse();
 	}
 
 	@ParameterizedTest
 	@EnumSource(value = FileClassification.class, names = { "SENSITIVE", "CHILD_OR_ELDERLY" })
 	void deniesEvenTheOwnerAProtectedFile(FileClassification classification) {
-		assertThat(this.policy.mayIssueDownloadUrl(file(classification), new FileAccessRequest(MARKET, OWNER)))
+		assertThat(this.policy.mayIssueDownloadUrl(file(classification), new FileAccessRequest(OWNER)))
 			.isFalse();
 	}
 

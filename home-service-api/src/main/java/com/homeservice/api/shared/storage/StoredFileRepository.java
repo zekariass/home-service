@@ -2,22 +2,18 @@ package com.homeservice.api.shared.storage;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
+/** Market-scoped like its entity: every query sees only the current market's files. */
 interface StoredFileRepository extends JpaRepository<StoredFileEntity, UUID> {
 
-	/** Market-scoped lookup: a file of another market is never found. */
-	Optional<StoredFileEntity> findByIdAndMarketId(UUID id, UUID marketId);
-
 	/**
-	 * Files whose object must be deleted: past their retention date, or presigned uploads never
-	 * completed. Oldest retention date first. Not market-scoped: retention is a system job across
-	 * markets.
+	 * The current market's files whose object must be deleted: past their retention date, or
+	 * presigned uploads never completed. Oldest retention date first.
 	 */
 	@Query("""
 			select f from StoredFileEntity f

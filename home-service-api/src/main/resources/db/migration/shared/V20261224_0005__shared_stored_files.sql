@@ -1,12 +1,10 @@
 -- File metadata for private object storage (shared.storage, task P0.16; Design §15.5, §16).
 -- The content lives in a private bucket under storage_key. This table holds no personal data:
 -- owner_type and owner_id point at the owning record, and storage_key is random.
---
--- market_id has no foreign key yet: the markets table arrives with P0.05. A follow-up adds the
--- constraint once it exists.
-CREATE TABLE stored_file (
+-- Market-scoped like every business table (AGENTS.md section 6).
+CREATE TABLE stored_files (
     id              uuid         PRIMARY KEY,
-    market_id       uuid         NOT NULL,
+    market_id       uuid         NOT NULL REFERENCES markets (id),
     owner_type      varchar(64)  NOT NULL CHECK (owner_type ~ '^[a-z][a-z0-9_]{0,63}$'),
     owner_id        uuid         NOT NULL,
     purpose         varchar(64)  NOT NULL,
@@ -20,23 +18,24 @@ CREATE TABLE stored_file (
     -- Lower-case hex SHA-256 of the content, known once the content is validated.
     checksum_sha256 varchar(64)  CHECK (checksum_sha256 ~ '^[0-9a-f]{64}$'),
     storage_key     varchar(200) NOT NULL UNIQUE,
-    created_at      timestamptz  NOT NULL,
     retention_until timestamptz  NOT NULL,
     deleted_at      timestamptz,
     version         bigint       NOT NULL,
-    CONSTRAINT stored_file_available_is_validated
+    created_at      timestamptz  NOT NULL,
+    updated_at      timestamptz  NOT NULL,
+    CONSTRAINT stored_files_available_is_validated
         CHECK (status <> 'AVAILABLE' OR checksum_sha256 IS NOT NULL),
-    CONSTRAINT stored_file_gone_has_deleted_at
+    CONSTRAINT stored_files_gone_has_deleted_at
         CHECK ((status IN ('REJECTED', 'DELETED')) = (deleted_at IS NOT NULL)),
-    CONSTRAINT stored_file_retention_after_creation
+    CONSTRAINT stored_files_retention_after_creation
         CHECK (retention_until > created_at)
 );
 
 -- The owning record's files, within a market.
-CREATE INDEX stored_file_owner_idx ON stored_file (market_id, owner_type, owner_id);
+CREATE INDEX stored_files_owner_idx ON stored_files (market_id, owner_type, owner_id);
 
--- The retention job: files not yet deleted, by retention date.
-CREATE INDEX stored_file_retention_idx ON stored_file (retention_until) WHERE deleted_at IS NULL;
+-- The retention job, per market: files not yet deleted, by retention date.
+CREATE INDEX stored_files_retention_idx ON stored_files (market_id, retention_until) WHERE deleted_at IS NULL;
 
--- The retention job: abandoned presigned uploads.
-CREATE INDEX stored_file_pending_idx ON stored_file (created_at) WHERE status = 'PENDING';
+-- The retention job, per market: abandoned presigned uploads.
+CREATE INDEX stored_files_pending_idx ON stored_files (market_id, created_at) WHERE status = 'PENDING';

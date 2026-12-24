@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,20 +28,23 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.market.MarketScopeRequiredException;
+import com.homeservice.api.shared.time.TestClock;
 import com.homeservice.api.shared.storage.FileAccessEvent.Outcome;
 import com.homeservice.api.shared.storage.UploadRejectedException.Reason;
 
 /**
  * File storage against a real S3-compatible store (RustFS in a container) and the real database.
- * Tests that need a different clock, access policy or recorder build their own
- * {@link FileStorageService} from the context's repository and object store, so the shared test
- * context is unchanged.
+ * Every test runs in the Ethiopia market's scope ({@link InEthiopia}). Tests that need a different
+ * access policy or recorder build their own {@link FileStorageService} from the context's
+ * repository, object store and clock, so the shared test context is unchanged.
  */
 @IntegrationTest
-@ExtendWith(OutputCaptureExtension.class)
+@ExtendWith({ OutputCaptureExtension.class, InEthiopia.class })
 class FileStorageIntegrationTest {
 
-	static final UUID MARKET = UUID.fromString("00000000-0000-7000-8000-0000000000e7");
+	static final UUID UGANDA = UUID.fromString("01a2a257-e901-71c7-8714-5553c9e209db");
 
 	static final HttpClient http = HttpClient.newHttpClient();
 
@@ -59,12 +63,21 @@ class FileStorageIntegrationTest {
 	@Autowired
 	JdbcClient jdbc;
 
+	@Autowired
+	TestClock clock;
+
 	OwnerReference provider;
 
 	@BeforeEach
 	void setUp() {
 		TestBucket.ensureExists(this.properties);
 		this.provider = new OwnerReference("provider", UUID.randomUUID());
+	}
+
+	@AfterEach
+	void cleanUp() {
+		this.clock.useSystemTime();
+		this.jdbc.sql("delete from stored_files where owner_id = :id").param("id", this.provider.id()).update();
 	}
 
 	@Test
@@ -79,7 +92,7 @@ class FileStorageIntegrationTest {
 		assertThat(stored.status()).isEqualTo(FileStatus.AVAILABLE);
 		assertThat(stored.contentType()).isEqualTo(FileContentType.PDF);
 		assertThat(stored.sizeBytes()).isEqualTo(content.length);
-		assertThat(this.jdbc.sql("select checksum_sha256 from stored_file where id = :id")
+		assertThat(this.jdbc.sql("select checksum_sha256 from stored_files where id = :id")
 			.param("id", stored.id())
 			.query(String.class)
 			.single()).isEqualTo(expected);
@@ -115,7 +128,7 @@ class FileStorageIntegrationTest {
 		StoredFile stored = this.storage.store(newFile(FilePurpose.COMPLETION_PHOTO, FileClassification.NORMAL,
 				"image/jpeg"), new ByteArrayInputStream(content));
 
-		PresignedUrl url = this.storage.issueDownloadUrl(new FileAccessRequest(MARKET, this.provider), stored.id());
+		PresignedUrl url = this.storage.issueDownloadUrl(new FileAccessRequest(this.provider), stored.id());
 
 		assertThat(url.uri().getQuery()).contains("X-Amz-Expires=300");
 		assertThat(url.expiresAt()).isBetween(Instant.now().plusSeconds(240), Instant.now().plusSeconds(310));
@@ -151,7 +164,7 @@ class FileStorageIntegrationTest {
 
 		// Even the owner: the default policy grants no sensitive file until P0.12 adds permissions.
 		assertThatExceptionOfType(FileAccessDeniedException.class)
-			.isThrownBy(() -> this.storage.issueDownloadUrl(new FileAccessRequest(MARKET, this.provider), stored.id()));
+			.isThrownBy(() -> this.storage.issueDownloadUrl(new FileAccessRequest(this.provider), stored.id()));
 		assertThat(output).contains("File access DENIED: file=" + stored.id());
 	}
 
@@ -162,18 +175,18 @@ class FileStorageIntegrationTest {
 				new ByteArrayInputStream(TestFiles.jpeg()));
 
 		assertThatExceptionOfType(FileAccessDeniedException.class)
-			.isThrownBy(() -> this.storage.issueDownloadUrl(new FileAccessRequest(MARKET, this.provider), stored.id()));
+			.isThrownBy(() -> this.storage.issueDownloadUrl(new FileAccessRequest(this.provider), stored.id()));
 	}
 
 	@Test
 	void aPermittedSensitiveDownloadIsRecordedBeforeTheUrlIsReturned() throws Exception {
 		List<FileAccessEvent> events = new ArrayList<>();
 		OwnerReference staff = new OwnerReference("staff_user", UUID.randomUUID());
-		FileStorageService permitting = service(new MutableClock(Instant.now()), (file, request) -> true, events::add);
+		FileStorageService permitting = service((file, request) -> true, events::add);
 		StoredFile stored = permitting.store(newFile(FilePurpose.POLICE_CLEARANCE, FileClassification.SENSITIVE,
 				"application/pdf"), new ByteArrayInputStream(TestFiles.pdf()));
 
-		PresignedUrl url = permitting.issueDownloadUrl(new FileAccessRequest(MARKET, staff), stored.id());
+		PresignedUrl url = permitting.issueDownloadUrl(new FileAccessRequest(staff), stored.id());
 
 		assertThat(get(url.uri()).statusCode()).isEqualTo(200);
 		assertThat(events).singleElement().satisfies(event -> {
@@ -187,23 +200,51 @@ class FileStorageIntegrationTest {
 
 	@Test
 	void noUrlIsIssuedWhenTheAccessCannotBeRecorded() {
-		FileStorageService unrecordable = service(new MutableClock(Instant.now()), (file, request) -> true, event -> {
+		FileStorageService unrecordable = service((file, request) -> true, event -> {
 			throw new IllegalStateException("audit log unavailable");
 		});
 		StoredFile stored = unrecordable.store(newFile(FilePurpose.POLICE_CLEARANCE, FileClassification.SENSITIVE,
 				"application/pdf"), new ByteArrayInputStream(TestFiles.pdf()));
 
 		assertThatExceptionOfType(IllegalStateException.class)
-			.isThrownBy(() -> unrecordable.issueDownloadUrl(new FileAccessRequest(MARKET, this.provider), stored.id()));
+			.isThrownBy(() -> unrecordable.issueDownloadUrl(new FileAccessRequest(this.provider), stored.id()));
 	}
 
 	@Test
 	void aFileOfAnotherMarketIsNotFound() {
 		StoredFile stored = storeNormalPhoto();
+		assertThat(stored.marketId()).isEqualTo(InEthiopia.ETHIOPIA);
 
-		assertThatExceptionOfType(StoredFileNotFoundException.class).isThrownBy(() -> this.storage
-			.issueDownloadUrl(new FileAccessRequest(UUID.randomUUID(), this.provider), stored.id()));
-		assertThat(this.storage.find(UUID.randomUUID(), stored.id())).isEmpty();
+		MarketScope.run(UGANDA, () -> {
+			assertThat(this.storage.find(stored.id())).isEmpty();
+			assertThatExceptionOfType(StoredFileNotFoundException.class)
+				.isThrownBy(() -> this.storage.issueDownloadUrl(new FileAccessRequest(this.provider), stored.id()));
+			assertThatExceptionOfType(StoredFileNotFoundException.class)
+				.isThrownBy(() -> this.storage.delete(stored.id()));
+			assertThat(this.storage.purgeExpired(100)).isZero();
+		});
+		assertThat(this.objectStore.metadata(storageKey(stored.id()))).isPresent();
+	}
+
+	@Test
+	void everyOperationNeedsAMarketScope() throws Exception {
+		StoredFile stored = storeNormalPhoto();
+
+		Thread outside = new Thread(() -> {
+			assertThat(MarketScope.current()).isEmpty();
+			assertThatExceptionOfType(MarketScopeRequiredException.class)
+				.isThrownBy(() -> this.storage.find(stored.id()));
+			assertThatExceptionOfType(MarketScopeRequiredException.class).isThrownBy(() -> this.storage
+				.store(newFile(FilePurpose.COMPLETION_PHOTO, FileClassification.NORMAL, "image/jpeg"),
+						new ByteArrayInputStream(TestFiles.jpeg())));
+			assertThatExceptionOfType(MarketScopeRequiredException.class)
+				.isThrownBy(() -> this.storage.purgeExpired(100));
+		});
+		Throwable[] failure = new Throwable[1];
+		outside.setUncaughtExceptionHandler((thread, ex) -> failure[0] = ex);
+		outside.start();
+		outside.join();
+		assertThat(failure[0]).isNull();
 	}
 
 	@Test
@@ -257,11 +298,11 @@ class FileStorageIntegrationTest {
 		UploadSlot slot = this.storage.requestUpload(
 				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
 				content.length);
-		assertThat(this.storage.find(MARKET, slot.fileId())).hasValueSatisfying(
+		assertThat(this.storage.find(slot.fileId())).hasValueSatisfying(
 				file -> assertThat(file.status()).isEqualTo(FileStatus.PENDING));
 
 		assertThat(put(slot, content).statusCode()).isEqualTo(200);
-		StoredFile completed = this.storage.completeUpload(MARKET, slot.fileId());
+		StoredFile completed = this.storage.completeUpload(slot.fileId());
 
 		assertThat(completed.status()).isEqualTo(FileStatus.AVAILABLE);
 		assertThat(completed.sha256())
@@ -279,13 +320,13 @@ class FileStorageIntegrationTest {
 		assertThat(put(slot, html).statusCode()).isEqualTo(200);
 
 		assertThatExceptionOfType(UploadRejectedException.class)
-			.isThrownBy(() -> this.storage.completeUpload(MARKET, slot.fileId()))
+			.isThrownBy(() -> this.storage.completeUpload(slot.fileId()))
 			.satisfies(ex -> assertThat(ex.reason()).isEqualTo(Reason.UNRECOGNISED_CONTENT));
-		assertThat(this.storage.find(MARKET, slot.fileId())).hasValueSatisfying(
+		assertThat(this.storage.find(slot.fileId())).hasValueSatisfying(
 				file -> assertThat(file.status()).isEqualTo(FileStatus.REJECTED));
 		assertThat(this.objectStore.metadata(storageKey(slot.fileId()))).isEmpty();
 		assertThatExceptionOfType(StoredFileNotFoundException.class).isThrownBy(
-				() -> this.storage.issueDownloadUrl(new FileAccessRequest(MARKET, this.provider), slot.fileId()));
+				() -> this.storage.issueDownloadUrl(new FileAccessRequest(this.provider), slot.fileId()));
 	}
 
 	@Test
@@ -297,15 +338,15 @@ class FileStorageIntegrationTest {
 
 		assertThat(put(slot, TestFiles.concat(content, content)).statusCode()).isEqualTo(403);
 		assertThatExceptionOfType(UploadRejectedException.class)
-			.isThrownBy(() -> this.storage.completeUpload(MARKET, slot.fileId()))
+			.isThrownBy(() -> this.storage.completeUpload(slot.fileId()))
 			.satisfies(ex -> assertThat(ex.reason()).isEqualTo(Reason.NOT_UPLOADED));
 	}
 
 	@Test
 	void retentionDeletesOnlyTheFilesPastTheirRetentionDate() {
 		// Far in the past, so no file created by other tests (at the real time) is due.
-		MutableClock clock = new MutableClock(Instant.parse("2020-01-01T00:00:00Z"));
-		FileStorageService service = service(clock, new OwnerOnlyFileAccessPolicy(), new LoggingFileAccessRecorder());
+		TestClock clock = this.clock.fixAt(Instant.parse("2020-01-01T00:00:00Z"));
+		FileStorageService service = this.storage;
 		StoredFile normal = service.store(newFile(FilePurpose.COMPLETION_PHOTO, FileClassification.NORMAL,
 				"image/jpeg"), new ByteArrayInputStream(TestFiles.jpeg()));
 		StoredFile sensitive = service.store(newFile(FilePurpose.POLICE_CLEARANCE, FileClassification.SENSITIVE,
@@ -331,8 +372,8 @@ class FileStorageIntegrationTest {
 
 	@Test
 	void retentionDeletesAbandonedPresignedUploads() throws Exception {
-		MutableClock clock = new MutableClock(Instant.parse("2020-06-01T00:00:00Z"));
-		FileStorageService service = service(clock, new OwnerOnlyFileAccessPolicy(), new LoggingFileAccessRecorder());
+		TestClock clock = this.clock.fixAt(Instant.parse("2020-06-01T00:00:00Z"));
+		FileStorageService service = this.storage;
 		byte[] content = TestFiles.png();
 		UploadSlot slot = service.requestUpload(
 				newFile(FilePurpose.PROVIDER_IDENTITY_DOCUMENT, FileClassification.SENSITIVE, "image/png"),
@@ -343,7 +384,7 @@ class FileStorageIntegrationTest {
 		clock.advance(this.properties.abandonedUploadAfter());
 		assertThat(service.purgeExpired(100)).isEqualTo(1);
 
-		assertThat(service.find(MARKET, slot.fileId())).hasValueSatisfying(
+		assertThat(service.find(slot.fileId())).hasValueSatisfying(
 				file -> assertThat(file.status()).isEqualTo(FileStatus.DELETED));
 		assertThat(this.objectStore.metadata(storageKey(slot.fileId()))).isEmpty();
 	}
@@ -352,18 +393,18 @@ class FileStorageIntegrationTest {
 	void deletingAFileRemovesTheObjectAndKeepsTheRecord() {
 		StoredFile stored = storeNormalPhoto();
 
-		this.storage.delete(MARKET, stored.id());
-		this.storage.delete(MARKET, stored.id());
+		this.storage.delete(stored.id());
+		this.storage.delete(stored.id());
 
 		assertThat(this.objectStore.metadata(storageKey(stored.id()))).isEmpty();
-		assertThat(this.storage.find(MARKET, stored.id())).hasValueSatisfying(file -> {
+		assertThat(this.storage.find(stored.id())).hasValueSatisfying(file -> {
 			assertThat(file.status()).isEqualTo(FileStatus.DELETED);
 			assertThat(file.deletedAt()).isNotNull();
 		});
 	}
 
 	private void assertDeleted(StoredFile file, Instant at) {
-		assertThat(this.storage.find(MARKET, file.id())).hasValueSatisfying(found -> {
+		assertThat(this.storage.find(file.id())).hasValueSatisfying(found -> {
 			assertThat(found.status()).isEqualTo(FileStatus.DELETED);
 			assertThat(found.deletedAt()).isEqualTo(at);
 		});
@@ -371,7 +412,7 @@ class FileStorageIntegrationTest {
 	}
 
 	private void assertAvailable(StoredFile file) {
-		assertThat(this.storage.find(MARKET, file.id())).hasValueSatisfying(found -> {
+		assertThat(this.storage.find(file.id())).hasValueSatisfying(found -> {
 			assertThat(found.status()).isEqualTo(FileStatus.AVAILABLE);
 			assertThat(found.deletedAt()).isNull();
 		});
@@ -392,11 +433,12 @@ class FileStorageIntegrationTest {
 	}
 
 	private NewFile newFile(FilePurpose purpose, FileClassification classification, String declaredType) {
-		return new NewFile(MARKET, this.provider, purpose, classification, declaredType);
+		return new NewFile(this.provider, purpose, classification, declaredType);
 	}
 
-	private FileStorageService service(MutableClock clock, FileAccessPolicy policy, FileAccessRecorder recorder) {
-		return new FileStorageService(this.repository, this.objectStore, this.properties, clock, policy, recorder);
+	private FileStorageService service(FileAccessPolicy policy, FileAccessRecorder recorder) {
+		return new FileStorageService(this.repository, this.objectStore, this.properties, this.clock, policy,
+				recorder);
 	}
 
 	private String storageKey(UUID fileId) {
@@ -404,7 +446,7 @@ class FileStorageIntegrationTest {
 	}
 
 	private long filesOf(OwnerReference owner) {
-		return this.jdbc.sql("select count(*) from stored_file where owner_type = :type and owner_id = :id")
+		return this.jdbc.sql("select count(*) from stored_files where owner_type = :type and owner_id = :id")
 			.param("type", owner.type())
 			.param("id", owner.id())
 			.query(Long.class)

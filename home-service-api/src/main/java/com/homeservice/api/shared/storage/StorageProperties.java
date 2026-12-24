@@ -125,7 +125,8 @@ record StorageProperties(@Nullable URI endpoint, @Nullable URI presignEndpoint, 
 	/**
 	 * How long a file is kept after it is stored, per classification.
 	 * <p>
-	 * OPEN-QUESTION (P0.16, https://github.com/zekariass/home-service/pull/15): the retention periods are illustrative placeholders. Design §15.5 requires
+	 * OPEN-QUESTION (P0.16, https://github.com/zekariass/home-service/pull/15): the retention
+	 * periods are illustrative placeholders. Design §15.5 requires
 	 * retention per classification and §13.1 and §16 make it market configuration under each
 	 * market's data-protection law, to be confirmed by counsel. It is also open whether retention
 	 * should run from upload (as here) or from an event such as the provider leaving.

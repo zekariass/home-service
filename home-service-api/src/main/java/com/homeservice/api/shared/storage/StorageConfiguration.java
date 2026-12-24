@@ -60,11 +60,9 @@ class StorageConfiguration {
 
 	@Bean
 	FileStorageService fileStorageService(StoredFileRepository files, ObjectStore objectStore,
-			StorageProperties properties, ObjectProvider<Clock> clock, ObjectProvider<FileAccessPolicy> accessPolicy,
+			StorageProperties properties, Clock clock, ObjectProvider<FileAccessPolicy> accessPolicy,
 			ObjectProvider<FileAccessRecorder> accessRecorder) {
-		// TODO(P0.05): P0.05 adds the shared Clock bean. Once it is merged, inject Clock directly
-		// and drop this fallback.
-		return new FileStorageService(files, objectStore, properties, clock.getIfAvailable(Clock::systemUTC),
+		return new FileStorageService(files, objectStore, properties, clock,
 				accessPolicy.getIfAvailable(OwnerOnlyFileAccessPolicy::new),
 				accessRecorder.getIfAvailable(LoggingFileAccessRecorder::new));
 	}

@@ -1,6 +1,7 @@
 package com.homeservice.api.shared.storage;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -8,22 +9,21 @@ import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import jakarta.persistence.Version;
 
 import org.jspecify.annotations.Nullable;
 
-/** A row of {@code stored_file}. Internal: other modules see {@link StoredFile}. */
+import com.homeservice.api.shared.persistence.MarketScopedEntity;
+
+/**
+ * A row of {@code stored_files}. Internal: other modules see {@link StoredFile}.
+ * <p>
+ * Market-scoped: queries see only the current market's files, and a new file belongs to the
+ * current market. The ID (UUIDv7), version and {@code created_at} come from the base class.
+ */
 @Entity
-@Table(name = "stored_file")
-class StoredFileEntity {
-
-	@Id
-	private UUID id;
-
-	@Column(name = "market_id", nullable = false, updatable = false)
-	private UUID marketId;
+@Table(name = "stored_files")
+class StoredFileEntity extends MarketScopedEntity {
 
 	@Column(name = "owner_type", nullable = false, updatable = false)
 	private String ownerType;
@@ -56,40 +56,39 @@ class StoredFileEntity {
 	@Column(name = "storage_key", nullable = false, updatable = false)
 	private String storageKey;
 
-	@Column(name = "created_at", nullable = false, updatable = false)
-	private Instant createdAt;
-
 	@Column(name = "retention_until", nullable = false, updatable = false)
 	private Instant retentionUntil;
 
 	@Column(name = "deleted_at")
 	private @Nullable Instant deletedAt;
 
-	@Version
-	private @Nullable Long version;
-
-	/** For JPA only. */
+	/** For JPA. */
 	protected StoredFileEntity() {
+		this.ownerType = "";
+		this.ownerId = new UUID(0L, 0L);
+		this.purpose = FilePurpose.COMPLETION_PHOTO;
+		this.classification = FileClassification.CHILD_OR_ELDERLY;
+		this.status = FileStatus.PENDING;
+		this.contentType = FileContentType.PDF;
+		this.storageKey = "";
+		this.retentionUntil = Instant.EPOCH;
 	}
 
 	/**
-	 * A new file record. Until the content is validated, {@code contentType} and {@code sizeBytes}
-	 * are the declared values and the checksum is unknown.
+	 * A new pending file. Until the content is validated, {@code contentType} and
+	 * {@code sizeBytes} are the declared values and the checksum is unknown.
 	 */
-	StoredFileEntity(UUID id, NewFile file, FileContentType contentType, long sizeBytes, String storageKey,
-			Instant createdAt, Instant retentionUntil) {
-		this.id = id;
-		this.marketId = file.marketId();
+	StoredFileEntity(NewFile file, FileContentType contentType, long sizeBytes, String storageKey,
+			Instant retentionUntil) {
 		this.ownerType = file.owner().type();
 		this.ownerId = file.owner().id();
 		this.purpose = file.purpose();
 		this.classification = file.classification();
 		this.status = FileStatus.PENDING;
-		this.contentType = contentType;
+		this.contentType = Objects.requireNonNull(contentType, "contentType");
 		this.sizeBytes = sizeBytes;
-		this.storageKey = storageKey;
-		this.createdAt = createdAt;
-		this.retentionUntil = retentionUntil;
+		this.storageKey = Objects.requireNonNull(storageKey, "storageKey");
+		this.retentionUntil = Objects.requireNonNull(retentionUntil, "retentionUntil");
 	}
 
 	void markAvailable(FileContentType detectedType, long actualSize, String sha256Hex) {
@@ -107,10 +106,6 @@ class StoredFileEntity {
 	void markDeleted(Instant now) {
 		this.status = FileStatus.DELETED;
 		this.deletedAt = now;
-	}
-
-	UUID id() {
-		return this.id;
 	}
 
 	FileStatus status() {
@@ -137,12 +132,13 @@ class StoredFileEntity {
 		return this.deletedAt;
 	}
 
+	/** Only for a saved entity, which has its ID, market and creation time. */
 	StoredFile toStoredFile() {
 		boolean validated = this.status == FileStatus.AVAILABLE;
-		return new StoredFile(this.id, this.marketId, new OwnerReference(this.ownerType, this.ownerId), this.purpose,
-				this.classification, this.status, validated ? this.contentType : null,
-				validated ? this.sizeBytes : null, this.checksumSha256, this.createdAt, this.retentionUntil,
-				this.deletedAt);
+		return new StoredFile(Objects.requireNonNull(getId(), "id"), Objects.requireNonNull(getMarketId(), "marketId"),
+				new OwnerReference(this.ownerType, this.ownerId), this.purpose, this.classification, this.status,
+				validated ? this.contentType : null, validated ? this.sizeBytes : null, this.checksumSha256,
+				Objects.requireNonNull(getCreatedAt(), "createdAt"), this.retentionUntil, this.deletedAt);
 	}
 
 }
