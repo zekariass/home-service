@@ -14,7 +14,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -51,8 +51,9 @@ import com.homeservice.api.shared.statemachine.Actor;
  * the fake adapters (which record every call): Plan P0.14's done-when, "the same event dispatched
  * twice sends one message" and "a critical notice ignores an opt-out where the policy says so".
  * <p>
- * Each test uses its own recipient and notification type and deletes its rows afterwards. Status
- * history is append-only, so its rows stay; assertions read only this test's deliveries.
+ * Each test uses its own recipient and notification type and deletes its rows afterwards. Templates
+ * and status history are append-only, so their rows stay; assertions read only this test's rows.
+ * Each critical test type is used by one test only, for the same reason.
  */
 @IntegrationTest
 class NotificationDispatchIntegrationTest {
@@ -61,6 +62,9 @@ class NotificationDispatchIntegrationTest {
 
 	/** Critical in the test profile (home-service.communications.policy.critical-notification-types). */
 	private static final String CRITICAL = "test.critical-notice";
+
+	/** Also critical in the test profile; only its test publishes templates for it. */
+	private static final String CRITICAL_WITHOUT_ENGLISH = "test.critical-notice-without-english";
 
 	@Autowired
 	NotificationService notifications;
@@ -108,8 +112,6 @@ class NotificationDispatchIntegrationTest {
 
 	private final String type = "test.notice." + UuidV7.next().toString().replace("-", "");
 
-	private final List<String> types = new ArrayList<>(List.of(type));
-
 	private final String smsAddress = FakeRecipientDirectory.addressOf(customer, SMS);
 
 	@AfterEach
@@ -135,7 +137,6 @@ class NotificationDispatchIntegrationTest {
 		jdbc.sql("DELETE FROM customer_notification_preferences WHERE customer_id = :customer")
 			.param("customer", customer.id())
 			.update();
-		jdbc.sql("DELETE FROM notification_templates WHERE notification_type IN (:types)").param("types", types).update();
 	}
 
 	// The done-when criteria.
@@ -199,7 +200,6 @@ class NotificationDispatchIntegrationTest {
 
 	@Test
 	void aCriticalNoticeIgnoresTheCustomersOptOutOnTheMinimumChannels() {
-		types.add(CRITICAL);
 		for (String notice : List.of(type, CRITICAL)) {
 			publish(notice, SMS, "en", "Illustrative notice for {name}.");
 			publish(notice, PUSH, "en", "Illustrative notice for {name}.");
@@ -220,6 +220,31 @@ class NotificationDispatchIntegrationTest {
 		assertThat(sms.callsTo(smsAddress)).as("only the critical notice went to SMS").hasSize(1);
 		assertThat(push.callsTo(FakeRecipientDirectory.addressOf(customer, PUSH))).isEmpty();
 		assertThat(inApp.callsTo(customer.id().toString())).hasSize(2);
+	}
+
+	@Test
+	void aCriticalNoticeWhoseMinimumChannelHasNoTemplateInTheLanguageOrFallbackIsRefusedAndNothingIsSaved() {
+		publish(CRITICAL_WITHOUT_ENGLISH, SMS, "am", "የናሙና {name}");
+		publish(CRITICAL_WITHOUT_ENGLISH, IN_APP, "en", "Illustrative notice for {name}.");
+
+		assertThatExceptionOfType(NotificationTemplateNotFoundException.class)
+			.isThrownBy(() -> dispatch(request(CRITICAL_WITHOUT_ENGLISH).inLanguage("en")))
+			.withMessageContaining("[SMS]");
+		assertThat(rows("SELECT count(*) FROM notifications WHERE recipient_id = :recipient")).isZero();
+		assertThat(sms.callsTo(smsAddress)).isEmpty();
+	}
+
+	@Test
+	void theAdapterIsCalledWithoutADatabaseTransaction() {
+		publish(type, SMS, "en", "Illustrative notice for {name}.");
+
+		DispatchResult dispatched = dispatch(request(type));
+
+		awaitAll(dispatched.notification().id(), DeliveryStatus.SENT);
+		UUID deliveryId = dispatched.notification().deliveries().getFirst().id();
+		assertThat(sms.callsTo(smsAddress)).singleElement()
+			.satisfies(message -> assertThat(message.idempotencyKey()).isEqualTo(deliveryId));
+		assertThat(sms.wasCalledInsideATransaction(deliveryId)).isFalse();
 	}
 
 	// Retries, failures and the delivery log.
@@ -383,9 +408,48 @@ class NotificationDispatchIntegrationTest {
 	}
 
 	@Test
+	void aPublishedTemplateCannotBeChangedOrDeleted() {
+		NotificationTemplateView published = publish(type, SMS, "en", "Illustrative notice for {name}.");
+
+		assertThatExceptionOfType(DataAccessException.class).isThrownBy(
+				() -> jdbc.sql("UPDATE notification_templates SET body = 'Changed' WHERE id = :id")
+					.param("id", published.id())
+					.update());
+		assertThatExceptionOfType(DataAccessException.class)
+			.isThrownBy(() -> jdbc.sql("DELETE FROM notification_templates WHERE id = :id").param("id", published.id()).update());
+		assertThat(MarketScope.call(ETHIOPIA, () -> templates.findCurrent(type, SMS, "en")))
+			.hasValueSatisfying(template -> assertThat(template.body()).isEqualTo("Illustrative notice for {name}."));
+	}
+
+	@Test
+	void aDeliveryCannotBelongToAnotherMarketThanItsNotification() {
+		publish(type, SMS, "en", "Illustrative notice for {name}.");
+		DispatchResult dispatched = dispatch(request(type));
+		awaitAll(dispatched.notification().id(), DeliveryStatus.SENT);
+
+		assertThatExceptionOfType(DataAccessException.class).isThrownBy(
+				() -> jdbc.sql("UPDATE notification_deliveries SET market_id = :uganda WHERE notification_id = :notification")
+					.param("uganda", UGANDA)
+					.param("notification", dispatched.notification().id())
+					.update());
+	}
+
+	@Test
+	void aTemplatesLanguageTagIsStoredAsItsLanguage() {
+		NotificationTemplateView published = publish(type, SMS, "am-ET", "የናሙና {name}");
+
+		assertThat(published.languageCode()).isEqualTo("am");
+	}
+
+	@Test
 	void anInvalidTemplateIsNotPublished() {
 		assertThatExceptionOfType(InvalidNotificationTemplateException.class)
 			.isThrownBy(() -> publish(type, SMS, "en", "Broken {name"));
+		assertThatExceptionOfType(InvalidNotificationTemplateException.class)
+			.isThrownBy(() -> publish(type, SMS, "en", "On {visitDate, date, long}"));
+		assertThatExceptionOfType(InvalidNotificationTemplateException.class)
+			.as("a language Ethiopia does not offer")
+			.isThrownBy(() -> publish(type, SMS, "sw", "Illustrative notice for {name}."));
 		assertThatExceptionOfType(InvalidNotificationTemplateException.class).isThrownBy(() -> MarketScope.call(ETHIOPIA,
 				() -> templates.publish(new NewNotificationTemplate(type, NotificationChannel.EMAIL, "en", null,
 						"No subject", false, clock.instant()))));

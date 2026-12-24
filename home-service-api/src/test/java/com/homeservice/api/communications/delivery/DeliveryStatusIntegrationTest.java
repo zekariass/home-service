@@ -83,7 +83,6 @@ class DeliveryStatusIntegrationTest {
 				DELETE FROM notification_deliveries WHERE notification_id IN (
 				    SELECT id FROM notifications WHERE notification_type = :type)""").param("type", type).update();
 		jdbc.sql("DELETE FROM notifications WHERE notification_type = :type").param("type", type).update();
-		jdbc.sql("DELETE FROM notification_templates WHERE notification_type = :type").param("type", type).update();
 	}
 
 	@TestFactory

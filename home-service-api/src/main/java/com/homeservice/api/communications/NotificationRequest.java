@@ -20,9 +20,13 @@ import org.jspecify.annotations.Nullable;
  *     and the policy decides by it whether the notice is critical.
  * @param recipient who it is for
  * @param languageCode the recipient's language (BCP 47, for example {@code am}), if the caller knows
- *     it; otherwise the configured fallback language is used. A channel without a template in that
- *     language falls back to the fallback language too.
- * @param arguments values for the templates' placeholders, by placeholder name
+ *     it; otherwise the configured fallback language is used. Only the language subtag counts:
+ *     {@code am-ET} is stored as {@code am}. A language the market does not offer, and a channel
+ *     without a template in the language, fall back to the fallback language.
+ * @param arguments values for the templates' placeholders, by placeholder name. Pass codes,
+ *     references and phone-number-like values as {@link TemplateArgument#text text}: a
+ *     {@link TemplateArgument#number number} is formatted for the language, with digit grouping
+ *     ({@code 12,345}).
  */
 public record NotificationRequest(UUID sourceEventId, String notificationType, Recipient recipient,
 		@Nullable String languageCode, Map<String, TemplateArgument> arguments) {
@@ -38,8 +42,11 @@ public record NotificationRequest(UUID sourceEventId, String notificationType, R
 							+ " 'scheduling.visit-cancelled': " + notificationType);
 		}
 		Objects.requireNonNull(recipient, "recipient");
-		if (languageCode != null && languageCode.isBlank()) {
-			throw new IllegalArgumentException("languageCode must not be blank when given");
+		if (languageCode != null) {
+			if (languageCode.isBlank()) {
+				throw new IllegalArgumentException("languageCode must not be blank when given");
+			}
+			languageCode = LanguageCodes.normalise(languageCode);
 		}
 		arguments = Map.copyOf(arguments);
 	}

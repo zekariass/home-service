@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.homeservice.api.communications.persistence.NotificationTemplateEntity;
 import com.homeservice.api.communications.persistence.NotificationTemplateRepository;
 import com.homeservice.api.communications.template.TemplateRenderer;
+import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -30,10 +31,13 @@ public class NotificationTemplateService {
 
 	private final NotificationTemplateRepository templates;
 
+	private final MarketService markets;
+
 	private final Clock clock;
 
-	NotificationTemplateService(NotificationTemplateRepository templates, Clock clock) {
+	NotificationTemplateService(NotificationTemplateRepository templates, MarketService markets, Clock clock) {
 		this.templates = templates;
+		this.markets = markets;
 		this.clock = clock;
 	}
 
@@ -43,8 +47,13 @@ public class NotificationTemplateService {
 	 * Two publications of the same template at the same moment are serialised by a unique
 	 * constraint: the second one's transaction fails.
 	 *
-	 * @throws InvalidNotificationTemplateException if the text is not valid ICU MessageFormat, an
-	 *     email template has no subject, or the type is malformed
+	 * The language is stored as its language subtag ({@code am-ET} as {@code am}) and must be one
+	 * the market offers.
+	 *
+	 * @throws InvalidNotificationTemplateException if the text is not valid ICU MessageFormat or uses
+	 *     {@code date}, {@code time}, {@code choice} or numbered arguments (see
+	 *     {@code TemplateRenderer.argumentNames}), an email template has no subject, the type is
+	 *     malformed, or the market does not offer the language
 	 */
 	@Transactional
 	public NotificationTemplateView publish(NewNotificationTemplate template) {
@@ -56,14 +65,15 @@ public class NotificationTemplateService {
 		if (template.channel() == NotificationChannel.EMAIL && template.subject() == null) {
 			throw new InvalidNotificationTemplateException("An email template needs a subject");
 		}
+		String language = language(template.languageCode());
 		@Nullable String subject = (template.channel() == NotificationChannel.SMS) ? null : template.subject();
 		requireValid("subject", subject);
 		requireValid("body", template.body());
 		int next = templates
-			.findLatestVersion(template.notificationType(), template.channel(), template.languageCode())
+			.findLatestVersion(template.notificationType(), template.channel(), language)
 			.orElse(0) + 1;
 		NotificationTemplateEntity saved = templates.saveAndFlush(new NotificationTemplateEntity(
-				template.notificationType(), template.channel(), template.languageCode(), next, subject, template.body(),
+				template.notificationType(), template.channel(), language, next, subject, template.body(),
 				template.needsReview(), template.effectiveFrom()));
 		return NotificationViews.of(saved);
 	}
@@ -87,6 +97,20 @@ public class NotificationTemplateService {
 			.toList();
 	}
 
+	private String language(String tag) {
+		String language;
+		try {
+			language = LanguageCodes.normalise(tag);
+		}
+		catch (IllegalArgumentException invalid) {
+			throw new InvalidNotificationTemplateException("Not a language tag: " + tag, invalid);
+		}
+		if (MarketLanguages.of(markets, MarketScope.require()).filter(offered -> !offered.contains(language)).isPresent()) {
+			throw new InvalidNotificationTemplateException("The market does not offer the language " + language);
+		}
+		return language;
+	}
+
 	private static void requireValid(String part, @Nullable String pattern) {
 		if (pattern == null) {
 			return;
@@ -95,7 +119,8 @@ public class NotificationTemplateService {
 			TemplateRenderer.argumentNames(pattern);
 		}
 		catch (IllegalArgumentException invalid) {
-			throw new InvalidNotificationTemplateException("The " + part + " is not valid ICU MessageFormat", invalid);
+			throw new InvalidNotificationTemplateException("The " + part + " is not a valid template: " + invalid.getMessage(),
+					invalid);
 		}
 	}
 

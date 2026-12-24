@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import com.ibm.icu.text.MessageFormat;
+import com.ibm.icu.text.MessagePattern;
 import com.ibm.icu.util.ULocale;
 
 import com.homeservice.api.communications.TemplateArgument;
@@ -25,14 +26,48 @@ public final class TemplateRenderer {
 	private TemplateRenderer() {
 	}
 
+	/** Argument types a template may not use: dates and times come formatted by the dispatcher. */
+	private static final Set<String> REJECTED_SIMPLE_TYPES = Set.of("date", "time");
+
 	/**
-	 * Checks that a pattern is valid ICU MessageFormat.
+	 * Checks that a pattern is a valid template: ICU MessageFormat with named arguments only, and
+	 * without {@code date}, {@code time} or {@code choice} arguments. Dates and times are passed as
+	 * {@code TemplateArgument.date} and {@code time} and arrive as text, formatted through
+	 * {@code shared.calendar} where the market shows the Ethiopian calendar; ICU's own date styles
+	 * would bypass that. {@code choice} is deprecated in ICU in favour of {@code plural} and
+	 * {@code select}.
 	 *
-	 * @return the names of its top-level arguments
-	 * @throws IllegalArgumentException if it does not parse
+	 * @return the names of every argument, including those nested inside {@code plural} and
+	 *     {@code select} branches
+	 * @throws IllegalArgumentException if it does not parse or uses an argument it may not
 	 */
 	public static Set<String> argumentNames(String pattern) {
-		return new TreeSet<>(new MessageFormat(pattern, ULocale.ROOT).getArgumentNames());
+		MessagePattern parsed = new MessagePattern(pattern);
+		Set<String> names = new TreeSet<>();
+		for (int i = 0; i < parsed.countParts(); i++) {
+			MessagePattern.Part part = parsed.getPart(i);
+			switch (part.getType()) {
+				case ARG_NAME -> names.add(parsed.getSubstring(part));
+				case ARG_NUMBER -> throw new IllegalArgumentException(
+						"Templates use named arguments, not numbered ones: {" + parsed.getSubstring(part) + "}");
+				case ARG_START -> {
+					if (part.getArgType() == MessagePattern.ArgType.CHOICE) {
+						throw new IllegalArgumentException("Templates do not use choice arguments; use plural or select");
+					}
+				}
+				case ARG_TYPE -> {
+					String type = parsed.getSubstring(part);
+					if (REJECTED_SIMPLE_TYPES.contains(type)) {
+						throw new IllegalArgumentException("Templates do not use " + type
+								+ " arguments: pass a TemplateArgument.date or .time, which is formatted for the market");
+					}
+				}
+				default -> {
+					// Text, selectors and the like.
+				}
+			}
+		}
+		return names;
 	}
 
 	/**
@@ -43,15 +78,17 @@ public final class TemplateRenderer {
 	 * @param arguments the values, by name; extra values are ignored
 	 * @param display how dates and times are shown
 	 * @return the text
-	 * @throws MissingArgumentsException if the pattern uses an argument that has no value
-	 * @throws IllegalArgumentException if the pattern does not parse, or a value does not suit its
-	 *     placeholder (for example text in a {@code plural})
+	 * @throws MissingArgumentsException if the pattern uses an argument that has no value, also one
+	 *     used only inside a {@code plural} or {@code select} branch
+	 * @throws IllegalArgumentException if the pattern is not a valid template (see
+	 *     {@link #argumentNames}), or a value does not suit its placeholder (for example text in a
+	 *     {@code plural})
 	 */
 	public static String render(String pattern, String languageCode, Map<String, TemplateArgument> arguments,
 			CalendarDisplay display) {
 		ULocale locale = ULocale.forLanguageTag(languageCode);
+		Set<String> missing = argumentNames(pattern);
 		MessageFormat format = new MessageFormat(pattern, locale);
-		Set<String> missing = new TreeSet<>(format.getArgumentNames());
 		missing.removeAll(arguments.keySet());
 		if (!missing.isEmpty()) {
 			throw new MissingArgumentsException(missing);

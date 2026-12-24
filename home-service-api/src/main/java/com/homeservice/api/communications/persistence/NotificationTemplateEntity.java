@@ -9,6 +9,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.Immutable;
 import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.communications.NotificationChannel;
@@ -17,9 +18,11 @@ import com.homeservice.api.shared.persistence.MarketScopedEntity;
 /**
  * One version of a template: a notification type's text on one channel, in one language. Market-
  * scoped. A published text is never changed, so the entity has no mutators: a change is a new
- * {@code templateVersion}.
+ * {@code templateVersion}. Hibernate never updates it ({@link Immutable}), and database triggers
+ * reject UPDATE and DELETE.
  */
 @Entity
+@Immutable
 @Table(name = "notification_templates")
 public class NotificationTemplateEntity extends MarketScopedEntity {
 

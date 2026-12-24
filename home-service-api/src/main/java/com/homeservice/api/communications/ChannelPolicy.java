@@ -18,15 +18,19 @@ import com.homeservice.api.communications.persistence.CustomerNotificationPrefer
  * <li>only channels its type has a template on;</li>
  * <li>the in-app inbox always ("every notification", "always available");</li>
  * <li>for a customer, the channels the customer has on (or the configured default where the
- * customer has not chosen); for a provider, every channel;</li>
+ * customer has not chosen); for a provider, the configured provider channels;</li>
  * <li>for a critical notice, also the minimum channels, whatever the customer has turned off.</li>
  * </ul>
- * Which types are critical, which channels are the minimum and which are on by default are
- * configuration ({@code home-service.communications.policy}), illustrative until the owner decides.
+ * Which types are critical, which channels are the minimum, which are on by default and which a
+ * provider gets are configuration ({@code home-service.communications.policy}), illustrative until the owner decides.
  * <p>
  * OPEN-QUESTION (https://github.com/zekariass/home-service/issues/24): the design sets no quiet
  * hours, so nothing is held back at night; if quiet hours are wanted, they are a per-market policy
  * to add here.
+ * <p>
+ * Preferences are read when a notice is dispatched. A retry of a delivery sends on the channel
+ * chosen then, even if the customer has turned the channel off in between (retries end within
+ * minutes: see {@code home-service.communications.delivery}).
  */
 @Component
 class ChannelPolicy {
@@ -75,7 +79,7 @@ class ChannelPolicy {
 			});
 		}
 		else {
-			wanted.addAll(EnumSet.allOf(NotificationChannel.class));
+			wanted.addAll(properties.getPolicy().getProviderChannels());
 		}
 		if (critical) {
 			wanted.addAll(minimumChannels());

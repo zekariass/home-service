@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 
 import com.homeservice.api.communications.persistence.NotificationDeliveryEntity;
 import com.homeservice.api.communications.persistence.NotificationDeliveryRepository;
@@ -19,6 +20,10 @@ import com.homeservice.api.communications.persistence.NotificationDeliveryReposi
  * That record is the dispatch record P0.10's guide asks for; {@code ProcessedEvents} is not used
  * here, because it would only cover the database effects. If another sender holds a claim on a
  * delivery right now, the listener fails, so the event is resubmitted later and finds the outcome.
+ * <p>
+ * The listeners run without a transaction ({@code NOT_SUPPORTED}), so no database transaction or
+ * connection is held while a channel adapter calls its provider; {@link DeliveryAttempts} opens its
+ * own short transactions for the claim and for recording the outcome.
  */
 @Component
 class DeliveryListener {
@@ -32,7 +37,7 @@ class DeliveryListener {
 		this.attempts = attempts;
 	}
 
-	@ApplicationModuleListener
+	@ApplicationModuleListener(propagation = Propagation.NOT_SUPPORTED)
 	void on(NotificationQueued event) {
 		List<UUID> ids = deliveries.findByNotificationIdOrderByChannel(event.notificationId())
 			.stream()
@@ -48,7 +53,7 @@ class DeliveryListener {
 		}
 	}
 
-	@ApplicationModuleListener
+	@ApplicationModuleListener(propagation = Propagation.NOT_SUPPORTED)
 	void on(DeliveryRetryDue event) {
 		if (attempts.attempt(event.deliveryId()) == DeliveryAttempts.Outcome.IN_PROGRESS) {
 			throw new DeliveryInProgressException(event.deliveryId());

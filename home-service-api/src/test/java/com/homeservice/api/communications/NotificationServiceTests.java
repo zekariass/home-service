@@ -20,7 +20,9 @@ import static org.mockito.Mockito.verify;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,6 +44,10 @@ import com.homeservice.api.communications.persistence.NotificationEntity;
 import com.homeservice.api.communications.persistence.NotificationRepository;
 import com.homeservice.api.communications.persistence.NotificationTemplateEntity;
 import com.homeservice.api.communications.persistence.NotificationTemplateRepository;
+import com.homeservice.api.markets.CurrencyView;
+import com.homeservice.api.markets.LanguageView;
+import com.homeservice.api.markets.MarketService;
+import com.homeservice.api.markets.MarketView;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketLookup;
 import com.homeservice.api.shared.market.MarketScope;
@@ -81,9 +87,11 @@ class NotificationServiceTests {
 		default -> Optional.empty();
 	};
 
+	private final MarketService marketService = mock();
+
 	private final NotificationService service = new NotificationService(notifications, deliveries, templates,
 			new ChannelPolicy(properties, preferences), new DeliveryTransitions(history, clock), events, markets,
-			properties, clock);
+			marketService, properties, clock);
 
 	private final Recipient customer = Recipient.customer(UuidV7.next());
 
@@ -99,10 +107,13 @@ class NotificationServiceTests {
 			return delivery;
 		});
 		given(templates.findCurrent(anyString(), any(), anyString(), any())).willReturn(Optional.empty());
+		given(marketService.findActiveMarkets()).willReturn(List.of(new MarketView(ETHIOPIA, "ET", "Ethiopia",
+				new CurrencyView("ETB", 2, "Ethiopian birr"), List.of(new LanguageView("am", "Amharic", "Ethi"),
+						new LanguageView("en", "English", "Latn")),
+				ZoneId.of("Africa/Addis_Ababa"), true)));
 	}
 
 	private void templatesOn(String type, NotificationChannel... channels) {
-		given(templates.findChannelsInEffect(type, NOW)).willReturn(List.of(channels));
 		for (NotificationChannel channel : channels) {
 			template(type, channel, "en", "Illustrative " + channel + " text for {name}");
 		}
@@ -209,21 +220,20 @@ class NotificationServiceTests {
 	}
 
 	@Test
-	void aProviderGetsEveryChannelWithATemplate() {
-		templatesOn(NOTICE, SMS, PUSH, IN_APP);
+	void aProviderGetsTheConfiguredProviderChannelsAndTheInbox() {
+		templatesOn(NOTICE, SMS, PUSH, EMAIL, IN_APP);
+		properties.getPolicy().setProviderChannels(EnumSet.of(SMS));
 		Recipient provider = Recipient.provider(UuidV7.next());
 
 		DispatchResult result = dispatch(NotificationRequest.of(UuidV7.next(), NOTICE, provider)
 			.withArgument("name", TemplateArgument.text("Test")));
 
-		assertThat(result.notification().deliveries()).extracting(DeliveryView::channel).containsExactly(SMS, PUSH, IN_APP);
+		assertThat(result.notification().deliveries()).extracting(DeliveryView::channel).containsExactly(SMS, IN_APP);
 		verify(preferences, never()).findByCustomerId(any());
 	}
 
 	@Test
 	void aTypeWithoutTemplatesCannotBeDispatched() {
-		given(templates.findChannelsInEffect(NOTICE, NOW)).willReturn(List.of());
-
 		assertThatExceptionOfType(NotificationTemplateNotFoundException.class).isThrownBy(() -> dispatch(request(NOTICE)));
 		verify(notifications, never()).save(any());
 	}
@@ -239,8 +249,77 @@ class NotificationServiceTests {
 	}
 
 	@Test
+	void aCriticalNoticeWhoseMinimumChannelHasATemplateOnlyInAnotherLanguageCannotBeDispatched() {
+		template(CRITICAL, SMS, "am", "የናሙና {name}");
+		template(CRITICAL, IN_APP, "en", "Illustrative {name}");
+
+		assertThatExceptionOfType(NotificationTemplateNotFoundException.class)
+			.isThrownBy(() -> dispatch(request(CRITICAL).inLanguage("en")))
+			.withMessageContaining("[SMS]");
+		verify(notifications, never()).save(any());
+		verify(deliveries, never()).save(any());
+		verify(events, never()).publishEvent(any(Object.class));
+	}
+
+	@Test
+	void aTypeWhoseTemplatesAreAllInOtherLanguagesCannotBeDispatched() {
+		template(NOTICE, SMS, "am", "የናሙና {name}");
+
+		assertThatExceptionOfType(NotificationTemplateNotFoundException.class)
+			.isThrownBy(() -> dispatch(request(NOTICE).inLanguage("en")));
+		verify(notifications, never()).save(any());
+	}
+
+	@Test
+	void aCustomerWhoGetsNoneOfTheTypesChannelsGetsNothingAndNothingIsSaved() {
+		templatesOn(NOTICE, SMS);
+		optOut(SMS);
+
+		DispatchResult result = dispatch(request(NOTICE));
+
+		assertThat(result.outcome()).isEqualTo(DispatchResult.Outcome.NO_CHANNEL);
+		assertThat(result.notification()).isNull();
+		assertThat(result.newlyDispatched()).isFalse();
+		verify(notifications, never()).save(any());
+		verify(events, never()).publishEvent(any(Object.class));
+	}
+
+	@Test
+	void aValueThatDoesNotSuitItsPlaceholderFailsWithoutSavingOrQuotingTheValue() {
+		template(NOTICE, SMS, "en", "{count, plural, one {One visit} other {# visits}}");
+		NotificationRequest request = NotificationRequest.of(UuidV7.next(), NOTICE, customer)
+			.withArgument("count", TemplateArgument.text("Test Customer One"));
+
+		assertThatExceptionOfType(NotificationRenderingException.class).isThrownBy(() -> dispatch(request))
+			.withMessageContaining("SMS")
+			.withMessageNotContaining("Test Customer One");
+		verify(notifications, never()).save(any());
+	}
+
+	@Test
+	void aRegionInTheLanguageTagIsDropped() {
+		template(NOTICE, SMS, "am", "የናሙና {name}");
+
+		DispatchResult result = dispatch(request(NOTICE).inLanguage("am-ET"));
+
+		assertThat(result.notification().languageCode()).isEqualTo("am");
+		assertThat(result.notification().deliveries()).extracting(DeliveryView::languageCode).containsExactly("am");
+	}
+
+	@Test
+	void aLanguageTheMarketDoesNotOfferFallsBackToTheFallbackLanguage() {
+		templatesOn(NOTICE, SMS);
+		// Ethiopia offers am and en, so a template in om, were there one, is not used.
+		template(NOTICE, SMS, "om", "Illustrative om text for {name}");
+
+		DispatchResult result = dispatch(request(NOTICE).inLanguage("om"));
+
+		assertThat(result.notification().languageCode()).isEqualTo("en");
+		assertThat(saved).extracting(NotificationDeliveryEntity::getBody).containsExactly("Illustrative SMS text for Test");
+	}
+
+	@Test
 	void theRequestedLanguageIsUsedAndTheFallbackLanguageFillsGaps() {
-		given(templates.findChannelsInEffect(NOTICE, NOW)).willReturn(List.of(SMS, IN_APP));
 		template(NOTICE, SMS, "am", "የናሙና {name}");
 		template(NOTICE, IN_APP, "en", "Illustrative {name}");
 
@@ -263,7 +342,6 @@ class NotificationServiceTests {
 
 	@Test
 	void datesAreShownInTheEthiopianCalendarInEthiopiaOnly() {
-		given(templates.findChannelsInEffect(eq(NOTICE), any())).willReturn(List.of(SMS));
 		given(templates.findCurrent(eq(NOTICE), eq(SMS), eq("en"), any()))
 			.willReturn(Optional.of(TestEntities.template(NOTICE, SMS, "en", 1, "On {day} at {time}", NOW)));
 		NotificationRequest request = NotificationRequest.of(UuidV7.next(), NOTICE, customer)
@@ -281,9 +359,9 @@ class NotificationServiceTests {
 	@Test
 	void aRequestNeverPrintsItsArgumentValues() {
 		NotificationRequest request = NotificationRequest.of(UuidV7.next(), NOTICE, customer)
-			.withArgument("name", TemplateArgument.text("Abebe Test"));
+			.withArgument("name", TemplateArgument.text("Test Customer One"));
 
-		assertThat(request.toString()).contains("name").doesNotContain("Abebe Test");
+		assertThat(request.toString()).contains("name").doesNotContain("Test Customer One");
 	}
 
 	@Test

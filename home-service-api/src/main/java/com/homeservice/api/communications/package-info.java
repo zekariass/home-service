@@ -37,8 +37,9 @@
  * <b>Internal</b>: {@code communications.persistence} (entities and repositories),
  * {@code communications.delivery} (the delivery state machine, sending and retries),
  * {@code communications.channel} (channel adapters), {@code communications.template} (rendering),
- * {@code communications.directory} (the fake recipient directory), {@code communications.config}
- * and {@code communications.web}. The boundary test ({@code ModularityTests}) fails the build when
+ * {@code communications.directory} (the fake recipient directory) and {@code communications.config}.
+ * There is no HTTP endpoint yet: the preferences endpoint comes contract-first once identity and
+ * access (P0.12) gives a customer principal. The boundary test ({@code ModularityTests}) fails the build when
  * another module uses them.
  */
 @ApplicationModule(displayName = "Notifications and communications")

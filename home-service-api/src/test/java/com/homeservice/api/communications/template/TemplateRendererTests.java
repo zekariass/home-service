@@ -11,6 +11,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.ibm.icu.util.ULocale;
 
@@ -62,6 +63,35 @@ class TemplateRendererTests {
 	}
 
 	@Test
+	void anArgumentUsedOnlyInsideAPluralBranchIsMissingToo() {
+		String pattern = "{count, plural, one {One visit with {providerName}} other {# visits}}";
+
+		assertThatExceptionOfType(TemplateRenderer.MissingArgumentsException.class)
+			.isThrownBy(() -> TemplateRenderer.render(pattern, "en", Map.of("count", TemplateArgument.number(1)),
+					CalendarDisplay.INTERNATIONAL))
+			.satisfies(missing -> assertThat(missing.missing()).containsExactly("providerName"));
+		assertThat(TemplateRenderer.argumentNames(pattern)).containsExactly("count", "providerName");
+	}
+
+	@Test
+	void argumentsInsideSelectBranchesAreFound() {
+		assertThat(TemplateRenderer.argumentNames("{kind, select, visit {On {visitDate}} other {Soon}}"))
+			.containsExactly("kind", "visitDate");
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "On {day, date, long}", "At {at, time, short}", "{count, choice, 0#none|1#one}",
+			"Hello {0}" })
+	void typedDatesTimesChoicesAndNumberedArgumentsAreRejected(String pattern) {
+		assertThatIllegalArgumentException().isThrownBy(() -> TemplateRenderer.argumentNames(pattern));
+	}
+
+	@Test
+	void numberArgumentsAreAllowed() {
+		assertThat(TemplateRenderer.argumentNames("{amount, number, integer} left")).containsExactly("amount");
+	}
+
+	@Test
 	void anInvalidPatternIsRejected() {
 		assertThatIllegalArgumentException().isThrownBy(() -> TemplateRenderer.argumentNames("Hello {name"));
 		assertThat(TemplateRenderer.argumentNames("{b} and {a, plural, other {#}}")).containsExactly("a", "b");
@@ -69,8 +99,8 @@ class TemplateRendererTests {
 
 	@Test
 	void apostrophesNeedNoEscaping() {
-		assertThat(TemplateRenderer.render("It's {name}'s visit", "en", Map.of("name", TemplateArgument.text("Abebe")),
-				CalendarDisplay.INTERNATIONAL)).isEqualTo("It's Abebe's visit");
+		assertThat(TemplateRenderer.render("It's {name}'s visit", "en", Map.of("name", TemplateArgument.text("Test Customer One")),
+				CalendarDisplay.INTERNATIONAL)).isEqualTo("It's Test Customer One's visit");
 	}
 
 	@Test

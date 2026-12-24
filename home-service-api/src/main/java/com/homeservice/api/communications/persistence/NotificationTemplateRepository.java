@@ -26,12 +26,6 @@ public interface NotificationTemplateRepository extends JpaRepository<Notificati
 	Optional<NotificationTemplateEntity> findCurrent(String notificationType, NotificationChannel channel,
 			String languageCode, Instant at);
 
-	/** The channels the type has a template in effect on, in any language. */
-	@Query("""
-			select distinct t.channel from NotificationTemplateEntity t
-			where t.notificationType = :notificationType and t.effectiveFrom <= :at""")
-	List<NotificationChannel> findChannelsInEffect(String notificationType, Instant at);
-
 	/** The highest version of a type, channel and language, in effect or not. */
 	@Query("""
 			select max(t.templateVersion) from NotificationTemplateEntity t

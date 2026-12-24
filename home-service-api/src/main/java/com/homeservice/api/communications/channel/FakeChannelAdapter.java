@@ -4,6 +4,8 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CountDownLatch;
@@ -12,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.homeservice.api.communications.NotificationChannel;
 
@@ -37,6 +40,9 @@ public abstract class FakeChannelAdapter implements ChannelAdapter {
 
 	private final AtomicBoolean deduplicatesRepeats = new AtomicBoolean(false);
 
+	/** Idempotency keys of calls made while a database transaction was active, which must not happen. */
+	private final Set<UUID> callsInsideATransaction = ConcurrentHashMap.newKeySet();
+
 	protected FakeChannelAdapter(NotificationChannel channel) {
 		this.channel = channel;
 	}
@@ -53,6 +59,9 @@ public abstract class FakeChannelAdapter implements ChannelAdapter {
 
 	@Override
 	public SendResult send(OutboundMessage message) {
+		if (TransactionSynchronizationManager.isActualTransactionActive()) {
+			callsInsideATransaction.add(message.idempotencyKey());
+		}
 		calls.addLast(message);
 		while (calls.size() > CAPACITY) {
 			calls.pollFirst();
@@ -103,6 +112,14 @@ public abstract class FakeChannelAdapter implements ChannelAdapter {
 	/** Every call made for this address, oldest first. */
 	public List<OutboundMessage> callsTo(String address) {
 		return calls.stream().filter(message -> message.address().equals(address)).toList();
+	}
+
+	/**
+	 * Whether the call for this idempotency key was made while a database transaction was active
+	 * on the calling thread. A provider call must hold no transaction or connection.
+	 */
+	public boolean wasCalledInsideATransaction(UUID idempotencyKey) {
+		return callsInsideATransaction.contains(idempotencyKey);
 	}
 
 	/** The next calls for this address answer these results, in order; later calls are accepted. */

@@ -5,7 +5,8 @@
 -- adapters, behind feature flags.
 
 -- Templates per notification type, channel, language and market, versioned. A published text is
--- never changed: a change is a new template_version. The current version is the highest one already
+-- never changed: a change is a new template_version, and the triggers below reject UPDATE, DELETE
+-- and TRUNCATE, as status_history does. A template is only in a language its market offers. The current version is the highest one already
 -- in effect. Bodies use ICU MessageFormat placeholders, as packages/i18n does. needs_review is true
 -- for AI-written text until a native speaker has checked it (AGENTS.md section 7).
 CREATE TABLE notification_templates (
@@ -13,7 +14,7 @@ CREATE TABLE notification_templates (
     market_id         uuid         NOT NULL REFERENCES markets (id),
     notification_type varchar(100) NOT NULL CHECK (notification_type ~ '^[a-z][a-z0-9]*([-.][a-z0-9]+)*$'),
     channel           varchar(20)  NOT NULL CHECK (channel IN ('SMS', 'PUSH', 'EMAIL', 'IN_APP')),
-    language_code     varchar(35)  NOT NULL REFERENCES languages (code),
+    language_code     varchar(35)  NOT NULL,
     template_version  integer      NOT NULL CHECK (template_version > 0),
     subject           text,
     body              text         NOT NULL,
@@ -23,6 +24,9 @@ CREATE TABLE notification_templates (
     created_at        timestamptz  NOT NULL,
     updated_at        timestamptz  NOT NULL,
     UNIQUE (market_id, notification_type, channel, language_code, template_version),
+    -- For the deliveries' same-market foreign key.
+    UNIQUE (id, market_id),
+    FOREIGN KEY (market_id, language_code) REFERENCES market_languages (market_id, language_code),
     -- An email needs a subject line.
     CHECK (channel <> 'EMAIL' OR subject IS NOT NULL)
 );
@@ -42,7 +46,9 @@ CREATE TABLE notifications (
     version           bigint       NOT NULL,
     created_at        timestamptz  NOT NULL,
     updated_at        timestamptz  NOT NULL,
-    UNIQUE (market_id, source_event_id, notification_type, recipient_type, recipient_id)
+    UNIQUE (market_id, source_event_id, notification_type, recipient_type, recipient_id),
+    -- For the deliveries' same-market foreign key.
+    UNIQUE (id, market_id)
 );
 
 -- The delivery log: one row per notification and channel, committed PENDING before the channel
@@ -57,9 +63,9 @@ CREATE TABLE notifications (
 CREATE TABLE notification_deliveries (
     id                  uuid         PRIMARY KEY,
     market_id           uuid         NOT NULL REFERENCES markets (id),
-    notification_id     uuid         NOT NULL REFERENCES notifications (id),
+    notification_id     uuid         NOT NULL,
     channel             varchar(20)  NOT NULL CHECK (channel IN ('SMS', 'PUSH', 'EMAIL', 'IN_APP')),
-    template_id         uuid         NOT NULL REFERENCES notification_templates (id),
+    template_id         uuid         NOT NULL,
     status              varchar(20)  NOT NULL CHECK (status IN ('PENDING', 'SENT', 'DELIVERED', 'FAILED', 'RETRYING')),
     subject             text,
     body                text,
@@ -77,9 +83,29 @@ CREATE TABLE notification_deliveries (
     created_at          timestamptz  NOT NULL,
     updated_at          timestamptz  NOT NULL,
     UNIQUE (notification_id, channel),
+    -- A delivery belongs to a notification and a template of its own market.
+    FOREIGN KEY (notification_id, market_id) REFERENCES notifications (id, market_id),
+    FOREIGN KEY (template_id, market_id) REFERENCES notification_templates (id, market_id),
     CHECK (status IN ('PENDING', 'RETRYING') OR (subject IS NULL AND body IS NULL)),
     CHECK (status NOT IN ('PENDING', 'RETRYING') OR body IS NOT NULL)
 );
+
+CREATE FUNCTION communications_reject_template_change() RETURNS trigger
+    LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION '% is append-only: % is not allowed; publish a new template_version', TG_TABLE_NAME, TG_OP
+        USING ERRCODE = 'restrict_violation';
+END;
+$$;
+
+CREATE TRIGGER notification_templates_append_only
+    BEFORE UPDATE OR DELETE ON notification_templates
+    FOR EACH ROW EXECUTE FUNCTION communications_reject_template_change();
+
+CREATE TRIGGER notification_templates_no_truncate
+    BEFORE TRUNCATE ON notification_templates
+    FOR EACH STATEMENT EXECUTE FUNCTION communications_reject_template_change();
 
 -- A customer's choice per channel. A missing row means the configured default
 -- (home-service.communications.policy.default-enabled-channels). The in-app inbox is always on

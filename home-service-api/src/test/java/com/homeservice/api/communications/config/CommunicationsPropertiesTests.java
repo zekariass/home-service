@@ -56,19 +56,22 @@ class CommunicationsPropertiesTests {
 					.containsExactlyInAnyOrder(NotificationChannel.SMS, NotificationChannel.IN_APP);
 				assertThat(bound.getPolicy().getDefaultEnabledChannels()).containsExactlyInAnyOrder(
 						NotificationChannel.SMS, NotificationChannel.PUSH, NotificationChannel.EMAIL);
+				assertThat(bound.getPolicy().getProviderChannels()).containsExactlyInAnyOrder(NotificationChannel.SMS,
+						NotificationChannel.PUSH, NotificationChannel.EMAIL);
 				assertThat(bound.getDelivery().getMaxAttempts()).isEqualTo(4);
 				assertThat(bound.getDelivery().getClaimLease()).isEqualTo(Duration.ofMinutes(2));
 			});
 	}
 
 	@Test
-	void theTestProfileHasOneCriticalTestTypeAndShortRetries() {
+	void theTestProfileHasCriticalTestTypesAndShortRetries() {
 		new ApplicationContextRunner().withUserConfiguration(CommunicationsConfiguration.class)
 			.withInitializer(new ConfigDataApplicationContextInitializer())
 			.withPropertyValues("spring.profiles.active=test")
 			.run(context -> {
 				CommunicationsProperties bound = context.getBean(CommunicationsProperties.class);
-				assertThat(bound.getPolicy().getCriticalNotificationTypes()).containsExactly("test.critical-notice");
+				assertThat(bound.getPolicy().getCriticalNotificationTypes()).containsExactly("test.critical-notice",
+						"test.critical-notice-without-english");
 				assertThat(bound.getDelivery().getInitialBackoff()).isEqualTo(Duration.ofSeconds(1));
 			});
 	}

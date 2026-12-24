@@ -99,6 +99,26 @@ public class CommunicationsProperties {
 		private Set<NotificationChannel> defaultEnabledChannels = EnumSet.of(NotificationChannel.SMS,
 				NotificationChannel.PUSH, NotificationChannel.EMAIL);
 
+		/**
+		 * The channels notices to a provider go to, besides the in-app inbox, provided the type has a
+		 * template on them. Providers have no preferences yet.
+		 * <p>
+		 * OPEN-QUESTION (https://github.com/zekariass/home-service/issues/24): the design sets no
+		 * contact policy for providers (Design §11 lists SMS for provider job offers, but not which
+		 * other channels a provider gets, nor whether a provider may opt out). Illustrative: SMS, push
+		 * and email.
+		 */
+		private Set<NotificationChannel> providerChannels = EnumSet.of(NotificationChannel.SMS,
+				NotificationChannel.PUSH, NotificationChannel.EMAIL);
+
+		public Set<NotificationChannel> getProviderChannels() {
+			return providerChannels;
+		}
+
+		public void setProviderChannels(Set<NotificationChannel> providerChannels) {
+			this.providerChannels = providerChannels;
+		}
+
 		public Set<String> getCriticalNotificationTypes() {
 			return criticalNotificationTypes;
 		}
