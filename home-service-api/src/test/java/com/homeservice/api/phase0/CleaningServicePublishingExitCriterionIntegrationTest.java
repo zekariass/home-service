@@ -26,8 +26,9 @@ import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.AuditEntry;
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.versioning.ConfigContent;
-import com.homeservice.api.administration.versioning.ConfigVersionLifecycle;
+import com.homeservice.api.administration.versioning.ConfigVersionConflictException;
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
+import com.homeservice.api.administration.versioning.ConfigVersionLifecycle;
 import com.homeservice.api.catalogue.AnsweredForm;
 import com.homeservice.api.catalogue.CatalogueAdministration;
 import com.homeservice.api.catalogue.CatalogueText;
@@ -41,12 +42,13 @@ import com.homeservice.api.pricing.PriceBookVersionView;
 import com.homeservice.api.pricing.PriceQuote;
 import com.homeservice.api.pricing.PriceRequest;
 import com.homeservice.api.pricing.PriceSnapshotView;
-import com.homeservice.api.pricing.PriceTestCaseResult;
 import com.homeservice.api.pricing.PriceTestCaseResult.Outcome;
+import com.homeservice.api.pricing.PriceTestCaseResult;
 import com.homeservice.api.pricing.PriceTestCasesFailedException;
 import com.homeservice.api.pricing.PriceTestRun;
 import com.homeservice.api.pricing.PricingAdministration;
 import com.homeservice.api.pricing.PricingService;
+import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.TransitionRejectedException;
 import com.homeservice.api.shared.time.TestClock;
@@ -106,8 +108,11 @@ class CleaningServicePublishingExitCriterionIntegrationTest {
 	@Autowired
 	TestClock clock;
 
-	/** Configuration versions are kept for good, so every test uses its own service code. */
-	final String serviceCode = "test-phase0-cleaning-" + Long.toString(System.nanoTime(), 36);
+	/**
+	 * Configuration versions are kept for good, so every test uses its own service code: the
+	 * random end of a fresh UUIDv7.
+	 */
+	final String serviceCode = "test-phase0-cleaning-" + UuidV7.next().toString().substring(24);
 
 	@BeforeEach
 	void fixTime() {
@@ -241,6 +246,11 @@ class CleaningServicePublishingExitCriterionIntegrationTest {
 			.containsExactly(tuple("three-bedrooms-four-hours-laundry", Outcome.CHANGED, etb("1414.50"), etb("1472.00")),
 					tuple("one-bedroom-two-hours", Outcome.CHANGED, etb("724.50"), etb("782.00")));
 		assertThat(v2Run.summary()).contains("4 of 6 passed");
+		// The approval is bound to the run the checker reviewed: a fingerprint of another run (here
+		// version 1's) is refused, and version 2 still waits for approval.
+		assertThatExceptionOfType(ConfigVersionConflictException.class).isThrownBy(() -> approve(v2, checkersRun));
+		assertThat(inEthiopia(() -> this.pricingAdministration.get(this.serviceCode, v2.versionId())).status())
+			.isEqualTo(Status.PENDING_APPROVAL);
 		PriceBookVersionView v2Published = approve(v2, v2Run);
 		assertThat(v2Published.ref().number()).isEqualTo(2);
 

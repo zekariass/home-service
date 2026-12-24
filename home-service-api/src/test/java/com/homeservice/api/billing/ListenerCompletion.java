@@ -13,8 +13,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
  * Waits until the asynchronous event listeners about a test's records have finished: the one wait
- * of {@link BillingFixtures} (agreements and invoices) and {@link PaymentFixtures} (intents and
- * attempts). A publication in {@code event_publication} is about a record when its serialized event
+ * of {@link BillingFixtures} (agreements and invoices), {@link PaymentFixtures} (intents and
+ * attempts) and the Phase 0 exit-criteria fixtures ({@code phase0.Phase0Fixtures}, all four),
+ * which is why it is public. A publication in {@code event_publication} is about a record when its serialized event
  * names the record's ID.
  * <p>
  * A publication without a completion date is unfinished, failed ones included. A failed one
@@ -28,7 +29,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * A listener's own events are stored in its transaction, so they appear before its publication
  * completes and the wait never ends while a chain of listeners is still running.
  */
-final class ListenerCompletion {
+public final class ListenerCompletion {
 
 	private static final Duration POLL_INTERVAL = Duration.ofMillis(50);
 
@@ -42,7 +43,7 @@ final class ListenerCompletion {
 	 * @throws AssertionError at once when a publication about the records failed
 	 * @throws org.awaitility.core.ConditionTimeoutException when the timeout passes first
 	 */
-	static void awaitFinished(JdbcClient jdbc, Duration timeout, Supplier<? extends Collection<UUID>> recordIds,
+	public static void awaitFinished(JdbcClient jdbc, Duration timeout, Supplier<? extends Collection<UUID>> recordIds,
 			BooleanSupplier alsoDone) {
 		await().atMost(timeout).pollInterval(POLL_INTERVAL).until(() -> {
 			List<String> patterns = recordIds.get().stream().map(id -> "%" + id + "%").toList();
@@ -62,7 +63,7 @@ final class ListenerCompletion {
 	 * Runs {@code cleanUp} after {@code wait}, also when the wait fails, and then rethrows the wait's
 	 * failure (with a failure of the clean-up attached as suppressed).
 	 */
-	static void thenCleanUp(Runnable wait, Runnable cleanUp) {
+	public static void thenCleanUp(Runnable wait, Runnable cleanUp) {
 		Throwable waitFailure = null;
 		try {
 			wait.run();

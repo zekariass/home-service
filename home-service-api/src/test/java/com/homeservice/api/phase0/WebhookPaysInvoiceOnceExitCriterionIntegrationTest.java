@@ -1,10 +1,13 @@
 package com.homeservice.api.phase0;
 
+import static com.homeservice.api.ledger.LedgerAccountType.CUSTOMER_RECEIPTS;
+import static com.homeservice.api.ledger.LedgerAccountType.PLATFORM_REVENUE;
 import static com.homeservice.api.phase0.Phase0Fixtures.CUSTOMER;
 import static com.homeservice.api.phase0.Phase0Fixtures.TIMEOUT;
 import static com.homeservice.api.phase0.Phase0Fixtures.VISIT_PRICE;
 import static com.homeservice.api.phase0.Phase0Fixtures.WALLET;
 import static com.homeservice.api.phase0.Phase0Fixtures.assertBalanced;
+import static com.homeservice.api.phase0.Phase0Fixtures.assertEntries;
 import static com.homeservice.api.phase0.Phase0Fixtures.inEthiopia;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -23,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -40,8 +44,10 @@ import com.homeservice.api.billing.PaymentIntentStatus;
 import com.homeservice.api.billing.PaymentIntentView;
 import com.homeservice.api.billing.PaymentService;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
+import com.homeservice.api.ledger.LedgerAccount;
 import com.homeservice.api.ledger.LedgerService;
 import com.homeservice.api.ledger.LedgerTransactionView;
+import com.homeservice.api.ledger.PostingLine;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementStatus;
 import com.homeservice.api.scheduling.agreement.AgreementView;
@@ -100,6 +106,9 @@ class WebhookPaysInvoiceOnceExitCriterionIntegrationTest {
 	@Autowired
 	TestClock clock;
 
+	@RegisterExtension
+	final TestOutcome outcome = new TestOutcome();
+
 	Phase0Fixtures fixtures;
 
 	AgreementView order;
@@ -131,7 +140,7 @@ class WebhookPaysInvoiceOnceExitCriterionIntegrationTest {
 
 	@AfterEach
 	void cleanUp() {
-		this.fixtures.deleteCreated();
+		this.fixtures.deleteCreated(this.outcome.failed());
 		this.clock.useSystemTime();
 	}
 
@@ -201,9 +210,19 @@ class WebhookPaysInvoiceOnceExitCriterionIntegrationTest {
 	 * The end state of one successful payment: whatever was delivered how often, the attempt
 	 * succeeded once, the intent was allocated once, the invoice moved to PAID once, with one
 	 * allocation and one balanced {@code payment-received} transaction, and billing confirmed the
-	 * agreement's first payment once.
+	 * agreement's first payment once. The counts of transitions are read only after every listener
+	 * about the payment, the invoice and the agreement has finished, so a late duplicate would
+	 * already show.
 	 */
 	private void assertPaidOnce() {
+		// Billing confirms the agreement's first payment after the payment commits.
+		await().alias("the agreement is confirmed (ACTIVE)")
+			.atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.agreements.get(this.order.id())).status() == AgreementStatus.ACTIVE);
+		// Then every listener of the invoice and the agreement (timer cancellation, activation,
+		// billing catch-up) has finished before the history is counted.
+		this.fixtures.awaitQuiet();
+
 		PaymentAttemptView succeeded = inEthiopia(() -> this.payments.getAttempt(this.attempt.id()));
 		assertThat(succeeded.status()).isEqualTo(PaymentAttemptStatus.SUCCEEDED);
 		assertThat(succeeded.confirmedAt()).isNotNull();
@@ -231,11 +250,11 @@ class WebhookPaysInvoiceOnceExitCriterionIntegrationTest {
 			assertThat(posting.postingRule()).isEqualTo("payment-received");
 			assertThat(posting.currency()).isEqualTo("ETB");
 			assertBalanced(posting);
+			assertEntries(posting, PostingLine.debit(LedgerAccount.platform(CUSTOMER_RECEIPTS, "ETB"), VISIT_PRICE),
+					PostingLine.credit(LedgerAccount.platform(PLATFORM_REVENUE, "ETB"), VISIT_PRICE));
 		});
 
-		// Billing confirms the agreement's first payment after the payment commits, once.
-		await().atMost(TIMEOUT)
-			.until(() -> inEthiopia(() -> this.agreements.get(this.order.id())).status() == AgreementStatus.ACTIVE);
+		// The agreement was confirmed once.
 		List<StatusHistoryEntry> agreementHistory = inEthiopia(() -> this.agreements.history(this.order.id()));
 		assertThat(agreementHistory).filteredOn(entry -> entry.newStatus().equals(AgreementStatus.ACTIVE.name()))
 			.as("transitions to ACTIVE")

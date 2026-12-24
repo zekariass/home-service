@@ -1,5 +1,9 @@
 package com.homeservice.api.phase0;
 
+import static com.homeservice.api.ledger.LedgerAccountType.CUSTOMER_RECEIPTS;
+import static com.homeservice.api.ledger.LedgerAccountType.PLATFORM_REVENUE;
+import static com.homeservice.api.ledger.LedgerAccountType.PROVIDER_PAYABLES_PENDING;
+import static com.homeservice.api.ledger.LedgerAccountType.TAXES_WITHHELD;
 import static com.homeservice.api.phase0.Phase0Fixtures.ADDIS_ABABA;
 import static com.homeservice.api.phase0.Phase0Fixtures.CHECKER;
 import static com.homeservice.api.phase0.Phase0Fixtures.MAKER;
@@ -7,6 +11,7 @@ import static com.homeservice.api.phase0.Phase0Fixtures.PAYER;
 import static com.homeservice.api.phase0.Phase0Fixtures.TIMEOUT;
 import static com.homeservice.api.phase0.Phase0Fixtures.VISIT_PRICE;
 import static com.homeservice.api.phase0.Phase0Fixtures.assertBalanced;
+import static com.homeservice.api.phase0.Phase0Fixtures.assertEntries;
 import static com.homeservice.api.phase0.Phase0Fixtures.assertTrialBalanceIsZero;
 import static com.homeservice.api.phase0.Phase0Fixtures.inEthiopia;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,12 +21,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -47,10 +54,12 @@ import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
 import com.homeservice.api.ledger.EarningStatus;
 import com.homeservice.api.ledger.EarningView;
 import com.homeservice.api.ledger.EarningsService;
+import com.homeservice.api.ledger.LedgerAccount;
 import com.homeservice.api.ledger.LedgerReference;
 import com.homeservice.api.ledger.LedgerService;
 import com.homeservice.api.ledger.LedgerTransactionView;
 import com.homeservice.api.ledger.NewEarning;
+import com.homeservice.api.ledger.PostingLine;
 import com.homeservice.api.ledger.payrules.PayBookVersion;
 import com.homeservice.api.ledger.payrules.PayFacts;
 import com.homeservice.api.ledger.payrules.PayOutcome;
@@ -77,8 +86,9 @@ import com.homeservice.api.shared.time.TestClock;
  * It then checks what each module did through its published API: the occurrences the schedule
  * generated, the first invoice billing issued (with its visits locked as invoiced), the payment of
  * that invoice through the fake gateway, billing confirming the agreement's first payment, the
- * provider's earning for the visit from the pay rules, and that every ledger transaction of the
- * flow balances and the market's ETB trial balance is zero.
+ * provider's earning for the visit from the pay rules, and the ledger transactions of the flow:
+ * each one balances and has exactly the entries its posting rule gives (accounts, sides and
+ * amounts), and the market's ETB trial balance is zero.
  * <p>
  * The ledger has no posting for an issued invoice: it has no receivable account and the revenue
  * treatment is an open question (P0.26 and P0.27 pull requests). The flow's ledger entries are
@@ -140,6 +150,9 @@ class AgreementInvoiceLedgerExitCriterionIntegrationTest {
 	@Autowired
 	TestClock clock;
 
+	@RegisterExtension
+	final TestOutcome outcome = new TestOutcome();
+
 	Phase0Fixtures fixtures;
 
 	@BeforeEach
@@ -151,7 +164,7 @@ class AgreementInvoiceLedgerExitCriterionIntegrationTest {
 
 	@AfterEach
 	void cleanUp() {
-		this.fixtures.deleteCreated();
+		this.fixtures.deleteCreated(this.outcome.failed());
 		this.clock.useSystemTime();
 	}
 
@@ -191,7 +204,7 @@ class AgreementInvoiceLedgerExitCriterionIntegrationTest {
 		assertThat(paymentPostings).singleElement().satisfies(posting -> {
 			assertThat(posting.postingRule()).isEqualTo("payment-received");
 			assertBalanced(posting);
-			assertThat(posting.entries()).allSatisfy(entry -> assertThat(entry.amount()).isEqualTo(VISIT_PRICE));
+			assertPaymentReceived(posting, VISIT_PRICE);
 		});
 
 		// The visit is done: the provider's pay from the pay book in force accrues as an earning.
@@ -205,6 +218,7 @@ class AgreementInvoiceLedgerExitCriterionIntegrationTest {
 		assertThat(earningPostings).singleElement().satisfies(posting -> {
 			assertThat(posting.postingRule()).isEqualTo("earning-accrued");
 			assertBalanced(posting);
+			assertEarningAccrued(posting, earning);
 		});
 
 		assertTrialBalanceIsZero(inEthiopia(() -> this.ledger.trialBalance("ETB")), "ETB");
@@ -246,6 +260,7 @@ class AgreementInvoiceLedgerExitCriterionIntegrationTest {
 		assertThat(this.fixtures.ledgerTransactionsOfPayment(payment.id())).singleElement().satisfies(posting -> {
 			assertThat(posting.postingRule()).isEqualTo("payment-received");
 			assertBalanced(posting);
+			assertPaymentReceived(posting, Money.of("12730.50", "ETB"));
 		});
 		assertTrialBalanceIsZero(inEthiopia(() -> this.ledger.trialBalance("ETB")), "ETB");
 	}
@@ -257,9 +272,41 @@ class AgreementInvoiceLedgerExitCriterionIntegrationTest {
 		assertThat(paid.status()).isEqualTo(InvoiceStatus.PAID);
 		assertThat(paid.balance()).isEqualTo(Money.zero("ETB"));
 		// Billing confirms the first payment on the agreement, as its transition table expects.
-		await().atMost(TIMEOUT)
+		await().alias("the agreement is confirmed (ACTIVE)")
+			.atMost(TIMEOUT)
 			.until(() -> inEthiopia(() -> this.agreements.get(agreement.id())).status() == AgreementStatus.ACTIVE);
+		// And every listener after it (timer cancellation, billing catch-up) is done before the test
+		// moves the clock on.
+		this.fixtures.awaitQuiet();
 		return payment;
+	}
+
+	/**
+	 * {@code payment-received}: the whole receipt debited to customer receipts and credited to
+	 * platform revenue (ledger PostingRules; its revenue treatment is an open question there).
+	 */
+	private static void assertPaymentReceived(LedgerTransactionView posting, Money amount) {
+		assertEntries(posting, PostingLine.debit(LedgerAccount.platform(CUSTOMER_RECEIPTS, "ETB"), amount),
+				PostingLine.credit(LedgerAccount.platform(PLATFORM_REVENUE, "ETB"), amount));
+	}
+
+	/**
+	 * {@code earning-accrued}: the gross pay (ETB 280.00) debited to platform revenue, the net pay
+	 * credited to the provider's pending payables, and any withholding to taxes withheld. The
+	 * market's withholding is the ledger's illustrative placeholder (none), so the net is the gross;
+	 * the expected lines follow the earning's own split so they stay right when it is decided.
+	 */
+	private static void assertEarningAccrued(LedgerTransactionView posting, EarningView earning) {
+		Money gross = Money.of("280.00", "ETB");
+		assertThat(earning.net().plus(earning.withheld())).as("net plus withheld").isEqualTo(gross);
+		List<PostingLine> expected = new ArrayList<>();
+		expected.add(PostingLine.debit(LedgerAccount.platform(PLATFORM_REVENUE, "ETB"), gross));
+		expected.add(PostingLine.credit(
+				LedgerAccount.provider(PROVIDER_PAYABLES_PENDING, earning.providerId(), "ETB"), earning.net()));
+		if (earning.withheld().isPositive()) {
+			expected.add(PostingLine.credit(LedgerAccount.platform(TAXES_WITHHELD, "ETB"), earning.withheld()));
+		}
+		assertEntries(posting, expected.toArray(PostingLine[]::new));
 	}
 
 	/** Publishes {@link #PAY_BOOK} through maker-checker approval under a fresh key, in force now. */

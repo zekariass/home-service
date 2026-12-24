@@ -9,14 +9,20 @@ cd home-service-api
 ./mvnw test -Dtest='*ExitCriterionIntegrationTest'
 ```
 
-They use only the modules' published services and the real HTTP endpoints. They never write another module's tables to set up a state (the SQL in `Phase0Fixtures` is clean-up and two read-only lookups, noted there). Every price, rate and amount in them is illustrative (Design §5.2).
+They use only the modules' published services and the real HTTP endpoints. They never write another module's tables to set up a state. The SQL in the tests is test-only, and each use is noted in `Phase0Fixtures`:
+
+- **Read-only lookups** the published APIs don't offer yet: `ledger_transactions` (the IDs of a payment's transactions) and `shared_webhook_inbox` (how many times an event was stored).
+- **The waits for the asynchronous steps** (`Phase0Fixtures.awaitQuiet`), which read `event_publication`, `payment_attempts`, `invoices` and `shared_webhook_inbox`. The publication rule is H-1a's `billing.ListenerCompletion`.
+- **The clean-up** after each test. It deletes from `shared_timer`, `payment_attempts`, `payment_intent_invoices`, `payment_intents`, `change_requests`, `occurrences`, `schedules` and `agreements`, and it also **updates** billing's `billing_schedules` (ends each schedule) rather than deleting it. The clean-up of `CleaningServicePublishingExitCriterionIntegrationTest` deletes its `services` row.
+
+Every price, rate and amount in them is illustrative (Design §5.2).
 
 | # | Exit criterion (Plan §4) | Checked by | Status |
 |---|---|---|---|
 | 1 | `docker compose up` plus one command starts the API, Admin, website and provider app locally against PostgreSQL with PostGIS and Redis. | Manual (see below) | **Partly met.** Not automated. |
-| 2 | CI runs on every pull request: API build and tests (Testcontainers), module boundary test, contract check, and lint, typecheck and build for every frontend. | `.github/workflows/ci.yml` | Met for every frontend on `main`. The provider app's job comes with P0.09. |
+| 2 | CI runs on every pull request: API build and tests (Testcontainers), module boundary test, contract check, and lint, typecheck and build for every frontend. | `.github/workflows/ci.yml` | **Met.** Every frontend on `main` has its job, the provider app's included (P0.09, #48). |
 | 3 | An operator can sign in to Admin, edit and publish a versioned cleaning service with a form and a price, and see the price test cases pass. | `CleaningServicePublishingExitCriterionIntegrationTest` (backend) | **Backend met.** Sign-in is blocked by D5; the Admin screen waits for P0.29b and P0.29c. |
-| 4 | An agreement created in a test generates occurrences and an invoice, and posts balanced ledger entries. | `AgreementInvoiceLedgerExitCriterionIntegrationTest` | Met. |
+| 4 | An agreement created in a test generates occurrences and an invoice, and posts balanced ledger entries. | `AgreementInvoiceLedgerExitCriterionIntegrationTest` | **Met, with a fulfilment stand-in for the earning and no invoice posting.** The test records the earning the way fulfilment will (P1.E1), and an issued invoice has no ledger posting (open question, section 4). |
 | 5 | A payment through the fake gateway, including its webhook, moves an invoice to paid exactly once, even when the webhook is delivered twice. | `WebhookPaysInvoiceOnceExitCriterionIntegrationTest` | Met. |
 
 ## 1. Local start
@@ -27,11 +33,11 @@ What exists:
 - `npm run dev:api` starts those services and then the API with the `local` profile.
 - `npm run admin` starts Admin on port 3001, and `npm run web` starts the website.
 - `npm run mobile` starts the customer app's Expo dev server.
+- `npm run provider` starts the provider app's Expo dev server (P0.09).
 
 What is missing:
 
-- **The provider app.** It arrives with P0.09 (pull request #48, `npm run provider`), which is not merged yet.
-- **One command.** Starting everything takes four commands in four terminals: `dev:api`, `admin`, `web` and, once P0.09 is merged, `provider`. A root script that starts them together (and stops them together) is a follow-up of P0.29.
+- **One command.** Starting everything takes four commands in four terminals: `dev:api`, `admin`, `web` and `provider`. A root script that starts them together (and stops them together) is a follow-up of P0.29.
 - **Automation.** Nothing in CI starts the stack. A smoke job that runs `docker compose up`, the one command and a health check of each app would make this criterion automated too.
 
 ## 2. CI on every pull request
@@ -46,10 +52,9 @@ The workflow runs on every pull request and every push to `main`:
 | Website lint, typecheck, build | `website` |
 | Admin lint, typecheck, test, build | `admin` |
 | Customer app lint, typecheck, build | `mobile` |
+| Provider app lint, typecheck, test, build (Android export) | `provider` |
 | Shared packages | `packages` |
 | Migrations | `migrations` |
-
-The provider app's job is added by P0.09.
 
 ## 3. Publishing a cleaning service and its price
 
@@ -57,7 +62,7 @@ The provider app's job is added by P0.09.
 
 - An operator creates a cleaning service in the seeded Ethiopia market, with variants, and publishes its customer form (version 1).
 - They draft the price book with three price test cases and run them. Each case shows its expected and computed total, and all three pass.
-- The maker sends it for approval and cannot approve it themselves. A second operator runs the test cases, and approving with that run's fingerprint publishes version 1 (Design §5.6, §9.2).
+- The maker sends it for approval and cannot approve it themselves. A second operator runs the test cases, and approving with that run's fingerprint publishes version 1 (Design §5.6, §9.2). An approval with the fingerprint of another run is refused.
 - The submission, the approval and the form's publication are in the audit log, with who acted and the test run reviewed. The market's audit chain verifies.
 - A customer's answers are priced with version 1, and the price snapshot names that version.
 - Version 2 changes the price. Its own test cases pass, and the checker sees each price of version 1's test cases that changed, with the expected and the new price. Once it is approved, new quotes use version 2, both versions stay in the history, and the snapshot still reproduces version 1's price.
@@ -73,8 +78,8 @@ Not covered:
 
 `AgreementInvoiceLedgerExitCriterionIntegrationTest`. Both tests create the agreement through `AgreementService.createFromAcceptedOffer`, as the booking module will (Plan P1.A1), and start billing with `BillingService.startBilling`. They cover two agreement kinds:
 
-- **One-time order.** One visit is generated at 09:00 local time. Its invoice is issued with a number, for the agreed price, with one visit line, and the visit is locked as invoiced. Paying the invoice through the fake gateway marks it paid. Billing then confirms the agreement (it becomes `ACTIVE`), and the ledger gets one `payment-received` transaction that balances. The provider's pay for the visit is then worked out by the pay rules (a pay book published through maker-checker approval) and recorded as an earning, as fulfilment will record it (P1.E1). Its `earning-accrued` transaction balances too. Finally, the ledger's ETB trial balance for the market is zero.
-- **Recurring plan.** Nine visits are generated (Monday, Wednesday and Friday for three weeks). The first cycle's invoice is issued for nine visits at the agreed price each, and every generated visit is locked as invoiced. Payment confirms the agreement, the payment's transaction balances, and the trial balance is zero.
+- **One-time order.** One visit is generated at 09:00 local time. Its invoice is issued with a number, for the agreed price, with one visit line, and the visit is locked as invoiced. Paying the invoice through the fake gateway marks it paid. Billing then confirms the agreement (it becomes `ACTIVE`), and the ledger gets one `payment-received` transaction that balances: it debits `CUSTOMER_RECEIPTS` and credits `PLATFORM_REVENUE` with the invoice total. The provider's pay for the visit is then worked out by the pay rules (a pay book published through maker-checker approval) and recorded as an earning by a stand-in for fulfilment, the way fulfilment will record it (P1.E1). Its `earning-accrued` transaction balances too: it debits `PLATFORM_REVENUE` with the gross ETB 280.00 and credits the provider's `PROVIDER_PAYABLES_PENDING` with the net pay. The net is the gross, because the market's withholding is the ledger's placeholder (none). A withheld amount would be a third line, crediting `TAXES_WITHHELD`, and the test expects it if there is one. Finally, the ledger's ETB trial balance for the market is zero.
+- **Recurring plan.** Nine visits are generated (Monday, Wednesday and Friday for three weeks). The first cycle's invoice is issued for nine visits at the agreed price each, and every generated visit is locked as invoiced. Payment confirms the agreement, the payment's transaction balances with the same two entries for the cycle's total, and the trial balance is zero.
 
 An issued invoice has no ledger posting. The ledger has no receivable account, and how revenue is treated is an open question (P0.26 and P0.27). The flow's ledger entries are therefore the payment and the earning.
 
@@ -85,7 +90,7 @@ An issued invoice has no ledger posting. The ledger has no receivable account, a
 - **Twice and out of order.** The success event is delivered, then an older "pending" event, then the success event again under the same event ID.
 - **Twice at once.** The same success event is delivered by two concurrent requests.
 
-Every delivery gets a 2xx answer, and the inbox stores each event once. In both cases the result is that of a single delivery: the attempt succeeded, the intent is allocated, the invoice has exactly one transition to `PAID`, there is one allocation and one balanced `payment-received` transaction, and the agreement has exactly one transition to `ACTIVE`.
+Every delivery gets a 2xx answer, and the inbox stores each event once. In both cases the result is that of a single delivery: the attempt succeeded, the intent is allocated, the invoice has exactly one transition to `PAID`, there is one allocation and one balanced `payment-received` transaction (debit `CUSTOMER_RECEIPTS`, credit `PLATFORM_REVENUE`), and the agreement has exactly one transition to `ACTIVE`. The transitions are counted only after every listener about the payment, the invoice and the agreement has finished, so a late duplicate would show.
 
 ## Gaps in published APIs (follow-ups)
 

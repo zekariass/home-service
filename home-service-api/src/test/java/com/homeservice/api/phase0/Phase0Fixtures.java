@@ -1,9 +1,9 @@
 package com.homeservice.api.phase0;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
@@ -18,11 +18,13 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import org.awaitility.core.ConditionTimeoutException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.client.RestClient;
 
 import com.homeservice.api.administration.versioning.ConfigAction;
+import com.homeservice.api.billing.ListenerCompletion;
 import com.homeservice.api.billing.PaymentAttemptView;
 import com.homeservice.api.billing.PaymentIntentView;
 import com.homeservice.api.billing.PaymentRecords;
@@ -33,6 +35,7 @@ import com.homeservice.api.ledger.EntrySide;
 import com.homeservice.api.ledger.LedgerEntryView;
 import com.homeservice.api.ledger.LedgerService;
 import com.homeservice.api.ledger.LedgerTransactionView;
+import com.homeservice.api.ledger.PostingLine;
 import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementView;
@@ -51,8 +54,18 @@ import com.homeservice.api.shared.statemachine.Actor;
  * asynchronous steps, and the clean-up of the rows a test made.
  * <p>
  * Nothing here writes another module's tables to set up a state: every state comes from a
- * published service or the real HTTP endpoint. The SQL is read-only lookups the published APIs do
- * not offer yet (noted where used), and the clean-up AGENTS.md section 6 asks for.
+ * published service or the real HTTP endpoint. The SQL is of three kinds, all test-only:
+ * <ul>
+ * <li>read-only lookups the published APIs do not offer yet (noted where used):
+ * {@code ledger_transactions} (IDs of a payment's transactions) and {@code shared_webhook_inbox}
+ * (stored webhooks);</li>
+ * <li>the waits for the asynchronous steps ({@link #awaitQuiet()}), which read
+ * {@code shared_webhook_inbox}, {@code payment_attempts}, {@code invoices} and
+ * {@code event_publication};</li>
+ * <li>the clean-up AGENTS.md section 6 asks for ({@link #deleteCreated(boolean)}), which deletes
+ * rows and also updates billing's {@code billing_schedules} (ends them) rather than deleting
+ * them.</li>
+ * </ul>
  * <p>
  * <b>Every price, rate and amount here is illustrative</b> (Design §5.2), chosen to exercise the
  * rules. None of it is a business decision. Names, IDs and phone numbers are fake.
@@ -88,6 +101,12 @@ final class Phase0Fixtures {
 
 	static final Duration TIMEOUT = Duration.ofSeconds(30);
 
+	/**
+	 * How long the clean-up waits for the asynchronous steps after a failed test, which often
+	 * failed because they never finished: it should not wait the full {@link #TIMEOUT} again.
+	 */
+	static final Duration TIMEOUT_AFTER_FAILURE = Duration.ofSeconds(5);
+
 	private final AgreementService agreements;
 
 	private final PaymentService payments;
@@ -105,6 +124,9 @@ final class Phase0Fixtures {
 	private final List<UUID> agreementIds = new ArrayList<>();
 
 	private final List<UUID> intentIds = new ArrayList<>();
+
+	/** The event IDs of the webhooks this test built, which are the only inbox rows it waits for. */
+	private final List<String> webhookEventIds = new ArrayList<>();
 
 	Phase0Fixtures(AgreementService agreements, PaymentService payments, FakePaymentGateway gateway,
 			LedgerService ledger, JdbcClient jdbc, Clock clock, int port) {
@@ -189,8 +211,12 @@ final class Phase0Fixtures {
 		return intentId;
 	}
 
-	/** A webhook in the fake gateway's format about the attempt, as the gateway would send it. */
+	/**
+	 * A webhook in the fake gateway's format about the attempt, as the gateway would send it. Its
+	 * event ID is remembered for {@link #awaitQuiet()}.
+	 */
 	String webhookBody(String eventId, String type, UUID attemptId) {
+		this.webhookEventIds.add(eventId);
 		return this.gateway.webhookBody(eventId, type, attemptId);
 	}
 
@@ -215,7 +241,9 @@ final class Phase0Fixtures {
 	 */
 	long storedWebhooks(String eventId) {
 		return this.jdbc
-			.sql("SELECT count(*) FROM shared_webhook_inbox WHERE source = :source AND external_event_id = :id")
+			.sql("SELECT count(*) FROM shared_webhook_inbox "
+					+ "WHERE market_id = :market AND source = :source AND external_event_id = :id")
+			.param("market", ETHIOPIA)
 			.param("source", FakePaymentGateway.ID)
 			.param("id", eventId)
 			.query(Long.class)
@@ -239,41 +267,114 @@ final class Phase0Fixtures {
 	}
 
 	/**
-	 * Waits until no fake-gateway webhook is waiting in the inbox and no event about the tracked
-	 * payment intents or their attempts is still undelivered: the asynchronous payment steps (inbox
-	 * handler, server-side verification, allocation) are done. Later steps (agreement activation)
-	 * are awaited on their outcome.
+	 * Waits until every asynchronous step about this test's records is done ({@link #TIMEOUT}):
+	 * <ul>
+	 * <li>no event publication about the tracked payment intents and their attempts, the tracked
+	 * agreements and their invoices is unfinished. That covers the payment steps (server-side
+	 * verification, allocation) and what follows them after commit: {@code InvoiceStatusChanged}
+	 * ({@code InvoiceTimerCancellation}, {@code AgreementActivation}) and
+	 * {@code AgreementStatusChanged} ({@code BillingCatchUp});</li>
+	 * <li>no webhook this test built ({@link #webhookBody}) still waits in the inbox
+	 * ({@code RECEIVED}, in the Ethiopia market). Rows of other tests are not waited for.</li>
+	 * </ul>
+	 * The publication rule is H-1a's {@link ListenerCompletion}: the record IDs are read again on
+	 * every poll (listeners make invoices too), and a {@code FAILED} or {@code ABANDONED}
+	 * publication is not waited for but fails the wait at once, naming its listener; a
+	 * {@code DEAD} webhook fails it the same way, with its last error. On a timeout the failure
+	 * names this wait and lists what was still unfinished: publications (listener, event type,
+	 * status) and webhooks (status, attempts, last error).
+	 * <p>
+	 * The {@code test} profile turns off Spring Modulith's staleness monitor and the event
+	 * housekeeping (H-1a), which would otherwise mark a listener that runs while a test moves the
+	 * clock on {@code FAILED}. The tests also call this wait before every large clock change, so
+	 * they do not rely on that alone.
 	 */
 	void awaitQuiet() {
-		await().atMost(TIMEOUT).pollInterval(Duration.ofMillis(100)).until(() -> {
-			long waiting = this.jdbc
-				.sql("SELECT count(*) FROM shared_webhook_inbox WHERE source = :source AND status = 'RECEIVED'")
-				.param("source", FakePaymentGateway.ID)
-				.query(Long.class)
-				.single();
-			return waiting == 0 && incompletePublications() == 0;
-		});
+		awaitQuiet(TIMEOUT);
 	}
 
-	private long incompletePublications() {
-		List<String> ids = new ArrayList<>();
+	private void awaitQuiet(Duration timeout) {
+		try {
+			ListenerCompletion.awaitFinished(this.jdbc, timeout, this::trackedRecords, this::webhooksProcessed);
+		}
+		catch (ConditionTimeoutException timedOut) {
+			throw new AssertionError("The asynchronous steps of the Phase 0 test's records did not finish within "
+					+ timeout.toSeconds() + " s. Still unfinished: " + unfinished(), timedOut);
+		}
+	}
+
+	/**
+	 * Whether every webhook this test built was processed. A dead one fails at once with its last
+	 * error: nothing retries it.
+	 */
+	private boolean webhooksProcessed() {
+		if (this.webhookEventIds.isEmpty()) {
+			return true;
+		}
+		List<String> dead = webhooks("DEAD");
+		if (!dead.isEmpty()) {
+			throw new AssertionError("Webhooks of the test went dead: " + dead);
+		}
+		return webhooks("RECEIVED").isEmpty();
+	}
+
+	/** This test's webhooks in the Ethiopia inbox with this status, described for a failure. */
+	private List<String> webhooks(String status) {
+		if (this.webhookEventIds.isEmpty()) {
+			return List.of();
+		}
+		return this.jdbc.sql("""
+				SELECT 'webhook ' || external_event_id || ' (' || status || ', ' || attempts
+				       || ' attempts, last error: ' || coalesce(last_error, 'none') || ')'
+				FROM shared_webhook_inbox
+				WHERE market_id = :market AND source = :source AND status = :status
+				  AND external_event_id IN (:ids)
+				ORDER BY received_at
+				""")
+			.param("market", ETHIOPIA)
+			.param("source", FakePaymentGateway.ID)
+			.param("status", status)
+			.param("ids", this.webhookEventIds)
+			.query(String.class)
+			.list();
+	}
+
+	/** For a timeout: the publications and webhooks about the test's records still unfinished. */
+	private List<String> unfinished() {
+		List<String> unfinished = new ArrayList<>();
+		List<String> patterns = trackedRecords().stream().map(id -> "%" + id + "%").toList();
+		if (!patterns.isEmpty()) {
+			unfinished.addAll(this.jdbc.sql("""
+					SELECT listener_id || ' on ' || event_type || ' (' || coalesce(status, 'no status') || ')'
+					FROM event_publication
+					WHERE completion_date IS NULL AND serialized_event LIKE ANY (ARRAY[:patterns])
+					ORDER BY publication_date
+					""").param("patterns", patterns).query(String.class).list());
+		}
+		unfinished.addAll(webhooks("RECEIVED"));
+		return unfinished;
+	}
+
+	/**
+	 * The IDs the events of the test's listeners name: the tracked intents with their attempts,
+	 * and the tracked agreements with their invoices.
+	 */
+	private List<UUID> trackedRecords() {
+		List<UUID> ids = new ArrayList<>(this.intentIds);
 		for (UUID intentId : this.intentIds) {
-			ids.add(intentId.toString());
-			this.jdbc.sql("SELECT id FROM payment_attempts WHERE intent_id = :intent")
+			ids.addAll(this.jdbc.sql("SELECT id FROM payment_attempts WHERE intent_id = :intent")
 				.param("intent", intentId)
 				.query(UUID.class)
-				.list()
-				.forEach(id -> ids.add(id.toString()));
+				.list());
 		}
-		long incomplete = 0;
-		for (String id : ids) {
-			incomplete += this.jdbc
-				.sql("SELECT count(*) FROM event_publication WHERE completion_date IS NULL AND serialized_event LIKE :id")
-				.param("id", "%" + id + "%")
-				.query(Long.class)
-				.single();
+		ids.addAll(this.agreementIds);
+		for (UUID agreementId : this.agreementIds) {
+			ids.addAll(this.jdbc.sql("SELECT id FROM invoices WHERE agreement_id = :agreement")
+				.param("agreement", agreementId)
+				.query(UUID.class)
+				.list());
 		}
-		return incomplete;
+		return ids;
 	}
 
 	// --- Ledger checks (Design §10.8) ---
@@ -297,6 +398,14 @@ final class Phase0Fixtures {
 	}
 
 	/**
+	 * The transaction's entries are exactly these lines, in this order: the accounts, the sides and
+	 * the amounts the posting rule gives (ledger {@code PostingRules}).
+	 */
+	static void assertEntries(LedgerTransactionView transaction, PostingLine... expected) {
+		assertThat(transaction.lines()).as(transaction.postingRule() + " entries").containsExactly(expected);
+	}
+
+	/**
 	 * The ledger's balance check for one currency: across every account of the market, debits
 	 * minus credits add up to zero (the trial balance).
 	 */
@@ -312,15 +421,25 @@ final class Phase0Fixtures {
 	// --- Clean-up ---
 
 	/**
-	 * Waits for the asynchronous steps, then deletes what the test made: the payment intents with
-	 * their attempts and timers, the agreements with their schedules, occurrences and timers, and
-	 * the timers of their billing schedules and invoices, so that no timer fires in a later test.
-	 * Invoices, payment allocations, billing schedules, ledger entries, earnings, status history and
-	 * the audit log stay: most cannot be deleted (append-only), so the tests use fresh records and
-	 * assert relative to them.
+	 * Waits for the asynchronous steps ({@link #awaitQuiet()}), then deletes what the test made:
+	 * the payment intents with their attempts and timers, the agreements with their schedules,
+	 * occurrences and timers, and the timers of their billing schedules and invoices, so that no
+	 * timer fires in a later test. Billing schedules are ended rather than deleted (an UPDATE of
+	 * billing's table, at the test clock's time). Invoices, payment allocations, billing schedules,
+	 * ledger entries, earnings, status history and the audit log stay: most cannot be deleted
+	 * (append-only), so the tests use fresh records and assert relative to them.
+	 * <p>
+	 * Deleting while a listener still runs deadlocked on the timer rows or made the listener fail
+	 * on a missing agreement, which is why it waits first. After a failed test it waits only
+	 * {@link #TIMEOUT_AFTER_FAILURE}. If the wait fails it still deletes, and then rethrows.
+	 *
+	 * @param testFailed whether the test failed ({@link TestOutcome})
 	 */
-	void deleteCreated() {
-		awaitQuiet();
+	void deleteCreated(boolean testFailed) {
+		ListenerCompletion.thenCleanUp(() -> awaitQuiet(testFailed ? TIMEOUT_AFTER_FAILURE : TIMEOUT), this::deleteRows);
+	}
+
+	private void deleteRows() {
 		for (UUID intentId : this.intentIds) {
 			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id = :intent").param("intent", intentId).update();
 			// One statement: the intent and its attempts reference each other.
@@ -339,14 +458,18 @@ final class Phase0Fixtures {
 					   OR target_id IN (SELECT id FROM invoices WHERE agreement_id = :agreement)
 					   OR target_id IN (SELECT id FROM change_requests WHERE agreement_id = :agreement)
 					""").params(ids).update();
-			this.jdbc.sql("UPDATE billing_schedules SET next_issue_at = NULL, ended_at = now() "
-					+ "WHERE agreement_id = :agreement AND ended_at IS NULL").params(ids).update();
+			this.jdbc.sql("UPDATE billing_schedules SET next_issue_at = NULL, ended_at = :now "
+					+ "WHERE agreement_id = :agreement AND ended_at IS NULL")
+				.params(ids)
+				.param("now", Timestamp.from(this.clock.instant()))
+				.update();
 			this.jdbc.sql("DELETE FROM change_requests WHERE agreement_id = :agreement").params(ids).update();
 			this.jdbc.sql("DELETE FROM occurrences WHERE agreement_id = :agreement").params(ids).update();
 			this.jdbc.sql("DELETE FROM schedules WHERE agreement_id = :agreement").params(ids).update();
 			this.jdbc.sql("DELETE FROM agreements WHERE id = :agreement").params(ids).update();
 		}
 		this.agreementIds.clear();
+		this.webhookEventIds.clear();
 	}
 
 }
