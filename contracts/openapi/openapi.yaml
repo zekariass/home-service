@@ -27,6 +27,8 @@ tags:
     description: Market configuration reference data (markets module)
   - name: identity
     description: Sign-in, sessions, step-up verification and maker-checker approvals (identity module)
+  - name: communications
+    description: Notification preferences (communications module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -62,6 +64,8 @@ paths:
     $ref: './modules/identity.yaml#/paths/~1api~1v1~1approvals'
   /api/v1/approvals/{approvalId}/decision:
     $ref: './modules/identity.yaml#/paths/~1api~1v1~1approvals~1%7BapprovalId%7D~1decision'
+  /api/v1/me/notification-preferences:
+    $ref: './modules/communications.yaml#/paths/~1api~1v1~1me~1notification-preferences'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:

@@ -186,6 +186,38 @@ home-service:
       signing-key-id: ${IDENTITY_TOKEN_SIGNING_KEY_ID:}
     step-up:
       max-age: 5m
+  # Notifications core (communications module, Design §11). See communications/package-info.java.
+  communications:
+    # OPEN-QUESTION (P0.14, https://github.com/zekariass/home-service/issues/24): the language used
+    # when a request names none, or a channel has no template in the requested one. Illustrative.
+    fallback-language: en
+    # Markets whose notifications show the Ethiopian date and local time with the international
+    # ones alongside (Design §13.2).
+    ethiopian-display-markets: ET
+    policy:
+      # OPEN-QUESTION (P0.14, https://github.com/zekariass/home-service/issues/24): which notification
+      # types are critical notices. The design names the kinds (security, payment failure, visit
+      # cancellation) but not the types; each sending module adds its types once the owner confirms
+      # them. Empty until then.
+      critical-notification-types: []
+      # OPEN-QUESTION (P0.14, https://github.com/zekariass/home-service/issues/24): the minimum
+      # channels of a critical notice, sent whatever the customer has turned off. Illustrative.
+      critical-minimum-channels: SMS, IN_APP
+      # OPEN-QUESTION (P0.14, https://github.com/zekariass/home-service/issues/24): the channels that
+      # are on for a customer who has not chosen (opt-out or opt-in is a consent question per
+      # market). The in-app inbox is always on. Illustrative.
+      default-enabled-channels: SMS, PUSH, EMAIL
+    # Sending and retrying (engineering values, illustrative): attempts include the first; the wait
+    # grows from initial-backoff by backoff-multiplier up to max-backoff. claim-lease must be longer
+    # than any adapter's call timeout.
+    delivery:
+      max-attempts: 4
+      initial-backoff: 30s
+      max-backoff: 30m
+      backoff-multiplier: 4
+      claim-lease: 2m
+    # Staging and production set no adapters and no recipient directory, so they refuse to start
+    # until the real providers (P1.G2 for SMS) and contact-detail owners exist.
 
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by
@@ -209,7 +241,7 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:56379}
-  # Mail settings (Mailpit on port 51025) are added with the email adapter in P0.14.
+  # Mail settings (Mailpit on port 51025) are added with a real email adapter; P0.14 uses a fake.
 
 home-service:
   # This deployment's environment, recorded on exported configuration bundles (P0.20).
@@ -219,6 +251,19 @@ home-service:
   markets:
     geocoding:
       provider: fake
+  # Fake channel adapters and recipient directory (communications module) until the real
+  # providers are chosen: they record messages in memory and send nothing.
+  communications:
+    recipient-directory: fake
+    channels:
+      sms:
+        adapter: fake
+      push:
+        adapter: fake
+      email:
+        adapter: fake
+      in-app:
+        adapter: fake
   # RustFS from docker-compose.yml, with the bucket created by its init step.
   storage:
     endpoint: ${STORAGE_ENDPOINT:http://localhost:59000}
@@ -265,6 +310,29 @@ home-service:
   markets:
     geocoding:
       provider: fake
+  # Fake channel adapters and recipient directory (communications module) until the real
+  # providers are chosen: they record messages in memory and send nothing.
+  communications:
+    recipient-directory: fake
+    policy:
+      # A test-only notification type, so the minimum-channel policy can be tested before any real
+      # type is confirmed as critical.
+      critical-notification-types: test.critical-notice
+    delivery:
+      # Short waits, so retry tests finish quickly.
+      initial-backoff: 1s
+      max-backoff: 2s
+      max-attempts: 3
+      claim-lease: 5s
+    channels:
+      sms:
+        adapter: fake
+      push:
+        adapter: fake
+      email:
+        adapter: fake
+      in-app:
+        adapter: fake
   # Tests get RustFS from Testcontainers, which overrides endpoint and credentials.
   storage:
     endpoint: http://placeholder
