@@ -21,11 +21,16 @@
 # with 403) and sees the agreements where they are the PAYER or the RECIPIENT customer; any other
 # agreement ID is answered with 404, never 403, so an ID never tells whether it exists. Staff and
 # provider tokens are answered with 403.
-# - The price is the payer's: a recipient who is not the payer (a gift, Design §6.9) gets the
-#   agreement without `agreedPrice`, and `withheld: [PRICE]`.
+# - The price and the offer are the payer's: a recipient who is not the payer (a gift, Design §6.9)
+#   gets the agreement without `agreedPrice`, `offerId` and `offerVersion`, and `withheld: [PRICE,
+#   OFFER]` (the offer holds the price breakdown, and booking answers its offers to the payer only).
 #   OPEN-QUESTION (P1.W0-C, Q12): what a gift's recipient may see of what the payer bought is a
 #   privacy question the design does not settle (Design §6.9 says only that "the payer gets status
-#   updates and receipts"). Placeholder: everything but the price.
+#   updates and receipts"). Placeholder: everything but the price and the offer.
+#   NOT REACHABLE YET: under booking's Q14 placeholder (booking.yaml RecipientContact) the
+#   agreement's recipient is always the payer, so `role: RECIPIENT` and `withheld` cannot occur
+#   until Q14 is decided. P1.M4 must not build a screen path that only they would reach; it shows
+#   the agreement as it comes and leaves out absent fields.
 # - The service location is the agreement's snapshot (P1.SL: the address values and the coverage
 #   zone as they were when the agreement was made, never changed afterwards; customer.yaml, SAVED
 #   ADDRESSES AND SNAPSHOTS). An agreement made before the snapshot existed has none
@@ -148,6 +153,8 @@ components:
       description: Only agreements in one of these statuses.
       schema:
         type: array
+        maxItems: 7
+        uniqueItems: true
         items:
           $ref: '#/components/schemas/SchedulingAgreementStatus'
   schemas:
@@ -171,8 +178,10 @@ components:
       enum: [PAYER, RECIPIENT, PAYER_AND_RECIPIENT]
     AgreementWithheldSection:
       type: string
-      description: '`PRICE`: the agreed price, for a recipient who is not the payer (Q12).'
-      enum: [PRICE]
+      description: >-
+        `PRICE`: the agreed price; `OFFER`: the accepted offer's ID and version. Both for a recipient
+        who is not the payer (Q12).
+      enum: [PRICE, OFFER]
     NextOccurrence:
       type: object
       description: >-
@@ -252,7 +261,7 @@ components:
         times are local to `timeZone`, the service location's. `agreedPrice` is the agreed price of
         one occurrence, or of one month for a placement, from the accepted offer's price snapshot;
         what is owed is billing's invoices.
-      required: [id, reference, kind, status, serviceCode, role, offerId, offerVersion, timeZone, schedule, createdAt, statusChangedAt]
+      required: [id, reference, kind, status, serviceCode, role, timeZone, schedule, createdAt, statusChangedAt]
       additionalProperties: false
       properties:
         id:
@@ -273,7 +282,7 @@ components:
         offerId:
           type: string
           format: uuid
-          description: The accepted offer (booking's `getMyOffer`).
+          description: The accepted offer (booking's `getMyOffer`). Absent for a recipient who is not the payer (OFFER withheld).
         offerVersion:
           type: integer
           minimum: 1
@@ -367,7 +376,7 @@ components:
         createdAt: '2026-12-26T10:00:00Z'
         statusChangedAt: '2026-12-26T10:05:00Z'
     CustomerAgreementGiftRecipient:
-      summary: A one-time order a relative paid for, as the recipient sees it (no price)
+      summary: A one-time order a relative paid for, as the recipient sees it (not reachable until booking Q14)
       value:
         id: 0195c0de-0000-7000-8000-000000000203
         reference: OR-8N2P-5T6V
@@ -376,8 +385,6 @@ components:
         serviceCode: house-cleaning
         variantCode: deep
         role: RECIPIENT
-        offerId: 0195c0de-0000-7000-8000-000000000402
-        offerVersion: 1
         timeZone: Africa/Addis_Ababa
         schedule:
           type: ONE_TIME
@@ -399,4 +406,4 @@ components:
           endsAt: '2027-01-16T09:00:00Z'
         createdAt: '2027-01-08T10:00:00Z'
         statusChangedAt: '2027-01-08T10:20:00Z'
-        withheld: [PRICE]
+        withheld: [PRICE, OFFER]

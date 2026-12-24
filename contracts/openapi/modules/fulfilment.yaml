@@ -2233,6 +2233,7 @@ components:
           example: Africa/Addis_Ababa
         providers:
           type: array
+          maxItems: 20
           items:
             $ref: '#/components/schemas/CustomerVisitProvider'
         canRate:

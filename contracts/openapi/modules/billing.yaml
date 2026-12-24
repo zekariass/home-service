@@ -489,7 +489,9 @@
 #   with a tax advisor. Placeholder: every receipt has a readable `reference` (RC-XXXX-XXXX,
 #   AGENTS.md reference codes; not a fiscal number), and `number`, `seller` and `taxLines` are
 #   absent until the market's receipt rules are configured; clients then show a "payment
-#   confirmation" and no tax details. A printable or PDF copy is a follow-up for the same decision.
+#   confirmation" and no tax details. When a receipt is issued (at allocation, as above, or at
+#   another point the tax rules require) is part of Q7 too. A printable or PDF copy is a follow-up
+#   for the same decision.
 #
 # Every name, phone number, token, URL and ID in the examples is fake, and every amount illustrative.
 openapi: 3.1.1
@@ -1903,11 +1905,16 @@ components:
       required: false
       style: form
       explode: true
-      description: Only invoices in one of these statuses (DRAFT is never listed).
+      description: >-
+        Only invoices in one of these statuses. DRAFT is not a value here (a draft is never listed),
+        so `status=DRAFT` is answered with 400.
       schema:
         type: array
+        maxItems: 7
+        uniqueItems: true
         items:
-          $ref: '#/components/schemas/InvoiceStatus'
+          type: string
+          enum: [ISSUED, DUE, OVERDUE, PARTLY_PAID, PAID, VOID, WRITTEN_OFF]
   headers:
     ReferrerPolicyNoReferrer:
       description: >-
@@ -2526,7 +2533,16 @@ components:
         method:
           $ref: '#/components/schemas/PaymentMethodCode'
         paymentStatus:
-          $ref: '#/components/schemas/PaymentStatus'
+          $ref: '#/components/schemas/ReceiptPaymentStatus'
+    ReceiptPaymentStatus:
+      type: string
+      description: >-
+        What happened to a receipt's payment since it was confirmed: the subset of PaymentStatus a
+        confirmed, allocated payment can have. `SUCCEEDED` as confirmed; `PARTIALLY_REFUNDED` and
+        `REFUNDED` after refunds (credit notes are on the invoice); `DISPUTED` while the payer's bank
+        or wallet disputes it; `CHARGED_BACK` after a lost dispute (the invoice owes that amount
+        again, P1.D0-C Q11). The receipt itself never changes.
+      enum: [SUCCEEDED, PARTIALLY_REFUNDED, REFUNDED, DISPUTED, CHARGED_BACK]
     CustomerInvoice:
       type: object
       description: >-
@@ -2658,7 +2674,7 @@ components:
         methodGroup:
           $ref: '#/components/schemas/PaymentMethodGroup'
         paymentStatus:
-          $ref: '#/components/schemas/PaymentStatus'
+          $ref: '#/components/schemas/ReceiptPaymentStatus'
         confirmedAt:
           type: string
           format: date-time

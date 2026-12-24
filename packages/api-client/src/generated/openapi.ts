@@ -4139,7 +4139,7 @@ export interface paths {
         };
         /**
          * Get the signed-in customer's profile
-         * @description The signed-in customer's profile: name, phone number (identity's, read-only), email, language and display preferences. Always 200 for a signed-in customer (the record is created when first needed). Customers only (403 for provider and staff tokens). Sent with `Cache-Control: no-store`.
+         * @description The signed-in customer's profile: name, phone number (identity's, read-only), email, language and display preferences. Always 200 for a signed-in customer: without a stored record it answers the defaults with `lockVersion` 0 and creates nothing (file header). Customers only (403 for provider and staff tokens). Sent with `Cache-Control: no-store`.
          */
         get: operations["getMyCustomerProfile"];
         put?: never;
@@ -4149,7 +4149,7 @@ export interface paths {
         head?: never;
         /**
          * Change the signed-in customer's profile
-         * @description Changes the fields sent and keeps the others; `null` clears an optional field (`lastName`, `email`). `language` must be one of the market's languages, and `calendarDisplay` and `showLocalTime` values the market offers (422 otherwise). A new `email` is unverified (`emailVerified` false). The phone number is identity's and cannot be changed here. Sends the `lockVersion` read (409 `concurrent-change` if stale). Customers only. Sent with `Cache-Control: no-store`.
+         * @description Changes the fields sent and keeps the others; `null` clears an optional field (`lastName`, `email`). `language` must be one of the market's languages, and `calendarDisplay` and `showLocalTime` values the market offers (422 otherwise). Setting, changing or clearing `email` needs a fresh step-up (identity's `/api/v1/auth/step-up/*`; 401 `urn:home-service:problem:step-up-required` without one) and sends a SECURITY notice by SMS; a new `email` is unverified (`emailVerified` false). The phone number is identity's and cannot be changed here. The first write creates the record (send `lockVersion` 0). Sends the `lockVersion` read (409 `concurrent-change` if stale). Customers only. Sent with `Cache-Control: no-store`.
          */
         patch: operations["updateMyCustomerProfile"];
         trace?: never;
@@ -4169,7 +4169,7 @@ export interface paths {
         put?: never;
         /**
          * Save an address
-         * @description Saves an address: a label the customer chooses ("Home", "Mother's house") and one value per field of the market's address schema (file header, SAVED ADDRESSES AND SNAPSHOTS). The values are validated against the schema (422 with a pointer per problem); an address outside every coverage zone is saved, with `coverage.covered` false. The first saved address becomes the default; `isDefault: true` makes this one the default instead, and the earlier default stops being it (its `lockVersion` changes). More than `maxSavedAddresses` is answered with 422 `too_many_addresses`. Carries an `Idempotency-Key`, so a retry on a poor connection never saves the address twice. Customers only. Sent with `Cache-Control: no-store`.
+         * @description Saves an address: a label the customer chooses ("Home", "Mother's house") and one value per field of the market's address schema (file header, SAVED ADDRESSES AND SNAPSHOTS). The values are validated against the schema (422 with a pointer per problem); an address outside every coverage zone is saved, with `coverage.covered` false. The first saved address becomes the default; `isDefault: true` makes this one the default instead, and the earlier default stops being it (its `lockVersion` changes). More than `maxSavedAddresses` is answered with 422 `too_many_addresses`, and more than `addressWritesPerHour` creates and deletes (ILLUSTRATIVE 30) with 429. Carries an `Idempotency-Key`, so a retry on a poor connection never saves the address twice. Customers only. Sent with `Cache-Control: no-store`.
          */
         post: operations["createMyAddress"];
         delete?: never;
@@ -4197,7 +4197,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a saved address
-         * @description Deletes the address (Q2: deleted outright). Requests, offers and agreements made from it keep their own copies and snapshots, unchanged. Deleting the default makes the most recently used remaining address the default, if there is one. Sends the `lockVersion` read, as a query parameter (a number, never personal data). Customers only.
+         * @description Deletes the address (Q2: deleted outright). Requests, offers and agreements made from it keep their own copies and snapshots, unchanged. Proposal (UX, for review): deleting the default makes the most recently used remaining address the default, if there is one. More than `addressWritesPerHour` creates and deletes is answered with 429. Sends the `lockVersion` read, as a query parameter (a number, never personal data). Customers only.
          */
         delete: operations["deleteMyAddress"];
         options?: never;
@@ -4224,7 +4224,7 @@ export interface paths {
         put?: never;
         /**
          * Ask for a copy of my data, or for my account to be deleted
-         * @description Records the request (RECEIVED) for staff to handle (Q1: nothing is deleted or exported automatically, and the account keeps working until staff complete it). A second open request of the same kind is answered with 409 `customer-state-conflict`. Carries an `Idempotency-Key`. Customers only. OPEN-QUESTION (P1.W0-C, Q1): whether the request needs a fresh step-up verification (identity) is part of Q1. Placeholder: no.
+         * @description Records the request (RECEIVED) for staff to handle after the cool-off (file header, DATA-PROTECTION REQUESTS; Q1: nothing is deleted or exported automatically, and the account keeps working until staff complete it). Needs a fresh step-up (identity's `/api/v1/auth/step-up/*`): without one, 401 `urn:home-service:problem:step-up-required`. Sends a SECURITY notice by SMS to the account's phone. A second open request of the same kind is answered with 409 `customer-state-conflict`; more than `dataRequestCreatesPerDay` with 429. Carries an `Idempotency-Key`. Customers only.
          */
         post: operations["createMyDataRequest"];
         delete?: never;
@@ -4247,7 +4247,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a data-protection request staff have not started
-         * @description Cancels a RECEIVED request (CANCELLED). Once staff have started it (IN_PROGRESS) or it is final, 409 `customer-state-conflict`. Repeating the cancellation of a CANCELLED request answers 200 with it. Sends the `lockVersion` read. Customers only.
+         * @description Cancels a RECEIVED request (CANCELLED), during the cool-off or later while staff have not started it. Once staff have started it (IN_PROGRESS) or it is final, 409 `customer-state-conflict`. Repeating the cancellation of a CANCELLED request answers 200 with it. Sends a SECURITY notice by SMS. Sends the `lockVersion` read. Customers only.
          */
         post: operations["cancelMyDataRequest"];
         delete?: never;
@@ -4445,13 +4445,13 @@ export interface paths {
         get: operations["getMyPushDevice"];
         /**
          * Register or replace this device's push token
-         * @description Registers the Expo push token of this session's installation, or replaces the one it had (token rotation). Idempotent: the same body again changes nothing and answers 200. A token another session holds is moved to this one (file header, PUSH DEVICES). No `lockVersion` and no `Idempotency-Key` (file header). The token is never logged or returned. Customers and providers (403 for staff tokens).
+         * @description Registers the Expo push token of this session's installation, or replaces the one it had (token rotation). Idempotent: the same body again changes nothing and answers 200. A token another session holds is moved to this one: without question from a session of the same DeviceId; from another DeviceId only within `pushTokenMovesPerDay` (429 beyond it), with an alert entry for operations (file header, PUSH DEVICES). No `lockVersion` and no `Idempotency-Key` (file header). The token is never logged or returned. Customers and providers (403 for staff tokens).
          */
         put: operations["registerMyPushDevice"];
         post?: never;
         /**
          * Stop push notifications to this device
-         * @description Deletes this session's registration, so the device receives no more pushes for this account. Call it before signing out, and when the customer turns off notifications for the app in the device settings. Idempotent: 204 also when there is none. The session's end deletes it too (file header). Customers and providers (403 for staff tokens).
+         * @description Deletes this session's registration, so the device receives no more pushes for this account. Call it before signing out, and when the customer turns off notifications for the app in the device settings. Idempotent: 204 also when there is none. The session's end deletes it too, and dispatch checks the session before every push (file header). Customers and providers (403 for staff tokens).
          */
         delete: operations["unregisterMyPushDevice"];
         options?: never;
@@ -9200,7 +9200,7 @@ export interface components {
         CustomerProfile: {
             /**
              * Format: uuid
-             * @description The customer ID (booking's `customerId`, scheduling's `payerCustomerId`).
+             * @description The customer ID, which is the identity account ID (`Principal.id`; booking's `customerId`, scheduling's `payerCustomerId`, billing's payer).
              */
             id: string;
             /** @description The market of the account (identity), read-only (Q9). */
@@ -9274,6 +9274,7 @@ export interface components {
             lockVersion: components["schemas"]["LockVersion"];
         };
         SavedAddressList: {
+            /** @description At most `maxSavedAddresses`. */
             items: components["schemas"]["SavedAddress"][];
         };
         SavedAddressInput: {
@@ -9373,10 +9374,10 @@ export interface components {
             zoneId: string;
         };
         /**
-         * @description `PRICE`: the agreed price, for a recipient who is not the payer (Q12).
+         * @description `PRICE`: the agreed price; `OFFER`: the accepted offer's ID and version. Both for a recipient who is not the payer (Q12).
          * @enum {string}
          */
-        AgreementWithheldSection: "PRICE";
+        AgreementWithheldSection: "PRICE" | "OFFER";
         /** @description An agreement as its payer or recipient sees it. `schedule` is the schedule in effect now; times are local to `timeZone`, the service location's. `agreedPrice` is the agreed price of one occurrence, or of one month for a placement, from the accepted offer's price snapshot; what is owed is billing's invoices. */
         CustomerAgreement: {
             /** Format: uuid */
@@ -9389,10 +9390,10 @@ export interface components {
             role: components["schemas"]["AgreementPartyRole"];
             /**
              * Format: uuid
-             * @description The accepted offer (booking's `getMyOffer`).
+             * @description The accepted offer (booking's `getMyOffer`). Absent for a recipient who is not the payer (OFFER withheld).
              */
-            offerId: string;
-            offerVersion: number;
+            offerId?: string;
+            offerVersion?: number;
             /**
              * @description IANA time zone of the service location.
              * @example Africa/Addis_Ababa
@@ -9468,6 +9469,11 @@ export interface components {
             /** @description Pass it as `cursor` for the next page. Absent on the last page. */
             nextCursor?: string;
         };
+        /**
+         * @description What happened to a receipt's payment since it was confirmed: the subset of PaymentStatus a confirmed, allocated payment can have. `SUCCEEDED` as confirmed; `PARTIALLY_REFUNDED` and `REFUNDED` after refunds (credit notes are on the invoice); `DISPUTED` while the payer's bank or wallet disputes it; `CHARGED_BACK` after a lost dispute (the invoice owes that amount again, P1.D0-C Q11). The receipt itself never changes.
+         * @enum {string}
+         */
+        ReceiptPaymentStatus: "SUCCEEDED" | "PARTIALLY_REFUNDED" | "REFUNDED" | "DISPUTED" | "CHARGED_BACK";
         /** @description A receipt in a list, or on the invoice its payment paid. */
         CustomerReceiptSummary: {
             /** Format: uuid */
@@ -9480,7 +9486,7 @@ export interface components {
             /** @description The whole payment. */
             amount: components["schemas"]["MoneyAmount"];
             method: components["schemas"]["PaymentMethodCode"];
-            paymentStatus: components["schemas"]["PaymentStatus"];
+            paymentStatus: components["schemas"]["ReceiptPaymentStatus"];
         };
         /** @description An issued invoice as its payer sees it: the summary's fields, its lines (item codes and amounts, no internal references), its credit notes and the receipts of the payments allocated to it. */
         CustomerInvoice: {
@@ -9547,7 +9553,7 @@ export interface components {
             amount: components["schemas"]["MoneyAmount"];
             method: components["schemas"]["PaymentMethodCode"];
             methodGroup: components["schemas"]["PaymentMethodGroup"];
-            paymentStatus: components["schemas"]["PaymentStatus"];
+            paymentStatus: components["schemas"]["ReceiptPaymentStatus"];
             /**
              * Format: date-time
              * @description When the gateway's confirmation was recorded.
@@ -9558,10 +9564,10 @@ export interface components {
             taxLines?: components["schemas"]["ReceiptTaxLine"][];
         };
         /**
-         * @description A delivery channel (Design §11). The in-app inbox is always on and is not a channel here.
+         * @description A channel the customer can switch (Design §11), as main's NotificationChannel without IN_APP: the in-app inbox is always on and is not a switch. WhatsApp and Telegram are added in Phase 2.
          * @enum {string}
          */
-        NotificationChannel: "PUSH" | "SMS" | "WHATSAPP" | "TELEGRAM" | "EMAIL";
+        NotificationChannel: "PUSH" | "SMS" | "EMAIL";
         /**
          * @description What a notification is about (file header, CHANNELS AND CATEGORIES).
          * @enum {string}
@@ -10265,6 +10271,16 @@ export interface components {
                 "application/problem+json": components["schemas"]["IdempotencyKeyReusedProblem"];
             };
         };
+        /** @description 401: no valid access token, or problem type `urn:home-service:problem:step-up-required`: this change needs a fresh step-up. Request a code with `requestStepUpChallenge`, verify it with `verifyStepUpChallenge`, then send the same request again. */
+        CustomerUnauthorized: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 409, with one of three problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:customer-state-conflict`: the record's state does not allow this, for example a second open data request of the same kind; retrying does not help. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
         CustomerConflict: {
             headers: {
@@ -10283,6 +10299,25 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 429: a per-customer limit was reached (`addressWritesPerHour` or `dataRequestCreatesPerDay`, file header). Try again after `Retry-After` seconds. Same shape as identity's TooManyRequests. */
+        CustomerTooManyRequests: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Too Many Requests",
+                 *       "status": 429,
+                 *       "detail": "Too many changes were made. Try again later.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
             };
         };
         /** @description 409 `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the preferences at the same time; reload and retry. */
@@ -10317,6 +10352,25 @@ export interface components {
                  *     }
                  */
                 "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
+        /** @description 429: this account moved push tokens from other devices more than `pushTokenMovesPerDay` times (file header). Try again after `Retry-After` seconds. Same shape as identity's TooManyRequests. */
+        CommunicationsTooManyRequests: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Too Many Requests",
+                 *       "status": 429,
+                 *       "detail": "Too many device changes. Try again later.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
             };
         };
     };
@@ -10478,8 +10532,8 @@ export interface components {
         VisitAgreementFilter: string;
         /** @description Only the invoices of this agreement (scheduling's `getMyAgreement`). */
         InvoiceAgreementFilter: string;
-        /** @description Only invoices in one of these statuses (DRAFT is never listed). */
-        InvoiceStatusFilter: components["schemas"]["InvoiceStatus"][];
+        /** @description Only invoices in one of these statuses. DRAFT is not a value here (a draft is never listed), so `status=DRAFT` is answered with 400. */
+        InvoiceStatusFilter: ("ISSUED" | "DUE" | "OVERDUE" | "PARTLY_PAID" | "PAID" | "VOID" | "WRITTEN_OFF")[];
         /** @description ID of the receipt. */
         ReceiptId: string;
     };
@@ -20594,7 +20648,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
+            401: components["responses"]["CustomerUnauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["CustomerConflict"];
             422: components["responses"]["CustomerInvalidInput"];
@@ -20669,6 +20723,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["CustomerConflict"];
             422: components["responses"]["CustomerInvalidInput"];
+            429: components["responses"]["CustomerTooManyRequests"];
         };
     };
     getMyAddress: {
@@ -20738,6 +20793,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["CustomerConflict"];
+            429: components["responses"]["CustomerTooManyRequests"];
         };
     };
     updateMyAddress: {
@@ -20845,10 +20901,11 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
+            401: components["responses"]["CustomerUnauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["CustomerConflict"];
             422: components["responses"]["CustomerInvalidInput"];
+            429: components["responses"]["CustomerTooManyRequests"];
         };
     };
     cancelMyDataRequest: {
@@ -21009,7 +21066,7 @@ export interface operations {
             query?: {
                 /** @description Only the invoices of this agreement (scheduling's `getMyAgreement`). */
                 agreementId?: components["parameters"]["InvoiceAgreementFilter"];
-                /** @description Only invoices in one of these statuses (DRAFT is never listed). */
+                /** @description Only invoices in one of these statuses. DRAFT is not a value here (a draft is never listed), so `status=DRAFT` is answered with 400. */
                 status?: components["parameters"]["InvoiceStatusFilter"];
                 /** @description The most items to return (default 50). */
                 limit?: components["parameters"]["Limit"];
@@ -21279,6 +21336,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["CommunicationsInvalidInput"];
+            429: components["responses"]["CommunicationsTooManyRequests"];
         };
     };
     unregisterMyPushDevice: {
