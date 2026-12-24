@@ -16,7 +16,8 @@ import org.jspecify.annotations.Nullable;
  * entries together.
  * <p>
  * The encoding (version 1) is a fixed prefix followed by each field as {@code <length>:<value>;}
- * ({@code ~;} for null), in a fixed order. Length prefixes make it unambiguous: no two different
+ * ({@code ~;} for null), in a fixed order, where the length is the value's size in UTF-8 bytes
+ * (not Java's UTF-16 {@code String.length()}), so other languages can verify it. Length prefixes make it unambiguous: no two different
  * entries encode to the same text. Changing the encoding would invalidate every stored hash, so a
  * new encoding needs a new version prefix and a stored version per entry.
  */
@@ -58,7 +59,7 @@ final class AuditEntryHashing {
 			canonical.append("~;");
 		}
 		else {
-			canonical.append(value.length()).append(':').append(value).append(';');
+			canonical.append(value.getBytes(StandardCharsets.UTF_8).length).append(':').append(value).append(';');
 		}
 	}
 

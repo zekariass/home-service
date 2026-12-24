@@ -26,6 +26,19 @@ class AuditEntryHashingTests {
 	}
 
 	@Test
+	void lengthsAreUtf8ByteCounts() {
+		// Amharic "selam" is 3 UTF-16 units but 9 UTF-8 bytes, so the details field is 20 bytes
+		// long, not 14. Computed independently (Python hashlib) from:
+		// ...3:r-1;~;20:{"note":"ሰላም"};~;
+		HashedContent amharic = new HashedContent("platform", 1, AuditEntryHashing.GENESIS_HASH,
+				Instant.parse("2026-12-24T00:00:00.123456Z"), "STAFF", "staff-1", "refund.approved", "billing.refund",
+				"r-1", null, "{\"note\":\"\u1230\u120b\u121d\"}", null);
+
+		assertThat(AuditEntryHashing.hash(amharic))
+			.isEqualTo("83292377620b9bd9c38c1bcf0b0fb7b8dec5a2706d081c586dcd314905b9931b");
+	}
+
+	@Test
 	void everyFieldChangesTheHash() {
 		String original = AuditEntryHashing.hash(CONTENT);
 		HashedContent[] variants = {

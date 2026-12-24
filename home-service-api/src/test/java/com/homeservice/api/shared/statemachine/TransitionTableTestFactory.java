@@ -34,14 +34,16 @@ import com.homeservice.api.shared.statemachine.TransitionRejectedException.Reaso
  * rejected with {@link Reason#GUARD_FAILED}. A guarded row without a failing context fixture fails
  * this test, so every guard is exercised both ways.</li>
  * <li><b>One test per row that some actor types may not use:</b> each of them is rejected with
- * {@link Reason#ACTOR_NOT_ALLOWED}.</li>
+ * {@link Reason#ACTOR_NOT_ALLOWED}, with the failing guard context where the row has one, so the
+ * actor check is proven to come before the guard.</li>
  * <li><b>One test per (state, event) pair the table has no row for:</b> every actor type is
  * rejected with {@link Reason#NO_SUCH_TRANSITION}.</li>
  * </ol>
- * By default the tests run against {@link TransitionTable#apply}, which checks the table's guards
- * and actor rules against the fixtures. A module can pass its own {@link Executor} with
- * {@link #executor} to run the same tests through its application service, so the tests prove that
- * the service implements exactly the table.
+ * By default the tests run against {@link TransitionTable#apply}, which only checks the table's
+ * guards and actor rules against the fixtures. A module should pass its own {@link Executor} with
+ * {@link #executor}, running the same tests through its application service (record in the
+ * {@code from} state, event applied, status and history read back), so the tests prove that the
+ * service implements exactly the table.
  *
  * @param <S> the state enum
  * @param <E> the event enum
@@ -178,9 +180,12 @@ public final class TransitionTableTestFactory<S extends Enum<S>, E extends Enum<
 			.stream()
 			.filter(row -> !row.disallowedActors().isEmpty())
 			.map(row -> DynamicTest.dynamicTest(label(row) + " is refused for " + row.disallowedActors(), () -> {
+				// With a failing guard where there is one: an implementation that checks the guard
+				// before the actor would then report GUARD_FAILED and fail this test.
+				C context = row.isGuarded() ? this.fixtures.failingContext(row).orElseGet(() -> this.fixtures.passingContext(row))
+						: this.fixtures.passingContext(row);
 				for (ActorType type : row.disallowedActors()) {
-					assertRejected(row.from(), row.event(), type, this.fixtures.passingContext(row),
-							Reason.ACTOR_NOT_ALLOWED);
+					assertRejected(row.from(), row.event(), type, context, Reason.ACTOR_NOT_ALLOWED);
 				}
 			}))
 			.toList();

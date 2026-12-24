@@ -26,6 +26,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.administration.AuditChainAnchor;
 import com.homeservice.api.administration.AuditChainVerification;
 import com.homeservice.api.administration.AuditChainVerification.Kind;
 import com.homeservice.api.administration.AuditEntry;
@@ -84,6 +85,7 @@ class AuditLogIntegrationTest {
 		assertThat(verification.valid()).isTrue();
 		assertThat(verification.entriesChecked()).isZero();
 		assertThat(verification.headHash()).isNull();
+		assertThat(verification.anchor()).isNull();
 	}
 
 	@Test
@@ -145,6 +147,58 @@ class AuditLogIntegrationTest {
 			assertThat(problem.kind()).isEqualTo(Kind.MISSING_ENTRY);
 			assertThat(problem.sequence()).isEqualTo(1);
 		});
+	}
+
+	@Test
+	void truncationIsDetectedOnlyAgainstAnAnchor() {
+		appendThree();
+		AuditChainAnchor anchor = this.auditLog.verifyChain(this.marketId).anchor();
+		assertThat(anchor).isEqualTo(new AuditChainAnchor(3, anchor.hash()));
+
+		tamper("delete from audit_log where chain_key = :chain and chain_seq = 3");
+
+		// The chain alone still verifies: removing the newest entries leaves no trace in it.
+		assertThat(this.auditLog.verifyChain(this.marketId).valid()).isTrue();
+		AuditChainVerification anchored = this.auditLog.verifyChain(this.marketId, anchor);
+		assertThat(anchored.valid()).isFalse();
+		assertThat(anchored.anchor()).isNull();
+		assertThat(anchored.problem()).isNotNull().satisfies(problem -> {
+			assertThat(problem.kind()).isEqualTo(Kind.TRUNCATED);
+			assertThat(problem.sequence()).isEqualTo(3);
+			assertThat(problem.description())
+				.isEqualTo("The chain ends at entry 2, but the anchor records entry 3: entries were removed from its end");
+		});
+	}
+
+	@Test
+	void aRewrittenAndRehashedChainIsDetectedAgainstAnAnchor() {
+		List<AuditEntry> entries = appendThree();
+		AuditChainAnchor anchor = this.auditLog.verifyChain(this.marketId).anchor();
+		AuditEntry last = entries.getLast();
+		String forgedDetails = "{\"amount\":1.00}";
+		String forgedHash = AuditEntryHashing.hash(new HashedContent(last.chainKey(), last.sequence(),
+				last.previousHash(), last.occurredAt(), last.actor().type().name(), last.actor().id(), last.action(),
+				last.targetType(), last.targetId(), last.marketId(), forgedDetails, last.correlationId()));
+
+		tamper("update audit_log set details = cast('" + forgedDetails + "' as json), entry_hash = '" + forgedHash
+				+ "' where chain_key = :chain and chain_seq = 3");
+
+		assertThat(this.auditLog.verifyChain(this.marketId).valid()).isTrue();
+		assertThat(this.auditLog.verifyChain(this.marketId, anchor).problem()).isNotNull().satisfies(problem -> {
+			assertThat(problem.kind()).isEqualTo(Kind.ANCHOR_MISMATCH);
+			assertThat(problem.sequence()).isEqualTo(3);
+		});
+	}
+
+	@Test
+	void anIntactChainVerifiesAgainstAnOlderAnchor() {
+		appendThree();
+		AuditChainAnchor anchor = this.auditLog.verifyChain(this.marketId).anchor();
+		inTransaction(() -> this.auditLog.append(record("refund.approved", "billing.refund", "r-4", Map.of())));
+
+		AuditChainVerification verification = this.auditLog.verifyChain(this.marketId, anchor);
+		assertThat(verification.valid()).isTrue();
+		assertThat(verification.anchor()).isNotNull().extracting(AuditChainAnchor::sequence).isEqualTo(4L);
 	}
 
 	@Test

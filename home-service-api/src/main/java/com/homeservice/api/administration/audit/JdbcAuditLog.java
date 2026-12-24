@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.homeservice.api.administration.AuditChainAnchor;
 import com.homeservice.api.administration.AuditChainVerification;
 import com.homeservice.api.administration.AuditChainVerification.Kind;
 import com.homeservice.api.administration.AuditChainVerification.Problem;
@@ -53,7 +54,9 @@ import tools.jackson.databind.json.JsonMapper;
  * This relies on the default READ COMMITTED isolation, where each statement sees data committed
  * before it started. Under a stricter isolation level, or if the lock were ever bypassed, two
  * appends would claim the same sequence number and the {@code audit_log_chain_position} unique
- * constraint would make one of them fail: the chain can fail to grow, never fork.
+ * constraint would make one of them fail: the chain can fail to grow, never fork. A transaction
+ * appending to several chains must take them in the documented order (market chains by ascending
+ * ID, then the platform chain), or two such transactions can deadlock.
  * <p>
  * Plain SQL rather than JPA (Design §15.3): entries are only inserted and read, and the advisory
  * lock is PostgreSQL-specific.
@@ -159,7 +162,7 @@ class JdbcAuditLog implements AuditLog {
 
 	@Override
 	@Transactional(readOnly = true)
-	public AuditChainVerification verifyChain(@Nullable UUID marketId) {
+	public AuditChainVerification verifyChain(@Nullable UUID marketId, @Nullable AuditChainAnchor expected) {
 		String chainKey = chainKey(marketId);
 		long expectedSequence = 1;
 		String expectedPreviousHash = AuditEntryHashing.GENESIS_HASH;
@@ -187,12 +190,23 @@ class JdbcAuditLog implements AuditLog {
 					return broken(chainKey, checked, expectedPreviousHash, entry.sequence(), Kind.CONTENT_MODIFIED,
 							"Entry %d was modified: its content no longer matches its hash".formatted(entry.sequence()));
 				}
+				if (expected != null && entry.sequence() == expected.sequence() && !entry.hash().equals(expected.hash())) {
+					return broken(chainKey, checked, expectedPreviousHash, entry.sequence(), Kind.ANCHOR_MISMATCH,
+							"Entry %d differs from the anchor: the chain was rewritten up to it"
+								.formatted(entry.sequence()));
+				}
 				expectedSequence++;
 				expectedPreviousHash = entry.hash();
 			}
 		}
 		long checked = expectedSequence - 1;
-		return new AuditChainVerification(chainKey, checked, (checked > 0) ? expectedPreviousHash : null, null);
+		String headHash = (checked > 0) ? expectedPreviousHash : null;
+		if (expected != null && checked < expected.sequence()) {
+			return new AuditChainVerification(chainKey, checked, headHash, new Problem(checked + 1, Kind.TRUNCATED,
+					"The chain ends at entry %d, but the anchor records entry %d: entries were removed from its end"
+						.formatted(checked, expected.sequence())));
+		}
+		return new AuditChainVerification(chainKey, checked, headHash, null);
 	}
 
 	private static AuditChainVerification broken(String chainKey, long checked, String lastGoodHash, long sequence,

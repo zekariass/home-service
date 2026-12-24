@@ -14,6 +14,7 @@ import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.homeservice.api.administration.StatusChange;
 import com.homeservice.api.administration.StatusHistory;
+import com.homeservice.api.administration.StatusHistoryConflictException;
 import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
@@ -36,7 +38,7 @@ class JdbcStatusHistory implements StatusHistory {
 	static final String CORRELATION_ID_MDC_KEY = "correlationId";
 
 	private static final String COLUMNS = """
-			id, record_type, record_id, market_id, previous_status, new_status, event, actor_type, actor_id,
+			id, record_type, record_id, market_id, record_seq, previous_status, new_status, event, actor_type, actor_id,
 			source, reason, correlation_id, occurred_at, recorded_at""";
 
 	private final JdbcClient jdbc;
@@ -52,41 +54,61 @@ class JdbcStatusHistory implements StatusHistory {
 	@Transactional(propagation = Propagation.MANDATORY)
 	public StatusHistoryEntry recordTransition(StatusChange change) {
 		Objects.requireNonNull(change, "change");
-		Optional<String> lastStatus = this.jdbc.sql("""
-				select new_status from status_history
+		Optional<LastEntry> last = this.jdbc.sql("""
+				select record_seq, new_status from status_history
 				where market_id = :marketId and record_type = :recordType and record_id = :recordId
-				order by entry_no desc limit 1""")
+				order by record_seq desc limit 1""")
 			.param("marketId", change.marketId())
 			.param("recordType", change.recordType())
 			.param("recordId", change.recordId())
-			.query(String.class)
+			.query((rs, rowNum) -> new LastEntry(rs.getLong("record_seq"), rs.getString("new_status")))
 			.optional();
-		if (lastStatus.isPresent() && !lastStatus.get().equals(change.previousStatus())) {
-			throw new IllegalStateException(
-					"Status history of %s %s is out of step: its last recorded status is %s, but this transition starts from %s"
-						.formatted(change.recordType(), change.recordId(), lastStatus.get(), change.previousStatus()));
+		if (last.isEmpty() && change.previousStatus() != null) {
+			throw conflict(change, "it has no recorded history, so its first entry must be its initial status "
+					+ "(no previous status), but this transition starts from " + change.previousStatus());
 		}
-		return this.jdbc.sql("""
-				insert into status_history (market_id, record_type, record_id, previous_status, new_status, event,
-				  actor_type, actor_id, source, reason, correlation_id, occurred_at, recorded_at)
-				values (:marketId, :recordType, :recordId, :previousStatus, :newStatus, :event,
-				  :actorType, :actorId, :source, :reason, :correlationId, :occurredAt, :recordedAt)
-				returning\s""" + COLUMNS)
-			.param("marketId", change.marketId())
-			.param("recordType", change.recordType())
-			.param("recordId", change.recordId())
-			.param("previousStatus", change.previousStatus())
-			.param("newStatus", change.newStatus())
-			.param("event", change.event())
-			.param("actorType", change.actor().type().name())
-			.param("actorId", change.actor().id())
-			.param("source", change.source())
-			.param("reason", change.reason())
-			.param("correlationId", MDC.get(CORRELATION_ID_MDC_KEY))
-			.param("occurredAt", utc(change.occurredAt()))
-			.param("recordedAt", utc(this.clock.instant()))
-			.query(JdbcStatusHistory::entry)
-			.single();
+		if (last.isPresent() && !last.get().status().equals(change.previousStatus())) {
+			throw conflict(change, "its last recorded status is %s, but this transition starts from %s"
+				.formatted(last.get().status(), change.previousStatus()));
+		}
+		long sequence = last.map(entry -> entry.sequence() + 1).orElse(1L);
+		try {
+			return this.jdbc.sql("""
+					insert into status_history (market_id, record_type, record_id, record_seq, previous_status,
+					  new_status, event, actor_type, actor_id, source, reason, correlation_id, occurred_at, recorded_at)
+					values (:marketId, :recordType, :recordId, :sequence, :previousStatus,
+					  :newStatus, :event, :actorType, :actorId, :source, :reason, :correlationId, :occurredAt, :recordedAt)
+					returning\s""" + COLUMNS)
+				.param("marketId", change.marketId())
+				.param("recordType", change.recordType())
+				.param("recordId", change.recordId())
+				.param("sequence", sequence)
+				.param("previousStatus", change.previousStatus())
+				.param("newStatus", change.newStatus())
+				.param("event", change.event())
+				.param("actorType", change.actor().type().name())
+				.param("actorId", change.actor().id())
+				.param("source", change.source())
+				.param("reason", change.reason())
+				.param("correlationId", MDC.get(CORRELATION_ID_MDC_KEY))
+				.param("occurredAt", utc(change.occurredAt()))
+				.param("recordedAt", utc(this.clock.instant()))
+				.query(JdbcStatusHistory::entry)
+				.single();
+		}
+		catch (DuplicateKeyException concurrent) {
+			// Another transaction recorded entry `sequence` of this record after we read its history.
+			throw new StatusHistoryConflictException(change.recordType(), change.recordId(),
+					message(change, "another transaction recorded a transition of it at the same time"), concurrent);
+		}
+	}
+
+	private static StatusHistoryConflictException conflict(StatusChange change, String why) {
+		return new StatusHistoryConflictException(change.recordType(), change.recordId(), message(change, why));
+	}
+
+	private static String message(StatusChange change, String why) {
+		return "Status history of %s %s is out of step: %s".formatted(change.recordType(), change.recordId(), why);
 	}
 
 	@Override
@@ -95,7 +117,7 @@ class JdbcStatusHistory implements StatusHistory {
 		return this.jdbc.sql("select " + COLUMNS + """
 				 from status_history
 				where market_id = :marketId and record_type = :recordType and record_id = :recordId
-				order by entry_no""")
+				order by record_seq""")
 			.param("marketId", marketId)
 			.param("recordType", recordType)
 			.param("recordId", recordId)
@@ -110,11 +132,15 @@ class JdbcStatusHistory implements StatusHistory {
 
 	private static StatusHistoryEntry entry(ResultSet rs, int rowNum) throws SQLException {
 		return new StatusHistoryEntry(rs.getObject("id", UUID.class), rs.getString("record_type"),
-				rs.getObject("record_id", UUID.class), rs.getObject("market_id", UUID.class),
+				rs.getObject("record_id", UUID.class), rs.getObject("market_id", UUID.class), rs.getLong("record_seq"),
 				rs.getString("previous_status"), rs.getString("new_status"), rs.getString("event"),
 				new Actor(ActorType.valueOf(rs.getString("actor_type")), rs.getString("actor_id")),
 				rs.getString("source"), rs.getString("reason"), rs.getString("correlation_id"),
 				instant(rs, "occurred_at"), instant(rs, "recorded_at"));
+	}
+
+	private record LastEntry(long sequence, String status) {
+
 	}
 
 	private static Instant instant(ResultSet rs, String column) throws SQLException {

@@ -9,7 +9,13 @@
 --
 -- Appends to one chain are serialised with a transaction-scoped advisory lock; the unique
 -- (chain_key, chain_seq) constraint makes any append that bypassed the lock fail instead of
--- forking the chain. Like status_history, the table is append-only for every role.
+-- forking the chain. Like status_history, the table is append-only for every role, and the same
+-- note on retention, erasure and backfill jobs applies (DISABLE TRIGGER as the table owner).
+--
+-- Never convert the details column to jsonb, and never re-serialise, reformat or re-encode any
+-- hashed column (details, occurred_at, the text columns), including when moving a market to its
+-- own deployment: the hashes cover the exact stored text, so any such change breaks every hash
+-- in the chain. Copy rows verbatim (for example with COPY) and run AuditLog.verifyChain after.
 
 CREATE TABLE audit_log (
     id             uuid        PRIMARY KEY DEFAULT uuidv7(),

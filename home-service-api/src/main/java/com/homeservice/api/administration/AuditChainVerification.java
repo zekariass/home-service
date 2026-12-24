@@ -20,6 +20,14 @@ public record AuditChainVerification(String chainKey, long entriesChecked, @Null
 	}
 
 	/**
+	 * The anchor to store outside the database for later checks: the last entry's position and
+	 * hash, if the chain is intact and not empty; otherwise {@code null}.
+	 */
+	public @Nullable AuditChainAnchor anchor() {
+		return (valid() && this.headHash != null) ? new AuditChainAnchor(this.entriesChecked, this.headHash) : null;
+	}
+
+	/**
 	 * What is wrong with the chain, and where.
 	 *
 	 * @param sequence the position in the chain where the problem was found
@@ -39,7 +47,16 @@ public record AuditChainVerification(String chainKey, long entriesChecked, @Null
 		BROKEN_LINK,
 
 		/** An entry's stored hash differs from the hash of its content, so it was modified. */
-		CONTENT_MODIFIED
+		CONTENT_MODIFIED,
+
+		/** The chain ends before the expected anchor's entry: entries were removed from its end. */
+		TRUNCATED,
+
+		/**
+		 * The entry at the expected anchor's position has a different hash: the chain was rewritten
+		 * (and re-hashed) up to that entry.
+		 */
+		ANCHOR_MISMATCH
 
 	}
 

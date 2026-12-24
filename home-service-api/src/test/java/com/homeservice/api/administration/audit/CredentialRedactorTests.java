@@ -9,6 +9,8 @@ import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.homeservice.api.administration.AuditDetailsRedactor;
 import com.homeservice.api.administration.AuditRecord;
@@ -43,13 +45,19 @@ class CredentialRedactorTests {
 		assertThat(list.getFirst()).isEqualTo(Map.of("otp", AuditDetailsRedactor.REDACTED));
 	}
 
-	@Test
-	void ordinaryKeysAreKept() {
-		assertThat(CredentialRedactor.isCredential("amount")).isFalse();
-		assertThat(CredentialRedactor.isCredential("shippingAddressId")).isFalse();
-		assertThat(CredentialRedactor.isCredential("tokenCount")).isFalse();
-		assertThat(CredentialRedactor.isCredential("PIN")).isTrue();
-		assertThat(CredentialRedactor.isCredential("card_cvv")).isTrue();
+	@ParameterizedTest
+	@ValueSource(strings = { "password", "passwordHash", "newPassword", "client-secret", "refreshToken",
+			"tokenCount", "Authorization", "set_cookie", "api_key", "X-Api-Key", "privateKey", "credentials",
+			"otp", "otpCode", "OTP", "pin", "PIN", "pinCode", "card_pin", "card-cvv", "webhookSignature" })
+	void credentialKeysMatch(String key) {
+		assertThat(CredentialRedactor.isCredential(key)).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "amount", "reason", "shippingAddressId", "shipping_method", "footprint", "opinion",
+			"spinner", "currency", "refundId", "label" })
+	void ordinaryKeysAreKept(String key) {
+		assertThat(CredentialRedactor.isCredential(key)).isFalse();
 	}
 
 }

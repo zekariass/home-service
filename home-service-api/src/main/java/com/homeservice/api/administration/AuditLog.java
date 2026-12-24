@@ -20,6 +20,15 @@ import org.jspecify.annotations.Nullable;
  * and fails without one. Appends to the same chain from parallel transactions are serialised
  * until the appending transaction ends, so keep audited transactions short. The correlation ID is
  * taken from the logging MDC, and the time from the injected {@code Clock}.
+ * <p>
+ * <b>Lock order.</b> A transaction that appends to several chains holds a lock on each until it
+ * ends. To avoid deadlocks, append to market chains first, in ascending market ID order, and to
+ * the platform chain last.
+ * <p>
+ * <b>Limits.</b> A hash chain on its own cannot show that entries were removed from its end, or
+ * that someone with full database access rewrote and re-hashed it. Store
+ * {@link AuditChainVerification#anchor()} outside the database from time to time, and pass it to
+ * {@link #verifyChain(UUID, AuditChainAnchor)}.
  */
 public interface AuditLog {
 
@@ -45,6 +54,18 @@ public interface AuditLog {
 	 * every entry links to the one before, and that every entry's content still matches its hash.
 	 * @param marketId the market whose chain to check, or {@code null} for the platform chain
 	 */
-	AuditChainVerification verifyChain(@Nullable UUID marketId);
+	default AuditChainVerification verifyChain(@Nullable UUID marketId) {
+		return verifyChain(marketId, null);
+	}
+
+	/**
+	 * Checks one chain as {@link #verifyChain(UUID)} does, and also against an anchor recorded
+	 * earlier outside the database: the chain must still reach the anchored entry
+	 * ({@link AuditChainVerification.Kind#TRUNCATED} otherwise), and that entry must still have the
+	 * anchored hash ({@link AuditChainVerification.Kind#ANCHOR_MISMATCH} otherwise).
+	 * @param marketId the market whose chain to check, or {@code null} for the platform chain
+	 * @param expected the anchor to check against, or {@code null} for none
+	 */
+	AuditChainVerification verifyChain(@Nullable UUID marketId, @Nullable AuditChainAnchor expected);
 
 }

@@ -6,6 +6,10 @@
 -- role, including the table owner. Deployments should also grant the application role only
 -- SELECT and INSERT on it (follow-up for the deployment task); a superuser can still disable
 -- triggers, which the audit log's hash chain is there to detect for audited actions.
+-- A future retention, erasure or backfill job that must change rows has to run as the table
+-- owner with ALTER TABLE ... DISABLE TRIGGER inside its own reviewed migration or job, and
+-- enable it again in the same transaction. Flyway clean (tests and local resets only) drops the
+-- tables, which no trigger blocks.
 
 -- Shared by the administration module's append-only tables.
 CREATE FUNCTION administration_reject_change() RETURNS trigger
@@ -19,13 +23,15 @@ $$;
 
 CREATE TABLE status_history (
     id              uuid        PRIMARY KEY DEFAULT uuidv7(),
-    -- Recording order. Timelines are listed in this order, and the next transition of a record
-    -- must start from the status of its last row.
-    entry_no        bigint      GENERATED ALWAYS AS IDENTITY UNIQUE,
     market_id       uuid        NOT NULL,
     -- The kind of record, for example booking.request, and its ID.
     record_type     text        NOT NULL,
     record_id       uuid        NOT NULL,
+    -- Position in the record's history: 1 for its first status, then 2, 3, ... Timelines are
+    -- listed in this order, and the next transition must start from the last row's new_status.
+    -- The unique constraint below makes the second of two concurrent transitions from the same
+    -- status fail instead of both being recorded.
+    record_seq      bigint      NOT NULL CHECK (record_seq > 0),
     -- NULL only for the first status of a new record.
     previous_status text,
     new_status      text        NOT NULL,
@@ -39,10 +45,12 @@ CREATE TABLE status_history (
     correlation_id  text,
     -- When the transition happened, and when it was recorded (both UTC).
     occurred_at     timestamptz NOT NULL,
-    recorded_at     timestamptz NOT NULL
+    recorded_at     timestamptz NOT NULL,
+    CONSTRAINT status_history_record_position UNIQUE (market_id, record_type, record_id, record_seq),
+    -- Only the first status of a record has no previous status.
+    CONSTRAINT status_history_first_has_no_previous
+        CHECK ((record_seq = 1) = (previous_status IS NULL))
 );
-
-CREATE INDEX status_history_record_idx ON status_history (market_id, record_type, record_id, entry_no);
 
 CREATE TRIGGER status_history_append_only
     BEFORE UPDATE OR DELETE ON status_history

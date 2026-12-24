@@ -45,6 +45,16 @@ public record StatusChange(String recordType, UUID recordId, UUID marketId, @Nul
 	}
 
 	/**
+	 * The initial status of a new record: the first entry of its history, with no previous
+	 * status. Record it in the transaction that creates the record.
+	 */
+	public static StatusChange created(String recordType, UUID recordId, UUID marketId, Enum<?> initialStatus,
+			String event, Actor actor, String source, @Nullable String reason, Instant occurredAt) {
+		return new StatusChange(recordType, recordId, marketId, null, initialStatus.name(), event, actor, source, reason,
+				occurredAt);
+	}
+
+	/**
 	 * The change described by a successful transition: its from state, to state, event and actor.
 	 */
 	public static StatusChange of(String recordType, UUID recordId, UUID marketId, TransitionResult<?, ?> result,

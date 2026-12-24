@@ -85,6 +85,24 @@ class TransitionTableTestFactoryTests {
 	}
 
 	@Test
+	void anImplementationCheckingTheGuardBeforeTheActorFailsTheDisallowedActorTests() {
+		var factory = TransitionTableTestFactory.forTable(TABLE, SampleDoor.FIXTURES).executor((from, event, actor,
+				context) -> {
+			TABLE.find(from, event).filter(row -> !row.guard().test(context)).ifPresent(row -> {
+				throw TransitionRejectedException.guardFailed(TABLE.name(), from, event, actor.type(), row.guard().name());
+			});
+			return TABLE.apply(from, event, actor, context);
+		});
+		Map<String, List<DynamicTest>> groups = generate(factory);
+
+		// The two guarded rows (LOCK and UNLOCK); the unguarded rows behave the same either way.
+		assertThat(failures(groups.get(TransitionTableTestFactory.DISALLOWED_ACTORS)))
+			.containsExactly("CLOSED --LOCK--> LOCKED is refused for [PROVIDER, SYSTEM, GATEWAY]",
+					"LOCKED --UNLOCK--> CLOSED is refused for [PROVIDER, SYSTEM, GATEWAY]");
+		assertThat(failures(groups.get(TransitionTableTestFactory.ROWS))).isEmpty();
+	}
+
+	@Test
 	void anImplementationIgnoringGuardsFailsTheGuardTests() {
 		var factory = TransitionTableTestFactory.forTable(TABLE, SampleDoor.FIXTURES)
 			.executor((from, event, actor, context) -> TABLE.apply(from, event, actor, Context.WITH_KEY));

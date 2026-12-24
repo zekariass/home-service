@@ -18,17 +18,24 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
  * methods that write require an active transaction and fail without one. Entries are never
  * updated or deleted; the database rejects both.
  * <p>
- * <b>Consistency.</b> A record's history is a chain: a transition must start from the status
- * of the record's last recorded entry. Recording the same transition twice, or skipping one, is
- * refused with an {@link IllegalStateException}, so every transition has exactly one row.
+ * <b>Consistency.</b> A record's history is a numbered chain. Its first entry is the record's
+ * initial status, with no previous status ({@link StatusChange#created}); every later transition
+ * must start from the status of the last entry. Recording a transition twice, skipping one, or
+ * recording two concurrent transitions from the same status is refused with a
+ * {@link StatusHistoryConflictException} (a unique per-record sequence number catches the
+ * concurrent case), so every transition has exactly one row.
+ * <p>
+ * This protects the history, not the record: the calling module must still version (optimistic
+ * locking) or lock its record, so that two concurrent transitions cannot both change its status.
  */
 public interface StatusHistory {
 
 	/**
 	 * Appends one transition to the history.
 	 * @return the recorded entry, with its correlation ID taken from the logging MDC
-	 * @throws IllegalStateException if the record's last recorded status differs from
-	 * {@code change.previousStatus()}
+	 * @throws StatusHistoryConflictException if the change does not continue the record's
+	 * history: a previous status for a record without history, a previous status other than the
+	 * last recorded one, or a concurrent transition of the same record
 	 * @throws org.springframework.transaction.IllegalTransactionStateException if no transaction
 	 * is active
 	 */
@@ -43,7 +50,7 @@ public interface StatusHistory {
 	}
 
 	/**
-	 * The record's transitions in the order they were recorded, scoped to its market.
+	 * The record's history in order, from its initial status, scoped to its market.
 	 */
 	List<StatusHistoryEntry> timeline(UUID marketId, String recordType, UUID recordId);
 
