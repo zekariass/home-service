@@ -77,11 +77,11 @@ final class PayBookContent {
 
 	private final CurrencyDefinitions currencies;
 
-	private final @Nullable String marketCurrency;
+	private final String marketCurrency;
 
 	private final List<String> problems = new ArrayList<>();
 
-	private PayBookContent(CurrencyDefinitions currencies, @Nullable String marketCurrency) {
+	private PayBookContent(CurrencyDefinitions currencies, String marketCurrency) {
 		this.currencies = currencies;
 		this.marketCurrency = marketCurrency;
 	}
@@ -89,11 +89,9 @@ final class PayBookContent {
 	/**
 	 * Every problem in {@code content} as a pay book, or none.
 	 * @param marketCurrency the currency of the market the pay book is for, which its currency must
-	 * be, or {@code null} if it cannot be confirmed (the market is not active, see
-	 * {@link MarketCurrency}): that is a problem too
+	 * be
 	 */
-	static List<String> problems(ConfigContent content, CurrencyDefinitions currencies,
-			@Nullable String marketCurrency) {
+	static List<String> problems(ConfigContent content, CurrencyDefinitions currencies, String marketCurrency) {
 		PayBookContent reader = new PayBookContent(currencies, marketCurrency);
 		reader.readBook(content.tree());
 		return List.copyOf(reader.problems);
@@ -165,12 +163,7 @@ final class PayBookContent {
 		// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/28, open question 9): a pay
 		// book is refused unless it pays in its market's currency, so earnings never land in a
 		// foreign-currency account of the market's ledger. Whether a market may ever pay in another
-		// currency is the owner's to confirm. When the market's currency cannot be confirmed (the
-		// market is not active), the pay book is refused too: fail closed.
-		if (this.marketCurrency == null) {
-			problem("/currency", "market currency not available (market not active)");
-			return null;
-		}
+		// currency is the owner's to confirm.
 		if (!this.marketCurrency.equals(code)) {
 			problem("/currency", "must be " + this.marketCurrency + ", the currency of the market");
 			return null;

@@ -227,7 +227,7 @@ public class NotificationService {
 
 	/**
 	 * The request's language if the current market offers it, otherwise the fallback language. A
-	 * market that is not active is not checked (its languages are not published yet).
+	 * market that is not active yet is checked too.
 	 */
 	private String language(@Nullable String requested, UUID marketId) {
 		String fallback = properties.getFallbackLanguage();

@@ -75,7 +75,7 @@ import tools.jackson.databind.JsonNode;
  * Exactly one {@code ROUNDING} rule; at least one charge ({@code BASE}, {@code PER_UNIT} or
  * {@code TIERED}). Every rule has a code (lower-case words joined by hyphens, unique) and labels
  * by language code, following the catalogue's rule: English ({@code en}) is required, codes are
- * two or three lower-case letters without a region, and in an active market only its languages
+ * two or three lower-case letters without a region, and in a market (active or being set up) only its languages
  * may be used. Taxes are all exclusive or all inclusive, and at most one is inclusive.
  * {@code when} narrows a charge, minimum, surcharge or discount to some
  * variants, conditions ({@link PriceCondition}) and dimension tests ({@code equals}, {@code in},

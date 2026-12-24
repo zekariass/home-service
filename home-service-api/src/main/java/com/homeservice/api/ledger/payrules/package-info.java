@@ -26,9 +26,8 @@
  * version needs maker-checker approval before it is published, because a pay book decides what
  * providers are paid. Design §9.2 lists pricing changes and payout batches as maker-checker
  * actions but does not name pay rules; requiring approval for them too is a technical safety
- * default by analogy, which the owner can relax. A pay book must pay in its market's currency.
- * In a market that is not active that currency cannot be confirmed, so nothing is saved or
- * evaluated there (fail closed).
+ * default by analogy, which the owner can relax. A pay book must pay in its market's currency,
+ * which is read for a market that is not active too.
  * The content format is documented on {@link com.homeservice.api.ledger.payrules.PayRuleType}.
  * <p>
  * <b>Evaluation order</b>, the same for every pay book:
