@@ -24,6 +24,8 @@ import com.homeservice.api.administration.StatusChange;
 import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.administration.StatusHistoryConflictException;
 import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
 
@@ -54,6 +56,7 @@ class JdbcStatusHistory implements StatusHistory {
 	@Transactional(propagation = Propagation.MANDATORY)
 	public StatusHistoryEntry recordTransition(StatusChange change) {
 		Objects.requireNonNull(change, "change");
+		requireCurrentMarket(change.marketId());
 		Optional<LastEntry> last = this.jdbc.sql("""
 				select record_seq, new_status from status_history
 				where market_id = :marketId and record_type = :recordType and record_id = :recordId
@@ -74,11 +77,12 @@ class JdbcStatusHistory implements StatusHistory {
 		long sequence = last.map(entry -> entry.sequence() + 1).orElse(1L);
 		try {
 			return this.jdbc.sql("""
-					insert into status_history (market_id, record_type, record_id, record_seq, previous_status,
+					insert into status_history (id, market_id, record_type, record_id, record_seq, previous_status,
 					  new_status, event, actor_type, actor_id, source, reason, correlation_id, occurred_at, recorded_at)
-					values (:marketId, :recordType, :recordId, :sequence, :previousStatus,
+					values (:id, :marketId, :recordType, :recordId, :sequence, :previousStatus,
 					  :newStatus, :event, :actorType, :actorId, :source, :reason, :correlationId, :occurredAt, :recordedAt)
 					returning\s""" + COLUMNS)
+				.param("id", UuidV7.next())
 				.param("marketId", change.marketId())
 				.param("recordType", change.recordType())
 				.param("recordId", change.recordId())
@@ -114,6 +118,7 @@ class JdbcStatusHistory implements StatusHistory {
 	@Override
 	@Transactional(readOnly = true)
 	public List<StatusHistoryEntry> timeline(UUID marketId, String recordType, UUID recordId) {
+		requireCurrentMarket(marketId);
 		return this.jdbc.sql("select " + COLUMNS + """
 				 from status_history
 				where market_id = :marketId and record_type = :recordType and record_id = :recordId
@@ -123,6 +128,23 @@ class JdbcStatusHistory implements StatusHistory {
 			.param("recordId", recordId)
 			.query(JdbcStatusHistory::entry)
 			.list();
+	}
+
+	/**
+	 * Published services work in the caller's market scope (AGENTS.md section 6) and never enter
+	 * one, so the market a caller passes must be the current market. JdbcClient queries are not
+	 * scoped by Hibernate, so this check and the {@code market_id} filter are what scope them.
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException if there is no
+	 * current market
+	 * @throws IllegalStateException if {@code marketId} is not the current market
+	 */
+	private static void requireCurrentMarket(UUID marketId) {
+		UUID current = MarketScope.require();
+		if (!current.equals(marketId)) {
+			throw new IllegalStateException(
+					"Market %s is not the current market %s: enter its MarketScope before the transaction starts"
+						.formatted(marketId, current));
+		}
 	}
 
 	/** PostgreSQL keeps microseconds; truncating first makes what is returned equal what is stored. */

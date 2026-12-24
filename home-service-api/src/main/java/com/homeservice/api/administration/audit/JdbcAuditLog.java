@@ -33,6 +33,8 @@ import com.homeservice.api.administration.AuditEntry;
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.AuditRecord;
 import com.homeservice.api.administration.audit.AuditEntryHashing.HashedContent;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
 
@@ -104,6 +106,7 @@ class JdbcAuditLog implements AuditLog {
 	@Transactional(propagation = Propagation.MANDATORY)
 	public AuditEntry append(AuditRecord record) {
 		Objects.requireNonNull(record, "record");
+		requireCurrentMarketUnlessPlatform(record.marketId());
 		String details = redactedDetails(record);
 		String chainKey = chainKey(record.marketId());
 		this.jdbc.sql("select pg_advisory_xact_lock(:lockClass, hashtext(:chainKey))")
@@ -124,11 +127,12 @@ class JdbcAuditLog implements AuditLog {
 				record.actor().type().name(), record.actor().id(), record.action(), record.targetType(),
 				record.targetId(), record.marketId(), details, correlationId));
 		return this.jdbc.sql("""
-				insert into audit_log (chain_key, chain_seq, market_id, actor_type, actor_id, action, target_type,
+				insert into audit_log (id, chain_key, chain_seq, market_id, actor_type, actor_id, action, target_type,
 				  target_id, details, correlation_id, occurred_at, previous_hash, entry_hash)
-				values (:chainKey, :sequence, :marketId, :actorType, :actorId, :action, :targetType,
+				values (:id, :chainKey, :sequence, :marketId, :actorType, :actorId, :action, :targetType,
 				  :targetId, cast(:details as json), :correlationId, :occurredAt, :previousHash, :hash)
 				returning\s""" + COLUMNS)
+			.param("id", UuidV7.next())
 			.param("chainKey", chainKey)
 			.param("sequence", sequence)
 			.param("marketId", record.marketId())
@@ -149,6 +153,7 @@ class JdbcAuditLog implements AuditLog {
 	@Override
 	@Transactional(readOnly = true)
 	public List<AuditEntry> entriesFor(@Nullable UUID marketId, String targetType, String targetId) {
+		requireCurrentMarketUnlessPlatform(marketId);
 		return this.jdbc.sql("select " + COLUMNS + """
 				 from audit_log
 				where target_type = :targetType and target_id = :targetId and chain_key = :chainKey
@@ -163,6 +168,7 @@ class JdbcAuditLog implements AuditLog {
 	@Override
 	@Transactional(readOnly = true)
 	public AuditChainVerification verifyChain(@Nullable UUID marketId, @Nullable AuditChainAnchor expected) {
+		requireCurrentMarketUnlessPlatform(marketId);
 		String chainKey = chainKey(marketId);
 		long expectedSequence = 1;
 		String expectedPreviousHash = AuditEntryHashing.GENESIS_HASH;
@@ -213,6 +219,28 @@ class JdbcAuditLog implements AuditLog {
 			Kind kind, String description) {
 		return new AuditChainVerification(chainKey, checked + 1, (checked > 0) ? lastGoodHash : null,
 				new Problem(sequence, kind, description));
+	}
+
+	/**
+	 * Published services work in the caller's market scope (AGENTS.md section 6) and never enter
+	 * one, so a market a caller passes must be the current market; the platform chain
+	 * ({@code null}) works with or without one. JdbcClient queries are not
+	 * scoped by Hibernate, so this check and the {@code market_id} filter are what scope them.
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException if there is no
+	 * current market
+	 * @throws IllegalStateException if {@code marketId} is not the current market
+	 */
+	private static void requireCurrentMarketUnlessPlatform(@Nullable UUID marketId) {
+		if (marketId == null) {
+			// The platform chain belongs to no market, so it needs no market scope.
+			return;
+		}
+		UUID current = MarketScope.require();
+		if (!current.equals(marketId)) {
+			throw new IllegalStateException(
+					"Market %s is not the current market %s: enter its MarketScope before the transaction starts"
+						.formatted(marketId, current));
+		}
 	}
 
 	private String redactedDetails(AuditRecord record) {

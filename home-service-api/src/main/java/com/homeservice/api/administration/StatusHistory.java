@@ -25,6 +25,10 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
  * {@link StatusHistoryConflictException} (a unique per-record sequence number catches the
  * concurrent case), so every transition has exactly one row.
  * <p>
+ * <b>Market scope.</b> Like every published service, this works in the caller's
+ * {@link com.homeservice.api.shared.market.MarketScope} and never enters one: the market passed
+ * must be the current market, entered before the transaction starts.
+ * <p>
  * This protects the history, not the record: the calling module must still version (optimistic
  * locking) or lock its record, so that two concurrent transitions cannot both change its status.
  */
@@ -38,6 +42,9 @@ public interface StatusHistory {
 	 * last recorded one, or a concurrent transition of the same record
 	 * @throws org.springframework.transaction.IllegalTransactionStateException if no transaction
 	 * is active
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException if there is no
+	 * current market
+	 * @throws IllegalStateException if the change's market is not the current market
 	 */
 	StatusHistoryEntry recordTransition(StatusChange change);
 
@@ -51,6 +58,9 @@ public interface StatusHistory {
 
 	/**
 	 * The record's history in order, from its initial status, scoped to its market.
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException if there is no
+	 * current market
+	 * @throws IllegalStateException if {@code marketId} is not the current market
 	 */
 	List<StatusHistoryEntry> timeline(UUID marketId, String recordType, UUID recordId);
 

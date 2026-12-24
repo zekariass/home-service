@@ -21,6 +21,13 @@ import org.jspecify.annotations.Nullable;
  * until the appending transaction ends, so keep audited transactions short. The correlation ID is
  * taken from the logging MDC, and the time from the injected {@code Clock}.
  * <p>
+ * <b>Market scope.</b> This works in the caller's
+ * {@link com.homeservice.api.shared.market.MarketScope} and never enters one. Every method that
+ * takes a market requires it to be the current market (entered before the transaction starts),
+ * and throws {@link com.homeservice.api.shared.market.MarketScopeRequiredException} without one or
+ * {@link IllegalStateException} for another market. Only the platform chain ({@code null} market)
+ * may be used with or without a current market.
+ * <p>
  * <b>Lock order.</b> A transaction that appends to several chains holds a lock on each until it
  * ends. To avoid deadlocks, append to market chains first, in ascending market ID order, and to
  * the platform chain last.

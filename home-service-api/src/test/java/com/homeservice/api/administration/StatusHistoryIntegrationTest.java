@@ -2,6 +2,7 @@ package com.homeservice.api.administration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
@@ -31,6 +32,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.market.MarketScopeRequiredException;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.SampleDoor;
 import com.homeservice.api.shared.statemachine.SampleDoor.Context;
@@ -42,7 +46,11 @@ import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
 
 /**
  * The status history against a real database, through a small sample "door service" that applies
- * transitions the way a module does: engine, new status and history row in one transaction.
+ * transitions the way a module does: market scope entered first, then engine, new status and
+ * history row in one transaction.
+ * <p>
+ * The history is append-only, so tests cannot delete their rows afterwards (AGENTS.md section 6).
+ * Each test uses fresh door IDs instead, and only counts rows of its own doors.
  */
 @IntegrationTest
 class StatusHistoryIntegrationTest {
@@ -65,7 +73,12 @@ class StatusHistoryIntegrationTest {
 	@Autowired
 	Clock clock;
 
-	private final UUID marketId = UUID.randomUUID();
+	/** The seeded Ethiopia and Uganda markets (markets module migrations). */
+	static final UUID ETHIOPIA = UUID.fromString("01a2a257-e900-707e-b680-b0b449442485");
+
+	static final UUID UGANDA = UUID.fromString("01a2a257-e901-71c7-8714-5553c9e209db");
+
+	private final UUID marketId = ETHIOPIA;
 
 	private final DoorService doors = new DoorService();
 
@@ -103,7 +116,7 @@ class StatusHistoryIntegrationTest {
 
 	@Test
 	void everyTransitionWritesExactlyOneRowAndTheTimelineListsThemInOrder() {
-		UUID doorId = UUID.randomUUID();
+		UUID doorId = UuidV7.next();
 		Instant installedAt = Instant.parse("2026-12-01T08:00:00.123456789Z");
 		inTransaction(() -> this.history.recordTransition(StatusChange.created(RECORD_TYPE, doorId, this.marketId,
 				State.CLOSED, "INSTALL", Actor.staff("staff-1"), "admin-console", "New door", installedAt)));
@@ -160,7 +173,23 @@ class StatusHistoryIntegrationTest {
 		UUID doorId = this.doors.install(State.CLOSED);
 
 		assertThatExceptionOfType(IllegalTransactionStateException.class)
-			.isThrownBy(() -> this.history.recordTransition(change(doorId, State.CLOSED, State.OPEN, Event.OPEN_DOOR)));
+			.isThrownBy(() -> MarketScope.run(this.marketId,
+					() -> this.history.recordTransition(change(doorId, State.CLOSED, State.OPEN, Event.OPEN_DOOR))));
+		assertThat(rowCount(doorId)).isOne();
+	}
+
+	@Test
+	void recordingWithoutTheRecordsMarketScopeIsRefused() {
+		UUID doorId = this.doors.install(State.CLOSED);
+		StatusChange change = change(doorId, State.CLOSED, State.OPEN, Event.OPEN_DOOR);
+
+		assertThatExceptionOfType(MarketScopeRequiredException.class).isThrownBy(
+				() -> new TransactionTemplate(this.transactionManager).execute(status -> this.history.recordTransition(change)));
+		assertThatIllegalStateException()
+			.isThrownBy(() -> MarketScope.call(UGANDA, () -> new TransactionTemplate(this.transactionManager)
+				.execute(status -> this.history.recordTransition(change))))
+			.withMessage("Market %s is not the current market %s: enter its MarketScope before the transaction starts",
+					ETHIOPIA, UGANDA);
 		assertThat(rowCount(doorId)).isOne();
 	}
 
@@ -183,7 +212,7 @@ class StatusHistoryIntegrationTest {
 
 	@Test
 	void theFirstEntryOfARecordMustBeItsInitialStatus() {
-		UUID doorId = UUID.randomUUID();
+		UUID doorId = UuidV7.next();
 
 		assertThatExceptionOfType(StatusHistoryConflictException.class)
 			.isThrownBy(() -> inTransaction(
@@ -242,9 +271,13 @@ class StatusHistoryIntegrationTest {
 	void theTimelineIsScopedToTheMarket() {
 		UUID doorId = this.doors.install(State.CLOSED);
 
-		assertThat(this.history.timeline(UUID.randomUUID(), RECORD_TYPE, doorId)).isEmpty();
-		assertThat(this.history.timeline(this.marketId, "sample.window", doorId)).isEmpty();
-		assertThat(this.history.timeline(this.marketId, RECORD_TYPE, doorId)).hasSize(1);
+		assertThat(MarketScope.call(UGANDA, () -> this.history.timeline(UGANDA, RECORD_TYPE, doorId))).isEmpty();
+		assertThat(MarketScope.call(ETHIOPIA, () -> this.history.timeline(ETHIOPIA, "sample.window", doorId))).isEmpty();
+		assertThat(timeline(doorId)).hasSize(1);
+		assertThatExceptionOfType(MarketScopeRequiredException.class)
+			.isThrownBy(() -> this.history.timeline(ETHIOPIA, RECORD_TYPE, doorId));
+		assertThatIllegalStateException()
+			.isThrownBy(() -> MarketScope.call(UGANDA, () -> this.history.timeline(ETHIOPIA, RECORD_TYPE, doorId)));
 	}
 
 	@Test
@@ -286,8 +319,8 @@ class StatusHistoryIntegrationTest {
 
 	@Test
 	void invalidChangesAreRefusedBeforeAnythingIsWritten() {
-		UUID doorId = UUID.randomUUID();
-		Instant now = Instant.now(this.clock);
+		UUID doorId = UuidV7.next();
+		Instant now = this.clock.instant();
 
 		assertThatExceptionOfType(IllegalArgumentException.class).isThrownBy(() -> new StatusChange("Sample Door",
 				doorId, this.marketId, "CLOSED", "OPEN", "OPEN_DOOR", CUSTOMER, SOURCE, null, now));
@@ -299,11 +332,11 @@ class StatusHistoryIntegrationTest {
 
 	private StatusChange change(UUID doorId, State from, State to, Event event) {
 		return new StatusChange(RECORD_TYPE, doorId, this.marketId, from.name(), to.name(), event.name(), CUSTOMER,
-				SOURCE, null, Instant.now(this.clock));
+				SOURCE, null, this.clock.instant());
 	}
 
 	private List<StatusHistoryEntry> timeline(UUID doorId) {
-		return this.history.timeline(this.marketId, RECORD_TYPE, doorId);
+		return MarketScope.call(this.marketId, () -> this.history.timeline(this.marketId, RECORD_TYPE, doorId));
 	}
 
 	private long rowCount(UUID doorId) {
@@ -313,8 +346,10 @@ class StatusHistoryIntegrationTest {
 			.single();
 	}
 
+	/** Enters the Ethiopia market scope, then runs {@code work} in a transaction. */
 	private <T> T inTransaction(Supplier<T> work) {
-		return new TransactionTemplate(this.transactionManager).execute(status -> work.get());
+		return MarketScope.call(this.marketId,
+				() -> new TransactionTemplate(this.transactionManager).execute(status -> work.get()));
 	}
 
 	private static void await(CountDownLatch latch) {
@@ -340,11 +375,11 @@ class StatusHistoryIntegrationTest {
 
 		/** Creates a door in {@code status}, recording its initial status. */
 		UUID install(State status) {
-			UUID doorId = UUID.randomUUID();
+			UUID doorId = UuidV7.next();
 			inTransaction(() -> StatusHistoryIntegrationTest.this.history.recordTransition(
 					StatusChange.created(RECORD_TYPE, doorId, StatusHistoryIntegrationTest.this.marketId, status,
 							"INSTALL", Actor.staff("staff-1"), SOURCE, null,
-							Instant.now(StatusHistoryIntegrationTest.this.clock))));
+							StatusHistoryIntegrationTest.this.clock.instant())));
 			this.statuses.put(doorId, status);
 			return doorId;
 		}
@@ -355,7 +390,7 @@ class StatusHistoryIntegrationTest {
 						context);
 				StatusHistoryIntegrationTest.this.history.recordTransition(RECORD_TYPE, doorId,
 						StatusHistoryIntegrationTest.this.marketId, result, SOURCE, null,
-						Instant.now(StatusHistoryIntegrationTest.this.clock));
+						StatusHistoryIntegrationTest.this.clock.instant());
 				this.statuses.put(doorId, result.to());
 				return result;
 			});
