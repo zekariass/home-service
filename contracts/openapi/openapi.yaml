@@ -373,3 +373,5 @@ components:
   securitySchemes:
     bearerAuth:
       $ref: './modules/identity.yaml#/components/securitySchemes/bearerAuth'
+    websiteServer:
+      $ref: './modules/billing.yaml#/components/securitySchemes/websiteServer'
