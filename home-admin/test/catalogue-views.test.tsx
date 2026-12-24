@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { PERMISSIONS, catalogueAbilities, type Viewer } from "@/features/catalogue/access";
-import { RetryNotice, type ServerAction } from "@/features/catalogue/ActionForm";
+import { ActionFormFields, RetryNotice, type ServerAction } from "@/features/catalogue/ActionForm";
 import { FormVersionView } from "@/features/catalogue/FormVersionView";
 import { IDLE, type ActionOutcome } from "@/features/catalogue/outcome";
 import { NewPriceBookView, PriceBookLoading, PriceBookVersionView } from "@/features/catalogue/PriceBookVersionView";
@@ -410,5 +410,28 @@ describe("Price book editor", () => {
     const options = select.slice(0, select.indexOf("</select>"));
     expect(options).toMatch(/<option value="" selected="">Choose…<\/option>/);
     expect(options).not.toMatch(/value="(true|false)" selected=""/);
+  });
+});
+
+describe("Action form", () => {
+  const owed: ActionOutcome = { status: "failed", attempt: "k", kind: "unavailable", retryable: true, correlationId: null, errors: [], testRun: null };
+  const render = (frozen: boolean, pending = false) =>
+    renderToStaticMarkup(
+      <ActionFormFields locale="en" hidden={{ market: "ET" }} pending={pending} frozen={frozen} outcome={frozen ? owed : IDLE}>
+        {() => <input name="note" />}
+      </ActionFormFields>,
+    );
+
+  it("freezes its fields while a retry is owed, and offers the retry", () => {
+    const html = render(true);
+    expect(html).toMatch(/<fieldset disabled=""[^>]*><input name="note"\/><\/fieldset>/);
+    expect(button(html, "Try again")).not.toContain("disabled");
+  });
+
+  it("leaves its fields editable otherwise, and disables them while the action runs", () => {
+    const html = render(false);
+    expect(html).toMatch(/<fieldset class="[^"]*"><input name="note"\/><\/fieldset>/);
+    expect(html).not.toContain("Try again");
+    expect(render(false, true)).toContain('<fieldset disabled=""');
   });
 });

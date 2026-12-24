@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PERMISSIONS } from "@/features/catalogue/access";
 import { MADE_VERSIONS_COOKIE, madeVersionIds } from "@/features/catalogue/made-versions";
-import type { ActionOutcome } from "@/features/catalogue/outcome";
+import { planAttempt, retryOwed, type ActionOutcome, type Attempt } from "@/features/catalogue/outcome";
 import { DEVELOPMENT_SESSION_COOKIE, encodeDevelopmentSession } from "@/lib/session/development-session";
 
 import { BASE, content, fakeFetch, FINGERPRINT, PRICE_BOOK_PATH, SERVICE_CODE, SUBMISSION_ID, V2_ID, version } from "./catalogue-fixtures";
@@ -13,6 +13,8 @@ const request = vi.hoisted(() => ({
   cookies: new Map<string, string>(),
   refreshed: 0,
   fetch: null as null | typeof globalThis.fetch,
+  /** Whether GET /markets fails, so the screen's context is not ready (an outage). */
+  marketsDown: false,
 }));
 
 class Redirect extends Error {
@@ -44,11 +46,14 @@ vi.mock("next/cache", () => ({
 }));
 
 vi.mock("@/lib/market/server", () => ({
-  getMarketContext: async () => ({
+  getMarketContext: async () =>
+    request.marketsDown
+      ? { kind: "failed", result: { ok: false, status: 503, correlationId: null } }
+      : {
     kind: "loaded",
     selected: "ET",
     markets: [{ code: "ET", name: "Ethiopia", defaultCurrency: { code: "ETB", exponent: 2, name: "Ethiopian Birr" }, languages: [], timeZone: "Africa/Addis_Ababa" }],
-  }),
+        },
 }));
 
 const actions = () => import("@/app/(console)/catalogue/actions");
@@ -113,6 +118,7 @@ beforeEach(() => {
   vi.stubEnv("HOME_SERVICE_API_BASE_URL", BASE);
   request.cookies.clear();
   request.refreshed = 0;
+  request.marketsDown = false;
 });
 
 afterEach(() => {
@@ -218,5 +224,35 @@ describe("Catalogue server actions", () => {
     await call("withdrawPriceBookVersionAction", CASES[2].form);
     expect(calls[0]).toMatchObject({ method: "POST", headers: { "X-Market": "ET", "Idempotency-Key": KEY } });
     expect(calls[0].url).toBe(`${BASE}${PRICE_BOOK_PATH}/${V2_ID}/withdrawal`);
+  });
+
+  it("keeps an owed retry owed when the console itself cannot reach the API", async () => {
+    const decide = CASES.find((entry) => entry.name === "decidePriceBookVersionAction")!;
+    const stored: Attempt = { key: KEY, fields: [...decide.form.entries()].filter(([name]) => name !== "idempotencyKey") as [string, string][] };
+    const replay = () => {
+      const data = new FormData();
+      for (const [name, value] of stored.fields) data.set(name, value);
+      data.set("idempotencyKey", stored.key);
+      return data;
+    };
+    signIn(ALL);
+    // The approval gets a 503: its outcome is unknown, so the form freezes.
+    const calls = api(503, { type: "about:blank", status: 503 });
+    const first = (await call(decide.name, replay())) as ActionOutcome;
+    expect(retryOwed(stored, first)).toBe(true);
+    // The retry meets an outage before the API: the console refuses it itself, as unavailable.
+    request.marketsDown = true;
+    const second = (await call(decide.name, replay())) as ActionOutcome;
+    expect(second).toMatchObject({ status: "failed", kind: "unavailable", retryable: true, attempt: KEY });
+    expect(calls).toHaveLength(1);
+    // Still owed: the next try repeats the stored APPROVE with the same key, not the edited REJECT.
+    const edited: Attempt["fields"] = stored.fields.map(([name, value]) => [name, name === "decision" ? "REJECT" : value]);
+    expect(planAttempt(stored, second, edited, () => "new-key-0000000000000002")).toBe(stored);
+  });
+
+  it("names no attempt in a refusal that is final", async () => {
+    signIn(ALL.filter((code) => code !== PERMISSIONS.managePriceBooks));
+    api(200, version());
+    expect(await call("withdrawPriceBookVersionAction", CASES[2].form)).toMatchObject({ kind: "forbidden", attempt: null, retryable: false });
   });
 });

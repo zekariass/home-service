@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { isDevelopmentBuild } from "@/lib/runtime/environment";
 import { getStaffSession } from "@/lib/session/session";
 import type { CatalogueAbilities } from "@/features/catalogue/access";
+import { IDEMPOTENCY_KEY } from "@/features/catalogue/api";
 import * as commands from "@/features/catalogue/commands";
 import { MADE_VERSIONS_COOKIE, rememberMadeVersion } from "@/features/catalogue/made-versions";
 import type { ActionOutcome } from "@/features/catalogue/outcome";
@@ -17,8 +18,15 @@ type Ready = Extract<CatalogueContext, { kind: "ready" }>;
 
 const EIGHT_HOURS = 60 * 60 * 8;
 
-function refused(kind: "forbidden" | "unavailable" | "marketChanged"): ActionOutcome {
-  return { status: "failed", attempt: null, kind, retryable: kind === "unavailable", correlationId: null, errors: [], testRun: null };
+/**
+ * A refusal by the console itself, before anything reached the API. `unavailable` (the market
+ * context could not be loaded) may be retried unchanged, so it names the attempt's key: an attempt
+ * that was owed a retry (outcome.ts `retryOwed`) stays owed, and the next try repeats it exactly.
+ */
+function refused(kind: "forbidden" | "unavailable" | "marketChanged", formData: FormData): ActionOutcome {
+  const key = formData.get("idempotencyKey");
+  const attempt = kind === "unavailable" && typeof key === "string" && IDEMPOTENCY_KEY.test(key) ? key : null;
+  return { status: "failed", attempt, kind, retryable: kind === "unavailable", correlationId: null, errors: [], testRun: null };
 }
 
 /**
@@ -40,9 +48,9 @@ async function run(ability: keyof CatalogueAbilities, formData: FormData, comman
   const session = await getStaffSession();
   if (session === null) redirect("/sign-in");
   const context = await catalogueContext(session);
-  if (context.kind !== "ready") return refused("unavailable");
-  if (!context.abilities[ability]) return refused("forbidden");
-  if (formData.get("market") !== context.market.code) return refused("marketChanged");
+  if (context.kind !== "ready") return refused("unavailable", formData);
+  if (!context.abilities[ability]) return refused("forbidden", formData);
+  if (formData.get("market") !== context.market.code) return refused("marketChanged", formData);
   const result = await command(context);
   if (result.madeVersionId !== undefined) {
     const jar = await cookies();

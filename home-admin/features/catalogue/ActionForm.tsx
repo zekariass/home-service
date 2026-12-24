@@ -65,6 +65,41 @@ export function RetryNotice({ locale, pending }: { locale: Locale; pending: bool
 }
 
 /**
+ * The inside of an ActionForm: the hidden fields, the fields (disabled while the action runs or
+ * while a retry is owed, so a retry can only repeat the attempt), the problem and the retry notice.
+ */
+export function ActionFormFields({
+  locale,
+  hidden,
+  pending,
+  frozen,
+  outcome,
+  children,
+  problemExtra,
+}: {
+  locale: Locale;
+  hidden: { readonly [name: string]: string | number };
+  pending: boolean;
+  frozen: boolean;
+  outcome: ActionOutcome;
+  children: (state: { pending: boolean; outcome: ActionOutcome }) => ReactNode;
+  problemExtra?: (outcome: ActionOutcome) => ReactNode;
+}) {
+  return (
+    <>
+      {Object.entries(hidden).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={String(value)} />
+      ))}
+      <fieldset disabled={pending || frozen} className={styles.contents}>
+        {children({ pending: pending || frozen, outcome })}
+      </fieldset>
+      <ProblemBanner locale={locale} outcome={outcome} testRun={problemExtra?.(outcome)} />
+      {frozen ? <RetryNotice locale={locale} pending={pending} /> : null}
+    </>
+  );
+}
+
+/**
  * A form that runs one of the screen's server actions: it adds the action's Idempotency-Key and
  * the version's identity, lockVersion and market as hidden fields, disables itself while the
  * action runs or while a retry is owed, and shows the API's refusal as a translated message with
@@ -89,14 +124,9 @@ export function ActionForm({
   const { outcome, pending, frozen, send } = useAttempt(action);
   return (
     <form className={className ?? styles.subRows} action={(formData) => send(fieldsOf(formData))}>
-      {Object.entries(hidden).map(([name, value]) => (
-        <input key={name} type="hidden" name={name} value={String(value)} />
-      ))}
-      <fieldset disabled={pending || frozen} className={styles.contents}>
-        {children({ pending: pending || frozen, outcome })}
-      </fieldset>
-      <ProblemBanner locale={locale} outcome={outcome} testRun={problemExtra?.(outcome)} />
-      {frozen ? <RetryNotice locale={locale} pending={pending} /> : null}
+      <ActionFormFields locale={locale} hidden={hidden} pending={pending} frozen={frozen} outcome={outcome} problemExtra={problemExtra}>
+        {children}
+      </ActionFormFields>
     </form>
   );
 }
