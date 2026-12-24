@@ -178,7 +178,7 @@ public class InvoiceEntity extends MarketScopedEntity {
 		return amount;
 	}
 
-	/** What is still owed: the total less credit notes and payments. Negative if more was paid. */
+	/** What is still owed: the total less credit notes and payments; never negative. */
 	public Money balance() {
 		return this.total.minus(this.credited).minus(this.paid);
 	}

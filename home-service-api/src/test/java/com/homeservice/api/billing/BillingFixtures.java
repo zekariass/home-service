@@ -40,6 +40,14 @@ public final class BillingFixtures {
 
 	public static final ZoneId ADDIS_ABABA = ZoneId.of("Africa/Addis_Ababa");
 
+	/** The seeded Uganda market (markets module migrations), whose currency, UGX, has no decimals. */
+	public static final UUID UGANDA = UUID.fromString("01a2a257-e901-71c7-8714-5553c9e209db");
+
+	public static final ZoneId KAMPALA = ZoneId.of("Africa/Kampala");
+
+	/** Illustrative price of one visit in Uganda. */
+	public static final Money UGANDA_VISIT_PRICE = Money.of("85000", "UGX");
+
 	/** The payer of the fixtures' agreements (a fake ID). */
 	public static final UUID PAYER = UUID.fromString("01a2a257-0000-7000-8000-0000000b111e");
 
@@ -77,11 +85,26 @@ public final class BillingFixtures {
 		MarketScope.run(ETHIOPIA, operation);
 	}
 
+	public static <T> T inUganda(Supplier<T> operation) {
+		return MarketScope.call(UGANDA, operation);
+	}
+
 	/** A one-time order of one 4-hour visit at 09:00 on {@code date}. */
 	public AgreementView oneTimeOrder(LocalDate date, UUID payer) {
 		return create(new NewAgreement(UuidV7.next(), 1, AgreementKind.ONE_TIME_ORDER, payer, UuidV7.next(), null,
 				policyKey(), ADDIS_ABABA, new ScheduleRule.OneTime(date, LocalTime.of(9, 0), Duration.ofHours(4)),
 				VISIT_PRICE, null));
+	}
+
+	/** A one-time order in Uganda of one 4-hour visit at 09:00 on {@code date}, at {@link #UGANDA_VISIT_PRICE}. */
+	public AgreementView oneTimeOrderInUganda(LocalDate date) {
+		NewAgreement agreement = new NewAgreement(UuidV7.next(), 1, AgreementKind.ONE_TIME_ORDER, PAYER, UuidV7.next(),
+				null, policyKey(), KAMPALA, new ScheduleRule.OneTime(date, LocalTime.of(9, 0), Duration.ofHours(4)),
+				UGANDA_VISIT_PRICE, null);
+		AgreementView created = inUganda(
+				() -> this.agreements.createFromAcceptedOffer(agreement, Actor.customer(PAYER.toString()), "customer-app"));
+		this.agreementIds.add(created.id());
+		return created;
 	}
 
 	/** A recurring plan on Monday, Wednesday and Friday at 09:00, from {@code startsOn} for {@code weeks} weeks. */

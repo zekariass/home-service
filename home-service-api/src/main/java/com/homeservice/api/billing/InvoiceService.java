@@ -31,6 +31,8 @@ import com.homeservice.api.billing.persistence.InvoiceRepository;
 import com.homeservice.api.billing.persistence.NumberSeriesEntity;
 import com.homeservice.api.billing.persistence.PaymentAllocationEntity;
 import com.homeservice.api.billing.persistence.PaymentAllocationRepository;
+import com.homeservice.api.billing.persistence.PaymentReceipts;
+import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.shared.id.UuidV7;
@@ -65,7 +67,8 @@ import com.homeservice.api.shared.timers.Timers;
  * <p>
  * Every status change goes through the invoice transition table ({@code InvoiceLifecycle}) with
  * its status history and an {@link InvoiceStatusChanged} event. Settling, voiding or writing off
- * an invoice cancels its timers.
+ * an invoice cancels its timers, after the change commits ({@code InvoiceTimerCancellation}), so a
+ * payment never waits for a timer that is running, nor a timer for a payment.
  * <p>
  * <b>Ledger.</b> Nothing here posts to the ledger. The ledger has no receivable account (P0.27) and
  * its revenue treatment is an open question; the payment module posts {@code payment-received}
@@ -116,18 +119,25 @@ public class InvoiceService {
 
 	private final BillingProperties properties;
 
+	private final PaymentReceipts receipts;
+
+	private final MarketService markets;
+
 	private final Clock clock;
 
 	InvoiceService(InvoiceRepository invoices, InvoiceLineRepository lines, CreditNoteRepository creditNotes,
-			PaymentAllocationRepository allocations, InvoiceNumbering numbering, AgreementService agreements,
-			CurrencyDefinitions currencies, StatusHistory history, AuditLog auditLog, Timers timers,
-			ApplicationEventPublisher events, BillingProperties properties, Clock clock) {
+			PaymentAllocationRepository allocations, PaymentReceipts receipts, InvoiceNumbering numbering,
+			AgreementService agreements, MarketService markets, CurrencyDefinitions currencies, StatusHistory history,
+			AuditLog auditLog, Timers timers, ApplicationEventPublisher events, BillingProperties properties,
+			Clock clock) {
 		this.invoices = invoices;
 		this.lines = lines;
 		this.creditNotes = creditNotes;
 		this.allocations = allocations;
+		this.receipts = receipts;
 		this.numbering = numbering;
 		this.agreements = agreements;
+		this.markets = markets;
 		this.currencies = currencies;
 		this.history = history;
 		this.auditLog = auditLog;
@@ -146,8 +156,8 @@ public class InvoiceService {
 	 * @param actor staff, or the system for a module's automatic charge
 	 * @throws com.homeservice.api.scheduling.agreement.AgreementNotFoundException if the market has
 	 * no such agreement
-	 * @throws BillingRefusedException without lines, with lines in several currencies, or for another
-	 * actor
+	 * @throws BillingRefusedException without lines, with lines in several currencies or in another
+	 * currency than the market's, or for another actor
 	 * @throws ArithmeticException if an amount is finer than its currency allows
 	 */
 	@Transactional
@@ -165,6 +175,7 @@ public class InvoiceService {
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if it is not a draft
 	 * or the actor may not issue
 	 * @throws InvoiceNumberingNotConfiguredException if the market has no invoice number series
+	 * @throws BillingRefusedException ({@code ZERO_TOTAL}) if it charges nothing
 	 */
 	@Transactional
 	public InvoiceView issue(UUID invoiceId, Actor actor, String source) {
@@ -191,6 +202,12 @@ public class InvoiceService {
 			throw new BillingRefusedException(BillingRefusedException.Reason.NO_LINES, "An invoice needs a line");
 		}
 		String currencyCode = newLines.getFirst().unitAmount().currency();
+		// An agreement's invoices are in its market's currency, as its price is (BillingService),
+		// so that its balance is the sum of its invoices.
+		if (!currencyCode.equals(this.markets.currentMarket().defaultCurrency().code())) {
+			throw new BillingRefusedException(BillingRefusedException.Reason.CURRENCY_NOT_MARKET_CURRENCY,
+					"An invoice is in its market's currency");
+		}
 		CurrencyDefinition currency = this.currencies.require(currencyCode);
 		Money total = Money.zero(currencyCode);
 		for (NewInvoiceLine line : newLines) {
@@ -222,13 +239,26 @@ public class InvoiceService {
 			Actor actor, String source) {
 		TransitionResult<InvoiceStatus, InvoiceEvent> result = InvoiceLifecycle.TABLE.apply(invoice.getStatus(),
 				InvoiceEvent.ISSUE, actor, InvoiceLifecycle.Context.NONE);
+		// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 12): what an
+		// invoice charging nothing (a free or fully discounted visit) becomes is not decided. It could
+		// not be settled by a payment, so it is refused rather than left owed.
+		if (!invoice.getTotal().isPositive()) {
+			throw new BillingRefusedException(BillingRefusedException.Reason.ZERO_TOTAL,
+					"An invoice charging nothing is not issued");
+		}
 		Instant issuedAt = now();
 		Instant dueAt = BillingPeriods.dueAt(issuedAt, serviceStart, this.properties.paymentTerms());
-		NumberSeriesEntity.TakenNumber number = this.numbering.take(DocumentSeries.INVOICE);
-		invoice.issue(number, issuedAt, dueAt, dueAt.plus(this.properties.gracePeriod()));
-		store(invoice, result, source, null);
-		this.events.publishEvent(new InvoiceIssued(UuidV7.next(), MarketScope.require(), invoice.id(),
-				invoice.getAgreementId(), invoice.getKind(), dueAt));
+		Instant overdueAt = dueAt.plus(this.properties.gracePeriod());
+		invoice.moveTo(result.to());
+		UUID marketId = MarketScope.require();
+		this.history.recordTransition(BillingRecords.INVOICE, invoice.id(), marketId, result, source, null, issuedAt);
+		schedulePaymentTimers(invoice.id(), issuedAt, dueAt, overdueAt);
+		this.events.publishEvent(new InvoiceStatusChanged(UuidV7.next(), marketId, invoice.id(),
+				invoice.getAgreementId(), result.from(), result.to(), result.event()));
+		this.events.publishEvent(new InvoiceIssued(UuidV7.next(), marketId, invoice.id(), invoice.getAgreementId(),
+				invoice.getKind(), dueAt));
+		// The number last: the market's series stays locked from here until the transaction ends.
+		invoice.issue(this.numbering.take(DocumentSeries.INVOICE), issuedAt, dueAt, overdueAt);
 		return result;
 	}
 
@@ -239,15 +269,19 @@ public class InvoiceService {
 	 * credits, placement gap credits and corrections. It takes {@code amount} off what the invoice
 	 * owes, gets the next number of the market's credit-note series, and is audited. An unpaid
 	 * invoice credited in full becomes void; one with nothing left owed after a payment becomes paid.
+	 * A credit note reduces only what is still owed: it is at most the invoice's balance, so paid and
+	 * credited never add up to more than the total.
 	 * <p>
 	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open questions 5 and 6):
-	 * whether credit notes above a threshold need maker-checker approval (Design §9.2 names refunds
-	 * above a threshold) is not decided; built without approval, for staff and the system only. A
-	 * credit note on a paid invoice leaves a negative balance, money owed back to the customer; how it
-	 * is paid back (the refund flow, P0.28 and later) is not built here.
-	 * @param amount positive, in the invoice's currency, at most what is not yet credited
-	 * @throws BillingRefusedException if the invoice is not issued (or is void or written off), the
-	 * amount is in another currency or more than its uncredited total, or the actor may not
+	 * credit notes here never touch money already paid, so they refund nothing; whether they still
+	 * need maker-checker approval above a threshold is not decided (built: staff and the system,
+	 * audited, without approval). Crediting or refunding money already paid (a partial refund of a
+	 * paid invoice, Design §10.7, §10.11) waits for the refund flow with maker-checker approval above
+	 * a threshold (Design §9.2; P1.D4) and is refused here.
+	 * @param amount positive, in the invoice's currency, at most what the invoice still owes
+	 * @throws BillingRefusedException if the invoice owes nothing or is not issued (a draft, paid,
+	 * void or written off), the amount is in another currency or more than the invoice still owes,
+	 * or the actor may not
 	 * @throws IllegalArgumentException if the amount is not positive
 	 * @throws ArithmeticException if the amount is finer than its currency allows
 	 */
@@ -266,19 +300,20 @@ public class InvoiceService {
 			throw new IllegalArgumentException("A credit note's amount must be positive");
 		}
 		amount.requireAligned(currency);
-		if (invoice.getCredited().plus(amount).isGreaterThan(invoice.getTotal())) {
+		if (amount.isGreaterThan(invoice.balance())) {
 			throw new BillingRefusedException(BillingRefusedException.Reason.CREDIT_EXCEEDS_INVOICE,
-					"Credit notes cannot add up to more than the invoice");
+					"A credit note is at most what the invoice still owes");
 		}
+		invoice.recordCredit(amount, currency);
+		if (!invoice.balance().isPositive()) {
+			boolean anythingPaid = invoice.getPaid().isPositive();
+			apply(invoice, anythingPaid ? InvoiceEvent.SETTLE : InvoiceEvent.CANCEL_BY_CREDIT, actor, source,
+					"credit note " + reason.name(), new InvoiceLifecycle.Context(true, anythingPaid));
+		}
+		// The number last: the market's credit-note series stays locked until the transaction ends.
 		NumberSeriesEntity.TakenNumber number = this.numbering.take(DocumentSeries.CREDIT_NOTE);
 		CreditNoteEntity note = this.creditNotes
 			.save(new CreditNoteEntity(invoice.id(), number, reason, amount, currency, now(), actor, source));
-		invoice.recordCredit(amount, currency);
-		if (invoice.getStatus() != InvoiceStatus.PAID && !invoice.balance().isPositive()) {
-			boolean anythingPaid = invoice.getPaid().isPositive();
-			apply(invoice, anythingPaid ? InvoiceEvent.SETTLE : InvoiceEvent.CANCEL_BY_CREDIT, actor, source,
-					"credit-note " + note.getNumber(), new InvoiceLifecycle.Context(true, anythingPaid));
-		}
 		UUID marketId = MarketScope.require();
 		this.auditLog.append(new AuditRecord(actor, "billing.credit-note.issued", BillingRecords.CREDIT_NOTE,
 				note.id().toString(), marketId, auditDetails(invoice, Map.of("creditNoteNumber", note.getNumber(),
@@ -312,24 +347,38 @@ public class InvoiceService {
 	/**
 	 * Allocates one confirmed payment across one or several invoices of one payer (Design §10.11),
 	 * share by share. Each invoice becomes partly paid, or paid when nothing is left owed (which
-	 * cancels its reminder timers). Called by the payment module (P0.28) when a payment succeeds, or
-	 * by finance for a bank transfer. The invoices are locked, in ID order, until the transaction
-	 * ends.
+	 * cancels its reminder timers). Called by the payment module (P0.28) when a payment succeeds.
 	 * <p>
-	 * Idempotent per payment: allocating the same payment again with the same shares returns the
-	 * first allocation; with other shares it is refused.
-	 * @param actor the gateway, the system or staff
+	 * <b>Once per payment.</b> The payment's receipt is stored first, unique per market and payment
+	 * ({@code payment_receipts}). Allocating the same payment again, even concurrently, waits for the
+	 * first allocation to end; then the same payment with the same shares returns the first
+	 * allocation, and with other shares or another amount it is refused. Then the invoices are locked,
+	 * in ID order, until the transaction ends.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 13): staff
+	 * recording a payment by hand (a bank transfer) is a manual payment-status change, which needs an
+	 * audit entry and maker-checker approval (Design §9.2); the threshold is not decided. Until that
+	 * flow exists, staff are refused: only the gateway and the system allocate.
+	 * @param actor the gateway or the system
 	 * @throws InvoiceNotFoundException if the market has no invoice of a share
 	 * @throws BillingRefusedException if an invoice does not accept payments, a share is more than
 	 * its invoice still owes (overpayment, open question 7), the invoices have different payers or
-	 * currencies, the payment is already allocated differently, or the actor may not
+	 * currencies, the payment is already allocated differently, or the actor is not the gateway or
+	 * the system
 	 * @throws ArithmeticException if an amount is finer than its currency allows
 	 */
 	@Transactional
 	public List<PaymentAllocationView> allocatePayment(PaymentToAllocate payment, Actor actor, String source) {
-		if (actor.type() == ActorType.CUSTOMER || actor.type() == ActorType.PROVIDER) {
+		if (actor.type() != ActorType.GATEWAY && actor.type() != ActorType.SYSTEM) {
 			throw new BillingRefusedException(BillingRefusedException.Reason.ACTOR_NOT_ALLOWED,
-					"Payments are allocated by the gateway, the system or staff");
+					"Payments are allocated by the gateway or the system");
+		}
+		CurrencyDefinition currency = this.currencies.require(payment.amount().currency());
+		payment.amount().requireAligned(currency);
+		Instant now = now();
+		// The receipt first: a concurrent allocation of the same payment waits here for this one.
+		if (!this.receipts.insertIfAbsent(payment.paymentId(), payment.amount(), now, actor, source)) {
+			return sameAllocation(payment);
 		}
 		List<UUID> invoiceIds = payment.shares().stream().map(PaymentToAllocate.Share::invoiceId).toList();
 		List<InvoiceEntity> lockedInvoices = this.invoices.lockAll(invoiceIds);
@@ -340,13 +389,6 @@ public class InvoiceService {
 				throw new InvoiceNotFoundException(invoiceId);
 			}
 		}
-		// After the locks: a repeat that waited for the first allocation sees it now.
-		List<PaymentAllocationEntity> existing = this.allocations.findByPaymentIdOrderByInvoiceId(payment.paymentId());
-		if (!existing.isEmpty()) {
-			return sameAllocation(existing, payment);
-		}
-		CurrencyDefinition currency = this.currencies.require(payment.amount().currency());
-		payment.amount().requireAligned(currency);
 		UUID payer = byId.get(invoiceIds.getFirst()).getPayerCustomerId();
 		for (PaymentToAllocate.Share share : payment.shares()) {
 			InvoiceEntity invoice = byId.get(share.invoiceId());
@@ -366,7 +408,6 @@ public class InvoiceService {
 						"A share is more than the invoice still owes");
 			}
 		}
-		Instant now = now();
 		List<PaymentAllocationView> allocated = new ArrayList<>();
 		for (PaymentToAllocate.Share share : payment.shares()) {
 			InvoiceEntity invoice = byId.get(share.invoiceId());
@@ -388,13 +429,16 @@ public class InvoiceService {
 		return allocated;
 	}
 
-	private List<PaymentAllocationView> sameAllocation(List<PaymentAllocationEntity> existing,
-			PaymentToAllocate payment) {
+	/** The payment was received before: its allocation if it is the same, refused otherwise. */
+	private List<PaymentAllocationView> sameAllocation(PaymentToAllocate payment) {
+		PaymentReceipts.Receipt receipt = this.receipts.find(payment.paymentId())
+			.orElseThrow(() -> new IllegalStateException("Payment " + payment.paymentId() + " has no receipt"));
+		List<PaymentAllocationEntity> existing = this.allocations.findByPaymentIdOrderByInvoiceId(payment.paymentId());
 		Map<UUID, Money> asked = new HashMap<>();
 		payment.shares().forEach(share -> asked.put(share.invoiceId(), share.amount()));
 		Map<UUID, Money> stored = new HashMap<>();
 		existing.forEach(allocation -> stored.put(allocation.getInvoiceId(), allocation.getAmount()));
-		if (!asked.equals(stored) || !existing.getFirst().getPaymentAmount().equals(payment.amount())) {
+		if (!asked.equals(stored) || !receipt.amount().equals(payment.amount())) {
 			throw new BillingRefusedException(BillingRefusedException.Reason.PAYMENT_ALREADY_ALLOCATED,
 					"Payment " + payment.paymentId() + " is already allocated differently");
 		}
@@ -410,6 +454,25 @@ public class InvoiceService {
 	@Transactional(readOnly = true)
 	public InvoiceView get(UUID invoiceId) {
 		return view(entity(invoiceId));
+	}
+
+	/**
+	 * An invoice with its lines, its credit notes and its payments, read together, so its amounts
+	 * and lists agree.
+	 * @throws InvoiceNotFoundException if the current market has none with this ID
+	 */
+	@Transactional(readOnly = true)
+	public InvoiceDocument document(UUID invoiceId) {
+		InvoiceEntity invoice = entity(invoiceId);
+		return new InvoiceDocument(view(invoice),
+				this.creditNotes.findByInvoiceIdOrderByNumberSequence(invoiceId)
+					.stream()
+					.map(BillingViews::creditNote)
+					.toList(),
+				this.allocations.findByInvoiceIdOrderByAllocatedAtAscIdAsc(invoiceId)
+					.stream()
+					.map(BillingViews::allocation)
+					.toList());
 	}
 
 	/** An agreement's invoices with their lines, oldest first. */
@@ -499,7 +562,7 @@ public class InvoiceService {
 
 	/**
 	 * Applies an event of the invoice table, with its history, side effects and event. Every
-	 * invoice status change but issuing goes through here (issuing stores its number first).
+	 * invoice status change but issuing ({@link #issueDraft}) goes through here.
 	 */
 	TransitionResult<InvoiceStatus, InvoiceEvent> apply(InvoiceEntity invoice, InvoiceEvent event, Actor actor,
 			String source, @Nullable String reason, InvoiceLifecycle.Context context) {
@@ -515,14 +578,12 @@ public class InvoiceService {
 		UUID marketId = MarketScope.require();
 		this.history.recordTransition(BillingRecords.INVOICE, invoice.id(), marketId, result, source, reason, now());
 		for (SideEffect sideEffect : result.sideEffects()) {
-			if (sideEffect.equals(InvoiceLifecycle.SCHEDULE_PAYMENT_TIMERS)) {
-				schedulePaymentTimers(invoice);
-			}
-			else if (sideEffect.equals(InvoiceLifecycle.CANCEL_PAYMENT_TIMERS)) {
-				cancelPaymentTimers(invoice);
-			}
-			else {
-				throw new IllegalStateException("Unknown side effect " + sideEffect);
+			// The one side effect of these rows, cancelling the payment timers, runs after commit
+			// from the InvoiceStatusChanged event (InvoiceTimerCancellation): cancelling here would lock
+			// the timer rows while the invoice is locked, the opposite order of a running timer
+			// handler, and the two could deadlock. Scheduling them is issuing's (issueDraft).
+			if (!sideEffect.equals(InvoiceLifecycle.CANCEL_PAYMENT_TIMERS)) {
+				throw new IllegalStateException("Unexpected side effect " + sideEffect + " outside issuing");
 			}
 		}
 		this.events.publishEvent(new InvoiceStatusChanged(UuidV7.next(), marketId, invoice.id(),
@@ -531,30 +592,35 @@ public class InvoiceService {
 
 	/**
 	 * The reminders before the due date (each offset whose time is still ahead), the due date, and
-	 * the end of the grace period. Due times come from the stored invoice, so the keys are stable.
+	 * the end of the grace period. Due times are the ones stored on the invoice, so the keys are
+	 * stable.
 	 */
-	private void schedulePaymentTimers(InvoiceEntity invoice) {
-		TimerTarget target = TimerTarget.of(BillingRecords.INVOICE, invoice.id());
-		Instant issuedAt = Objects.requireNonNull(invoice.getIssuedAt());
-		Instant dueAt = Objects.requireNonNull(invoice.getDueAt());
+	private void schedulePaymentTimers(UUID invoiceId, Instant issuedAt, Instant dueAt, Instant overdueAt) {
+		TimerTarget target = TimerTarget.of(BillingRecords.INVOICE, invoiceId);
 		int reminder = 1;
 		for (Duration offset : this.properties.reminderOffsets()) {
 			Instant at = dueAt.minus(offset);
 			if (at.isAfter(issuedAt)) {
 				this.timers.schedule(TimerRequest.of(target, REMIND_ACTION, at)
 					.withPayload(Map.of(REMINDER, Integer.toString(reminder)))
-					.withIdempotencyKey(REMIND_ACTION + ":" + invoice.id() + ":" + reminder));
+					.withIdempotencyKey(REMIND_ACTION + ":" + invoiceId + ":" + reminder));
 			}
 			reminder++;
 		}
 		this.timers.schedule(
-				TimerRequest.of(target, DUE_ACTION, dueAt).withIdempotencyKey(DUE_ACTION + ":" + invoice.id()));
-		this.timers.schedule(TimerRequest.of(target, OVERDUE_ACTION, Objects.requireNonNull(invoice.getOverdueAt()))
-			.withIdempotencyKey(OVERDUE_ACTION + ":" + invoice.id()));
+				TimerRequest.of(target, DUE_ACTION, dueAt).withIdempotencyKey(DUE_ACTION + ":" + invoiceId));
+		this.timers.schedule(TimerRequest.of(target, OVERDUE_ACTION, overdueAt)
+			.withIdempotencyKey(OVERDUE_ACTION + ":" + invoiceId));
 	}
 
-	private void cancelPaymentTimers(InvoiceEntity invoice) {
-		TimerTarget target = TimerTarget.of(BillingRecords.INVOICE, invoice.id());
+	/**
+	 * Cancels an invoice's reminder, due and overdue timers: after a change that settled, voided or
+	 * wrote it off has committed ({@code InvoiceTimerCancellation}). A timer that fired in between
+	 * found the invoice in a status it ignores.
+	 */
+	@Transactional
+	void cancelPaymentTimers(UUID invoiceId) {
+		TimerTarget target = TimerTarget.of(BillingRecords.INVOICE, invoiceId);
 		for (String action : List.of(REMIND_ACTION, DUE_ACTION, OVERDUE_ACTION)) {
 			this.timers.cancel(target, action);
 		}

@@ -8,7 +8,9 @@ import static com.homeservice.api.billing.BillingFixtures.STAFF;
 import static com.homeservice.api.billing.BillingFixtures.inEthiopia;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -131,6 +133,49 @@ class InvoiceCorrectionIntegrationTest {
 			.hasMessageContaining("append-only");
 		assertThatThrownBy(() -> update("UPDATE invoices SET credited_amount = 0 WHERE id = :id", issued.id()))
 			.hasMessageContaining("never taken back");
+		// Never more paid and credited than the total, even from SQL.
+		assertThatThrownBy(() -> update("UPDATE invoices SET paid_amount = 700 WHERE id = :id", issued.id()))
+			.hasMessageContaining("check constraint");
+	}
+
+	@Test
+	void theDatabaseIssuesOnlyADraftThatChargesSomething() {
+		InvoiceView free = draftOf(NewInvoiceLine.of(InvoiceItem.OVERTIME, Money.zero("ETB")));
+		assertThatThrownBy(() -> update(RAW_ISSUE, free.id())).hasMessageContaining("charging nothing");
+
+		InvoiceView discarded = draft("100.00");
+		inEthiopia(() -> this.invoices.discard(discarded.id(), STAFF, "admin-console", null));
+		assertThatThrownBy(() -> update(RAW_ISSUE.replace("status = 'ISSUED', ", ""), discarded.id()))
+			.hasMessageContaining("only a draft is issued");
+		assertThatThrownBy(() -> update("""
+				INSERT INTO invoice_lines (id, market_id, invoice_id, line_number, item, quantity, unit_amount,
+				    unit_currency, amount, amount_currency, version, created_at, updated_at)
+				VALUES (gen_random_uuid(), '%s', :id, 2, 'OVERTIME', 1, 10, 'ETB', 10, 'ETB', 0, now(), now())
+				""".formatted(ETHIOPIA), discarded.id()))
+			.hasMessageContaining("lines cannot be added");
+	}
+
+	/** Review S6, open question 12: an invoice charging nothing could never be paid, so it is not issued. */
+	@Test
+	void anInvoiceChargingNothingIsNotIssued() {
+		InvoiceView free = draftOf(NewInvoiceLine.of(InvoiceItem.OVERTIME, Money.zero("ETB")));
+
+		assertThatThrownBy(() -> inEthiopia(() -> this.invoices.issue(free.id(), STAFF, "admin-console")))
+			.isInstanceOfSatisfying(BillingRefusedException.class,
+					refused -> assertThat(refused.reason()).isEqualTo(BillingRefusedException.Reason.ZERO_TOTAL));
+		InvoiceView after = inEthiopia(() -> this.invoices.get(free.id()));
+		assertThat(after.status()).isEqualTo(InvoiceStatus.DRAFT);
+		assertThat(after.number()).isNull();
+		assertThat(scheduledTimers(free.id())).isZero();
+	}
+
+	/** Review M3: an agreement's invoices are in its market's currency. */
+	@Test
+	void anInvoiceInAnotherCurrencyThanTheMarketsIsRefused() {
+		assertThatThrownBy(() -> draftOf(NewInvoiceLine.of(InvoiceItem.OVERTIME, Money.of("10.00", "USD"))))
+			.isInstanceOfSatisfying(BillingRefusedException.class, refused -> assertThat(refused.reason())
+				.isEqualTo(BillingRefusedException.Reason.CURRENCY_NOT_MARKET_CURRENCY));
+		assertThat(inEthiopia(() -> this.invoices.findByAgreement(this.order.id()))).isEmpty();
 	}
 
 	@Test
@@ -142,7 +187,8 @@ class InvoiceCorrectionIntegrationTest {
 		assertThat(after.status()).isEqualTo(InvoiceStatus.VOID);
 		assertThat(after.balance().isZero()).isTrue();
 		assertThat(after.number()).isEqualTo(issued.number());
-		assertThat(scheduledTimers(issued.id())).isZero();
+		// After the credit note commits (InvoiceTimerCancellation).
+		await().atMost(Duration.ofSeconds(20)).until(() -> scheduledTimers(issued.id()) == 0);
 	}
 
 	@Test
@@ -155,16 +201,28 @@ class InvoiceCorrectionIntegrationTest {
 		assertThat(inEthiopia(() -> this.invoices.get(issued.id())).status()).isEqualTo(InvoiceStatus.PAID);
 	}
 
+	/** Review S2, open question 6: credit against money already paid waits for the refund flow. */
 	@Test
-	void aCreditNoteOnAPaidInvoiceLeavesMoneyOwedBack() {
-		InvoiceView issued = issued("600.00");
+	void aCreditNoteNeverTouchesMoneyAlreadyPaid() {
+		InvoiceView partly = issued("600.00");
 		inEthiopia(() -> this.invoices.allocatePayment(
-				PaymentToAllocate.toOne(UuidV7.next(), issued.id(), Money.of("600.00", "ETB")), GATEWAY, "fake-gateway"));
-		inEthiopia(() -> this.invoices.issueCreditNote(issued.id(), CreditNoteReason.PARTIAL_REFUND,
-				Money.of("100.00", "ETB"), STAFF, "admin-console"));
-		InvoiceView after = inEthiopia(() -> this.invoices.get(issued.id()));
-		assertThat(after.status()).isEqualTo(InvoiceStatus.PAID);
-		assertThat(after.balance()).isEqualTo(Money.of("-100.00", "ETB"));
+				PaymentToAllocate.toOne(UuidV7.next(), partly.id(), Money.of("400.00", "ETB")), GATEWAY, "fake-gateway"));
+		assertThatThrownBy(() -> inEthiopia(() -> this.invoices.issueCreditNote(partly.id(),
+				CreditNoteReason.PARTIAL_REFUND, Money.of("200.01", "ETB"), STAFF, "admin-console")))
+			.isInstanceOfSatisfying(BillingRefusedException.class, refused -> assertThat(refused.reason())
+				.isEqualTo(BillingRefusedException.Reason.CREDIT_EXCEEDS_INVOICE));
+
+		InvoiceView paid = issued("600.00");
+		inEthiopia(() -> this.invoices.allocatePayment(
+				PaymentToAllocate.toOne(UuidV7.next(), paid.id(), Money.of("600.00", "ETB")), GATEWAY, "fake-gateway"));
+		assertThatThrownBy(() -> inEthiopia(() -> this.invoices.issueCreditNote(paid.id(),
+				CreditNoteReason.PARTIAL_REFUND, Money.of("100.00", "ETB"), STAFF, "admin-console")))
+			.isInstanceOfSatisfying(BillingRefusedException.class, refused -> assertThat(refused.reason())
+				.isEqualTo(BillingRefusedException.Reason.CREDIT_NOTE_NOT_ACCEPTED));
+
+		assertThat(inEthiopia(() -> this.invoices.creditNotes(partly.id()))).isEmpty();
+		assertThat(inEthiopia(() -> this.invoices.creditNotes(paid.id()))).isEmpty();
+		assertThat(inEthiopia(() -> this.invoices.get(paid.id())).balance().isZero()).isTrue();
 	}
 
 	@Test
@@ -203,10 +261,19 @@ class InvoiceCorrectionIntegrationTest {
 		assertThat(discarded.number()).isNull();
 	}
 
+	/** Issues an invoice by SQL alone, past the service (the database's own rules). */
+	static final String RAW_ISSUE = """
+			UPDATE invoices SET status = 'ISSUED', number = 'INV-RAW-' || left(id::text, 8),
+			    number_sequence = 999999999, issued_at = now(), due_at = now(), overdue_at = now()
+			WHERE id = :id
+			""";
+
 	private InvoiceView draft(String amount) {
-		return inEthiopia(() -> this.invoices.createDraft(this.order.id(),
-				List.of(NewInvoiceLine.of(InvoiceItem.OVERTIME, Money.of(amount, "ETB"))),
-				STAFF, "admin-console"));
+		return draftOf(NewInvoiceLine.of(InvoiceItem.OVERTIME, Money.of(amount, "ETB")));
+	}
+
+	private InvoiceView draftOf(NewInvoiceLine line) {
+		return inEthiopia(() -> this.invoices.createDraft(this.order.id(), List.of(line), STAFF, "admin-console"));
 	}
 
 	private InvoiceView issued(String amount) {

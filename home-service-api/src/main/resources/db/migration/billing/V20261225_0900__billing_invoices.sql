@@ -62,7 +62,8 @@ CREATE TABLE billing_number_series (
     UNIQUE (market_id, series)
 );
 
--- A series only moves forward, one number at a time, and keeps its identity.
+-- A series never moves back and keeps its identity. The application takes one number at a time;
+-- a jump forward stays possible, for a migration that starts a series at a decided number (D6).
 CREATE FUNCTION billing_number_series_check_update() RETURNS trigger
     LANGUAGE plpgsql
 AS $$
@@ -176,9 +177,10 @@ CREATE TABLE invoices (
     -- A draft has no number; every other status but VOID (a discarded draft) has one.
     CHECK (status <> 'DRAFT' OR number IS NULL),
     CHECK (status IN ('DRAFT', 'VOID') OR number IS NOT NULL),
-    CHECK (credited_amount <= total_amount),
-    -- Never more paid than is owed after credit notes (overpayment is an open question).
-    CHECK (paid_amount <= total_amount - credited_amount OR status = 'PAID')
+    -- Never more paid and credited than the total: a credit note reduces only what is still owed,
+    -- and a payment pays at most that (overpayment and credit against paid money are open
+    -- questions 6 and 7). The balance is never negative.
+    CHECK (paid_amount + credited_amount <= total_amount)
 );
 CREATE INDEX invoices_market_agreement ON invoices (market_id, agreement_id, created_at);
 CREATE INDEX invoices_market_status ON invoices (market_id, status);
@@ -190,6 +192,25 @@ AS $$
 BEGIN
     IF OLD.number IS NULL THEN
         -- A draft: issuing fills in the number and dates; nothing else may change but the status.
+        IF NEW.number IS NOT NULL THEN
+            -- Issuing: only a draft (not a discarded one), charging something, its total the sum of
+            -- its lines, all in its currency.
+            IF OLD.status <> 'DRAFT' THEN
+                RAISE EXCEPTION 'invoice %: only a draft is issued, not one that is %', OLD.id, OLD.status
+                    USING ERRCODE = 'restrict_violation';
+            END IF;
+            IF NEW.total_amount <= 0 THEN
+                RAISE EXCEPTION 'invoice %: an invoice charging nothing is not issued', OLD.id
+                    USING ERRCODE = 'restrict_violation';
+            END IF;
+            IF NEW.total_amount IS DISTINCT FROM
+                   (SELECT sum(amount) FROM invoice_lines WHERE invoice_id = OLD.id)
+               OR EXISTS (SELECT 1 FROM invoice_lines
+                          WHERE invoice_id = OLD.id AND amount_currency <> NEW.total_currency) THEN
+                RAISE EXCEPTION 'invoice %: its total is not the sum of its lines in its currency', OLD.id
+                    USING ERRCODE = 'restrict_violation';
+            END IF;
+        END IF;
         IF (NEW.id, NEW.market_id, NEW.agreement_id, NEW.billing_schedule_id, NEW.period_number,
                 NEW.period_starts_on, NEW.period_ends_on, NEW.kind, NEW.payer_customer_id, NEW.total_amount,
                 NEW.total_currency, NEW.paid_amount, NEW.credited_amount)
@@ -279,8 +300,8 @@ CREATE FUNCTION billing_invoice_lines_check_insert() RETURNS trigger
     LANGUAGE plpgsql
 AS $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM invoices WHERE id = NEW.invoice_id AND number IS NOT NULL) THEN
-        RAISE EXCEPTION 'invoice % is issued: lines cannot be added', NEW.invoice_id
+    IF EXISTS (SELECT 1 FROM invoices WHERE id = NEW.invoice_id AND (number IS NOT NULL OR status <> 'DRAFT')) THEN
+        RAISE EXCEPTION 'invoice % is issued or void: lines cannot be added', NEW.invoice_id
             USING ERRCODE = 'restrict_violation';
     END IF;
     RETURN NEW;
@@ -329,10 +350,36 @@ CREATE TRIGGER billing_credit_notes_no_truncate
     BEFORE TRUNCATE ON credit_notes
     FOR EACH STATEMENT EXECUTE FUNCTION billing_reject_change();
 
+-- Payment receipts: one row per payment (payment module, P0.28; referenced by ID) billing has
+-- allocated, with its whole amount. Allocating a payment inserts its receipt first, so the unique
+-- key makes a payment's allocation happen once in the market even under concurrency: a concurrent
+-- allocation of the same payment waits for the first, then finds its receipt. Append-only.
+CREATE TABLE payment_receipts (
+    id                 uuid          PRIMARY KEY,
+    market_id          uuid          NOT NULL REFERENCES markets (id),
+    payment_id         uuid          NOT NULL,
+    amount             numeric(19,4) NOT NULL CHECK (amount > 0),
+    amount_currency    char(3)       NOT NULL REFERENCES currencies (code),
+    received_at        timestamptz   NOT NULL,
+    recorded_by_type   varchar(20)   NOT NULL,
+    recorded_by_id     varchar(200)  NOT NULL,
+    source             varchar(100)  NOT NULL,
+    version            bigint        NOT NULL,
+    created_at         timestamptz   NOT NULL,
+    updated_at         timestamptz   NOT NULL,
+    UNIQUE (market_id, payment_id)
+);
+
+CREATE TRIGGER billing_payment_receipts_append_only
+    BEFORE UPDATE OR DELETE ON payment_receipts
+    FOR EACH ROW EXECUTE FUNCTION billing_reject_change();
+CREATE TRIGGER billing_payment_receipts_no_truncate
+    BEFORE TRUNCATE ON payment_receipts
+    FOR EACH STATEMENT EXECUTE FUNCTION billing_reject_change();
+
 -- Payment allocations (Design §10.11: "a payment can be allocated across invoices"): which part of a
--- payment (payment module, P0.28; referenced by ID) settles which invoice. One row per payment and
--- invoice; payment_amount repeats the whole payment on each row, so allocating the same payment
--- again can be recognised as a repeat. Append-only.
+-- payment settles which invoice. One row per payment and invoice, each of a receipt; payment_amount
+-- repeats the whole payment on each row. Append-only.
 CREATE TABLE payment_allocations (
     id                     uuid          PRIMARY KEY,
     market_id              uuid          NOT NULL REFERENCES markets (id),
@@ -351,6 +398,7 @@ CREATE TABLE payment_allocations (
     updated_at             timestamptz   NOT NULL,
     UNIQUE (market_id, payment_id, invoice_id),
     FOREIGN KEY (invoice_id, market_id) REFERENCES invoices (id, market_id),
+    FOREIGN KEY (market_id, payment_id) REFERENCES payment_receipts (market_id, payment_id),
     CHECK (amount_currency = payment_currency AND amount <= payment_amount)
 );
 CREATE INDEX payment_allocations_market_invoice ON payment_allocations (market_id, invoice_id);

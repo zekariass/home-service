@@ -29,6 +29,8 @@ import com.homeservice.api.scheduling.agreement.AgreementStatus;
 import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.LockReason;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
+import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.shared.events.ProcessedEvents;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
@@ -60,6 +62,15 @@ class BillingScheduleIntegrationTest {
 
 	@Autowired
 	JdbcClient jdbc;
+
+	@Autowired
+	BillingEventRecorder recorder;
+
+	@Autowired
+	AgreementActivation activation;
+
+	@Autowired
+	ProcessedEvents processed;
 
 	@Autowired
 	TestClock clock;
@@ -134,6 +145,10 @@ class BillingScheduleIntegrationTest {
 			assertThat(line.unitAmount()).isEqualTo(VISIT_PRICE);
 		});
 		assertThat(first.total()).isEqualTo(Money.of("15000.00", "ETB"));
+		// The cycle's visits generated so far are locked as invoiced (Design §15.7).
+		List<OccurrenceView> generated = inEthiopia(() -> this.agreements.occurrences(plan.id()));
+		assertThat(generated).isNotEmpty()
+			.allSatisfy(visit -> assertThat(visit.locks()).as(visit.startsAt().toString()).contains(LockReason.INVOICED));
 
 		// The second cycle starts on 6 August: issued 7 days before, at midnight in Addis Ababa.
 		Instant secondIssue = LocalDate.of(2029, 7, 30).atStartOfDay(ADDIS_ABABA).toInstant();
@@ -143,6 +158,11 @@ class BillingScheduleIntegrationTest {
 			.param("key", BillingService.ISSUE_PERIOD_ACTION + ":" + schedule.id() + ":1")
 			.query(String.class)
 			.single()).isEqualTo("SCHEDULED");
+
+		// Later cycles are issued once the agreement is confirmed.
+		pay(first);
+		await().atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.agreements.get(plan.id())).status() == AgreementStatus.ACTIVE);
 
 		this.clock.fixAt(secondIssue.plusSeconds(1));
 		await().atMost(TIMEOUT).until(() -> inEthiopia(() -> this.invoices.findByAgreement(plan.id())).size() == 2);
@@ -155,6 +175,29 @@ class BillingScheduleIntegrationTest {
 		// The plan has no third cycle: the schedule ends.
 		await().atMost(TIMEOUT)
 			.until(() -> inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow().endedAt() != null);
+	}
+
+	/** Review S4: a plan whose first invoice is unpaid is not invoiced further; paying it catches up. */
+	@Test
+	void aPlansNextCycleWaitsForItsFirstPayment() {
+		AgreementView plan = this.fixtures.plan(LocalDate.of(2029, 7, 9), 8);
+		BillingScheduleView schedule = inEthiopia(() -> this.billing.startBilling(plan.id(), "customer-app"));
+		InvoiceView first = onlyInvoice(plan);
+
+		this.clock.fixAt(schedule.nextIssueAt().plusSeconds(1));
+		String issueKey = BillingService.ISSUE_PERIOD_ACTION + ":" + schedule.id() + ":1";
+		await().atMost(TIMEOUT)
+			.until(() -> "FIRED".equals(this.jdbc.sql("SELECT status FROM shared_timer WHERE idempotency_key = :key")
+				.param("key", issueKey)
+				.query(String.class)
+				.single()));
+		assertThat(inEthiopia(() -> this.invoices.findByAgreement(plan.id()))).hasSize(1);
+		assertThat(inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow().nextPeriod()).isEqualTo(1);
+
+		pay(first);
+
+		await().atMost(TIMEOUT).until(() -> inEthiopia(() -> this.invoices.findByAgreement(plan.id())).size() == 2);
+		assertThat(inEthiopia(() -> this.invoices.findByAgreement(plan.id())).getLast().periodNumber()).isEqualTo(1);
 	}
 
 	@Test
@@ -188,6 +231,29 @@ class BillingScheduleIntegrationTest {
 
 		await().atMost(TIMEOUT)
 			.until(() -> inEthiopia(() -> this.agreements.get(order.id())).status() == AgreementStatus.ACTIVE);
+	}
+
+	/** Review N5: the first payment's event delivered again confirms nothing more. */
+	@Test
+	void aRedeliveredFirstPaymentIsProcessedOnce() {
+		AgreementView order = this.fixtures.oneTimeOrder(LocalDate.of(2029, 7, 10), PAYER);
+		inEthiopia(() -> this.billing.startBilling(order.id(), "customer-app"));
+		InvoiceView invoice = onlyInvoice(order);
+		pay(invoice);
+		await().atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.agreements.get(order.id())).status() == AgreementStatus.ACTIVE);
+		InvoiceStatusChanged paid = this.recorder.statusChangesFor(invoice.id())
+			.stream()
+			.filter(change -> change.to() == InvoiceStatus.PAID)
+			.findFirst()
+			.orElseThrow();
+		assertThat(this.processed.isProcessed(AgreementActivation.CONSUMER, paid.eventId())).isTrue();
+
+		inEthiopia(() -> this.activation.on(paid));
+
+		await().during(Duration.ofSeconds(2)).atMost(TIMEOUT).until(() -> true);
+		List<StatusHistoryEntry> history = inEthiopia(() -> this.agreements.history(order.id()));
+		assertThat(history).filteredOn(entry -> entry.event().equals(AgreementEvent.CONFIRM_PAYMENT.name())).hasSize(1);
 	}
 
 	@Test
@@ -227,6 +293,11 @@ class BillingScheduleIntegrationTest {
 			.isInstanceOfSatisfying(BillingRefusedException.class,
 					refused -> assertThat(refused.reason()).isEqualTo(BillingRefusedException.Reason.AGREEMENT_ENDED));
 		assertThat(inEthiopia(() -> this.billing.findSchedule(order.id()))).isEmpty();
+	}
+
+	private void pay(InvoiceView invoice) {
+		inEthiopia(() -> this.invoices.allocatePayment(
+				PaymentToAllocate.toOne(UuidV7.next(), invoice.id(), invoice.total()), GATEWAY, "fake-gateway"));
 	}
 
 	private InvoiceView onlyInvoice(AgreementView agreement) {

@@ -52,12 +52,16 @@ import com.homeservice.api.shared.timers.Timers;
  * the visit; the occurrence is locked as invoiced ({@link LockReason#INVOICED}).</li>
  * <li>Recurring plan: one invoice per cycle of {@code home-service.billing.plan-cycle}, charging the
  * schedule's visits in the cycle at the agreed price per visit ({@code BillingPeriods}), due before
- * the cycle's first visit.</li>
+ * the cycle's first visit. The cycle's occurrences already generated are locked as invoiced (Design
+ * §15.7), so a plan change does not regenerate them; those beyond the generation horizon are not
+ * (follow-up with scheduling).</li>
  * <li>Placement: one invoice per month from its start, of the agreed monthly fee, due before the
  * month's first shift.</li>
  * </ul>
  * Each later period is issued by a timer {@code home-service.billing.issue-lead-time} before it
- * starts, until the schedule has no more periods or the agreement ended.
+ * starts, until the schedule has no more periods or the agreement ended. A later period is issued
+ * only once the agreement is confirmed: while it still awaits its first payment, the schedule waits,
+ * and confirming the first payment issues what has come due since.
  * <p>
  * When the agreement's first invoice is paid, billing confirms the first payment on the agreement
  * (its {@code CONFIRM_PAYMENT}, or {@code START_TRIAL} for a placement), as the agreement's
@@ -68,6 +72,12 @@ import com.homeservice.api.shared.timers.Timers;
  * mid-month) are not reflected in issued invoices; credit notes or additional invoices correct them
  * by the policies (P1.R1). Whether a placement's last month is pro-rated is not decided (built: a
  * whole month).
+ * <p>
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 14): what happens
+ * to a cancelled agreement's open invoices (void them, credit them, or keep them owed, for example
+ * for a late-cancellation fee) is a business rule the design does not settle. Built: the schedule
+ * issues nothing more, and invoices already issued stay owed, with their reminders, due date and
+ * grace period.
  * <p>
  * <b>Market scope.</b> Every method works in the caller's {@link MarketScope} and never enters one.
  */
@@ -210,8 +220,13 @@ public class BillingService {
 		}
 		AgreementEvent event = (agreement.kind() == AgreementKind.PLACEMENT) ? AgreementEvent.START_TRIAL
 				: AgreementEvent.CONFIRM_PAYMENT;
-		this.agreements.transition(agreement.id(), event, Actor.system("billing"), "system",
+		AgreementView confirmed = this.agreements.transition(agreement.id(), event, Actor.system("billing"), "system",
 				"invoice " + invoice.get().getNumber() + " paid");
+		// Later periods wait for the confirmation: issue those whose time has come meanwhile.
+		this.schedules.findByAgreementId(agreement.id())
+			.flatMap(schedule -> this.schedules.lockById(schedule.id()))
+			.filter(schedule -> schedule.getEndedAt() == null)
+			.ifPresent(schedule -> issueDuePeriods(schedule, confirmed, "system"));
 	}
 
 	/**
@@ -237,7 +252,9 @@ public class BillingService {
 			}
 			if (number > 0) {
 				Instant issueAt = BillingPeriods.issueAt(period, zone, this.properties.issueLeadTime());
-				if (issueAt.isAfter(now)) {
+				// Not before the agreement is confirmed (its first invoice paid): confirmFirstPayment
+				// issues the period then, if its time has come.
+				if (issueAt.isAfter(now) || agreement.status() == AgreementStatus.AWAITING_PAYMENT) {
 					waitFor(schedule, number, issueAt);
 					return;
 				}
@@ -267,13 +284,13 @@ public class BillingService {
 				period.startsOn(), period.endsOn());
 		NewInvoiceLine line;
 		Instant serviceStart;
-		UUID occurrenceToLock = null;
+		List<UUID> occurrencesToLock = List.of();
 		switch (schedule.getCadence()) {
 			case SINGLE -> {
 				OccurrenceView occurrence = onlyOccurrence(agreement);
 				line = new NewInvoiceLine(InvoiceItem.VISIT, 1, schedule.getUnitPrice(), occurrence.id(), null);
 				serviceStart = occurrence.startsAt();
-				occurrenceToLock = occurrence.id();
+				occurrencesToLock = List.of(occurrence.id());
 			}
 			case CYCLE -> {
 				List<LocalDate> visits = BillingPeriods.slotDates(rule, period, skippedHolidays(agreement, period));
@@ -282,6 +299,7 @@ public class BillingService {
 				}
 				line = new NewInvoiceLine(InvoiceItem.VISIT, visits.size(), schedule.getUnitPrice(), null, null);
 				serviceStart = BillingPeriods.slotStart(visits.getFirst(), rule.startTime(), zone);
+				occurrencesToLock = generatedVisits(agreement, Set.copyOf(visits), zone);
 			}
 			case MONTH -> {
 				List<LocalDate> shifts = BillingPeriods.slotDates(rule, period, Set.of());
@@ -291,12 +309,23 @@ public class BillingService {
 			}
 			default -> throw new IllegalStateException("Unknown cadence " + schedule.getCadence());
 		}
+		// The locks first, and issuing (which takes the market's invoice number) last.
+		for (UUID occurrenceId : occurrencesToLock) {
+			this.agreements.lock(occurrenceId, LockReason.INVOICED);
+		}
 		InvoiceEntity draft = this.invoiceService.draft(agreement.id(), schedule.getPayerCustomerId(), invoicedPeriod,
 				List.of(line), BILLING, source);
 		this.invoiceService.issueDraft(draft, serviceStart, BILLING, source);
-		if (occurrenceToLock != null) {
-			this.agreements.lock(occurrenceToLock, LockReason.INVOICED);
-		}
+	}
+
+	/** The open occurrences already generated on the billed dates of a plan's cycle. */
+	private List<UUID> generatedVisits(AgreementView agreement, Set<LocalDate> billedDates, ZoneId zone) {
+		return this.agreements.occurrences(agreement.id())
+			.stream()
+			.filter(occurrence -> occurrence.status().isOpen())
+			.filter(occurrence -> billedDates.contains(occurrence.startsAt().atZone(zone).toLocalDate()))
+			.map(OccurrenceView::id)
+			.toList();
 	}
 
 	/** The schedule version in effect when the period starts. */

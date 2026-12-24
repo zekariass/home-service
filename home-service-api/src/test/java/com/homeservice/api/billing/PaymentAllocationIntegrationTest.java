@@ -9,16 +9,26 @@ import static com.homeservice.api.billing.BillingFixtures.inEthiopia;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.scheduling.agreement.AgreementService;
@@ -41,6 +51,9 @@ class PaymentAllocationIntegrationTest {
 
 	@Autowired
 	JdbcClient jdbc;
+
+	@Autowired
+	PlatformTransactionManager transactionManager;
 
 	@Autowired
 	TestClock clock;
@@ -130,7 +143,8 @@ class PaymentAllocationIntegrationTest {
 
 		InvoiceView invoice = issued(this.order, "100.00");
 		inEthiopia(() -> this.invoices.allocatePayment(
-				PaymentToAllocate.toOne(UuidV7.next(), invoice.id(), Money.of("100.00", "ETB")), STAFF, "admin-console"));
+				PaymentToAllocate.toOne(UuidV7.next(), invoice.id(), Money.of("100.00", "ETB")), GATEWAY,
+				"fake-gateway"));
 		assertRefused(PaymentToAllocate.toOne(UuidV7.next(), invoice.id(), Money.of("1.00", "ETB")),
 				BillingRefusedException.Reason.PAYMENT_NOT_ACCEPTED);
 
@@ -139,6 +153,83 @@ class PaymentAllocationIntegrationTest {
 				PaymentToAllocate.toOne(UuidV7.next(), another.id(), Money.of("1.00", "ETB")), CUSTOMER, "customer-app")))
 			.isInstanceOfSatisfying(BillingRefusedException.class,
 					refused -> assertThat(refused.reason()).isEqualTo(BillingRefusedException.Reason.ACTOR_NOT_ALLOWED));
+	}
+
+	@Test
+	void staffDoNotRecordPaymentsUntilAManualPaymentFlowExists() {
+		InvoiceView invoice = issued(this.order, "500.00");
+		UUID paymentId = UuidV7.next();
+
+		assertThatThrownBy(() -> inEthiopia(() -> this.invoices.allocatePayment(
+				PaymentToAllocate.toOne(paymentId, invoice.id(), Money.of("500.00", "ETB")), STAFF, "admin-console")))
+			.isInstanceOfSatisfying(BillingRefusedException.class,
+					refused -> assertThat(refused.reason()).isEqualTo(BillingRefusedException.Reason.ACTOR_NOT_ALLOWED));
+		assertThat(get(invoice.id()).status()).isEqualTo(InvoiceStatus.ISSUED);
+		assertThat(receipts(paymentId)).isZero();
+	}
+
+	/**
+	 * Review M1: the same payment allocated by two transactions at once, to different invoices. The
+	 * second waits for the first's receipt, then finds it and is refused: one payment pays once.
+	 */
+	@Test
+	void onePaymentIsAllocatedOnceEvenByConcurrentTransactions() throws Exception {
+		InvoiceView first = issued(this.order, "100.00");
+		InvoiceView second = issued(this.order, "100.00");
+		UUID paymentId = UuidV7.next();
+		CountDownLatch firstAllocated = new CountDownLatch(1);
+		CountDownLatch commitFirst = new CountDownLatch(1);
+		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		try {
+			Future<?> holding = pool.submit(() -> inEthiopia(() -> transaction.executeWithoutResult(status -> {
+				this.invoices.allocatePayment(PaymentToAllocate.toOne(paymentId, first.id(), Money.of("100.00", "ETB")),
+						GATEWAY, "fake-gateway");
+				firstAllocated.countDown();
+				awaitLatch(commitFirst);
+			})));
+			assertThat(firstAllocated.await(20, TimeUnit.SECONDS)).isTrue();
+
+			Future<List<PaymentAllocationView>> racing = pool.submit(() -> inEthiopia(() -> this.invoices.allocatePayment(
+					PaymentToAllocate.toOne(paymentId, second.id(), Money.of("100.00", "ETB")), GATEWAY,
+					"fake-gateway")));
+			// It waits on the first transaction's receipt.
+			assertThatThrownBy(() -> racing.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+
+			commitFirst.countDown();
+			holding.get(20, TimeUnit.SECONDS);
+			assertThatThrownBy(() -> racing.get(20, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+				.cause()
+				.isInstanceOfSatisfying(BillingRefusedException.class, refused -> assertThat(refused.reason())
+					.isEqualTo(BillingRefusedException.Reason.PAYMENT_ALREADY_ALLOCATED));
+		}
+		finally {
+			commitFirst.countDown();
+			pool.shutdownNow();
+		}
+		assertThat(get(first.id()).status()).isEqualTo(InvoiceStatus.PAID);
+		assertThat(get(second.id()).status()).isEqualTo(InvoiceStatus.ISSUED);
+		assertThat(get(second.id()).paid().isZero()).isTrue();
+		assertThat(this.jdbc.sql("SELECT count(*) FROM payment_allocations WHERE payment_id = :id")
+			.param("id", paymentId)
+			.query(Long.class)
+			.single()).isEqualTo(1);
+		assertThat(receipts(paymentId)).isEqualTo(1);
+	}
+
+	@Test
+	void aRepeatWithAnotherAmountIsRefused() {
+		InvoiceView invoice = issued(this.order, "500.00");
+		InvoiceView other = issued(this.order, "500.00");
+		UUID paymentId = UuidV7.next();
+		inEthiopia(() -> this.invoices.allocatePayment(
+				PaymentToAllocate.toOne(paymentId, invoice.id(), Money.of("200.00", "ETB")), GATEWAY, "fake-gateway"));
+
+		assertRefused(new PaymentToAllocate(paymentId, Money.of("300.00", "ETB"),
+				List.of(new PaymentToAllocate.Share(invoice.id(), Money.of("200.00", "ETB")),
+						new PaymentToAllocate.Share(other.id(), Money.of("100.00", "ETB")))),
+				BillingRefusedException.Reason.PAYMENT_ALREADY_ALLOCATED);
+		assertThat(get(other.id()).paid().isZero()).isTrue();
 	}
 
 	@Test
@@ -160,6 +251,25 @@ class PaymentAllocationIntegrationTest {
 		assertThatThrownBy(() -> inEthiopia(() -> this.invoices.allocatePayment(payment, GATEWAY, "fake-gateway")))
 			.isInstanceOfSatisfying(BillingRefusedException.class,
 					refused -> assertThat(refused.reason()).isEqualTo(reason));
+	}
+
+	private long receipts(UUID paymentId) {
+		return this.jdbc.sql("SELECT count(*) FROM payment_receipts WHERE payment_id = :id")
+			.param("id", paymentId)
+			.query(Long.class)
+			.single();
+	}
+
+	private static void awaitLatch(CountDownLatch latch) {
+		try {
+			if (!latch.await(Duration.ofSeconds(30).toSeconds(), TimeUnit.SECONDS)) {
+				throw new IllegalStateException("Timed out waiting");
+			}
+		}
+		catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException(interrupted);
+		}
 	}
 
 	private InvoiceView issued(AgreementView agreement, String amount) {

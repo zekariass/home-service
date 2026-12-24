@@ -57,11 +57,17 @@ public class BillingRefusedException extends RuntimeException {
 		/** The invoice's status does not accept a credit note. */
 		CREDIT_NOTE_NOT_ACCEPTED,
 
-		/** The credit notes would add up to more than the invoice's total. */
+		/**
+		 * The credit note is more than the invoice still owes (its total less credit notes and
+		 * payments): credit against money already paid waits for the refund flow (open question 6).
+		 */
 		CREDIT_EXCEEDS_INVOICE,
 
-		/** This actor may not do this (for example a customer issuing a credit note). */
-		ACTOR_NOT_ALLOWED
+		/** This actor may not do this (for example a customer issuing a credit note, staff recording a payment). */
+		ACTOR_NOT_ALLOWED,
+
+		/** The invoice charges nothing, so it is not issued (open question 12). */
+		ZERO_TOTAL
 
 	}
 

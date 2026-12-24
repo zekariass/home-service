@@ -28,8 +28,8 @@ import com.homeservice.api.shared.money.Money;
  * @param total the sum of its lines
  * @param credited the sum of the credit notes against it
  * @param paid the sum of the payments allocated to it
- * @param balance what is still owed: total less credited less paid; negative when a credit note
- * on a paid invoice leaves money to give back (see open question 6)
+ * @param balance what is still owed: total less credited less paid; never negative (credit notes
+ * and payments are each at most what is still owed)
  * @param lines its lines, in order
  * @param version the optimistic-lock version
  */

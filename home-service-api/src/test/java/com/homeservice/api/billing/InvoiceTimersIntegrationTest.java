@@ -15,12 +15,19 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.AuditLog;
@@ -57,6 +64,9 @@ class InvoiceTimersIntegrationTest {
 
 	@Autowired
 	JdbcClient jdbc;
+
+	@Autowired
+	PlatformTransactionManager transactionManager;
 
 	@Autowired
 	TestClock clock;
@@ -110,17 +120,64 @@ class InvoiceTimersIntegrationTest {
 				PaymentToAllocate.toOne(UuidV7.next(), issued.id(), issued.total()), GATEWAY, "fake-gateway"));
 
 		assertThat(status(issued.id())).isEqualTo(InvoiceStatus.PAID);
-		assertThat(timers(issued.id())).containsExactlyInAnyOrderEntriesOf(Map.of(
+		// The timers are cancelled once the payment has committed (InvoiceTimerCancellation).
+		await().atMost(TIMEOUT).untilAsserted(() -> assertThat(timers(issued.id())).containsExactlyInAnyOrderEntriesOf(Map.of(
 				InvoiceService.REMIND_ACTION + "@" + NOW.plus(Duration.ofHours(24)), "FIRED",
 				InvoiceService.REMIND_ACTION + "@" + NOW.plus(Duration.ofHours(48)), "CANCELLED",
 				InvoiceService.DUE_ACTION + "@" + issued.dueAt(), "CANCELLED",
-				InvoiceService.OVERDUE_ACTION + "@" + issued.overdueAt(), "CANCELLED"));
+				InvoiceService.OVERDUE_ACTION + "@" + issued.overdueAt(), "CANCELLED")));
 
 		// Past every cancelled time: nothing more happens to the paid invoice.
 		this.clock.fixAt(issued.overdueAt().plusSeconds(60));
 		await().during(Duration.ofSeconds(2)).atMost(TIMEOUT).until(() -> true);
 		assertThat(this.recorder.remindersFor(issued.id())).hasSize(1);
 		assertThat(status(issued.id())).isEqualTo(InvoiceStatus.PAID);
+	}
+
+	/**
+	 * Review S1: a payment never waits for a timer row. A running due-date handler holds its timer
+	 * row (as the timer scheduler does) and then locks the invoice; if the payment cancelled the
+	 * timers while holding the invoice, the two would deadlock. The timers are cancelled after the
+	 * payment commits.
+	 */
+	@Test
+	void aPaymentDoesNotWaitForARunningTimerAndItsTimersAreCancelledAfterwards() throws Exception {
+		InvoiceView issued = issued();
+		CountDownLatch timerLocked = new CountDownLatch(1);
+		CountDownLatch releaseTimer = new CountDownLatch(1);
+		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		try {
+			Future<?> runningTimer = pool.submit(() -> transaction.executeWithoutResult(status -> {
+				this.jdbc.sql("SELECT id FROM shared_timer WHERE target_id = :id AND action = :action FOR UPDATE")
+					.param("id", issued.id())
+					.param("action", InvoiceService.DUE_ACTION)
+					.query(UUID.class)
+					.single();
+				timerLocked.countDown();
+				try {
+					releaseTimer.await(30, TimeUnit.SECONDS);
+				}
+				catch (InterruptedException interrupted) {
+					Thread.currentThread().interrupt();
+				}
+			}));
+			assertThat(timerLocked.await(20, TimeUnit.SECONDS)).isTrue();
+
+			// Completes while the timer row is held (it would wait for it if it cancelled the timers).
+			pool.submit(() -> inEthiopia(() -> this.invoices.allocatePayment(
+					PaymentToAllocate.toOne(UuidV7.next(), issued.id(), issued.total()), GATEWAY, "fake-gateway")))
+				.get(10, TimeUnit.SECONDS);
+			assertThat(status(issued.id())).isEqualTo(InvoiceStatus.PAID);
+
+			releaseTimer.countDown();
+			runningTimer.get(20, TimeUnit.SECONDS);
+		}
+		finally {
+			releaseTimer.countDown();
+			pool.shutdownNow();
+		}
+		await().atMost(TIMEOUT).until(() -> !timers(issued.id()).containsValue("SCHEDULED"));
 	}
 
 	@Test

@@ -5,7 +5,9 @@ import static com.homeservice.api.billing.BillingFixtures.PAYER;
 import static com.homeservice.api.billing.BillingFixtures.STAFF;
 import static com.homeservice.api.billing.BillingFixtures.inEthiopia;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -103,7 +105,8 @@ class InvoiceLifecycleIntegrationTest {
 					assertThat(scheduledTimers(invoice.id())).isEqualTo(4);
 				}
 				if (result.sideEffects().contains(InvoiceLifecycle.CANCEL_PAYMENT_TIMERS)) {
-					assertThat(scheduledTimers(invoice.id())).isZero();
+					// After commit (InvoiceTimerCancellation).
+					await().atMost(Duration.ofSeconds(20)).until(() -> scheduledTimers(invoice.id()) == 0);
 				}
 				return result;
 			})

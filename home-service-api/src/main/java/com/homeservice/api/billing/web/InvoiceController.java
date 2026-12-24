@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.homeservice.api.billing.InvoiceDocument;
 import com.homeservice.api.billing.InvoiceService;
 import com.homeservice.api.billing.InvoiceView;
 import com.homeservice.api.billing.web.InvoiceResponses.InvoiceListResponse;
@@ -43,8 +44,9 @@ class InvoiceController {
 	@GetMapping("/{invoiceId}")
 	InvoiceResponse getInvoice(@PathVariable UUID invoiceId) {
 		requireViewer();
-		InvoiceView invoice = this.invoices.get(invoiceId);
-		return InvoiceResponse.from(invoice, this.invoices.creditNotes(invoiceId), this.invoices.allocations(invoiceId),
+		InvoiceDocument document = this.invoices.document(invoiceId);
+		InvoiceView invoice = document.invoice();
+		return InvoiceResponse.from(invoice, document.creditNotes(), document.payments(),
 				this.currencies.require(invoice.currency()));
 	}
 

@@ -40,9 +40,13 @@ public enum InvoiceStatus {
 		return this == ISSUED || this == DUE || this == OVERDUE || this == PARTLY_PAID;
 	}
 
-	/** Whether a credit note can be issued against an invoice in this status. */
+	/**
+	 * Whether a credit note can be issued against an invoice in this status: one that still owes
+	 * something. A credit note reduces only what is still owed; credit against money already paid
+	 * waits for the refund flow (open question 6).
+	 */
 	public boolean acceptsCreditNote() {
-		return acceptsPayment() || this == PAID;
+		return acceptsPayment();
 	}
 
 }
