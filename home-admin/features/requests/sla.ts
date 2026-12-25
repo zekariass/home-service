@@ -9,7 +9,8 @@ import type { SlaKind } from "./api";
  * OfferExpectedBy, Q7); the console only counts down to that instant. It never adds a target to a
  * submission time, and it has no business-hours logic of its own.
  *
- * OPEN-QUESTION (P1.A2, Design §8.3, the component's note "Thresholds are configuration"): when a
+ * OPEN-QUESTION (P1.A2, https://github.com/zekariass/home-service/pull/77; Design §8.3, the
+ * component's note "Thresholds are configuration"): when a
  * deadline counts as "due soon" (the warning tone of the frames) is configuration that does not
  * exist yet, and the contract exposes none. Placeholder: no "due soon" state; a deadline is either
  * still ahead (on track) or passed (breached, which the chip says in words, not only in red).
