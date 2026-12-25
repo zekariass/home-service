@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { sameOriginAction } from "@/lib/security/server-action";
 import { getStaffSession } from "@/lib/session/session";
 import type { RequestAbilities } from "@/features/requests/access";
 import * as commands from "@/features/requests/commands";
@@ -33,34 +34,34 @@ async function run(ability: keyof RequestAbilities, formData: FormData, command:
   return result.outcome;
 }
 
-export async function startReviewAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const startReviewAction = sameOriginAction(async function startReviewAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageRequests", formData, ({ api }) => commands.startReview(api, formData));
-}
+});
 
-export async function requestClarificationAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const requestClarificationAction = sameOriginAction(async function requestClarificationAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageRequests", formData, ({ api }) => commands.requestClarification(api, formData));
-}
+});
 
-export async function declineRequestAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const declineRequestAction = sameOriginAction(async function declineRequestAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageRequests", formData, ({ api }) => commands.declineRequest(api, formData));
-}
+});
 
-export async function createOfferAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const createOfferAction = sameOriginAction(async function createOfferAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageOffers", formData, ({ api }) => commands.createOffer(api, formData));
-}
+});
 
-export async function updateOfferDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const updateOfferDraftAction = sameOriginAction(async function updateOfferDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageOffers", formData, ({ api }) => commands.updateOfferDraft(api, formData));
-}
+});
 
-export async function reviseOfferAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const reviseOfferAction = sameOriginAction(async function reviseOfferAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageOffers", formData, ({ api }) => commands.reviseOffer(api, formData));
-}
+});
 
-export async function sendOfferAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const sendOfferAction = sameOriginAction(async function sendOfferAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageOffers", formData, ({ api }) => commands.sendOffer(api, formData));
-}
+});
 
-export async function withdrawOfferAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const withdrawOfferAction = sameOriginAction(async function withdrawOfferAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageOffers", formData, ({ api }) => commands.withdrawOffer(api, formData));
-}
+});

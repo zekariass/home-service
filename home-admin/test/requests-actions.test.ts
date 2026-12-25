@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PERMISSIONS } from "@/features/requests/access";
 import type { ActionOutcome } from "@/features/requests/outcome";
+import { CrossOriginActionError } from "@/lib/security/server-action";
 import { DEVELOPMENT_SESSION_COOKIE, encodeDevelopmentSession } from "@/lib/session/development-session";
 
 import { BASE, BUILDER, fakeFetch, form, OFFER_ID, OFFER_PATH, offer, request as requestFixture, REQUEST_ID, REQUEST_PATH } from "./requests-fixtures";
@@ -10,6 +11,8 @@ import { BASE, BUILDER, fakeFetch, form, OFFER_ID, OFFER_PATH, offer, request as
 // next/navigation and next/cache are replaced by this fake, so the real session gate, context and
 // checks run.
 const incoming = vi.hoisted(() => ({
+  /** The request headers: by default a post from the console's own page (`next dev`, no HOME_ADMIN_ORIGIN). */
+  headers: {} as Record<string, string>,
   cookies: new Map<string, string>(),
   refreshed: 0,
   marketsDown: false,
@@ -22,7 +25,7 @@ class Redirect extends Error {
 }
 
 vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ host: "localhost:3001" }),
+  headers: async () => new Headers(incoming.headers),
   cookies: async () => ({
     get: (name: string) => (incoming.cookies.has(name) ? { name, value: incoming.cookies.get(name)! } : undefined),
     set: (name: string, value: string) => {
@@ -102,6 +105,7 @@ beforeEach(() => {
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("HOME_ADMIN_DEVELOPMENT_SIGN_IN", "enabled");
   vi.stubEnv("HOME_SERVICE_API_BASE_URL", BASE);
+  incoming.headers = { host: "localhost:3001", origin: "http://localhost:3001" };
   incoming.cookies.clear();
   incoming.refreshed = 0;
   incoming.marketsDown = false;
@@ -113,6 +117,24 @@ afterEach(() => {
 });
 
 describe("Request and offer server actions", () => {
+  // H-5: a post that does not come from the console's own page runs nothing, whatever the session.
+  const FOREIGN: [string, Record<string, string>][] = [
+    ["no Origin", { host: "localhost:3001" }],
+    ['the "null" Origin', { host: "localhost:3001", origin: "null" }],
+    ["another origin", { host: "localhost:3001", origin: "https://evil.test" }],
+    ["another port", { host: "localhost:3001", origin: "http://localhost:3000" }],
+  ];
+  describe.each(FOREIGN)("with %s", (_name, values) => {
+    it.each(CASES)("$name throws and calls nothing", async ({ name, form: data }) => {
+      const calls = api(200, requestFixture());
+      signIn(ALL);
+      incoming.headers = values;
+      await expect(call(name, data())).rejects.toThrow(CrossOriginActionError);
+      expect(calls).toHaveLength(0);
+      expect(incoming.refreshed).toBe(0);
+    });
+  });
+
   it.each(CASES)("$name without its permission is refused as forbidden and sends nothing", async ({ name, needs, form: data }) => {
     const calls = api(200, requestFixture());
     signIn(ALL.filter((code) => code !== needs));

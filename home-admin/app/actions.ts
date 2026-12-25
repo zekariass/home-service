@@ -8,6 +8,7 @@ import { LOCALE_COOKIE } from "@/lib/i18n/locale";
 import { getMarketContext } from "@/lib/market/server";
 import { chosenMarket, MARKET_COOKIE } from "@/lib/market/selection";
 import { isDevelopmentBuild } from "@/lib/runtime/environment";
+import { sameOriginAction } from "@/lib/security/server-action";
 import { DEVELOPMENT_SESSION_COOKIE, encodeDevelopmentSession, parseDevelopmentSignIn } from "@/lib/session/development-session";
 import { getStaffSession, isDevelopmentSignInAllowed } from "@/lib/session/session";
 
@@ -23,29 +24,29 @@ const cookieDefaults = {
 } as const;
 
 /** Market switcher: remembers the chosen market. Every later API call sends it as X-Market. */
-export async function selectMarket(formData: FormData): Promise<void> {
+export const selectMarket = sameOriginAction(async function selectMarket(formData: FormData): Promise<void> {
   if ((await getStaffSession()) === null) redirect("/sign-in");
   const context = await getMarketContext();
   const market = context.kind === "loaded" ? chosenMarket(context.markets, formData.get("market")) : null;
   if (market !== null) {
     (await cookies()).set(MARKET_COOKIE, market, { ...cookieDefaults, maxAge: ONE_YEAR });
   }
-}
+});
 
 /** Language switch, available before and after sign-in. */
-export async function selectLocale(formData: FormData): Promise<void> {
+export const selectLocale = sameOriginAction(async function selectLocale(formData: FormData): Promise<void> {
   const locale = formData.get("locale");
   if (isLocale(locale)) {
     (await cookies()).set(LOCALE_COOKIE, locale, { ...cookieDefaults, maxAge: ONE_YEAR });
   }
-}
+});
 
 export interface DevelopmentSignInState {
   readonly error: { readonly kind: "name" } | { readonly kind: "permission"; readonly code: string } | null;
 }
 
 /** The development-only sign-in placeholder (lib/session/development-session.ts). */
-export async function signInForDevelopment(_previous: DevelopmentSignInState, formData: FormData): Promise<DevelopmentSignInState> {
+export const signInForDevelopment = sameOriginAction(async function signInForDevelopment(_previous: DevelopmentSignInState, formData: FormData): Promise<DevelopmentSignInState> {
   if (!(await isDevelopmentSignInAllowed())) {
     // Where the form is not offered, refuse a hand-made request too, and set no cookie.
     return { error: null };
@@ -57,9 +58,9 @@ export async function signInForDevelopment(_previous: DevelopmentSignInState, fo
     maxAge: EIGHT_HOURS,
   });
   redirect("/");
-}
+});
 
-export async function signOut(): Promise<void> {
+export const signOut = sameOriginAction(async function signOut(): Promise<void> {
   (await cookies()).delete(DEVELOPMENT_SESSION_COOKIE);
   redirect("/sign-in");
-}
+});

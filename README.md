@@ -153,7 +153,7 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 |---|---|
 | `api` | `./mvnw -B -ntp verify` in `home-service-api/` on JDK 25, including the Testcontainers integration tests |
 | `website` | Root `npm ci`, then lint, typecheck (`next typegen` then `tsc --noEmit`), tests, build, a production smoke test and the navigation append-only check of `home-website/` |
-| `admin` | Root `npm ci`, then lint, typecheck, unit tests (Vitest) and build of `home-admin/`, a smoke test of the production build (`next start`: no development sign-in, security headers sent), and the append-only check of its navigation registry against the same base as `migrations` |
+| `admin` | Root `npm ci`, then lint, typecheck, unit tests (Vitest) and build of `home-admin/`, a smoke test of the production build (`next start`: no development sign-in, security headers sent, posts without the console's origin refused with 403 on every path, no start without `HOME_ADMIN_ORIGIN`), and the append-only check of its navigation registry against the same base as `migrations` |
 | `mobile` | Root `npm ci`, then `npx expo lint` in `home-mobile/`, `npm run mobile:typecheck` (writes `expo-env.d.ts`, then `tsc --noEmit`) and `npx expo export --platform web` |
 | `provider` | Root `npm ci`, then `npx expo lint` in `home-provider/`, `npm run provider:typecheck`, `npm run provider:test` (Jest, including the shell rendered in Amharic) and `npx expo export --platform android` |
 | `packages` | Root `npm ci`, then typecheck and test every package in `packages/`, the message catalogue check (`npm run i18n:check`) and the single-React check (`npm run check:react`) |

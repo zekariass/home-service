@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { isDevelopmentBuild } from "@/lib/runtime/environment";
+import { sameOriginAction } from "@/lib/security/server-action";
 import { getStaffSession } from "@/lib/session/session";
 import type { CatalogueAbilities } from "@/features/catalogue/access";
 import { IDEMPOTENCY_KEY } from "@/features/catalogue/api";
@@ -71,38 +72,38 @@ async function run(ability: keyof CatalogueAbilities, formData: FormData, comman
   return result.outcome;
 }
 
-export async function savePriceBookDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const savePriceBookDraftAction = sameOriginAction(async function savePriceBookDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("managePriceBooks", formData, ({ api }) => commands.savePriceBookDraft(api, formData));
-}
+});
 
-export async function submitPriceBookVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const submitPriceBookVersionAction = sameOriginAction(async function submitPriceBookVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("managePriceBooks", formData, ({ api, market }) => commands.submitPriceBookVersion(api, formData, market.timeZone));
-}
+});
 
-export async function withdrawPriceBookVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const withdrawPriceBookVersionAction = sameOriginAction(async function withdrawPriceBookVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("managePriceBooks", formData, ({ api }) => commands.withdrawPriceBookVersion(api, formData));
-}
+});
 
-export async function discardPriceBookDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const discardPriceBookDraftAction = sameOriginAction(async function discardPriceBookDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("managePriceBooks", formData, ({ api }) => commands.discardPriceBookDraft(api, formData));
-}
+});
 
-export async function cancelPriceBookVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const cancelPriceBookVersionAction = sameOriginAction(async function cancelPriceBookVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("managePriceBooks", formData, ({ api }) => commands.cancelPriceBookVersion(api, formData));
-}
+});
 
-export async function decidePriceBookVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const decidePriceBookVersionAction = sameOriginAction(async function decidePriceBookVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("approvePriceBooks", formData, ({ api }) => commands.decidePriceBookVersion(api, formData));
-}
+});
 
-export async function saveFormDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const saveFormDraftAction = sameOriginAction(async function saveFormDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageForms", formData, ({ api }) => commands.saveFormDraft(api, formData));
-}
+});
 
-export async function publishFormVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const publishFormVersionAction = sameOriginAction(async function publishFormVersionAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("publishForms", formData, ({ api, market }) => commands.publishFormVersion(api, formData, market.timeZone));
-}
+});
 
-export async function discardFormDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
+export const discardFormDraftAction = sameOriginAction(async function discardFormDraftAction(_previous: ActionOutcome, formData: FormData): Promise<ActionOutcome> {
   return run("manageForms", formData, ({ api }) => commands.discardFormDraft(api, formData));
-}
+});
