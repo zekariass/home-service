@@ -7,6 +7,7 @@
   "orders.yourOrders": "Your orders and plans",
   "orders.noOrders": "No orders yet. When you accept an offer, your order appears here.",
   "orders.orderLine": "{reference} · {kind}",
+  "orders.more": "Show more orders",
   "kind.ONE_TIME_ORDER": "One-time",
   "kind.RECURRING_PLAN": "Recurring plan",
   "kind.PLACEMENT": "Placement",
@@ -83,7 +84,7 @@
   "checkIn.codeLabel": "Your check-in code is {code}",
   "checkIn.qrLabel": "QR code for check-in",
   "checkIn.valid": "Valid from {from} to {until}.",
-  "checkIn.keepSecret": "Only share it with your provider when they arrive.",
+  "checkIn.keepSecret": "Show it to your provider in person only, when they arrive. Never read it out on the phone or send it in a message.",
   "checkIn.locked": "Check-in with the code is locked after too many wrong attempts, until {time}. Contact us if you need help.",
   "checkIn.disabled": "Check-in with the code is off for this visit after too many wrong attempts. Your provider checks in another way.",
   "checkIn.recipientOnly": "The person receiving the service has the check-in code.",
@@ -113,6 +114,8 @@
   "rating.feedbackInvalid": "This text contains a character we cannot accept. Please remove it.",
   "rating.submit": "Send rating",
   "errors.stateChanged": "This visit has changed since you opened the page, so nothing was done. Reload the page to see where it stands.",
-  "errors.unknownOutcome": "We did not get an answer. It is safe to try again: it will not be done twice.",
-  "errors.invalid": "Please check your answers and try again."
+  "errors.unknownOutcome": "We did not get a clear answer, so this may or may not have gone through. Reload the page to check before you try again.",
+  "errors.invalid": "Please check your answers and try again.",
+  "errors.keyReused": "This rating was already sent with other answers. Reload the page to see it.",
+  "errors.generic": "Something went wrong. Check the page again before you retry."
 }

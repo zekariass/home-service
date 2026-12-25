@@ -8,25 +8,17 @@ import { Chip, Notice, buttonClass, ui } from "@/components/ui/ui";
 import styles from "@/features/account/Account.module.css";
 import { serviceText } from "@/features/requests/text";
 import requestStyles from "@/features/requests/Requests.module.css";
-import type { CustomerCheckInCode, CustomerVisit, CustomerVisitCompletion } from "@/lib/api/fulfilment";
+import type { CustomerVisit, CustomerVisitCompletion } from "@/lib/api/fulfilment";
 import type { CatalogueNames } from "@/lib/catalogue/server";
 import { instantDateText, instantTimeText, type DisplayPreferences } from "@/lib/format/when";
 
-import { canConfirmCompletion, codeDigits, OCCURRENCE_STATUS_CHIP, visitSteps, type EndedStatus } from "./model";
+import { canConfirmCompletion, codeDigits, OCCURRENCE_STATUS_CHIP, visitSteps, type CheckInCodeState, type EndedStatus } from "./model";
 import orderStyles from "./Orders.module.css";
 import { visitWhen } from "./OrdersView";
 import { qrDrawing } from "./qr";
 import { ConfirmCompletionForm } from "./VisitForms";
 
-/** The check-in code as the page shows it: the code, or why there is none. */
-export type CheckInCodeState =
-  | { readonly kind: "code"; readonly code: CustomerCheckInCode }
-  /** 403: a payer who is not the recipient (a gift) never sees the recipient's code. */
-  | { readonly kind: "recipient-only" }
-  /** Could not be read (or no longer exists: 409 after the provider checked in). */
-  | { readonly kind: "unavailable" }
-  /** The visit's status has no code. */
-  | { readonly kind: "none" };
+export type { CheckInCodeState } from "./model";
 
 export type VisitPageStatus = "confirmed" | "rated";
 

@@ -131,10 +131,10 @@
   "errors.concurrentChange": "በተመሳሳይ ጊዜ ሌላ ሰው ይህን ቀይሮታል። ገጹን እንደገና ጭነው ይሞክሩ።",
   "errors.unavailable": "አሁን መቀበል አንችልም። ምንም አልተፈጠረም። እባክዎ ቆይተው ይሞክሩ።",
   "errors.unavailableMinutes": "አሁን መቀበል አንችልም። ምንም አልተፈጠረም። እባክዎ ከ{minutes, plural, one {# ደቂቃ} other {# ደቂቃ}} በኋላ ይሞክሩ።",
-  "errors.unknownOutcome": "መልስ አላገኘንም። እንደገና መሞከር ምንም ችግር የለውም፤ ሁለት ጊዜ አይደረግም።",
+  "errors.unknownOutcome": "ግልጽ መልስ አላገኘንም፤ ስለዚህ ይህ ተፈጽሞ ሊሆን ወይም ላይሆን ይችላል። እንደገና ከመሞከርዎ በፊት ለማረጋገጥ ገጹን ይጫኑ።",
   "errors.notFound": "ይህን ማግኘት አልቻልንም። ተወግዶ ሊሆን ይችላል።",
   "errors.tooManyRequests": "በጣም ብዙ ሙከራዎች። እባክዎ ቆይተው ይሞክሩ።",
   "errors.tooManyRequestsMinutes": "በጣም ብዙ ሙከራዎች። እባክዎ ከ{minutes, plural, one {# ደቂቃ} other {# ደቂቃ}} በኋላ ይሞክሩ።",
-  "errors.generic": "የሆነ ችግር ተፈጥሯል፤ ምንም አልተቀየረም። እባክዎ እንደገና ይሞክሩ።",
+  "errors.generic": "የሆነ ችግር ተፈጥሯል። እንደገና ከመሞከርዎ በፊት ገጹን ያረጋግጡ።",
   "errors.reference": "ማጣቀሻ፦ {reference}"
 }

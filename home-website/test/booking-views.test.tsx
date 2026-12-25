@@ -1,4 +1,8 @@
+import { createTranslator } from "@home-service/i18n";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+
+import { ErrorNotice } from "@/features/orders/VisitForms";
 
 import { mainPages } from "./pages";
 
@@ -90,5 +94,33 @@ describe("orders and visits", () => {
 
   it("shows the agreed price as the API sent it", () => {
     expect(text(mainPages.order!("en"))).toContain("Agreed price per visit ETB 8,370.00");
+  });
+});
+
+describe("the rating form's refusals", () => {
+  it("names a refused key and a refused rating, as an alert that takes the focus", () => {
+    const notice = (error: "keyReused" | "invalid" | "unknownOutcome") => renderToStaticMarkup(<ErrorNotice locale="en" error={error} reference="ref-1" attempt={1} returnTo="/en/account" />);
+    expect(text(notice("keyReused"))).toContain("This rating was already sent with other answers. Reload the page to see it.");
+    expect(text(notice("invalid"))).toContain("Please check your answers and try again.");
+    expect(text(notice("unknownOutcome"))).toContain("may or may not have gone through");
+    expect(notice("invalid")).toContain('role="alert"');
+    expect(notice("invalid")).toContain('tabindex="-1"');
+  });
+});
+
+describe("error texts", () => {
+  it.each(["en", "am"] as const)("never claim that nothing changed when that is not known (%s)", (locale) => {
+    const requests = createTranslator(locale, "websiteRequests");
+    const orders = createTranslator(locale, "websiteOrders");
+    const texts = [requests("errors.generic"), requests("errors.unknownOutcome"), orders("errors.generic"), orders("errors.unknownOutcome")];
+    // "nothing was changed" in English, "ምንም አልተቀየረም" in Amharic.
+    for (const message of texts) expect(message).not.toMatch(/nothing (was|has been) (changed|done)|ምንም አልተቀየረም|ሁለት ጊዜ አይደረግም/i);
+  });
+});
+
+describe("the orders page", () => {
+  it("follows the orders' cursor instead of stopping at one page", () => {
+    expect(mainPages.orders!("en")).toContain('href="/en/account/orders?orders=orders-2"');
+    expect(mainPages["orders past"]!("en")).not.toContain("orders=");
   });
 });

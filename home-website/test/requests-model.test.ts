@@ -76,7 +76,8 @@ describe("which offer version can be accepted", () => {
   it("is the acceptable version while it is SENT and not past its expiry", () => {
     expect(acceptableVersionOf(offer, NOW)?.version).toBe(2);
     expect(acceptableVersionOf(offer, Date.parse(sentVersion.expiresAt))).toBeNull();
-    const { acceptableVersion: _, ...withoutAcceptable } = offer;
+    const withoutAcceptable = structuredClone(offer);
+    delete withoutAcceptable.acceptableVersion;
     expect(acceptableVersionOf(withoutAcceptable, NOW)).toBeNull();
   });
 
@@ -90,11 +91,23 @@ describe("action results", () => {
     expect(bookingErrorOf(problem(409, BOOKING_PROBLEMS.stateConflict))).toBe("stateChanged");
     expect(bookingErrorOf(problem(409, PROBLEM_TYPES.concurrentChange))).toBe("concurrentChange");
     expect(bookingErrorOf(problem(503, BOOKING_PROBLEMS.unavailable))).toBe("unavailable");
-    expect(bookingErrorOf(problem(503))).toBe("generic");
     expect(bookingErrorOf(problem(null, null, { mayHaveTakenEffect: true }))).toBe("unknownOutcome");
     expect(bookingErrorOf(problem(null))).toBe("generic");
     expect(bookingErrorOf(problem(401))).toBe("sessionEnded");
     expect(bookingErrorOf(problem(404))).toBe("notFound");
+  });
+
+  it("never says nothing changed after a server error: any 5xx but booking-unavailable may have taken effect", () => {
+    for (const status of [500, 502, 503, 504]) expect(bookingErrorOf(problem(status))).toBe("unknownOutcome");
+    expect(bookingErrorOf(problem(503, BOOKING_PROBLEMS.unavailable))).toBe("unavailable");
+    // Not reached at all: nothing was sent.
+    expect(bookingErrorOf(problem(null))).toBe("generic");
+  });
+
+  it("counts length in code points, as the contract does, so characters outside the BMP count once", () => {
+    // Each emoji is two UTF-16 units and one code point.
+    expect(readText("😀".repeat(5), 5, true)).toEqual({ ok: true, value: "😀".repeat(5) });
+    expect(readText("😀".repeat(6), 5, true)).toEqual({ ok: false, problem: "tooLong" });
   });
 
   it("reads free text: trimmed, within the limit in characters, never a NUL", () => {

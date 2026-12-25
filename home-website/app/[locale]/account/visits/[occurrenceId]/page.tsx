@@ -5,8 +5,8 @@ import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
-import { hasCheckInCode, hasCompletion } from "@/features/orders/model";
-import { visitPageStatus, VisitView, type CheckInCodeState } from "@/features/orders/VisitView";
+import { checkInCodeState, hasCheckInCode, hasCompletion } from "@/features/orders/model";
+import { visitPageStatus, VisitView } from "@/features/orders/VisitView";
 import { displayContext } from "@/features/requests/display";
 import { LoadingState, NotConfiguredState } from "@/features/shell/States";
 import { getMyCheckInCode, getMyVisit, getMyVisitCompletion } from "@/lib/api/fulfilment";
@@ -52,8 +52,6 @@ async function Visit({ locale, params, searchParams }: { locale: Locale; params:
     hasCompletion(status) ? getMyVisitCompletion(access.caller, occurrenceId) : null,
     visit.data.agreementId === undefined ? null : getMyAgreement(access.caller, visit.data.agreementId),
   ]);
-  const checkInCode: CheckInCodeState =
-    code === null ? { kind: "none" } : code.ok ? { kind: "code", code: code.data } : code.problem.status === 403 ? { kind: "recipient-only" } : { kind: "unavailable" };
   const names = await loadCatalogueNames(locale, access.session.market, agreement?.ok ? [agreement.data.serviceCode] : []);
   return (
     <VisitView
@@ -61,7 +59,7 @@ async function Visit({ locale, params, searchParams }: { locale: Locale; params:
       visit={visit.data}
       agreement={agreement?.ok ? { reference: agreement.data.reference, serviceCode: agreement.data.serviceCode, ...(agreement.data.variantCode !== undefined ? { variantCode: agreement.data.variantCode } : {}) } : null}
       names={names}
-      checkInCode={checkInCode}
+      checkInCode={checkInCodeState(code)}
       completion={completion?.ok ? completion.data : null}
       display={context.display}
       status={visitPageStatus(query.status)}

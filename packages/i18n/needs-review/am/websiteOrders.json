@@ -114,5 +114,8 @@
   "rating.submit",
   "errors.stateChanged",
   "errors.unknownOutcome",
-  "errors.invalid"
+  "errors.invalid",
+  "errors.keyReused",
+  "errors.generic",
+  "orders.more"
 ]

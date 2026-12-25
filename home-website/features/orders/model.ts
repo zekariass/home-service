@@ -1,7 +1,8 @@
 import type { TimelineState } from "@/components/ui/details";
 import type { IconName } from "@/components/ui/icons";
 import type { ChipTone } from "@/components/ui/ui";
-import type { CustomerVisit, OccurrenceStatus } from "@/lib/api/fulfilment";
+import type { CustomerCheckInCode, CustomerVisit, OccurrenceStatus } from "@/lib/api/fulfilment";
+import type { ApiResult } from "@/lib/api/http";
 import type { AgreementStatus } from "@/lib/api/scheduling";
 
 /*
@@ -84,4 +85,21 @@ export function visitSteps(status: OccurrenceStatus): readonly { readonly key: V
 /** Splits a four-digit code into its digits, for display one per box; anything else as it came. */
 export function codeDigits(code: string): readonly string[] {
   return /^[0-9]{4}$/.test(code) ? code.split("") : [code];
+}
+
+/** The check-in code as the visit page shows it: the code, or why there is none. */
+export type CheckInCodeState =
+  | { readonly kind: "code"; readonly code: CustomerCheckInCode }
+  /** 403: a payer who is not the recipient (a gift, Design §6.9) never sees the recipient's code. */
+  | { readonly kind: "recipient-only" }
+  /** Could not be read (or no longer exists: 409 after the provider checked in). */
+  | { readonly kind: "unavailable" }
+  /** The visit's status has no code, so it was not asked for. */
+  | { readonly kind: "none" };
+
+/** What getMyCheckInCode answered (null when it was not called), as the page shows it. */
+export function checkInCodeState(result: ApiResult<CustomerCheckInCode> | null): CheckInCodeState {
+  if (result === null) return { kind: "none" };
+  if (result.ok) return { kind: "code", code: result.data };
+  return result.problem.status === 403 ? { kind: "recipient-only" } : { kind: "unavailable" };
 }

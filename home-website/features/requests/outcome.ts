@@ -36,7 +36,7 @@ export type BookingError =
   | "concurrentChange"
   /** booking-unavailable (503): nothing was created; the same call can be repeated later. */
   | "unavailable"
-  /** No usable answer: the call may or may not have taken effect. */
+  /** A server error or no usable answer: the call may or may not have taken effect. */
   | "unknownOutcome"
   | "notFound"
   | "tooManyRequests"
@@ -51,6 +51,9 @@ export function bookingErrorOf(problem: ApiProblem): BookingError {
   if (problem.status === 422) return "invalid";
   if (problem.status === 429) return "tooManyRequests";
   if (problem.status === 503 && problem.type === BOOKING_PROBLEMS.unavailable) return "unavailable";
+  // A server error (5xx, a gateway's 502 or 504 included) or no usable answer: the call may or may
+  // not have taken effect, so the customer is never told that nothing changed.
+  if (problem.status !== null && problem.status >= 500) return "unknownOutcome";
   if (problem.status === null && problem.mayHaveTakenEffect === true) return "unknownOutcome";
   return "generic";
 }

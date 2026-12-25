@@ -39,7 +39,7 @@ async function Orders({ locale, searchParams }: { locale: Locale; searchParams: 
     listMyVisits(access.caller, { period, cursor }),
     // The next visit: the first upcoming one, also on the Past tab and on later pages.
     period === "UPCOMING" && cursor === null ? null : listMyVisits(access.caller, { period: "UPCOMING", limit: 1 }),
-    listMyAgreements(access.caller, null),
+    listMyAgreements(access.caller, cursorOf(query.orders)),
     displayContext(access.caller),
     loadCatalogueNames(locale, access.session.market),
   ]);
@@ -57,6 +57,7 @@ async function Orders({ locale, searchParams }: { locale: Locale; searchParams: 
       nextCursor={visits.ok ? (visits.data.nextCursor ?? null) : null}
       nextVisit={nextSource.ok ? (nextSource.data.items[0] ?? null) : null}
       agreements={agreements.ok ? agreements.data.items : null}
+      agreementsCursor={agreements.ok ? (agreements.data.nextCursor ?? null) : null}
       names={names}
       display={context.display}
     />

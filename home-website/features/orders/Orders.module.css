@@ -232,3 +232,25 @@
   outline-offset: 4px;
   border-radius: var(--radius-sm);
 }
+
+/* Forced colours (Windows high contrast): the masked star keeps a system colour, the chosen ones Highlight. */
+@media (forced-colors: active) {
+  .starShape {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
+  .starRow:has(.starInput:checked) .starShape,
+  .starRow:hover .starShape {
+    background: Highlight;
+  }
+
+  .star:has(.starInput:checked) ~ .star .starShape,
+  .star:hover ~ .star .starShape {
+    background: GrayText;
+  }
+
+  .starInput:focus-visible + .starShape {
+    outline-color: Highlight;
+  }
+}

@@ -228,6 +228,7 @@ export const mainPages: Record<string, (locale: Locale) => string> = {
         nextCursor="cursor-2"
         nextVisit={booking.visitSummary}
         agreements={[booking.agreementSummary]}
+        agreementsCursor="orders-2"
         names={names(locale)}
         display={DEFAULT_DISPLAY}
       />,
@@ -236,7 +237,7 @@ export const mainPages: Record<string, (locale: Locale) => string> = {
     account(
       locale,
       `/${locale}/account/orders`,
-      <OrdersView locale={locale} period="PAST" visits={[booking.pastVisitSummary]} nextCursor={null} nextVisit={null} agreements={[]} names={names(locale)} display={ETHIOPIAN} />,
+      <OrdersView locale={locale} period="PAST" visits={[booking.pastVisitSummary]} nextCursor={null} nextVisit={null} agreements={[]} agreementsCursor={null} names={names(locale)} display={ETHIOPIAN} />,
     ),
   order: (locale) =>
     account(

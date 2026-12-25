@@ -7,6 +7,7 @@
   "orders.yourOrders": "ትዕዛዞችዎ እና ዕቅዶችዎ",
   "orders.noOrders": "እስካሁን ትዕዛዝ የለም። ቅናሽ ሲቀበሉ ትዕዛዝዎ እዚህ ይታያል።",
   "orders.orderLine": "{reference} · {kind}",
+  "orders.more": "ተጨማሪ ትዕዛዞችን አሳይ",
   "kind.ONE_TIME_ORDER": "የአንድ ጊዜ",
   "kind.RECURRING_PLAN": "ተደጋጋሚ ዕቅድ",
   "kind.PLACEMENT": "ቋሚ ቅጥር",
@@ -83,7 +84,7 @@
   "checkIn.codeLabel": "የመግቢያ ኮድዎ {code} ነው",
   "checkIn.qrLabel": "ለመግቢያ የQR ኮድ",
   "checkIn.valid": "ከ{from} እስከ {until} ያገለግላል።",
-  "checkIn.keepSecret": "አገልግሎት ሰጪዎ ሲደርስ ብቻ ያጋሩት።",
+  "checkIn.keepSecret": "አገልግሎት ሰጪዎ ሲደርስ በአካል ብቻ ያሳዩት። በስልክ አያንብቡት ወይም በመልእክት አይላኩት።",
   "checkIn.locked": "ብዙ የተሳሳቱ ሙከራዎች ስለተደረጉ በኮድ መግባት እስከ {time} ተቆልፏል። እገዛ ከፈለጉ ያግኙን።",
   "checkIn.disabled": "ብዙ የተሳሳቱ ሙከራዎች ስለተደረጉ ለዚህ ጉብኝት በኮድ መግባት ተዘግቷል። አገልግሎት ሰጪዎ በሌላ መንገድ ይመዘገባል።",
   "checkIn.recipientOnly": "የመግቢያ ኮዱ ያለው አገልግሎቱን የሚያገኘው ሰው ጋር ነው።",
@@ -113,6 +114,8 @@
   "rating.feedbackInvalid": "ይህ ጽሑፍ ልንቀበለው የማንችለው ምልክት አለው። እባክዎ ያስወግዱት።",
   "rating.submit": "ግምገማውን ይላኩ",
   "errors.stateChanged": "ገጹን ከከፈቱ በኋላ ይህ ጉብኝት ተቀይሯል፤ ስለዚህ ምንም አልተደረገም። ያለበትን ሁኔታ ለማየት ገጹን እንደገና ይጫኑ።",
-  "errors.unknownOutcome": "መልስ አላገኘንም። እንደገና መሞከር ምንም ችግር የለውም፤ ሁለት ጊዜ አይደረግም።",
-  "errors.invalid": "እባክዎ መልሶችዎን አረጋግጠው እንደገና ይሞክሩ።"
+  "errors.unknownOutcome": "ግልጽ መልስ አላገኘንም፤ ስለዚህ ይህ ተፈጽሞ ሊሆን ወይም ላይሆን ይችላል። እንደገና ከመሞከርዎ በፊት ለማረጋገጥ ገጹን ይጫኑ።",
+  "errors.invalid": "እባክዎ መልሶችዎን አረጋግጠው እንደገና ይሞክሩ።",
+  "errors.keyReused": "ይህ ግምገማ ቀደም ሲል በሌሎች መልሶች ተልኳል። ለማየት ገጹን እንደገና ይጫኑ።",
+  "errors.generic": "የሆነ ችግር ተፈጥሯል። እንደገና ከመሞከርዎ በፊት ገጹን ያረጋግጡ።"
 }

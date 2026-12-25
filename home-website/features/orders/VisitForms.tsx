@@ -7,14 +7,14 @@ import { signInAgain } from "@/app/actions";
 import { FocusTarget } from "@/components/ui/FocusTarget";
 import { FieldError, Notice, buttonClass, ui } from "@/components/ui/ui";
 import styles from "@/features/account/Account.module.css";
-import { IDLE_BOOKING_FORM, type BookingError } from "@/features/requests/outcome";
+import { IDLE_BOOKING_FORM } from "@/features/requests/outcome";
 import requestStyles from "@/features/requests/Requests.module.css";
 
 import { confirmVisitCompletion, rateVisit } from "./actions";
 import orderStyles from "./Orders.module.css";
-import { FEEDBACK_MAX_LENGTH, IDLE_RATING_FORM, SCORES, type RatingFieldError } from "./rating";
+import { FEEDBACK_MAX_LENGTH, IDLE_RATING_FORM, SCORES, showsRatingNotice, type RatingError, type RatingFieldError } from "./rating";
 
-function ErrorNotice({ locale, error, reference, attempt, returnTo }: { locale: Locale; error: BookingError | null; reference: string | null; attempt: number; returnTo: string }) {
+export function ErrorNotice({ locale, error, reference, attempt, returnTo }: { locale: Locale; error: RatingError | null; reference: string | null; attempt: number; returnTo: string }) {
   const t = createTranslator(locale, "websiteOrders");
   const requests = createTranslator(locale, "websiteRequests");
   const account = createTranslator(locale, "websiteAccount");
@@ -45,7 +45,9 @@ function ErrorNotice({ locale, error, reference, attempt, returnTo }: { locale: 
               ? requests("errors.tooManyRequests")
               : error === "invalid"
                 ? t("errors.invalid")
-                : requests("errors.generic");
+                : error === "keyReused"
+                  ? t("errors.keyReused")
+                  : t("errors.generic");
   return (
     <FocusTarget focusKey={attempt}>
       <Notice tone="danger" role="alert">
@@ -127,7 +129,7 @@ export function RateVisitForm({ locale, occurrenceId, aspects, initialKey }: { l
       <input type="hidden" name="locale" value={locale} />
       <input type="hidden" name="occurrenceId" value={occurrenceId} />
       <input type="hidden" name="idempotencyKey" value={state.idempotencyKey ?? initialKey} />
-      {state.error !== "invalid" && (
+      {showsRatingNotice(state) && (
         <ErrorNotice locale={locale} error={state.error} reference={state.reference} attempt={state.attempt} returnTo={`/${locale}/account/visits/${occurrenceId}/rate`} />
       )}
       <div ref={firstInvalid} className={styles.form} key={state.attempt}>

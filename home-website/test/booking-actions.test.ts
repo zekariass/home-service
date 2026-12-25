@@ -82,7 +82,8 @@ describe("accepting an offer", () => {
     const state = await acceptOffer(IDLE_ACCEPT_FORM, form(values));
     expect(state.acceptance).toEqual(acceptance);
     const request = sent();
-    expect(request).toMatchObject({ url: `http://api.test/api/v1/offers/${IDS.offer}/acceptance`, method: "POST", body: { offerVersion: 2 } });
+    expect(request).toMatchObject({ url: `http://api.test/api/v1/offers/${IDS.offer}/acceptance`, method: "POST" });
+    expect(request.body).toEqual({ offerVersion: 2 });
     expect(request.headers.get("authorization")).toBe(`Bearer ${session.accessToken}`);
     expect(request.headers.get("x-market")).toBe("ET");
     expect(request.headers.has("idempotency-key")).toBe(false);
@@ -192,5 +193,46 @@ describe("visits", () => {
   it("refuses a missing or malformed key", async () => {
     expect((await rateVisit(IDLE_RATING_FORM, form({ locale: "en", occurrenceId: IDS.pastVisit, idempotencyKey: "short", overall: "5" }))).error).toBe("generic");
     expect(store.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("no personal text reaches a log", () => {
+  const SECRET = "Example private text 0911";
+  const spies = () => (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
+  const expectNotLogged = (logged: ReturnType<typeof spies>) => {
+    for (const spy of logged) expect(JSON.stringify(spy.mock.calls)).not.toContain(SECRET);
+  };
+
+  it.each([
+    ["a reply", () => replyToClarification(IDLE_BOOKING_FORM, form({ locale: "en", requestId: IDS.request, lockVersion: "3", message: SECRET }))],
+    ["a withdrawal reason", () => withdrawRequest(IDLE_BOOKING_FORM, form({ locale: "en", requestId: IDS.request, lockVersion: "2", reason: SECRET }))],
+    ["a rejection reason", () => rejectOffer(IDLE_BOOKING_FORM, form({ locale: "en", offerId: IDS.offer, offerVersion: "2", reason: SECRET }))],
+  ])("%s, whether the API answers or fails", async (_name, run) => {
+    const logged = spies();
+    for (const answer of [json(500, { status: 500 }), json(409, { type: "urn:home-service:problem:booking-state-conflict", status: 409 })]) {
+      store.fetch.mockReset();
+      store.fetch.mockImplementation(async () => answer());
+      const state = await run();
+      expect(state).toMatchObject({ text: SECRET });
+    }
+    store.fetch.mockReset();
+    store.fetch.mockImplementation(async () => {
+      throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) });
+    });
+    expect((await run()).error).toBe("unknownOutcome");
+    expect(logged.some((spy) => spy.mock.calls.length > 0)).toBe(true);
+    expectNotLogged(logged);
+  });
+
+  it("rating feedback, when the rating is refused or fails", async () => {
+    const logged = spies();
+    for (const answer of [json(422, { type: "urn:home-service:problem:idempotency-key-reused", status: 422 }), json(502, { status: 502 })]) {
+      store.fetch.mockReset();
+      store.fetch.mockImplementationOnce(async () => json(200, completedVisit)()).mockImplementationOnce(async () => answer());
+      const state = await rateVisit(IDLE_RATING_FORM, form({ locale: "en", occurrenceId: IDS.pastVisit, idempotencyKey: KEY, overall: "4", feedback: SECRET }));
+      expect(state.inputs.feedback).toBe(SECRET);
+    }
+    expect(logged.some((spy) => spy.mock.calls.length > 0)).toBe(true);
+    expectNotLogged(logged);
   });
 });

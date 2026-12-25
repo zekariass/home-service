@@ -131,10 +131,10 @@
   "errors.concurrentChange": "Someone changed this at the same moment. Reload the page and try again.",
   "errors.unavailable": "We cannot take acceptances right now. Nothing was created. Please try again later.",
   "errors.unavailableMinutes": "We cannot take acceptances right now. Nothing was created. Please try again in {minutes, plural, one {# minute} other {# minutes}}.",
-  "errors.unknownOutcome": "We did not get an answer. It is safe to try again: it will not be done twice.",
+  "errors.unknownOutcome": "We did not get a clear answer, so this may or may not have gone through. Reload the page to check before you try again.",
   "errors.notFound": "We could not find this. It may have been removed.",
   "errors.tooManyRequests": "Too many attempts. Please try again later.",
   "errors.tooManyRequestsMinutes": "Too many attempts. Please try again in {minutes, plural, one {# minute} other {# minutes}}.",
-  "errors.generic": "Something went wrong and nothing was changed. Please try again.",
+  "errors.generic": "Something went wrong. Check the page again before you retry.",
   "errors.reference": "Reference: {reference}"
 }

@@ -19,8 +19,11 @@ export const SCORES = [1, 2, 3, 4, 5] as const;
 
 export type RatingFieldError = "overallRequired" | "feedbackTooLong" | "feedbackInvalid";
 
+/** Why a rating did not go through: as a booking action, or its key was used before with other answers. */
+export type RatingError = BookingError | "keyReused";
+
 export interface RatingFormState {
-  readonly error: BookingError | null;
+  readonly error: RatingError | null;
   readonly fieldErrors: Readonly<Record<string, RatingFieldError>>;
   /** What the customer chose and typed, given back after an error. */
   readonly inputs: Readonly<Record<string, string>>;
@@ -76,7 +79,8 @@ export function ratingInputs(formData: FormData, aspects: readonly string[]): Re
  * a different body (422 idempotency-key-reused).
  */
 export function ratingFailure(previous: RatingFormState, problem: ApiProblem, inputs: Record<string, string>, sentKey: string, newKey: () => string): RatingFormState {
-  const error = problem.type === PROBLEM_TYPES.idempotencyInProgress ? "concurrentChange" : bookingErrorOf(problem);
+  const error: RatingError =
+    problem.type === PROBLEM_TYPES.idempotencyInProgress ? "concurrentChange" : problem.type === PROBLEM_TYPES.idempotencyKeyReused ? "keyReused" : bookingErrorOf(problem);
   return {
     error,
     fieldErrors: {},
@@ -85,4 +89,12 @@ export function ratingFailure(previous: RatingFormState, problem: ApiProblem, in
     reference: problem.correlationId,
     attempt: previous.attempt + 1,
   };
+}
+
+/**
+ * Whether the form shows its error notice: for every error that is not about a field, a 422 from
+ * the API included (it has no field the form could mark), so a refusal is never silent.
+ */
+export function showsRatingNotice(state: Pick<RatingFormState, "error" | "fieldErrors">): boolean {
+  return state.error !== null && Object.keys(state.fieldErrors).length === 0;
 }

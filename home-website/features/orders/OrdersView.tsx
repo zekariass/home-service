@@ -98,6 +98,7 @@ export function OrdersView({
   nextCursor,
   nextVisit,
   agreements,
+  agreementsCursor,
   names,
   display,
 }: {
@@ -109,6 +110,8 @@ export function OrdersView({
   nextVisit: CustomerVisitSummary | null;
   /** The customer's orders and plans, or null when they could not be read. */
   agreements: readonly CustomerAgreementSummary[] | null;
+  /** The cursor of the next page of orders and plans, or null on the last page. */
+  agreementsCursor: string | null;
   names: CatalogueNames;
   display: DisplayPreferences;
 }) {
@@ -175,6 +178,11 @@ export function OrdersView({
                 );
               })}
             </ul>
+          )}
+          {agreementsCursor !== null && (
+            <Link href={`${base}?${period === "PAST" ? "period=past&" : ""}orders=${encodeURIComponent(agreementsCursor)}`} className={`text-label-m ${orderStyles.titleLink}`}>
+              {t("orders.more")}
+            </Link>
           )}
         </section>
       </div>

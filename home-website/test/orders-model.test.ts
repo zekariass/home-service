@@ -1,9 +1,9 @@
 import { toQR } from "toqr";
 import { describe, expect, it } from "vitest";
 
-import { canConfirmCompletion, codeDigits, hasCheckInCode, visitSteps } from "@/features/orders/model";
-import { qrDrawing } from "@/features/orders/qr";
-import { parseRating, ratingFailure, IDLE_RATING_FORM } from "@/features/orders/rating";
+import { canConfirmCompletion, checkInCodeState, codeDigits, hasCheckInCode, visitSteps } from "@/features/orders/model";
+import { QR_LEVEL_M, qrDrawing } from "@/features/orders/qr";
+import { parseRating, ratingFailure, IDLE_RATING_FORM, showsRatingNotice } from "@/features/orders/rating";
 import { PROBLEM_TYPES, type ApiProblem } from "@/lib/api/http";
 
 import { checkInCode, completedVisit, visit } from "./booking-fixtures";
@@ -44,7 +44,7 @@ describe("what a visit shows", () => {
 
 describe("the check-in QR code", () => {
   it("draws one square per dark module of the encoded value, inside a quiet zone", () => {
-    const bitmap = toQR(checkInCode.qrValue);
+    const bitmap = toQR(checkInCode.qrValue, QR_LEVEL_M);
     const modules = Math.sqrt(bitmap.length);
     const drawing = qrDrawing(checkInCode.qrValue)!;
     expect(drawing.size).toBe(modules + 8);
@@ -52,6 +52,17 @@ describe("the check-in QR code", () => {
     // The top-left finder pattern starts at the quiet zone's edge.
     expect(drawing.path.startsWith("M4 4h1v1h-1z")).toBe(true);
     expect(qrDrawing("")).toBeNull();
+  });
+
+  it("uses error correction level M", () => {
+    const pathOf = (bitmap: Uint8Array) => {
+      const modules = Math.sqrt(bitmap.length);
+      return [...bitmap].flatMap((bit, index) => (bit === 1 ? [`M${(index % modules) + 4} ${Math.floor(index / modules) + 4}h1v1h-1z`] : [])).join("");
+    };
+    // toqr's levels: M 0, L 1, H 2, Q 3. Each gives another bitmap; the one drawn is M's.
+    const paths = [0, 1, 2, 3].map((level) => pathOf(toQR(checkInCode.qrValue, level as typeof QR_LEVEL_M)));
+    expect(new Set(paths).size).toBe(4);
+    expect(qrDrawing(checkInCode.qrValue)!.path).toBe(paths[0]);
   });
 });
 
@@ -74,7 +85,33 @@ describe("the rating form", () => {
     const sent = "0195c0de-0000-7000-8000-00000000abcf";
     expect(ratingFailure(IDLE_RATING_FORM, problem(null, null, { mayHaveTakenEffect: true }), {}, sent, () => "new-key").idempotencyKey).toBe(sent);
     expect(ratingFailure(IDLE_RATING_FORM, problem(409, PROBLEM_TYPES.idempotencyInProgress), {}, sent, () => "new-key").idempotencyKey).toBe(sent);
-    expect(ratingFailure(IDLE_RATING_FORM, problem(422, PROBLEM_TYPES.idempotencyKeyReused), {}, sent, () => "new-key")).toMatchObject({ idempotencyKey: "new-key", error: "invalid" });
+    expect(ratingFailure(IDLE_RATING_FORM, problem(422, PROBLEM_TYPES.idempotencyKeyReused), {}, sent, () => "new-key")).toMatchObject({ idempotencyKey: "new-key", error: "keyReused" });
+    expect(ratingFailure(IDLE_RATING_FORM, problem(500), {}, sent, () => "new-key")).toMatchObject({ idempotencyKey: sent, error: "unknownOutcome" });
     expect(ratingFailure(IDLE_RATING_FORM, problem(409, "urn:home-service:problem:fulfilment-state-conflict"), {}, sent, () => "new-key")).toMatchObject({ idempotencyKey: "new-key", error: "stateChanged" });
+  });
+});
+
+describe("the rating form's notice", () => {
+  const sent = "0195c0de-0000-7000-8000-00000000abcf";
+
+  it("is shown for every refusal the form has no field for, a 422 from the API included", () => {
+    for (const refusal of [problem(422, PROBLEM_TYPES.idempotencyKeyReused), problem(422, null, { errors: [{ pointer: "/aspects/0/score", code: "out_of_range" }] }), problem(409)]) {
+      expect(showsRatingNotice(ratingFailure(IDLE_RATING_FORM, refusal, {}, sent, () => "new-key"))).toBe(true);
+    }
+  });
+
+  it("is not shown while a field shows its own error, or before anything was sent", () => {
+    expect(showsRatingNotice({ error: "invalid", fieldErrors: { overall: "overallRequired" } })).toBe(false);
+    expect(showsRatingNotice(IDLE_RATING_FORM)).toBe(false);
+  });
+});
+
+describe("the check-in code on the visit page", () => {
+  it("is the code, the recipient's only for a gift payer (403), unavailable otherwise, or not asked for", () => {
+    expect(checkInCodeState({ ok: true, status: 200, data: checkInCode, correlationId: null })).toEqual({ kind: "code", code: checkInCode });
+    expect(checkInCodeState({ ok: false, problem: problem(403) })).toEqual({ kind: "recipient-only" });
+    expect(checkInCodeState({ ok: false, problem: problem(409) })).toEqual({ kind: "unavailable" });
+    expect(checkInCodeState({ ok: false, problem: problem(null) })).toEqual({ kind: "unavailable" });
+    expect(checkInCodeState(null)).toEqual({ kind: "none" });
   });
 });
