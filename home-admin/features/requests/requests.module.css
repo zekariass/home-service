@@ -1,0 +1,470 @@
+/* The request queue, request review and offer builder (P1.A2), after "Admin / Work queues /
+ * 1440", "Admin / Request review and offer builder / 1440" and "Admin / Revised offer v2 / 1440".
+ * Every value is a design token (packages/design-tokens). */
+
+.headerRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-16);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.headerText {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.headerActions,
+.chips,
+.buttonRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  align-items: center;
+}
+
+.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-secondary);
+}
+
+.secondary {
+  color: var(--color-text-secondary);
+}
+
+.tertiary {
+  color: var(--color-text-tertiary);
+}
+
+.link {
+  color: var(--color-text-brand);
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+/* The review frame: the request (main column) and the 520 px offer builder column. */
+.columns {
+  display: flex;
+  gap: var(--space-20);
+  align-items: flex-start;
+}
+
+.main {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-width: 0;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--space-16);
+  width: 520px;
+}
+
+/* Card: surface, default border, 12 px radius, 16 px padding, as in the review frame. */
+.card,
+.previewCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+/* Price preview: brand-subtle card with the brand border. */
+.previewCard {
+  gap: var(--space-8);
+  border-color: var(--color-border-brand);
+  background: var(--color-bg-brand-subtle);
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--space-8) + var(--space-2));
+  margin: 0;
+}
+
+.factRow {
+  display: flex;
+  gap: var(--space-12);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.factRow dt {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+
+.factRow dd {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-primary);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.priceLines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.priceLine {
+  display: flex;
+  gap: var(--space-12);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.priceLabel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+}
+
+.priceTotal {
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--color-border-brand);
+}
+
+.numeric {
+  color: var(--color-text-primary);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.code {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* Queue: tabs, then the table with the queue rows. */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 1px solid var(--color-border-default);
+}
+
+.tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  align-items: center;
+  padding: var(--space-12) var(--space-12) 0;
+  color: var(--color-text-secondary);
+  text-decoration: none;
+}
+
+.tab::after {
+  content: "";
+  width: 100%;
+  height: 3px;
+  border-radius: var(--radius-full);
+}
+
+.tabActive {
+  color: var(--color-text-brand);
+}
+
+.tabActive::after {
+  background: var(--color-bg-brand);
+}
+
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  align-items: flex-end;
+}
+
+.tableFrame {
+  overflow-x: auto;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.table th,
+.table td {
+  padding: var(--space-12) var(--space-16);
+  vertical-align: middle;
+}
+
+.head {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+}
+
+.head th {
+  padding-block: var(--space-8);
+  border-bottom: 1px solid var(--color-border-default);
+}
+
+.row + .row th,
+.row + .row td {
+  border-top: 1px solid var(--color-border-default);
+}
+
+/* Breached rows are highlighted and say "Breached" in their SLA chip (Queue row, node 17:911). */
+.rowBreached {
+  background: var(--color-bg-danger-subtle);
+}
+
+.cellStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* SLA timer chip (Components, node 12:208). */
+.sla {
+  display: inline-flex;
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+.slaOnTrack {
+  background: var(--color-bg-success-subtle);
+  color: var(--color-text-success);
+}
+
+.slaBreached {
+  background: var(--color-bg-danger);
+  color: var(--color-text-on-brand);
+}
+
+.slaNone {
+  color: var(--color-text-tertiary);
+}
+
+/* Versions of the offer, side by side (Revised offer frame), without a computed change column. */
+.versionTable td,
+.versionTable th {
+  vertical-align: top;
+}
+
+/* Buttons (Components, node 9:149): Large 48 px; Small 36 px for dense Admin rows. */
+.button,
+.buttonSecondary,
+.buttonDanger,
+.buttonText {
+  display: inline-flex;
+  gap: var(--space-8);
+  align-items: center;
+  justify-content: center;
+  min-height: var(--size-touch-min);
+  padding: var(--space-12) var(--space-20);
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button {
+  border: 0;
+  background: var(--color-bg-brand);
+  color: var(--color-text-on-brand);
+}
+
+.button:hover {
+  background: var(--color-bg-brand-pressed);
+}
+
+.buttonSecondary {
+  border: 1px solid var(--color-border-brand);
+  background: var(--color-bg-surface);
+  color: var(--color-text-brand);
+}
+
+.buttonSecondary:hover {
+  background: var(--color-bg-brand-subtle);
+}
+
+.buttonDanger {
+  border: 1px solid var(--color-border-danger);
+  background: var(--color-bg-surface);
+  color: var(--color-text-danger);
+}
+
+.buttonDanger:hover {
+  background: var(--color-bg-danger-subtle);
+}
+
+.buttonText {
+  border: 0;
+  background: none;
+  color: var(--color-text-brand);
+}
+
+.button:disabled,
+.buttonSecondary:disabled,
+.buttonDanger:disabled,
+.buttonText:disabled {
+  border-color: transparent;
+  background: var(--color-bg-disabled);
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.grow {
+  flex: 1 1 0;
+}
+
+/* Form fields. */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.fieldGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--space-12);
+}
+
+.input,
+.select,
+.textarea {
+  min-height: var(--size-touch-min);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+}
+
+.input:focus,
+.select:focus,
+.textarea:focus {
+  border-color: var(--color-border-focus);
+  outline: none;
+}
+
+.input[aria-invalid="true"],
+.select[aria-invalid="true"],
+.textarea[aria-invalid="true"] {
+  border-color: var(--color-border-danger);
+}
+
+.textarea {
+  min-height: calc(var(--space-64) + var(--space-16));
+  resize: vertical;
+}
+
+.fieldError {
+  color: var(--color-text-danger);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend {
+  margin-bottom: var(--space-4);
+  padding: 0;
+}
+
+.choice {
+  display: inline-flex;
+  gap: var(--space-8);
+  align-items: center;
+  min-height: var(--size-touch-min);
+}
+
+/* A fieldset that only groups its fields for `disabled`, without a box of its own. */
+.contents {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.details summary {
+  min-height: var(--size-touch-min);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  color: var(--color-text-brand);
+}
+
+.notice:focus {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.list {
+  margin: 0;
+  padding-left: var(--space-20);
+}
+
+.skeletonBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-16);
+}
+
+@media (max-width: 1200px) {
+  .columns {
+    flex-direction: column;
+  }
+
+  .side {
+    width: 100%;
+  }
+}

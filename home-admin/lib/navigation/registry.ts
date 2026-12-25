@@ -20,4 +20,5 @@ export const navigationRegistry: readonly NavigationEntry[] = [
   // configuration will need one.
   navigationEntry({ id: "markets", href: "/markets", namespace: "adminMarkets", labelKey: "navigation.label", permission: null, icon: "globe" }),
   navigationEntry({ id: "catalogue", href: "/catalogue", namespace: "adminCatalogue", labelKey: "navigation.label", permission: "catalogue.view-services", icon: "edit" }),
+  navigationEntry({ id: "requests", href: "/requests", namespace: "adminRequests", labelKey: "navigation.label", permission: "booking.view-requests", icon: "chat" }),
 ];

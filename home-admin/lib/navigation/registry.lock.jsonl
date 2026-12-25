@@ -1,2 +1,3 @@
 {"id":"markets","href":"/markets","permission":null}
 {"id":"catalogue","href":"/catalogue","permission":"catalogue.view-services"}
+{"id":"requests","href":"/requests","permission":"booking.view-requests"}

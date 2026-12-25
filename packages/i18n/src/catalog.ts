@@ -6,6 +6,7 @@
 // the typecheck fail when another language lacks a key that English has.
 import enAdminCatalogue from '../en/adminCatalogue.json';
 import enAdminMarkets from '../en/adminMarkets.json';
+import enAdminRequests from '../en/adminRequests.json';
 import enAdminShell from '../en/adminShell.json';
 import enCalendar from '../en/calendar.json';
 import enCommon from '../en/common.json';
@@ -21,6 +22,7 @@ import enWebsiteShell from '../en/websiteShell.json';
 import enWebsiteSignIn from '../en/websiteSignIn.json';
 import amAdminCatalogue from '../am/adminCatalogue.json';
 import amAdminMarkets from '../am/adminMarkets.json';
+import amAdminRequests from '../am/adminRequests.json';
 import amAdminShell from '../am/adminShell.json';
 import amCalendar from '../am/calendar.json';
 import amCommon from '../am/common.json';
@@ -41,6 +43,7 @@ export const locales = ['en', 'am'] as const;
 export const en = {
   adminCatalogue: enAdminCatalogue,
   adminMarkets: enAdminMarkets,
+  adminRequests: enAdminRequests,
   adminShell: enAdminShell,
   calendar: enCalendar,
   common: enCommon,
@@ -64,6 +67,7 @@ export type CatalogShape = {
 export const am = {
   adminCatalogue: amAdminCatalogue,
   adminMarkets: amAdminMarkets,
+  adminRequests: amAdminRequests,
   adminShell: amAdminShell,
   calendar: amCalendar,
   common: amCommon,
