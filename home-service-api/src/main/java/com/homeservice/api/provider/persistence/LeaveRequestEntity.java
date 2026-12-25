@@ -103,8 +103,13 @@ public class LeaveRequestEntity extends MarketScopedEntity {
 		this.decidedByType = by.type();
 		this.decidedByStaffId = by.staffId();
 		this.decidedAt = Objects.requireNonNull(at, "at");
-		this.decisionNote = decisionNote;
-		this.messageToProvider = messageToProvider;
+		// A cancellation without a note or message keeps the earlier decision's (an approval's).
+		if (decisionNote != null) {
+			this.decisionNote = decisionNote;
+		}
+		if (messageToProvider != null) {
+			this.messageToProvider = messageToProvider;
+		}
 	}
 
 	public UUID getProviderId() {

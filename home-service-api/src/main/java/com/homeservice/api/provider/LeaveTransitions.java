@@ -43,7 +43,8 @@ class LeaveTransitions {
 	}
 
 	static LeaveLifecycle.Context context(LeaveRequestEntity request, LocalDate today) {
-		return new LeaveLifecycle.Context(!request.getStartsOn().isBefore(today), !request.getEndsOn().isBefore(today));
+		return new LeaveLifecycle.Context(!request.getStartsOn().isBefore(today), request.getStartsOn().isAfter(today),
+				!request.getEndsOn().isBefore(today));
 	}
 
 	/**

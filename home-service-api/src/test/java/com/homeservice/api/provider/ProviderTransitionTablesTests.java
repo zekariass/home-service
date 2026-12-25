@@ -129,8 +129,9 @@ class ProviderTransitionTablesTests {
 		public Optional<LeaveLifecycle.Context> failingContext(
 				Transition<LeaveRequestStatus, LeaveLifecycle.Event, LeaveLifecycle.Context> row) {
 			return switch (row.guard().name()) {
-				case "leave-not-started" -> Optional.of(new LeaveLifecycle.Context(false, true));
-				case "leave-not-ended" -> Optional.of(new LeaveLifecycle.Context(false, false));
+				case "leave-start-not-passed" -> Optional.of(new LeaveLifecycle.Context(false, false, true));
+				case "leave-not-started" -> Optional.of(new LeaveLifecycle.Context(true, false, true));
+				case "leave-not-ended" -> Optional.of(new LeaveLifecycle.Context(false, false, false));
 				default -> Optional.empty();
 			};
 		}
@@ -266,6 +267,8 @@ class ProviderTransitionTablesTests {
 					|| row.event() == LeaveLifecycle.Event.CANCEL_STARTED)
 			.hasSize(3)
 			.allSatisfy(row -> assertThat(row.allowedActors()).containsExactly(ActorType.STAFF));
+		assertThat(LeaveLifecycle.TABLE.find(LeaveRequestStatus.REQUESTED, LeaveLifecycle.Event.APPROVE))
+			.hasValueSatisfying(row -> assertThat(row.guard().name()).isEqualTo("leave-start-not-passed"));
 		assertThat(LeaveLifecycle.TABLE.find(LeaveRequestStatus.APPROVED, LeaveLifecycle.Event.CANCEL))
 			.hasValueSatisfying(row -> assertThat(row.guard().name()).isEqualTo("leave-not-started"));
 		assertThat(LeaveLifecycle.TABLE.find(LeaveRequestStatus.APPROVED, LeaveLifecycle.Event.CANCEL_STARTED))

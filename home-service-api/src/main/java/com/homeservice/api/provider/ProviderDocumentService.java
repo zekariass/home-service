@@ -539,7 +539,10 @@ public class ProviderDocumentService {
 			boolean identity = document.getKind() == ProviderDocumentKind.IDENTITY_DOCUMENT;
 			boolean numberWithheld = identity && !access.viewIdentityDocuments();
 			String number = numberWithheld ? null : document.getDocumentNumber();
-			if (viewer != null && (document.getKind().isVetting() || number != null)) {
+			// Only staff access is audited: a provider reading their own documents is not (provider.yaml
+			// "Personal and sensitive data").
+			if (viewer != null && viewer.type() == ActorType.STAFF
+					&& (document.getKind().isVetting() || number != null)) {
 				this.records.recordAccess(viewer,
 						document.getKind().isVetting() ? "provider.vetting-details.read"
 								: "provider.identity-document-number.read",

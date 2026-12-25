@@ -312,6 +312,94 @@ class ProviderAvailabilityIntegrationTest {
 		assertThat(cancelled.status()).isEqualTo(LeaveRequestStatus.CANCELLED);
 	}
 
+	/** Monday 11 January 2027, 09:00 in Addis Ababa: MONDAY's own day. */
+	static final Instant ON_MONDAY = Instant.parse("2027-01-11T06:00:00Z");
+
+	@Test
+	void onItsFirstDayApprovedLeaveHasStartedAndTheProviderCanNoLongerCancelIt() {
+		UUID id = this.fixtures.active().id();
+		LeaveRequestView approved = this.fixtures.approvedLeave(id, MONDAY, MONDAY.plusDays(1));
+		this.clock.fixAt(ON_MONDAY);
+		Actor provider = Actor.provider(UuidV7.next().toString());
+
+		assertThatThrownBy(() -> inEthiopia(() -> leave().cancel(approved.id(), approved.lockVersion(), null, null,
+				provider)))
+			.isInstanceOf(ProviderStateConflictException.class);
+		// Staff may still cancel it, as leave that has started.
+		assertThat(inEthiopia(() -> leave().cancel(approved.id(), approved.lockVersion(), null, null, STAFF)).status())
+			.isEqualTo(LeaveRequestStatus.CANCELLED);
+	}
+
+	@Test
+	void theDayBeforeItStartsTheProviderMayCancelApprovedLeaveAndTheApprovalsMessageIsKept() {
+		UUID id = this.fixtures.active().id();
+		LeaveRequestView requested = this.fixtures.leaveRequest(id, MONDAY, MONDAY.plusDays(1));
+		LeaveRequestView approved = inEthiopia(
+				() -> leave().approve(requested.id(), requested.lockVersion(), "Test note", "Test message", STAFF));
+
+		LeaveRequestView cancelled = inEthiopia(() -> leave().cancel(approved.id(), approved.lockVersion(), null, null,
+				Actor.provider(UuidV7.next().toString())));
+
+		assertThat(cancelled.status()).isEqualTo(LeaveRequestStatus.CANCELLED);
+		assertThat(cancelled.decidedBy()).isEqualTo(ProviderActor.PROVIDER);
+		assertThat(cancelled.decisionNote()).isEqualTo("Test note");
+		assertThat(cancelled.messageToProvider()).isEqualTo("Test message");
+	}
+
+	@Test
+	void leaveStartingTodayCanStillBeApproved() {
+		UUID id = this.fixtures.active().id();
+		LeaveRequestView requested = this.fixtures.leaveRequest(id, MONDAY, MONDAY);
+		this.clock.fixAt(ON_MONDAY);
+
+		assertThat(inEthiopia(() -> leave().approve(requested.id(), requested.lockVersion(), null, null, STAFF))
+			.status()).isEqualTo(LeaveRequestStatus.APPROVED);
+	}
+
+	@Test
+	void endingARecordCancelsApprovedLeaveOnlyUntilTheDayBeforeItStarts() {
+		UUID id = this.fixtures.active().id();
+		LeaveRequestView startsToday = this.fixtures.approvedLeave(id, MONDAY, MONDAY);
+		LeaveRequestView startsTomorrow = this.fixtures.approvedLeave(id, MONDAY.plusDays(1), MONDAY.plusDays(1));
+		LeaveRequestView requested = this.fixtures.leaveRequest(id, MONDAY.plusDays(3), MONDAY.plusDays(3));
+		this.clock.fixAt(ON_MONDAY);
+
+		inEthiopia(() -> this.fixtures.providers.offboard(id, this.fixtures.lockVersion(id), "Test reason", STAFF,
+				ProviderFixtures.ALL));
+
+		assertThat(this.fixtures.leaveStatusOf(startsToday.id())).isEqualTo("APPROVED");
+		assertThat(this.fixtures.leaveStatusOf(startsTomorrow.id())).isEqualTo("CANCELLED");
+		assertThat(this.fixtures.leaveStatusOf(requested.id())).isEqualTo("CANCELLED");
+	}
+
+	@Test
+	void theDatabaseRefusesOverlappingOpenLeave() {
+		UUID id = this.fixtures.active().id();
+		insertLeave(id, MONDAY, MONDAY.plusDays(2), "REQUESTED");
+		// A cancelled request does not count.
+		insertLeave(id, MONDAY.plusDays(1), MONDAY.plusDays(1), "CANCELLED");
+
+		assertThatThrownBy(() -> insertLeave(id, MONDAY.plusDays(2), MONDAY.plusDays(4), "REQUESTED"))
+			.isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+			.hasMessageContaining("provider_leave_requests_no_overlap");
+	}
+
+	private void insertLeave(UUID providerId, LocalDate startsOn, LocalDate endsOn, String status) {
+		this.fixtures.jdbc.sql("""
+				insert into provider_leave_requests (id, market_id, provider_id, starts_on, ends_on, status,
+				    requested_by_type, requested_at, version, created_at, updated_at)
+				values (:id, :market, :provider, :startsOn, :endsOn, :status, 'SYSTEM', :now, 0, :now, :now)
+				""")
+			.param("id", UuidV7.next())
+			.param("market", ETHIOPIA)
+			.param("provider", providerId)
+			.param("startsOn", startsOn)
+			.param("endsOn", endsOn)
+			.param("status", status)
+			.param("now", java.sql.Timestamp.from(NOW))
+			.update();
+	}
+
 	@Test
 	void theQueueShowsRequestedLeaveByStartDate() {
 		UUID first = this.fixtures.active().id();

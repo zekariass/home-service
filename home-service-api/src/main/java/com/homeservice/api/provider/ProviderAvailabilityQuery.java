@@ -38,15 +38,17 @@ import com.homeservice.api.provider.persistence.AvailabilityQueries.WeeklySlotRo
  * leaves holds, commitments and travel buffers to assignment, which subtracts its own.
  * <p>
  * <b>Design: index-backed bulk reads plus an in-memory expansion over a bounded window.</b> Four
- * statements per call, whatever the number of providers: the ACTIVE providers (with their zone),
+ * statements per call (per {@value AvailabilityQueries#MAX_IDS} IDs given), whatever the number
+ * of providers: the ACTIVE providers (with their zone),
  * the weekly slots of the weekdays the window touches, the exceptions dated in it and the APPROVED
  * leave overlapping it, each restricted by an index on {@code market_id} and the weekday or date
- * (V20261225_1700), plus the market's coverage zones and cities once, for the zones of providers
+ * (V20261225_1900), plus the market's coverage zones and cities once, for the zones of providers
  * without an availability row. The last three do not join {@code providers}; rows of providers
  * that are not ACTIVE are read and ignored. The window is at most {@link #MAX_WINDOW} long, so
  * the dates read are bounded (the window's UTC dates widened by a day on each side, which covers
- * every zone's local dates), and the expansion is linear in the rows read. A recurring weekly pattern cannot be matched to a
- * window in plain SQL across DST changes and per-provider zones without expanding it anyway, so
+ * every zone's local dates), and the expansion is linear in the rows read. A recurring weekly
+ * pattern cannot be matched to a window in plain SQL across DST changes and per-provider zones
+ * without expanding it anyway, so
  * the expansion happens once, in {@link AvailabilityExpansion}, with the same rules as the staff
  * calendar. For a launch city (a few thousand providers) that is a few thousand rows per call;
  * {@code ProviderAvailabilityQueryIntegrationTest} checks it on 2,000 seeded providers.
@@ -84,11 +86,15 @@ public class ProviderAvailabilityQuery {
 			return List.of();
 		}
 		Map<UUID, ProviderAvailabilityMatch> byId = new HashMap<>();
-		for (ProviderAvailabilityMatch match : matches(Set.copyOf(providerIds), from, to)) {
-			byId.put(match.providerId(), match);
+		List<UUID> distinct = List.copyOf(new java.util.LinkedHashSet<>(providerIds));
+		for (int start = 0; start < distinct.size(); start += AvailabilityQueries.MAX_IDS) {
+			List<UUID> chunk = distinct.subList(start, Math.min(start + AvailabilityQueries.MAX_IDS, distinct.size()));
+			for (ProviderAvailabilityMatch match : matches(chunk, from, to)) {
+				byId.put(match.providerId(), match);
+			}
 		}
 		List<ProviderAvailabilityMatch> ordered = new ArrayList<>();
-		for (UUID id : new java.util.LinkedHashSet<>(providerIds)) {
+		for (UUID id : distinct) {
 			ProviderAvailabilityMatch match = byId.get(id);
 			if (match != null) {
 				ordered.add(match);

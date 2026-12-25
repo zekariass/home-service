@@ -144,15 +144,16 @@ public class ProviderLeaveService {
 	}
 
 	/**
-	 * To CANCELLED: from REQUESTED; from APPROVED before {@code startsOn} (the provider), or before
-	 * {@code endsOn} has passed (staff). 409 otherwise.
+	 * To CANCELLED: from REQUESTED; from APPROVED before {@code startsOn} (the provider: on
+	 * {@code startsOn} the leave has started), or until {@code endsOn} has passed (staff). 409
+	 * otherwise.
 	 */
 	@Transactional
 	public LeaveRequestView cancel(UUID leaveRequestId, long lockVersion, @Nullable String note,
 			@Nullable String messageToProvider, Actor actor) {
 		LeaveRequestEntity request = find(leaveRequestId);
 		ProviderEntity provider = this.records.lock(request.getProviderId());
-		boolean started = request.getStartsOn().isBefore(this.transitions.today(provider));
+		boolean started = !request.getStartsOn().isAfter(this.transitions.today(provider));
 		Event event = (actor.type() == ActorType.STAFF && request.getStatus() == LeaveRequestStatus.APPROVED && started)
 				? Event.CANCEL_STARTED : Event.CANCEL;
 		return decide(request, provider, lockVersion, event, note, messageToProvider, actor);

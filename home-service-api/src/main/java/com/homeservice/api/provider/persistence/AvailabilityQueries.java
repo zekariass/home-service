@@ -1,6 +1,5 @@
 package com.homeservice.api.provider.persistence;
 
-import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Time;
@@ -31,7 +30,7 @@ import com.homeservice.api.shared.market.MarketScope;
  * The bulk reads take the market's rows, or only those of {@code providerIds} when it is given,
  * and are index-backed: weekly slots by {@code (market_id, weekday)}, exceptions by
  * {@code (market_id, exception_date)} and approved leave by the partial index on
- * {@code (market_id, ends_on)} (V20261225_1700). They do not join {@code providers}: the caller
+ * {@code (market_id, ends_on)} (V20261225_1900). They do not join {@code providers}: the caller
  * reads the ACTIVE providers first ({@link #findActiveProviders}) and ignores the rows of others,
  * so each statement is a plain index range, whatever the planner's statistics. The caller bounds
  * the dates.
@@ -63,6 +62,9 @@ public class AvailabilityQueries {
 	/** A leave request's position in the staff queue (soonest start first). */
 	public record LeaveKey(UUID id, LocalDate startsOn) {
 	}
+
+	/** The most provider IDs one statement takes; callers with more read them in chunks. */
+	public static final int MAX_IDS = 1_000;
 
 	/** The market's ACTIVE providers, or those of {@code providerIds} that are ACTIVE. */
 	public List<ActiveProviderRow> findActiveProviders(@Nullable Collection<UUID> providerIds) {
@@ -101,11 +103,11 @@ public class AvailabilityQueries {
 				left join provider_exception_slots x on x.exception_id = e.id and x.market_id = :marketId
 				where e.market_id = :marketId and e.exception_date between :from and :to""");
 		Map<String, Object> parameters = parameters(providerIds, sql, "e.provider_id");
-		parameters.put("from", Date.valueOf(from));
-		parameters.put("to", Date.valueOf(to));
+		parameters.put("from", from);
+		parameters.put("to", to);
 		return this.jdbc.sql(sql.toString())
 			.params(parameters)
-			.query((rs, row) -> new ExceptionRow(rs.getObject(1, UUID.class), rs.getDate(2).toLocalDate(),
+			.query((rs, row) -> new ExceptionRow(rs.getObject(1, UUID.class), rs.getObject(2, LocalDate.class),
 					ExceptionKind.valueOf(rs.getString(3)), nullableTime(rs, 4), nullableTime(rs, 5)))
 			.list();
 	}
@@ -116,12 +118,12 @@ public class AvailabilityQueries {
 				select l.provider_id, l.starts_on, l.ends_on from provider_leave_requests l
 				where l.market_id = :marketId and l.status = 'APPROVED' and l.ends_on >= :from and l.starts_on <= :to""");
 		Map<String, Object> parameters = parameters(providerIds, sql, "l.provider_id");
-		parameters.put("from", Date.valueOf(from));
-		parameters.put("to", Date.valueOf(to));
+		parameters.put("from", from);
+		parameters.put("to", to);
 		return this.jdbc.sql(sql.toString())
 			.params(parameters)
-			.query((rs, row) -> new LeaveRow(rs.getObject(1, UUID.class), rs.getDate(2).toLocalDate(),
-					rs.getDate(3).toLocalDate()))
+			.query((rs, row) -> new LeaveRow(rs.getObject(1, UUID.class), rs.getObject(2, LocalDate.class),
+					rs.getObject(3, LocalDate.class)))
 			.list();
 	}
 
@@ -157,14 +159,14 @@ public class AvailabilityQueries {
 		parameters.put("statuses", statuses.stream().map(Enum::name).toList());
 		if (after != null) {
 			sql.append(" and (l.starts_on, l.id) > (:afterStartsOn, :afterId)");
-			parameters.put("afterStartsOn", Date.valueOf(after.startsOn()));
+			parameters.put("afterStartsOn", after.startsOn());
 			parameters.put("afterId", after.id());
 		}
 		sql.append(" order by l.starts_on, l.id limit :limit");
 		parameters.put("limit", limit);
 		return this.jdbc.sql(sql.toString())
 			.params(parameters)
-			.query((rs, row) -> new LeaveKey(rs.getObject(1, UUID.class), rs.getDate(2).toLocalDate()))
+			.query((rs, row) -> new LeaveKey(rs.getObject(1, UUID.class), rs.getObject(2, LocalDate.class)))
 			.list();
 	}
 
@@ -173,6 +175,9 @@ public class AvailabilityQueries {
 		Map<String, Object> parameters = new LinkedHashMap<>();
 		parameters.put("marketId", MarketScope.require());
 		if (providerIds != null) {
+			if (providerIds.size() > MAX_IDS) {
+				throw new IllegalArgumentException("At most " + MAX_IDS + " provider IDs a statement");
+			}
 			sql.append(" and ").append(column).append(" in (:providerIds)");
 			parameters.put("providerIds", List.copyOf(providerIds));
 		}

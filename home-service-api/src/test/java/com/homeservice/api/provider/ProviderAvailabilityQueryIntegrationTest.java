@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.provider.persistence.AvailabilityQueries;
 import com.homeservice.api.provider.ProviderAvailabilityView.ExceptionKind;
 import com.homeservice.api.provider.ProviderAvailabilityView.TimeSlot;
 import com.homeservice.api.provider.ProviderAvailabilityView.WeeklySlot;
@@ -58,6 +59,9 @@ class ProviderAvailabilityQueryIntegrationTest {
 
 	@Autowired
 	ProviderAvailabilityQuery query;
+
+	@Autowired
+	AvailabilityQueries queries;
 
 	ProviderFixtures fixtures;
 
@@ -146,6 +150,71 @@ class ProviderAvailabilityQueryIntegrationTest {
 		assertThat(MarketScope.call(UGANDA, () -> this.query.availability(List.of(ethiopian), FROM, TO))).isEmpty();
 		assertThatThrownBy(() -> this.query.findAvailableThroughout(FROM, TO))
 			.isInstanceOf(MarketScopeRequiredException.class);
+	}
+
+	/**
+	 * Each bulk statement binds the caller's market: a Ugandan provider's slots, exceptions and
+	 * leave, written directly, are not read in Ethiopia, even by ID, and are read in Uganda.
+	 */
+	@Test
+	void everyBulkStatementIsLimitedToTheCallersMarket() {
+		UUID ugandan = insertUgandanProviderWithMondayRows();
+		List<UUID> ids = List.of(ugandan);
+		java.util.Set<DayOfWeek> week = java.util.EnumSet.allOf(DayOfWeek.class);
+
+		for (List<UUID> given : java.util.Arrays.asList(null, ids)) {
+			assertThat(inEthiopia(() -> this.queries.findActiveProviders(given))).isEmpty();
+			assertThat(inEthiopia(() -> this.queries.findWeeklySlots(given, week))).isEmpty();
+			assertThat(inEthiopia(() -> this.queries.findExceptions(given, MONDAY, MONDAY))).isEmpty();
+			assertThat(inEthiopia(() -> this.queries.findApprovedLeave(given, MONDAY, MONDAY))).isEmpty();
+		}
+		assertThat(MarketScope.call(UGANDA, () -> this.queries.findActiveProviders(ids))).hasSize(1);
+		assertThat(MarketScope.call(UGANDA, () -> this.queries.findWeeklySlots(ids, week))).hasSize(1);
+		assertThat(MarketScope.call(UGANDA, () -> this.queries.findExceptions(ids, MONDAY, MONDAY))).hasSize(1);
+		assertThat(MarketScope.call(UGANDA, () -> this.queries.findApprovedLeave(ids, MONDAY, MONDAY))).hasSize(1);
+	}
+
+	@Test
+	void moreIdsThanOneStatementTakesAreReadInChunks() {
+		UUID active = activeWithMondayMornings();
+		List<UUID> ids = new java.util.ArrayList<>();
+		for (int i = 0; i < 2 * AvailabilityQueries.MAX_IDS + 1; i++) {
+			ids.add(com.homeservice.api.shared.id.UuidV7.next());
+		}
+		ids.set(AvailabilityQueries.MAX_IDS + 5, active);
+
+		assertThat(inEthiopia(() -> this.query.availability(ids, FROM, TO))).extracting(ProviderAvailabilityMatch::providerId)
+			.containsExactly(active);
+		assertThatThrownBy(() -> inEthiopia(() -> this.queries.findActiveProviders(ids)))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	private UUID insertUgandanProviderWithMondayRows() {
+		UUID id = com.homeservice.api.shared.id.UuidV7.next();
+		Timestamp now = Timestamp.from(NOW);
+		this.fixtures.jdbc.sql("""
+				insert into providers (id, market_id, reference, status, status_changed_at, application_channel, full_name,
+				    first_name, phone_number, languages, applied_category_codes, created_by_type, version, created_at,
+				    updated_at)
+				values (:id, :market, 'UQ000001', 'ACTIVE', :now, 'WALK_IN', 'Test Provider Uganda', 'Uganda',
+				    '+256700000001', '{en}', '{cleaning}', 'SYSTEM', 0, :now, :now)
+				""").param("id", id).param("market", UGANDA).param("now", now).update();
+		this.fixtures.jdbc.sql("""
+				insert into provider_weekly_slots (id, market_id, provider_id, weekday, start_time, end_time, version,
+				    created_at, updated_at)
+				values (gen_random_uuid(), :market, :id, 'MONDAY', time '08:00', time '12:00', 0, :now, :now)
+				""").param("id", id).param("market", UGANDA).param("now", now).update();
+		this.fixtures.jdbc.sql("""
+				insert into provider_availability_exceptions (id, market_id, provider_id, exception_date, kind,
+				    created_by_type, version, created_at, updated_at)
+				values (gen_random_uuid(), :market, :id, :monday, 'DAY_OFF', 'SYSTEM', 0, :now, :now)
+				""").param("id", id).param("market", UGANDA).param("monday", MONDAY).param("now", now).update();
+		this.fixtures.jdbc.sql("""
+				insert into provider_leave_requests (id, market_id, provider_id, starts_on, ends_on, status,
+				    requested_by_type, requested_at, version, created_at, updated_at)
+				values (gen_random_uuid(), :market, :id, :monday, :monday, 'APPROVED', 'SYSTEM', :now, 0, :now, :now)
+				""").param("id", id).param("market", UGANDA).param("monday", MONDAY).param("now", now).update();
+		return id;
 	}
 
 	@Test

@@ -29,15 +29,20 @@ public final class LeaveLifecycle {
 	}
 
 	/**
-	 * @param notStarted {@code startsOn} is today or later in the provider's time zone
+	 * Leave is whole local days in the provider's time zone, so on {@code startsOn} it has started.
+	 * @param startNotPassed {@code startsOn} is today or later: the leave can still be approved
+	 * @param notStarted {@code startsOn} is after today: the leave has not started, and the provider
+	 * (or the system) may still cancel it once approved
 	 * @param notEnded {@code endsOn} is today or later
 	 */
-	public record Context(boolean notStarted, boolean notEnded) {
+	public record Context(boolean startNotPassed, boolean notStarted, boolean notEnded) {
 
 		/** A context in which every guard holds. */
-		public static final Context READY = new Context(true, true);
+		public static final Context READY = new Context(true, true, true);
 
 	}
+
+	public static final Guard<Context> START_NOT_PASSED = Guard.of("leave-start-not-passed", Context::startNotPassed);
 
 	public static final Guard<Context> NOT_STARTED = Guard.of("leave-not-started", Context::notStarted);
 
@@ -53,7 +58,7 @@ public final class LeaveLifecycle {
 		.builder("provider-leave-request", LeaveRequestStatus.class, Event.class, Context.class)
 		.transition(LeaveRequestStatus.REQUESTED, Event.APPROVE, LeaveRequestStatus.APPROVED)
 		.allowedActors(ActorType.STAFF)
-		.guard(NOT_STARTED)
+		.guard(START_NOT_PASSED)
 		.sideEffects(PUBLISH_AVAILABILITY_CHANGED, PUBLISH_DECIDED)
 		.add()
 		.transition(LeaveRequestStatus.REQUESTED, Event.DECLINE, LeaveRequestStatus.DECLINED)
