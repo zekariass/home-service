@@ -186,8 +186,12 @@ class InvoiceTimersIntegrationTest {
 
 		this.clock.fixAt(issued.dueAt().plusSeconds(1));
 		await().atMost(TIMEOUT).until(() -> status(issued.id()) == InvoiceStatus.DUE);
-		assertThat(this.recorder.remindersFor(issued.id())).extracting(InvoicePaymentReminderDue::reminder)
-			.containsExactlyInAnyOrder(1, 2);
+		// The due timer and both reminder timers are due together, and each reminder reaches the
+		// recorder through an event after its own commit, so the reminders can arrive after the status.
+		await().atMost(TIMEOUT)
+			.untilAsserted(() -> assertThat(this.recorder.remindersFor(issued.id()))
+				.extracting(InvoicePaymentReminderDue::reminder)
+				.containsExactlyInAnyOrder(1, 2));
 		assertThatThrownBy(() -> inEthiopia(() -> this.invoices.writeOff(issued.id(), STAFF, "admin-console", "x")))
 			.isInstanceOf(TransitionRejectedException.class);
 
