@@ -16,6 +16,9 @@ public enum PaymentIntentEvent {
 	ALLOCATE,
 
 	/** Billing refused to allocate the payment. */
-	REFUSE_ALLOCATION
+	REFUSE_ALLOCATION,
+
+	/** Its invoice no longer owes what it pays: a checkout replaces it. */
+	CANCEL
 
 }

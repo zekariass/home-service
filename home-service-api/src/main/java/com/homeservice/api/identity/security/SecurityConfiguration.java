@@ -42,7 +42,9 @@ import com.homeservice.api.shared.market.MarketLookup;
  * <li>Public: health and info, reading markets ({@code GET /api/v1/markets/**}), the sign-in
  * operations (request a code, verify it, refresh tokens), and payment gateways' webhooks
  * ({@code POST /api/v1/payments/webhooks/**}, billing module), which the gateway's signature
- * authenticates instead of an access token.</li>
+ * authenticates instead of an access token, and the payment-link operations
+ * ({@code POST /api/v1/payment-links/...}, billing module), which the link's token in the request
+ * body authenticates.</li>
  * <li>Every other {@code /api/v1} request needs a valid access token: 401 otherwise.</li>
  * <li>Every other path is denied.</li>
  * </ul>
@@ -61,6 +63,13 @@ class SecurityConfiguration {
 	 * the endpoint's path: anything under or beside it still needs a token.
 	 */
 	static final String PAYMENT_WEBHOOKS = "/api/v1/payments/webhooks/{gateway}/{marketCode}";
+
+	/**
+	 * The payment-link operations: the link's token in the request body is the credential, checked by
+	 * the billing module. Exactly these paths.
+	 */
+	static final String[] PAYMENT_LINK_PATHS = { "/api/v1/payment-links/checkout", "/api/v1/payment-links/attempts",
+			"/api/v1/payment-links/attempts/{attemptId}/status", "/api/v1/payment-links/attempts/{attemptId}/return" };
 
 	/**
 	 * Tolerance for a token's {@code nbf} only, for clock differences between instances. Expiry
@@ -83,6 +92,7 @@ class SecurityConfiguration {
 				.requestMatchers(HttpMethod.GET, "/api/v1/markets/**").permitAll()
 				.requestMatchers(HttpMethod.POST, PUBLIC_SIGN_IN_PATHS).permitAll()
 				.requestMatchers(HttpMethod.POST, PAYMENT_WEBHOOKS).permitAll()
+				.requestMatchers(HttpMethod.POST, PAYMENT_LINK_PATHS).permitAll()
 				.requestMatchers("/api/v1/**").authenticated()
 				.anyRequest().denyAll())
 			.oauth2ResourceServer(resourceServer -> resourceServer
@@ -97,12 +107,13 @@ class SecurityConfiguration {
 	}
 
 	/**
-	 * The bearer token of a request, except on the public sign-in operations and payment webhooks,
-	 * which need none (a gateway's own {@code Authorization} header must not be read as one).
+	 * The bearer token of a request, except on the public sign-in operations, payment webhooks and
+	 * payment-link operations, which need none (a gateway's own {@code Authorization} header must not
+	 * be read as one, and a link operation never acts as a signed-in user).
 	 */
 	static BearerTokenResolver bearerTokenResolver() {
 		RequestMatcher publicSignIn = new OrRequestMatcher(Stream.concat(Arrays.stream(PUBLIC_SIGN_IN_PATHS),
-				Stream.of(PAYMENT_WEBHOOKS))
+				Stream.concat(Stream.of(PAYMENT_WEBHOOKS), Arrays.stream(PAYMENT_LINK_PATHS)))
 			.map(path -> (RequestMatcher) PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, path))
 			.toList());
 		DefaultBearerTokenResolver defaults = new DefaultBearerTokenResolver();

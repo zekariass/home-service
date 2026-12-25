@@ -51,6 +51,8 @@ final class PaymentFixtures {
 
 	private final List<UUID> intentIds = new ArrayList<>();
 
+	private final List<UUID> invoiceIds = new ArrayList<>();
+
 	PaymentFixtures(InvoiceService invoices, PaymentService payments, FakePaymentGateway fake, JdbcClient jdbc,
 			int port) {
 		this.invoices = invoices;
@@ -64,7 +66,9 @@ final class PaymentFixtures {
 	InvoiceView issuedInvoice(AgreementView agreement, String amount) {
 		InvoiceView draft = inEthiopia(() -> this.invoices.createDraft(agreement.id(),
 				List.of(NewInvoiceLine.of(InvoiceItem.OVERTIME, Money.of(amount, "ETB"))), STAFF, "test"));
-		return inEthiopia(() -> this.invoices.issue(draft.id(), STAFF, "test"));
+		InvoiceView issued = inEthiopia(() -> this.invoices.issue(draft.id(), STAFF, "test"));
+		this.invoiceIds.add(issued.id());
+		return issued;
 	}
 
 	PaymentIntentView intent(UUID... invoiceIds) {
@@ -148,6 +152,7 @@ final class PaymentFixtures {
 
 	/** The test's intents and their attempts, which the events of their listeners name. */
 	private List<UUID> intentsAndAttempts() {
+		trackIntentsOfInvoices();
 		List<UUID> ids = new ArrayList<>(this.intentIds);
 		for (UUID intentId : this.intentIds) {
 			ids.addAll(this.jdbc.sql("SELECT id FROM payment_attempts WHERE intent_id = :intent")
@@ -168,8 +173,16 @@ final class PaymentFixtures {
 	}
 
 	private void deleteRows() {
+		trackIntentsOfInvoices();
 		for (UUID intentId : this.intentIds) {
 			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id = :intent").param("intent", intentId).update();
+			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (SELECT id FROM payment_attempts WHERE intent_id = :intent)")
+				.param("intent", intentId)
+				.update();
+			this.jdbc.sql("""
+					DELETE FROM payment_idempotency_keys
+					WHERE attempt_id IN (SELECT id FROM payment_attempts WHERE intent_id = :intent)
+					""").param("intent", intentId).update();
 			// One statement: the intent and its attempts reference each other.
 			this.jdbc.sql("""
 					WITH attempts AS (DELETE FROM payment_attempts WHERE intent_id = :intent),
@@ -178,6 +191,31 @@ final class PaymentFixtures {
 					""").param("intent", intentId).update();
 		}
 		this.intentIds.clear();
+		for (UUID invoiceId : this.invoiceIds) {
+			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (SELECT id FROM payment_links WHERE invoice_id = :invoice)")
+				.param("invoice", invoiceId)
+				.update();
+			this.jdbc.sql("""
+					DELETE FROM payment_idempotency_keys
+					WHERE payment_link_id IN (SELECT id FROM payment_links WHERE invoice_id = :invoice)
+					""").param("invoice", invoiceId).update();
+			this.jdbc.sql("DELETE FROM payment_links WHERE invoice_id = :invoice").param("invoice", invoiceId).update();
+		}
+		this.invoiceIds.clear();
+	}
+
+	/** The intents a checkout raised for the test's invoices, so they are waited for and deleted too. */
+	private void trackIntentsOfInvoices() {
+		for (UUID invoiceId : this.invoiceIds) {
+			for (UUID intentId : this.jdbc.sql("SELECT intent_id FROM payment_intent_invoices WHERE invoice_id = :invoice")
+				.param("invoice", invoiceId)
+				.query(UUID.class)
+				.list()) {
+				if (!this.intentIds.contains(intentId)) {
+					this.intentIds.add(intentId);
+				}
+			}
+		}
 	}
 
 	/** Tracks an intent made another way (for example in a lifecycle test), for the clean-up. */

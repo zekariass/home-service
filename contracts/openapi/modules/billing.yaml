@@ -18,9 +18,10 @@
 #
 # ==================================================================================================
 # CHECKOUT, PAYMENT METHODS, PAYMENT STATUS AND PAYMENT LINKS (Plan P1.D0-C; Design §6.2, §6.3, §6.9,
-# §8.5, §10.1 to §10.6, §10.11, §12.2, §13.1, §16). Every operation below is `x-implementation:
-# planned` until P1.D1 implements it and removes the marker; P1.D3 (the website's payment-link
-# checkout) builds against the mock server meanwhile. Written against main before P0.29 merged, as
+# §8.5, §10.1 to §10.6, §10.11, §12.2, §13.1, §16). P1.D1 implements the payment methods, the
+# signed-in checkout, the payment-link operations and staff's payment-link operations;
+# `listAdminInvoicePaymentIntents` stays `x-implementation: planned` (P1.D1 follow-up), and P1.D3 (the
+# website's payment-link checkout) builds against them. Written against main before P0.29 merged, as
 # the booking, provider and fulfilment contracts were. The webhook and the two invoice reads above are
 # implemented and unchanged.
 #
@@ -744,7 +745,6 @@ paths:
       - $ref: './markets.yaml#/components/parameters/MarketCode'
     get:
       operationId: listMarketPaymentMethods
-      x-implementation: planned
       tags: [billing]
       summary: List the payment methods an active market offers
       description: >-
@@ -964,7 +964,6 @@ paths:
       - $ref: '#/components/parameters/InvoiceId'
     get:
       operationId: getMyInvoiceCheckout
-      x-implementation: planned
       tags: [billing]
       summary: Read the checkout of one of the signed-in customer's invoices
       description: >-
@@ -1022,7 +1021,6 @@ paths:
       - $ref: '#/components/parameters/InvoiceId'
     post:
       operationId: startMyPaymentAttempt
-      x-implementation: planned
       tags: [billing]
       summary: Start paying one of the signed-in customer's invoices with a payment method
       description: >-
@@ -1142,7 +1140,6 @@ paths:
       - $ref: '#/components/parameters/AttemptId'
     get:
       operationId: getMyPaymentAttempt
-      x-implementation: planned
       tags: [billing]
       summary: Read a payment attempt of the signed-in customer, to follow its status
       description: >-
@@ -1200,7 +1197,6 @@ paths:
       - $ref: '#/components/parameters/AttemptId'
     post:
       operationId: recordMyPaymentAttemptReturn
-      x-implementation: planned
       tags: [billing]
       summary: Record that the customer came back from the gateway's hosted page
       description: >-
@@ -1252,7 +1248,6 @@ paths:
   /api/v1/payment-links/checkout:
     post:
       operationId: getPaymentLinkCheckout
-      x-implementation: planned
       tags: [billing]
       summary: Read the checkout a payment link opens
       description: >-
@@ -1369,7 +1364,6 @@ paths:
   /api/v1/payment-links/attempts:
     post:
       operationId: startPaymentLinkAttempt
-      x-implementation: planned
       tags: [billing]
       summary: Start paying a payment link's invoice with a payment method
       description: >-
@@ -1446,7 +1440,6 @@ paths:
       - $ref: '#/components/parameters/AttemptId'
     post:
       operationId: getPaymentLinkAttempt
-      x-implementation: planned
       tags: [billing]
       summary: Read a payment attempt of a payment link's invoice, to follow its status
       description: >-
@@ -1510,7 +1503,6 @@ paths:
       - $ref: '#/components/parameters/AttemptId'
     post:
       operationId: recordPaymentLinkAttemptReturn
-      x-implementation: planned
       tags: [billing]
       summary: Record that the payer came back from the gateway's hosted page, through a payment link
       description: >-
@@ -1644,7 +1636,6 @@ paths:
       - $ref: '#/components/parameters/InvoiceId'
     get:
       operationId: listAdminInvoicePaymentLinks
-      x-implementation: planned
       tags: [billing]
       summary: List an invoice's payment links
       description: >-
@@ -1699,7 +1690,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createAdminInvoicePaymentLink
-      x-implementation: planned
       tags: [billing]
       summary: Create a payment link for an invoice
       description: >-
@@ -1766,7 +1756,6 @@ paths:
       - $ref: '#/components/parameters/PaymentLinkId'
     post:
       operationId: revokeAdminPaymentLink
-      x-implementation: planned
       tags: [billing]
       summary: Revoke a payment link
       description: >-

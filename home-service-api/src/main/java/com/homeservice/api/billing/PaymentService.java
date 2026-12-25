@@ -100,6 +100,15 @@ public class PaymentService {
 	/** Timer action: an intent's expiry. */
 	static final String EXPIRE_ACTION = "billing.payment-intent.expire";
 
+	/**
+	 * Timer action: an attempt's last verify call, after its countdown and the grace period, which
+	 * ends an attempt the gateway still has no record of ({@code confirm-not-found}).
+	 */
+	static final String FINAL_VERIFY_ACTION = "billing.payment-attempt.final-verify";
+
+	/** The cause of the verify call that {@link #FINAL_VERIFY_ACTION} asks for. */
+	static final String FINAL_VERIFY_CAUSE = "final-verify";
+
 	/** The source recorded for the payment core's own changes. */
 	static final String SOURCE = "payments";
 
@@ -329,25 +338,47 @@ public class PaymentService {
 		if (dispatch.status() != PaymentAttemptStatus.CREATED) {
 			return inReadOnlyTransaction(() -> attemptView(attempt(dispatch.attemptId())));
 		}
+		callGateway(dispatch, null, () -> {
+		});
+		return inReadOnlyTransaction(() -> attemptView(attempt(dispatch.attemptId())));
+	}
+
+	/**
+	 * Asks the attempt's gateway to start the committed attempt, outside any transaction, and records
+	 * its answer: the attempt becomes {@code PENDING}, or {@code FAILED} if the gateway refused.
+	 * {@code afterAnswer} runs in the transaction that records the answer.
+	 * @param phoneNumber the number the gateway prompts, passed on and never stored or logged
+	 * @throws PaymentGatewayUnavailableException if the gateway's answer is unknown; the attempt stays
+	 * {@code CREATED}, and asking again uses the same gateway idempotency key
+	 */
+	void callGateway(Dispatch dispatch, @Nullable String phoneNumber, Runnable afterAnswer) {
+		requireNoTransaction();
 		PaymentGateway gateway = this.router.gateway(dispatch.gateway())
 			.orElseThrow(() -> new IllegalStateException("No adapter for gateway " + dispatch.gateway()));
 		GatewayCheckout checkout;
 		try {
 			checkout = gateway.createPayment(new GatewayPaymentRequest(dispatch.marketCode(), dispatch.attemptId(),
-					dispatch.attemptId().toString(), method, dispatch.amount()));
+					dispatch.attemptId().toString(), dispatch.method(), dispatch.amount(), phoneNumber));
 		}
 		catch (GatewayException failed) {
 			if (!failed.definitive()) {
 				throw new PaymentGatewayUnavailableException(
 						"Gateway " + gateway.id() + " did not start attempt " + dispatch.attemptId(), failed);
 			}
-			return inTransaction(() -> refuseDispatch(dispatch.attemptId(), failed.code()));
+			transactionally(() -> {
+				refuseDispatch(dispatch.attemptId(), failed.code());
+				afterAnswer.run();
+			});
+			return;
 		}
 		catch (RuntimeException unknown) {
 			throw new PaymentGatewayUnavailableException(
 					"Gateway " + gateway.id() + " did not start attempt " + dispatch.attemptId(), unknown);
 		}
-		return inTransaction(() -> recordDispatch(dispatch.attemptId(), checkout));
+		transactionally(() -> {
+			recordDispatch(dispatch.attemptId(), checkout);
+			afterAnswer.run();
+		});
 	}
 
 	private Dispatch recordAttempt(UUID intentId, String method, String idempotencyKey, Actor actor, String source) {
@@ -368,7 +399,6 @@ public class PaymentService {
 			}
 			return dispatch(existing.get(), intent);
 		}
-		Instant now = now();
 		requireOpen(intent);
 		if (this.attempts.countByIntentId(intentId) >= this.properties.maxAttemptsPerIntent()) {
 			throw new PaymentRefusedException(PaymentRefusedException.Reason.TOO_MANY_ATTEMPTS,
@@ -379,15 +409,49 @@ public class PaymentService {
 		PaymentGateway gateway = this.router.route(marketCode, method)
 			.orElseThrow(() -> new PaymentRefusedException(PaymentRefusedException.Reason.METHOD_NOT_AVAILABLE,
 					"Market " + marketCode + " offers no payment method " + method));
-		PaymentAttemptEntity attempt = this.attempts
-			.save(new PaymentAttemptEntity(intentId, method, gateway.id(), idempotencyKey));
-		this.history.recordTransition(StatusChange.created(PaymentRecords.PAYMENT_ATTEMPT, attempt.id(),
-				MarketScope.require(), attempt.getStatus(), "START", actor, source, null, now));
+		PaymentProperties.Method settings = this.properties.method(marketCode, method).orElseThrow();
+		PaymentAttemptEntity attempt = recordNewAttempt(intent, method, gateway, settings, idempotencyKey, null, null,
+				null, actor, source);
 		return dispatch(attempt, intent);
 	}
 
+	/**
+	 * Records a new attempt of an open intent (the dispatch record), with its history and its final
+	 * verify timer, in the caller's transaction. The caller has locked the intent and checked that it
+	 * may have another attempt.
+	 * @param paymentLinkId the payment link it is started through, if any
+	 * @param phoneNumberMasked the prompted number, all but the last two digits masked, if any
+	 * @param phoneNumberPseudonym that number's keyed HMAC, with the masked number
+	 */
+	PaymentAttemptEntity recordNewAttempt(PaymentIntentEntity intent, String method, PaymentGateway gateway,
+			PaymentProperties.Method settings, String idempotencyKey, @Nullable UUID paymentLinkId,
+			@Nullable String phoneNumberMasked, byte @Nullable [] phoneNumberPseudonym, Actor actor, String source) {
+		Instant now = now();
+		Instant customerActionExpiresAt = (settings.customerActionTimeout() != null)
+				? now.plus(settings.customerActionTimeout()) : null;
+		PaymentAttemptEntity attempt = this.attempts.save(new PaymentAttemptEntity(intent.id(), method, gateway.id(),
+				idempotencyKey, settings.customerAction(), paymentLinkId, customerActionExpiresAt, phoneNumberMasked,
+				phoneNumberPseudonym));
+		this.history.recordTransition(StatusChange.created(PaymentRecords.PAYMENT_ATTEMPT, attempt.id(),
+				MarketScope.require(), attempt.getStatus(), "START", actor, source, null, now));
+		this.timers.schedule(TimerRequest
+			.of(TimerTarget.of(PaymentRecords.PAYMENT_ATTEMPT, attempt.id()), FINAL_VERIFY_ACTION,
+					finalVerifyDue(customerActionExpiresAt, now))
+			.withIdempotencyKey(FINAL_VERIFY_ACTION + ":" + attempt.id()));
+		return attempt;
+	}
+
+	/**
+	 * When an attempt's last verify call runs: the end of the customer's countdown, or its start
+	 * without one, plus the grace period.
+	 */
+	private Instant finalVerifyDue(@Nullable Instant customerActionExpiresAt, Instant createdAt) {
+		return Objects.requireNonNullElse(customerActionExpiresAt, createdAt)
+			.plus(this.properties.checkout().attemptNotFoundGrace());
+	}
+
 	/** The intent can still be paid: open, and not past its expiry. */
-	private void requireOpen(PaymentIntentEntity intent) {
+	void requireOpen(PaymentIntentEntity intent) {
 		if (intent.getStatus() != PaymentIntentStatus.OPEN || !now().isBefore(intent.getExpiresAt())) {
 			throw new PaymentRefusedException(PaymentRefusedException.Reason.INTENT_NOT_OPEN,
 					"Payment intent " + intent.id() + " is " + intent.getStatus());
@@ -398,7 +462,7 @@ public class PaymentService {
 	 * Each invoice of the intent still owes exactly what the intent pays for it: it was not paid,
 	 * voided or credited since the intent was raised.
 	 */
-	private void requireStillOwed(PaymentIntentEntity intent) {
+	void requireStillOwed(PaymentIntentEntity intent) {
 		for (PaymentIntentInvoiceEntity share : this.intentInvoices.findByIntentIdOrderByInvoiceId(intent.id())) {
 			requireNoPaymentBeingAllocated(share.getInvoiceId());
 			InvoiceView invoice = this.invoices.get(share.getInvoiceId());
@@ -411,9 +475,10 @@ public class PaymentService {
 	}
 
 	/** The attempt as committed, with the amount at exactly its currency's decimals for the gateway. */
-	private Dispatch dispatch(PaymentAttemptEntity attempt, PaymentIntentEntity intent) {
+	Dispatch dispatch(PaymentAttemptEntity attempt, PaymentIntentEntity intent) {
 		Money amount = intent.getAmount().toCurrencyPrecision(this.currencies.require(intent.getAmount().currency()));
-		return new Dispatch(attempt.id(), attempt.getStatus(), attempt.getGateway(), marketCode(), amount);
+		return new Dispatch(attempt.id(), attempt.getStatus(), attempt.getGateway(), attempt.getMethod(), marketCode(),
+				amount);
 	}
 
 	private PaymentAttemptView recordDispatch(UUID attemptId, GatewayCheckout checkout) {
@@ -468,7 +533,19 @@ public class PaymentService {
 		return true;
 	}
 
-	private void requestVerification(PaymentAttemptEntity attempt, String cause) {
+	/**
+	 * The attempt's final verify timer fired: asks for its last verify call, unless it is final
+	 * already (a confirmed success, a failure, a duplicate or an expiry).
+	 */
+	@Transactional
+	void finalVerificationDue(UUID attemptId) {
+		MarketScope.require();
+		this.attempts.findById(attemptId)
+			.filter(attempt -> !attempt.getStatus().isFinal())
+			.ifPresent(attempt -> requestVerification(attempt, FINAL_VERIFY_CAUSE));
+	}
+
+	void requestVerification(PaymentAttemptEntity attempt, String cause) {
 		this.events.publishEvent(
 				new PaymentVerificationRequested(UuidV7.next(), MarketScope.require(), attempt.id(), cause));
 	}
@@ -483,6 +560,15 @@ public class PaymentService {
 	 * @throws GatewayException if the gateway does not answer (the listener is retried)
 	 */
 	void verify(UUID attemptId) {
+		verify(attemptId, false);
+	}
+
+	/**
+	 * As {@link #verify(UUID)}; on the attempt's last try ({@link #FINAL_VERIFY_ACTION}), an attempt
+	 * the gateway still has no record of, after the grace period, is ended ({@code CONFIRM_NOT_FOUND}),
+	 * and one that is still not final otherwise is logged for the operations queue (follow-up).
+	 */
+	void verify(UUID attemptId, boolean finalTry) {
 		requireNoTransaction();
 		Optional<Verifiable> verifiable = inReadOnlyTransaction(() -> this.attempts.findById(attemptId)
 			.filter(attempt -> attempt.getStatus() != PaymentAttemptStatus.SUCCEEDED
@@ -495,7 +581,7 @@ public class PaymentService {
 			.orElseThrow(() -> new IllegalStateException("No adapter for gateway " + verifiable.get().gateway()));
 		GatewayVerification answer = gateway.verify(new GatewayPaymentLookup(verifiable.get().marketCode(), attemptId,
 				verifiable.get().gatewayTransactionId()));
-		transactionally(() -> applyVerification(attemptId, gateway.id(), answer));
+		transactionally(() -> applyVerification(attemptId, gateway.id(), answer, finalTry));
 	}
 
 	/**
@@ -503,6 +589,10 @@ public class PaymentService {
 	 * read before the locks, so no stale copy of the attempt is held while waiting for them.
 	 */
 	void applyVerification(UUID attemptId, String gatewayId, GatewayVerification answer) {
+		applyVerification(attemptId, gatewayId, answer, false);
+	}
+
+	private void applyVerification(UUID attemptId, String gatewayId, GatewayVerification answer, boolean finalTry) {
 		MarketScope.require();
 		UUID intentId = this.attempts.findIntentIdById(attemptId)
 			.orElseThrow(() -> new PaymentAttemptNotFoundException(attemptId));
@@ -560,10 +650,35 @@ public class PaymentService {
 							+ "reconciliation", gatewayId, attemptId, status);
 				}
 			}
-			case PENDING, NOT_FOUND -> {
-				// Not finished, or not known at the gateway yet: nothing to change.
+			case NOT_FOUND -> {
+				Instant graceEnds = finalVerifyDue(attempt.getCustomerActionExpiresAt(),
+						BillingPeriods.micros(Objects.requireNonNull(attempt.getCreatedAt())));
+				if (finalTry && status.awaitsCustomer() && !now().isBefore(graceEnds)) {
+					applyAttempt(attempt, PaymentAttemptEvent.CONFIRM_NOT_FOUND, PAYMENTS,
+							new PaymentAttemptLifecycle.Context(false, true), "not found at " + gatewayId);
+				}
+				else if (finalTry && !attempt.getStatus().isFinal()) {
+					stillNotFinal(attempt, gatewayId);
+				}
+				// Otherwise not known at the gateway yet: nothing to change.
+			}
+			case PENDING -> {
+				// Not finished: nothing to change.
+				if (finalTry) {
+					stillNotFinal(attempt, gatewayId);
+				}
 			}
 		}
+	}
+
+	/**
+	 * The attempt's last verify call found it still not final: support settles it with the gateway.
+	 * OPEN-QUESTION (P1.D0-C, https://github.com/zekariass/home-service/pull/57, follow-up "an operations
+	 * queue"): the queue is not built; the attempt is logged, by ID only, and stays as it is.
+	 */
+	private void stillNotFinal(PaymentAttemptEntity attempt, String gatewayId) {
+		log.warn("Payment attempt {} ({}) is still not final at {} after its last verify call: for the operations "
+				+ "queue", attempt.id(), attempt.getStatus(), gatewayId);
 	}
 
 	/**
@@ -783,7 +898,7 @@ public class PaymentService {
 		}
 	}
 
-	private String marketCode() {
+	String marketCode() {
 		UUID marketId = MarketScope.require();
 		return this.router.marketCode(marketId)
 			.orElseThrow(() -> new PaymentRefusedException(PaymentRefusedException.Reason.METHOD_NOT_AVAILABLE,
@@ -797,12 +912,12 @@ public class PaymentService {
 			.forEach(PaymentIntentInvoiceEntity::close);
 	}
 
-	private PaymentIntentEntity lockedIntent(UUID intentId) {
+	PaymentIntentEntity lockedIntent(UUID intentId) {
 		MarketScope.require();
 		return this.intents.lockById(intentId).orElseThrow(() -> new PaymentIntentNotFoundException(intentId));
 	}
 
-	private PaymentAttemptEntity lockedAttempt(UUID attemptId) {
+	PaymentAttemptEntity lockedAttempt(UUID attemptId) {
 		return this.attempts.lockById(attemptId).orElseThrow(() -> new PaymentAttemptNotFoundException(attemptId));
 	}
 
@@ -829,7 +944,7 @@ public class PaymentService {
 				attempt.getVersion());
 	}
 
-	private static void requireNoTransaction() {
+	static void requireNoTransaction() {
 		if (TransactionSynchronizationManager.isActualTransactionActive()) {
 			throw new IllegalTransactionStateException(
 					"Payment steps that call a gateway run outside a transaction, so no lock is held during the call");
@@ -848,12 +963,12 @@ public class PaymentService {
 		return Objects.requireNonNull(this.readOnly.execute(status -> work.get()));
 	}
 
-	private Instant now() {
+	Instant now() {
 		return BillingPeriods.micros(this.clock.instant());
 	}
 
 	/** An attempt as committed, and what calling its gateway needs. */
-	private record Dispatch(UUID attemptId, PaymentAttemptStatus status, String gateway, String marketCode,
+	record Dispatch(UUID attemptId, PaymentAttemptStatus status, String gateway, String method, String marketCode,
 			Money amount) {
 
 	}

@@ -170,6 +170,7 @@ class PaymentLifecycleIntegrationTest {
 			return switch (row.guard().name()) {
 				case "not-settled" -> new PaymentAttemptLifecycle.Context(false);
 				case "already-settled" -> new PaymentAttemptLifecycle.Context(true);
+				case "not-found-after-grace" -> new PaymentAttemptLifecycle.Context(false, true);
 				default -> throw new IllegalArgumentException("Unknown guard " + row.guard().name());
 			};
 		}
@@ -180,6 +181,7 @@ class PaymentLifecycleIntegrationTest {
 			return Optional.of(switch (row.guard().name()) {
 				case "not-settled" -> new PaymentAttemptLifecycle.Context(true);
 				case "already-settled" -> new PaymentAttemptLifecycle.Context(false);
+				case "not-found-after-grace" -> new PaymentAttemptLifecycle.Context(false, false);
 				default -> throw new IllegalArgumentException("Unknown guard " + row.guard().name());
 			});
 		}
@@ -264,7 +266,8 @@ class PaymentLifecycleIntegrationTest {
 	private UUID createdAttempt(UUID intentId) {
 		return inTransaction(() -> {
 			PaymentAttemptEntity attempt = this.attempts
-				.save(new PaymentAttemptEntity(intentId, WALLET, FakePaymentGateway.ID, "lifecycle-" + UUID.randomUUID()));
+				.save(new PaymentAttemptEntity(intentId, WALLET, FakePaymentGateway.ID, "lifecycle-" + UUID.randomUUID(),
+						PaymentCustomerAction.APPROVE_ON_PHONE));
 			this.history.recordTransition(StatusChange.created(PaymentRecords.PAYMENT_ATTEMPT, attempt.id(),
 					MarketScope.require(), attempt.getStatus(), "START", STAFF, "test", null, NOW));
 			return attempt.id();

@@ -1,5 +1,9 @@
 package com.homeservice.api.billing.payment.gateway;
 
+import org.jspecify.annotations.Nullable;
+
+import com.homeservice.api.billing.PaymentFailureReason;
+
 /**
  * A payment gateway adapter (Design §10.2): the common interface every gateway implements, so the
  * payment core never depends on one gateway. Register an implementation as a Spring bean; the
@@ -65,6 +69,14 @@ public interface PaymentGateway {
 	 * JSON mapper would store {@code 1250.10} as {@code 1250.1}.
 	 */
 	String redactWebhookPayload(String payload);
+
+	/**
+	 * The category of one of the gateway's failure codes, for the customer's message (Design §10.5).
+	 * An adapter maps the codes it knows; anything else is {@link PaymentFailureReason#OTHER}.
+	 */
+	default PaymentFailureReason failureReason(@Nullable String failureCode) {
+		return PaymentFailureReason.OTHER;
+	}
 
 	/** Whether the adapter may only run in local development and tests. */
 	default boolean developmentOnly() {

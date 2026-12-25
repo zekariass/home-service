@@ -35,6 +35,46 @@ class PaymentHandlers {
 		};
 	}
 
+	/**
+	 * An attempt's last verify call ({@link PaymentService#FINAL_VERIFY_ACTION}): asks for it, so the
+	 * gateway is called by the verify listener after this short transaction, never while the timer's
+	 * row is locked.
+	 */
+	@Bean
+	TimerHandler paymentAttemptFinalVerifyTimerHandler(PaymentService payments) {
+		return new TimerHandler() {
+
+			@Override
+			public String action() {
+				return PaymentService.FINAL_VERIFY_ACTION;
+			}
+
+			@Override
+			public void handle(Timer timer) {
+				payments.finalVerificationDue(timer.target().id());
+			}
+
+		};
+	}
+
+	/** A payment link's expiry: see {@link PaymentLinkService#expire}. */
+	@Bean
+	TimerHandler paymentLinkExpiryTimerHandler(PaymentLinkService links) {
+		return new TimerHandler() {
+
+			@Override
+			public String action() {
+				return PaymentLinkService.EXPIRE_ACTION;
+			}
+
+			@Override
+			public void handle(Timer timer) {
+				links.expire(timer.target().id());
+			}
+
+		};
+	}
+
 	@Bean
 	@Profile(FakePaymentGateway.PROFILES)
 	WebhookHandler fakeGatewayWebhookHandler(FakePaymentGateway gateway, PaymentService payments) {

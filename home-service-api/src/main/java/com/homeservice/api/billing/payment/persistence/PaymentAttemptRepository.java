@@ -1,5 +1,6 @@
 package com.homeservice.api.billing.payment.persistence;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,6 +19,26 @@ public interface PaymentAttemptRepository extends JpaRepository<PaymentAttemptEn
 	List<PaymentAttemptEntity> findByIntentIdOrderByCreatedAtAscIdAsc(UUID intentId);
 
 	long countByIntentId(UUID intentId);
+
+	/** How many attempts were started through this payment link, on any intent. */
+	long countByPaymentLinkId(UUID paymentLinkId);
+
+	/** How many attempts of the intent were started through a payment link, any link. */
+	long countByIntentIdAndPaymentLinkIdIsNotNull(UUID intentId);
+
+	/** The pseudonyms of the different phone numbers that attempts through this link prompted. */
+	@Query("""
+			select distinct a.phoneNumberPseudonym from PaymentAttemptEntity a
+			where a.paymentLinkId = :paymentLinkId and a.phoneNumberPseudonym is not null
+			""")
+	List<byte[]> findPhoneNumberPseudonymsByPaymentLinkId(UUID paymentLinkId);
+
+	/** When the attempts that prompted this phone number after {@code since} started, oldest first. */
+	@Query("""
+			select a.createdAt from PaymentAttemptEntity a
+			where a.phoneNumberPseudonym = :pseudonym and a.createdAt > :since order by a.createdAt
+			""")
+	List<Instant> findStartsByPhoneNumberPseudonymSince(byte[] pseudonym, Instant since);
 
 	/**
 	 * The ID of the attempt's intent, without loading the attempt: a caller that locks the intent and

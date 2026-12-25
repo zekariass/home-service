@@ -332,6 +332,60 @@ home-service:
     # Each market's payment methods and the gateway that handles each (Design §10.2, §10.3). None here:
     # staging and production offer no method until a real gateway adapter (Chapa, P1.D2) is configured.
     markets: {}
+    # The checkout (P1.D1; contract billing.yaml, "CONFIGURATION").
+    # OPEN-QUESTION (P1.D0-C, https://github.com/zekariass/home-service/pull/57, Q9 and Q10): every
+    # business value here is ILLUSTRATIVE; the request rates, poll and verify intervals and the key
+    # retention are API limits, illustrative until load-tested.
+    checkout:
+      # After the customer's countdown ends (or the attempt starts, without one), how long the gateway
+      # may still know nothing of an attempt before the verify timer's last try ends it (EXPIRED).
+      attempt-not-found-grace: 30m
+      # Attempts that may prompt one phone number in an hour.
+      prompts-per-phone-number-per-hour: 5
+      # Checkout requests one signed-in customer may make in a minute (API limit).
+      customer-requests-per-minute: 60
+      # How long clients wait before polling an attempt again (API limit).
+      poll-after: 5s
+      # At most one verify call asked for by polls and returns per attempt in this interval (API limit).
+      verify-interval: 30s
+      # How long an Idempotency-Key answers with its first result (API limit).
+      idempotency-key-retention: 24h
+      # How long a request holding an Idempotency-Key counts as still being handled (engineering).
+      request-lease: 30s
+    # Payment links (P1.D1; contract billing.yaml, "PAYMENT-LINK TOKEN" and "ATTEMPT BUDGETS").
+    # OPEN-QUESTION (P1.D0-C, https://github.com/zekariass/home-service/pull/57, Q3, Q9 and Q10): every
+    # business value here is ILLUSTRATIVE.
+    links:
+      # How long after it is created a link expires.
+      lifetime: 72h
+      # Attempts one link may start, across intents.
+      attempts-per-link: 5
+      # Attempts all links of an invoice together may start on one intent; lower than
+      # max-attempts-per-intent, so link holders never use up the payer's budget.
+      attempts-per-intent: 6
+      # Different phone numbers one link may prompt.
+      distinct-phone-numbers-per-link: 2
+      # How long after a link expires or is revoked its attempts can still be read, status only.
+      attempt-readable-after-end: 24h
+      # Requests per minute per client IP, and per link (API limit).
+      requests-per-minute: 30
+      # Lookups of unknown tokens per minute, across all clients (API limit).
+      unknown-lookups-per-minute: 100
+      # The website's base URL: a link is <website-base-url>/pay/<token>. Required in staging and prod.
+      website-base-url: ${PAYMENT_LINK_WEBSITE_BASE_URL:}
+    # Secrets come from the secrets manager in staging and prod; without them the API refuses to start.
+    # PAYMENT_TOKEN_KEY (at least 32 random bytes, Base64) with its ID PAYMENT_TOKEN_KEY_ID; during a
+    # rotation also PAYMENT_PREVIOUS_TOKEN_KEY and PAYMENT_PREVIOUS_TOKEN_KEY_ID. The website server's
+    # X-Service-Key is kept only as its SHA-256 (hex): PAYMENT_WEBSITE_SERVICE_KEY_HASH, and during a
+    # rotation PAYMENT_PREVIOUS_WEBSITE_SERVICE_KEY_HASH.
+    secrets:
+      token-key-id: ${PAYMENT_TOKEN_KEY_ID:}
+      token-key: ${PAYMENT_TOKEN_KEY:}
+      previous-token-key-id: ${PAYMENT_PREVIOUS_TOKEN_KEY_ID:}
+      previous-token-key: ${PAYMENT_PREVIOUS_TOKEN_KEY:}
+      website-service-key-hash: ${PAYMENT_WEBSITE_SERVICE_KEY_HASH:}
+      previous-website-service-key-hash: ${PAYMENT_PREVIOUS_WEBSITE_SERVICE_KEY_HASH:}
+      generate-missing: false
 
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by
@@ -404,12 +458,41 @@ home-service:
   # The fake payment gateway (billing.payment.gateway.fake) until the real gateways are configured.
   # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 6): the method codes are ILLUSTRATIVE; which
   # methods each market offers is decided with each gateway (Design §10.3).
+  # The fake payment gateway's methods. OPEN-QUESTION (P0.28, open question 6; P1.D0-C Q4): every
+  # value is ILLUSTRATIVE; which methods each market offers is decided with each gateway (§10.3).
   payments:
     markets:
       ET:
         methods:
-          fake-wallet: fake
-          fake-card: fake
+          fake-wallet:
+            gateway: fake
+            group: MOBILE_MONEY
+            # Amharic: AI-written, needs-review.
+            names:
+              am: የሙከራ ዋሌት
+              en: Example wallet (fake)
+            icon-url: https://static.example.test/payment-methods/fake-wallet.svg
+            customer-action: APPROVE_ON_PHONE
+            requires-phone-number: true
+            customer-action-timeout: 180s
+            maximum-amount: 100000.00
+          fake-card:
+            gateway: fake
+            group: CARD
+            # Amharic: AI-written, needs-review.
+            names:
+              am: የሙከራ ካርድ
+              en: Example card (fake)
+            icon-url: https://static.example.test/payment-methods/fake-card.svg
+            customer-action: REDIRECT
+            requires-phone-number: false
+    links:
+      website-base-url: http://localhost:3000
+    secrets:
+      # A throwaway token key per start, and the hash of a well-known local website key (not a
+      # secret: local development only) so the website can send X-Service-Key locally.
+      website-service-key-hash: 59b4486d7480a1a68a3d3ec3c647ffa371a47a348daf83c8dc6dba896c9f05e3  # sha256(local-website-service-key-not-a-secret-0001)
+      generate-missing: true
 
 management:
   endpoint:
@@ -507,12 +590,45 @@ home-service:
     markets:
       ET:
         methods:
-          fake-wallet: fake
-          fake-card: fake
+          fake-wallet:
+            gateway: fake
+            group: MOBILE_MONEY
+            # Amharic: AI-written, needs-review.
+            names:
+              am: የሙከራ ዋሌት
+              en: Example wallet (fake)
+            icon-url: https://static.example.test/payment-methods/fake-wallet.svg
+            customer-action: APPROVE_ON_PHONE
+            requires-phone-number: true
+            customer-action-timeout: 180s
+            maximum-amount: 100000.00
+          fake-card:
+            gateway: fake
+            group: CARD
+            # Amharic: AI-written, needs-review.
+            names:
+              am: የሙከራ ካርድ
+              en: Example card (fake)
+            icon-url: https://static.example.test/payment-methods/fake-card.svg
+            customer-action: REDIRECT
+            requires-phone-number: false
       # Uganda in tests only: a currency with no minor unit (UGX) through the same gateway.
       UG:
         methods:
-          fake-wallet: fake
+          fake-wallet:
+            gateway: fake
+            group: MOBILE_MONEY
+            names:
+              en: Example wallet (fake)
+            customer-action: APPROVE_ON_PHONE
+            requires-phone-number: true
+            customer-action-timeout: 180s
+    links:
+      website-base-url: https://www.example.test
+    secrets:
+      # A throwaway token key per run, and the hash of a well-known test website key (not a secret).
+      website-service-key-hash: d3d6c6f88ceaf9d1dd73ff5fdc393b568486b5fa791da8070bab597339137e95  # sha256(test-website-service-key-not-a-secret-00001)
+      generate-missing: true
 
 management:
   endpoint:

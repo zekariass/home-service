@@ -25,7 +25,14 @@ public enum PaymentIntentStatus {
 	 * Paid, but billing refused the allocation (for example an invoice was settled or voided in the
 	 * meantime): finance must look at it. Final until that workflow exists (open question).
 	 */
-	ALLOCATION_REFUSED;
+	ALLOCATION_REFUSED,
+
+	/**
+	 * Its invoice no longer owes what it pays (credited, voided or paid another way), so a checkout
+	 * replaced it with a new intent for what is owed now. A success the gateway confirms later for an
+	 * attempt started before still pays it (and billing then refuses the allocation, for finance).
+	 */
+	CANCELLED;
 
 	/** Whether an attempt of the intent has succeeded. */
 	public boolean isPaid() {

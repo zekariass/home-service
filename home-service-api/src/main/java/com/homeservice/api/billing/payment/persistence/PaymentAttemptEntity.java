@@ -15,6 +15,7 @@ import org.hibernate.annotations.DynamicUpdate;
 import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.billing.PaymentAttemptStatus;
+import com.homeservice.api.billing.PaymentCustomerAction;
 import com.homeservice.api.shared.persistence.MarketScopedEntity;
 
 /**
@@ -64,6 +65,22 @@ public class PaymentAttemptEntity extends MarketScopedEntity {
 	@Column(name = "amount_mismatch_at")
 	private @Nullable Instant amountMismatchAt;
 
+	@Column(name = "payment_link_id", updatable = false)
+	private @Nullable UUID paymentLinkId;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "customer_action", nullable = false, length = 20, updatable = false)
+	private PaymentCustomerAction customerAction;
+
+	@Column(name = "customer_action_expires_at", updatable = false)
+	private @Nullable Instant customerActionExpiresAt;
+
+	@Column(name = "phone_number_masked", length = 20, updatable = false)
+	private @Nullable String phoneNumberMasked;
+
+	@Column(name = "phone_number_pseudonym", updatable = false)
+	private byte @Nullable [] phoneNumberPseudonym;
+
 	/** For JPA. */
 	protected PaymentAttemptEntity() {
 		this.intentId = new UUID(0, 0);
@@ -71,13 +88,37 @@ public class PaymentAttemptEntity extends MarketScopedEntity {
 		this.method = "";
 		this.gateway = "";
 		this.idempotencyKey = "";
+		this.customerAction = PaymentCustomerAction.REDIRECT;
 	}
 
-	public PaymentAttemptEntity(UUID intentId, String method, String gateway, String idempotencyKey) {
+	/** An attempt started through billing's Java API, without a payment link or a phone number. */
+	public PaymentAttemptEntity(UUID intentId, String method, String gateway, String idempotencyKey,
+			PaymentCustomerAction customerAction) {
+		this(intentId, method, gateway, idempotencyKey, customerAction, null, null, null, null);
+	}
+
+	/**
+	 * An attempt started at a checkout.
+	 * @param paymentLinkId the link it is started through, if any
+	 * @param customerActionExpiresAt the end of the customer's countdown, for a prompt
+	 * @param phoneNumberMasked the prompted number, all but its last two digits masked
+	 * @param phoneNumberPseudonym the number's keyed HMAC, never the number
+	 */
+	public PaymentAttemptEntity(UUID intentId, String method, String gateway, String idempotencyKey,
+			PaymentCustomerAction customerAction, @Nullable UUID paymentLinkId, @Nullable Instant customerActionExpiresAt,
+			@Nullable String phoneNumberMasked, byte @Nullable [] phoneNumberPseudonym) {
 		this.intentId = Objects.requireNonNull(intentId, "intentId");
 		this.method = Objects.requireNonNull(method, "method");
 		this.gateway = Objects.requireNonNull(gateway, "gateway");
 		this.idempotencyKey = Objects.requireNonNull(idempotencyKey, "idempotencyKey");
+		this.customerAction = Objects.requireNonNull(customerAction, "customerAction");
+		if ((phoneNumberMasked == null) != (phoneNumberPseudonym == null)) {
+			throw new IllegalArgumentException("A masked phone number comes with its pseudonym");
+		}
+		this.paymentLinkId = paymentLinkId;
+		this.customerActionExpiresAt = customerActionExpiresAt;
+		this.phoneNumberMasked = phoneNumberMasked;
+		this.phoneNumberPseudonym = (phoneNumberPseudonym != null) ? phoneNumberPseudonym.clone() : null;
 		this.status = PaymentAttemptStatus.CREATED;
 	}
 
@@ -197,6 +238,26 @@ public class PaymentAttemptEntity extends MarketScopedEntity {
 
 	public @Nullable Instant getAmountMismatchAt() {
 		return this.amountMismatchAt;
+	}
+
+	public @Nullable UUID getPaymentLinkId() {
+		return this.paymentLinkId;
+	}
+
+	public PaymentCustomerAction getCustomerAction() {
+		return this.customerAction;
+	}
+
+	public @Nullable Instant getCustomerActionExpiresAt() {
+		return this.customerActionExpiresAt;
+	}
+
+	public @Nullable String getPhoneNumberMasked() {
+		return this.phoneNumberMasked;
+	}
+
+	public byte @Nullable [] getPhoneNumberPseudonym() {
+		return (this.phoneNumberPseudonym != null) ? this.phoneNumberPseudonym.clone() : null;
 	}
 
 }
