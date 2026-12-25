@@ -19,4 +19,5 @@ export const navigationRegistry: readonly NavigationEntry[] = [
   // reference data, so this read-only list needs none for now; the Market Pack screens that edit
   // configuration will need one.
   navigationEntry({ id: "markets", href: "/markets", namespace: "adminMarkets", labelKey: "navigation.label", permission: null, icon: "globe" }),
+  navigationEntry({ id: "catalogue", href: "/catalogue", namespace: "adminCatalogue", labelKey: "navigation.label", permission: "catalogue.view-services", icon: "edit" }),
 ];

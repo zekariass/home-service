@@ -4,12 +4,14 @@
 //
 // English is the reference: its keys define each namespace. `satisfies CatalogShape` makes
 // the typecheck fail when another language lacks a key that English has.
+import enAdminCatalogue from '../en/adminCatalogue.json';
 import enAdminMarkets from '../en/adminMarkets.json';
 import enAdminShell from '../en/adminShell.json';
 import enCalendar from '../en/calendar.json';
 import enCommon from '../en/common.json';
 import enProviderShell from '../en/providerShell.json';
 import enProviderSignIn from '../en/providerSignIn.json';
+import amAdminCatalogue from '../am/adminCatalogue.json';
 import amAdminMarkets from '../am/adminMarkets.json';
 import amAdminShell from '../am/adminShell.json';
 import amCalendar from '../am/calendar.json';
@@ -21,6 +23,7 @@ import amProviderSignIn from '../am/providerSignIn.json';
 export const locales = ['en', 'am'] as const;
 
 export const en = {
+  adminCatalogue: enAdminCatalogue,
   adminMarkets: enAdminMarkets,
   adminShell: enAdminShell,
   calendar: enCalendar,
@@ -35,6 +38,7 @@ export type CatalogShape = {
 };
 
 export const am = {
+  adminCatalogue: amAdminCatalogue,
   adminMarkets: amAdminMarkets,
   adminShell: amAdminShell,
   calendar: amCalendar,
