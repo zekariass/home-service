@@ -32,6 +32,13 @@ const icons = {
   // Chip check and field error, 16 px boxes.
   checkSmall: { source: require('../../assets/icons/check-small.svg'), width: 12.6667, height: 9.33333, box: 16 },
   alertCircleSmall: { source: require('../../assets/icons/alert-circle-small.svg'), width: 15.3333, height: 15.3333, box: 16 },
+  // P1.K1 job offers and jobs (Figma "Job offer card", 16:943: Icon/clock, Icon/pin, Icon/sparkles).
+  // Status chip, 14 px box.
+  clockSmall: { source: require('../../assets/icons/clock-small.svg'), width: 13.6667, height: 13.6667, box: 14 },
+  // Detail rows, 18 px boxes.
+  clock: { source: require('../../assets/icons/clock.svg'), width: 17, height: 17, box: 18 },
+  pin: { source: require('../../assets/icons/pin.svg'), width: 15.5, height: 18.5, box: 18 },
+  sparkles: { source: require('../../assets/icons/sparkles.svg'), width: 15.5, height: 15.5, box: 18 },
 } as const;
 
 export type IconName = keyof typeof icons;

@@ -30,6 +30,8 @@ export const componentSize = {
   chipHeight: space[40],
   /** The locked-out illustration: 160 high. No variable in the file. */
   illustrationHeight: 160,
+  /** Status chip's end padding: 10. No variable in the file. */
+  chipEndPadding: 10,
   /** Field border when focused or in error: 2. */
   emphasisBorder: 2,
 } as const;

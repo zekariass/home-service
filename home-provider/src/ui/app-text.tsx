@@ -7,8 +7,12 @@ import { useLocale } from '@/i18n/locale';
 
 import { loadedFontName } from './fonts';
 
-/** The text styles both scripts have. Overline and Amount are Latin-only and not used yet. */
+/**
+ * The text styles. Amount (money, digits only) exists in Latin only and is used for both
+ * scripts; Overline is Latin-only and not used yet.
+ */
 export type TextVariant =
+  | 'amount'
   | 'display'
   | 'titleL'
   | 'titleM'
@@ -26,11 +30,11 @@ export function scriptOf(locale: Locale): Script {
 }
 
 function buildStyles(fontsLoaded: boolean): Record<Script, Record<TextVariant, NativeTextStyle>> {
-  const variants: TextVariant[] = ['display', 'titleL', 'titleM', 'titleS', 'bodyL', 'bodyM', 'bodyS', 'labelL', 'labelM', 'labelS', 'caption'];
+  const variants: TextVariant[] = ['amount', 'display', 'titleL', 'titleM', 'titleS', 'bodyL', 'bodyM', 'bodyS', 'labelL', 'labelM', 'labelS', 'caption'];
   const build = (script: Script) =>
     Object.fromEntries(
       variants.map((variant) => {
-        const source = textStyle[script][variant];
+        const source = variant === 'amount' ? textStyle.latin.amount : textStyle[script][variant];
         if (fontsLoaded) {
           return [variant, toNativeTextStyle(source, loadedFontName)];
         }

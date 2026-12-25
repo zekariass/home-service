@@ -13,6 +13,7 @@ import enCommon from '../en/common.json';
 import enMobileAccount from '../en/mobileAccount.json';
 import enMobileShell from '../en/mobileShell.json';
 import enMobileSignIn from '../en/mobileSignIn.json';
+import enProviderJobs from '../en/providerJobs.json';
 import enProviderShell from '../en/providerShell.json';
 import enProviderSignIn from '../en/providerSignIn.json';
 import enWebsiteAccount from '../en/websiteAccount.json';
@@ -29,6 +30,7 @@ import amCommon from '../am/common.json';
 import amMobileAccount from '../am/mobileAccount.json';
 import amMobileShell from '../am/mobileShell.json';
 import amMobileSignIn from '../am/mobileSignIn.json';
+import amProviderJobs from '../am/providerJobs.json';
 import amProviderShell from '../am/providerShell.json';
 import amProviderSignIn from '../am/providerSignIn.json';
 import amWebsiteAccount from '../am/websiteAccount.json';
@@ -50,6 +52,7 @@ export const en = {
   mobileAccount: enMobileAccount,
   mobileShell: enMobileShell,
   mobileSignIn: enMobileSignIn,
+  providerJobs: enProviderJobs,
   providerShell: enProviderShell,
   providerSignIn: enProviderSignIn,
   websiteAccount: enWebsiteAccount,
@@ -74,6 +77,7 @@ export const am = {
   mobileAccount: amMobileAccount,
   mobileShell: amMobileShell,
   mobileSignIn: amMobileSignIn,
+  providerJobs: amProviderJobs,
   providerShell: amProviderShell,
   providerSignIn: amProviderSignIn,
   websiteAccount: amWebsiteAccount,
