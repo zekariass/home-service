@@ -3661,7 +3661,7 @@ export interface paths {
         put?: never;
         /**
          * Search and rank candidate providers for a slot or an offer (staff)
-         * @description The provider search of Design §8.1, as a list and for the map (Plan P1.C2), for a target: a slot of an occurrence (OCCURRENCE), or a booking request with the time staff are building an offer for (REQUEST, for a provisional allocation). It answers `candidates` (assignable, ranked, with flags) and `notAssignable` (with their blockers), as the file header's CANDIDATE SEARCH says, within `radiusMeters` of the service address (default and maximum per market). It changes nothing and holds no time: the server re-checks everything when staff assign. Never exact home coordinates, and no distance computed from them: every distance, the radius filter, the DISTANCE component, the order and every tie-break use the distance from the provider's obfuscated search point (a stored random point between `providerSearchPointMinOffsetMeters` and `providerSearchPointMaxOffsetMeters` from the home, Q20), rounded up to `candidateDistanceRoundingMeters`; the radius is rounded up to the same step, and scores are rounded to two decimal places (Q12). Staff can learn at most where the search point is, never the home. Vetting checks follow provider Q25 (withheld as VETTING_DETAILS). A body in POST, so nothing reaches access logs; the server never logs it. Every search is recorded in the AuditLog (who, when, the target, the rounded radius and the provider IDs of both lists) and rate-limited per staff user (429 with `Retry-After` above `candidateSearchesPerStaffPerHour`). An occurrence or request of another market, or a slot that is not the occurrence's, is answered with 404; an occurrence that is not open or whose service location is not known yet (422 `service_location_unknown`, MODULE DEPENDENCIES), a request booking has not recorded as a target (422 `request_target_unknown`), or one without a map pin, with 422. Sent with `Cache-Control: no-store` (photo URLs). Staff: `assignment.search-candidates` in the market named by `X-Market` (400 without the header), and for a REQUEST target also `booking.view-requests` (403 without it).
+         * @description The provider search of Design §8.1, as a list and for the map (Plan P1.C2), for a target: a slot of an occurrence (OCCURRENCE), or a booking request with the time staff are building an offer for (REQUEST, for a provisional allocation). It answers `candidates` (assignable, ranked, with flags) and `notAssignable` (with their blockers), as the file header's CANDIDATE SEARCH says, within `radiusMeters` of the service address (default and maximum per market). It changes nothing and holds no time: the server re-checks everything when staff assign. Never exact home coordinates, and no distance computed from them: every distance, the radius filter, the DISTANCE component, the order and every tie-break use the distance from the provider's obfuscated search point (a stored random point between `providerSearchPointMinOffsetMeters` and `providerSearchPointMaxOffsetMeters` from the home, Q20), rounded up to `candidateDistanceRoundingMeters`; the radius is rounded up to the same step, and scores are rounded to two decimal places (Q12). Staff can learn at most where the search point is, never the home. Vetting checks follow provider Q25 (withheld as VETTING_DETAILS). A body in POST, so nothing reaches access logs; the server never logs it. Every search is recorded in the AuditLog (who, when, the target, the rounded radius and the provider IDs of both lists) and rate-limited per staff user (429 with `Retry-After` above `candidateSearchesPerStaffPerHour`). An occurrence of another market, or a slot that is not the occurrence's, is answered with 404. A request of another market is answered as one booking has not recorded as a target, 422 `request_target_unknown` (assignment cannot ask booking, MODULE DEPENDENCIES), so the answer is the same as for an unknown request ID. The 422 codes, each with its pointer: `occurrence_not_open` (`/target/occurrenceId`, the occurrence is not SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE); `service_location_unknown` (`/target/occurrenceId` or `/target/requestId`: no service location or agreed service yet, or no map pin); `request_target_unknown` (`/target/requestId`); `unknown_service` (the target's service is not active in the market); `unknown_skill` (`/target/skillCode`, not a skill of the service's category); `unknown_certification_level` (`/minimumCertificationLevel`, not a level of the relevant skills); `not_after_start` (`/target/endsAt`); and `out_of_range` (`/radiusMeters` above `candidateSearchMaxRadiusMeters`, or `/target/endsAt` for a time longer than a search can answer for). When the server is already running as many searches as it can, the search waits briefly for a turn and is then answered with 503 and `Retry-After` (`urn:home-service:problem:candidate-search-busy`); nothing was searched or counted against the rate limit. Sent with `Cache-Control: no-store` (photo URLs). Staff: `assignment.search-candidates` in the market named by `X-Market` (400 without the header), and for a REQUEST target also `booking.view-requests` (403 without it).
          */
         post: operations["searchAdminCandidates"];
         delete?: never;
@@ -10811,6 +10811,26 @@ export interface components {
                  *       "title": "Too Many Requests",
                  *       "status": 429,
                  *       "detail": "Too many candidate searches. Try again later.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 503, problem type `urn:home-service:problem:candidate-search-busy`: the server is running as many candidate searches as it can at once, and this one did not get a turn within a short wait. Nothing was searched, recorded or counted against the rate limit. Try again after `Retry-After` seconds. */
+        CandidateSearchBusy: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:candidate-search-busy",
+                 *       "title": "Service Unavailable",
+                 *       "status": 503,
+                 *       "detail": "Too many candidate searches are running. Try again shortly.",
                  *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
                  *     }
                  */
@@ -20307,6 +20327,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             422: components["responses"]["InvalidInput"];
             429: components["responses"]["CandidateSearchRateLimited"];
+            503: components["responses"]["CandidateSearchBusy"];
         };
     };
     getAdminAssignment: {

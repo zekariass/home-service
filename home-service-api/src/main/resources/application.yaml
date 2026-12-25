@@ -39,6 +39,10 @@ spring:
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     hikari:
+      # Set explicitly (Hikari's default is 10): candidate searches use up to
+      # 2 x home-service.assignment.max-concurrent-searches + 4 connections (assignment's
+      # ProviderChecks), and start-up checks that this leaves at least half the pool free.
+      maximum-pool-size: 20
       data-source-properties:
         # Personal data must never reach the logs (AGENTS.md section 7). Without this, the
         # PostgreSQL driver copies the server's error detail into every SQLException message: a
@@ -315,6 +319,51 @@ home-service:
         first-response-sla: 30m
         quote-sla: 2h
         minimum-lead-time: 0m
+  # Provider assignment (assignment.yaml CONFIGURATION). Every value here is required.
+  # OPEN-QUESTION (P1.C0-C, Q5, Q11, Q12 and Q20, https://github.com/zekariass/home-service/pull/50): the
+  # design sets none of these values; every one is the contract's ILLUSTRATIVE value, per market, until
+  # the owner sets them. The ranking weights (Q4) are versioned configuration instead (assignment.ranking),
+  # published at start-up while illustrative-ranking-seed is true.
+  assignment:
+    # The risk tiers whose visits need no recorded meet-and-greet (Design §3.2, §12.4; Q5). Every
+    # other tier, including enhanced-safeguarding and any tier added later, needs one (fail-closed).
+    meet-and-greet-exempt-risk-tier-codes: [standard]
+    # Candidate searches running at once per instance, and how long one more waits before a 503.
+    # Engineering values: each search uses up to 2 connections and the 4 shared eligibility-check
+    # threads one each, so 3 searches use at most 10 of the pool's 20 (spring.datasource.hikari),
+    # leaving half for everything else. Start-up refuses a pool too small for this.
+    max-concurrent-searches: 3
+    search-admission-wait: 2s
+    illustrative-ranking-seed: true
+    markets:
+      ET:
+        # Added after a hold or commitment's end before the provider's next work (Q11).
+        travel-buffer: 30m
+        candidate-search-default-radius-meters: 10000
+        candidate-search-max-radius-meters: 30000
+        # Distances and the radius are rounded up to this step (Q12).
+        candidate-distance-rounding-meters: 500
+        candidate-searches-per-staff-per-hour: 60
+        # A provider's search point is this far from the home (Q20).
+        provider-search-point-min-offset-meters: 1000
+        provider-search-point-max-offset-meters: 2000
+        provider-search-point-redraws-per-year: 2
+        request-target-retention: 30d
+        # Held and committed minutes per local day and per ISO week, in the market's time zone (Q5).
+        max-assigned-minutes-per-day: 600
+        max-assigned-minutes-per-week: 2880
+      UG:
+        travel-buffer: 30m
+        candidate-search-default-radius-meters: 10000
+        candidate-search-max-radius-meters: 30000
+        candidate-distance-rounding-meters: 500
+        candidate-searches-per-staff-per-hour: 60
+        provider-search-point-min-offset-meters: 1000
+        provider-search-point-max-offset-meters: 2000
+        provider-search-point-redraws-per-year: 2
+        request-target-retention: 30d
+        max-assigned-minutes-per-day: 600
+        max-assigned-minutes-per-week: 2880
   # Payments (billing module, Design §10.1, §10.2, §10.5). Every value here is required.
   # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): intent-lifetime and
   # max-attempts-per-intent are ILLUSTRATIVE; the design gives an intent an expiry (§10.1) and lets a
