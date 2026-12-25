@@ -111,6 +111,74 @@ describe('loadCachedResource', () => {
       expect(await cache.read(resource, 'k')).toBeNull();
     });
 
+    // Security review of PR #65: A signs out; while the wipe runs, a mounted screen refreshes
+    // (useCachedResource runs again when the network status changes). Its answer arrives after the
+    // wipe, and must not be readable when B signs in.
+    it('a refresh started DURING sign-out is neither saved nor readable in the next session', async () => {
+      const cipher = new TestCipher();
+      const store = new MemoryCacheStore();
+      const cache = new OfflineCache({ store, cipher, now: () => t0 });
+      let finishDestroy: () => void = () => undefined;
+      const destroy = cipher.destroyKey.bind(cipher);
+      jest.spyOn(cipher, 'destroyKey').mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (finishDestroy = resolve));
+        await destroy();
+      });
+      const clearing = cache.clear(); // A signs out; the wipe pauses while the key is destroyed
+      const pending = pendingFetch();
+      const updates: ResourceState<{ n: number }>[] = [];
+      const loading = loadCachedResource({
+        cache,
+        resource,
+        key: 'k',
+        fetch: pending.fetch,
+        networkStatus: 'online',
+        now: () => t1,
+        onUpdate: (state) => updates.push(state),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0)); // the request is on the network
+
+      finishDestroy();
+      await clearing; // the wipe is done
+      pending.resolve({ n: 1 }); // A's answer arrives after it
+      await loading;
+
+      // B signs in: nothing of A's is there.
+      expect(await cache.read(resource, 'k')).toBeNull();
+      expect(store.rows.size).toBe(0);
+      expect(pending.signal()?.aborted).toBe(true);
+      expect(updates).toEqual([]);
+    });
+
+    it('a saved copy is not shown while sign-out runs', async () => {
+      const cipher = new TestCipher();
+      const cache = new OfflineCache({ store: new MemoryCacheStore(), cipher, now: () => t0 });
+      await cache.write(resource, 'k', { n: 1 });
+      let finishDestroy: () => void = () => undefined;
+      const destroy = cipher.destroyKey.bind(cipher);
+      jest.spyOn(cipher, 'destroyKey').mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (finishDestroy = resolve));
+        await destroy();
+      });
+      const clearing = cache.clear();
+
+      const updates = await run(cache, null, 'offline');
+
+      expect(updates).toEqual([{ status: 'error', error: expect.any(ApiNotConfiguredError) }]);
+      finishDestroy();
+      await clearing;
+    });
+
+    it('saves with the epoch it read before fetching', async () => {
+      const cache = newCache();
+      const epoch = cache.epoch;
+      const write = jest.spyOn(cache, 'write');
+
+      await run(cache, async () => ({ n: 1 }));
+
+      expect(write).toHaveBeenCalledWith(resource, 'k', { n: 1 }, { epoch });
+    });
+
     it('leaving the screen aborts it, and its answer is not saved', async () => {
       const cache = newCache();
       const pending = pendingFetch();
@@ -134,5 +202,60 @@ describe('loadCachedResource', () => {
       expect(pending.signal()?.aborted).toBe(true);
       expect(await cache.read(resource, 'k')).toBeNull();
     });
+  });
+});
+
+// Follow-up of PR #65: a load stopped by the cache's clear signal (sign-out's wipe) loads again,
+// so a mounted screen does not stay on its loading skeleton. Leaving the screen does not.
+describe('useCachedResource', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { renderHook, waitFor } = require('@testing-library/react-native') as typeof import('@testing-library/react-native');
+  const { createElement } = require('react') as typeof import('react');
+  const { ServicesProvider } = require('@/services/app-services') as typeof import('@/services/app-services');
+  const { useCachedResource } = require('@/cache/cached-resource') as typeof import('@/cache/cached-resource');
+  const { createTestServices } = require('@/test/test-services') as typeof import('@/test/test-services');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  async function mount(fetch: (signal: AbortSignal) => Promise<{ n: number }>) {
+    const services = createTestServices();
+    const view = await renderHook(() => useCachedResource(resource, 'k', fetch, 'online'), {
+      wrapper: ({ children }) => createElement(ServicesProvider, { services, children }),
+    });
+    return { services, view };
+  }
+
+  it('loads again when the clear signal aborted its load, and shows the new answer', async () => {
+    const signals: AbortSignal[] = [];
+    let call = 0;
+    const fetch = jest.fn(
+      (signal: AbortSignal) =>
+        new Promise<{ n: number }>((resolve) => {
+          signals.push(signal);
+          call += 1;
+          if (call > 1) {
+            resolve({ n: call });
+          } // the first never answers: sign-out stops it
+        }),
+    );
+    const { services, view } = await mount(fetch);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    await services.cache.clear();
+
+    await waitFor(() => expect(view.result.current.state).toMatchObject({ status: 'ready', data: { n: 2 } }));
+    expect(signals[0].aborted).toBe(true);
+    await view.unmount();
+  });
+
+  it('does not load again when the screen went away', async () => {
+    const fetch = jest.fn((_signal: AbortSignal) => new Promise<{ n: number }>(() => undefined));
+    const { services, view } = await mount(fetch);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    await view.unmount();
+    await services.cache.clear();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

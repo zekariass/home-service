@@ -5,6 +5,11 @@ import { OfflineCache, type CacheCipher } from '@/cache/offline-cache';
 import type { ApiConfigResult } from '@/config/api-config';
 import { MemoryPreferenceStore } from '@/preferences/preferences';
 import type { AppServices } from '@/services/app-services';
+import { AccessTokens } from '@/session/access-tokens';
+import { createAuthorizedApi } from '@/session/authorized-api';
+import { DeviceIdentity } from '@/session/device-id';
+import { Installation, INSTALLATION_ID_KEY } from '@/session/installation';
+import { SECURE_STORE_KEYS } from '@/session/secure-keys';
 import { MemorySecureStore } from '@/session/secure-store';
 import { SessionStore } from '@/session/session-store';
 import { SessionWipe } from '@/session/session-wipe';
@@ -43,6 +48,11 @@ export class TestCipher implements CacheCipher {
     this.destroyed++;
     this.keyGeneration++;
   }
+
+  async discardUnusableKey(onDiscarded: () => Promise<void>): Promise<void> {
+    await this.destroyKey();
+    await onDiscarded();
+  }
 }
 
 export const testMarkets = {
@@ -71,6 +81,17 @@ export function jsonResponse(status: number, body: unknown, headers: Record<stri
   } as unknown as Response;
 }
 
+/** Answers the reference-data path the shell reads (the markets list), like the contract mock does. */
+export function referenceDataFetch(): jest.Mock {
+  return jest.fn(async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/v1/markets') {
+      return jsonResponse(200, testMarkets);
+    }
+    return jsonResponse(404, { title: 'Not Found', status: 404 });
+  });
+}
+
 export interface TestServices extends AppServices {
   readonly store: MemoryCacheStore;
   readonly cipher: TestCipher;
@@ -80,29 +101,67 @@ export interface TestServices extends AppServices {
 }
 
 export function createTestServices(
-  options: { isDevelopment?: boolean; now?: () => Date; fetch?: jest.Mock; apiConfig?: ApiConfigResult } = {},
+  options: {
+    isDevelopment?: boolean;
+    now?: () => Date;
+    fetch?: jest.Mock;
+    apiConfig?: ApiConfigResult;
+    /** False starts as a fresh install (no first-run marker yet). */
+    installed?: boolean;
+    /** Milliseconds one attempt may take (the throttled-network tests make it short). */
+    timeoutMs?: number;
+    /** Waits between attempts; no wait by default. */
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  } = {},
 ): TestServices {
   const now = options.now ?? (() => new Date('2026-12-24T05:00:00Z'));
   const store = new MemoryCacheStore();
   const cipher = new TestCipher();
   const secureStore = new MemorySecureStore();
   const preferenceStore = new MemoryPreferenceStore();
-  const fetch = options.fetch ?? jest.fn(async () => jsonResponse(200, testMarkets));
+  if (options.installed ?? true) {
+    preferenceStore.values.set(INSTALLATION_ID_KEY, '0b7c2d3e-0000-4000-8000-000000000001');
+  }
+  const fetch = options.fetch ?? referenceDataFetch();
   const apiConfig: ApiConfigResult = options.apiConfig ?? {
     ok: true,
     config: { baseUrl: 'https://api.example.test', market: 'ET' },
   };
   const cache = new OfflineCache({ store, cipher, now });
-  const sessions = new SessionStore(secureStore, options.isDevelopment ?? true, now);
-  return {
-    api: apiConfig.ok
-      ? createApiClient({ config: apiConfig.config, fetch: fetch as unknown as typeof globalThis.fetch, sleep: async () => undefined })
-      : null,
+  const isDevelopment = options.isDevelopment ?? true;
+  const sessions = new SessionStore(secureStore, isDevelopment, now);
+  const api = apiConfig.ok
+    ? createApiClient({
+        config: apiConfig.config,
+        fetch: fetch as unknown as typeof globalThis.fetch,
+        sleep: options.sleep ?? (async () => undefined),
+        timeoutMs: options.timeoutMs,
+        newCorrelationId: () => 'test-correlation-id',
+      })
+    : null;
+  let deviceIds = 0;
+  let ids = 0;
+  const device = new DeviceIdentity({ secureStore, newId: () => `test-device-${++deviceIds}` });
+  const accessTokens = new AccessTokens({ api, sessions, device, now });
+  const services: TestServices = {
+    api,
     apiConfig,
     cache,
     sessions,
     preferences: preferenceStore,
-    sessionWipe: new SessionWipe({ sessions, cache, preferences: preferenceStore }),
+    sessionWipe: new SessionWipe({ sessions, cache, preferences: preferenceStore, secureStore }),
+    installation: new Installation({
+      preferences: preferenceStore,
+      secureStore,
+      secureKeys: SECURE_STORE_KEYS,
+      newId: () => '0b7c2d3e-0000-4000-8000-000000000002',
+      onWiped: () => device.forget(),
+    }),
+    device,
+    accessTokens,
+    authorizedApi: api === null ? null : createAuthorizedApi(api, accessTokens),
+    newId: () => `0b7c2d3e-0000-4000-8000-${String(++ids).padStart(12, '0')}`,
+    isDevelopment,
     now,
     store,
     cipher,
@@ -110,4 +169,5 @@ export function createTestServices(
     preferenceStore,
     fetch,
   };
+  return services;
 }

@@ -6,17 +6,22 @@
 // - The associated data (the row a payload belongs to) is authenticated, not stored.
 // - Key creation and key deletion run one at a time, so a key being created can never be
 //   written back after `destroyKey()` deleted it.
+// - An unusable stored key is discarded only while it is still the stored one
+//   (`discardUnusableKey`), so a late error cannot delete a key created since (issue #55).
 import { AESEncryptionKey, AESSealedData, aesDecryptAsync, aesEncryptAsync } from 'expo-crypto';
 
+import { CACHE_KEY_NAME } from '@/session/secure-keys';
 import type { SecureKeyValueStore } from '@/session/secure-store';
 
 import { CacheKeyUnusableError, type CacheCipher } from './offline-cache';
 import { utf8Decode, utf8Encode } from './utf8';
 
-export const CACHE_KEY_NAME = 'offline-cache-key-v1';
+export { CACHE_KEY_NAME };
 
 export class AesGcmCacheCipher implements CacheCipher {
   private key: AESEncryptionKey | undefined;
+  /** The stored value that last failed to import, so only that one is ever discarded. */
+  private unusableStored: string | undefined;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly secureStore: SecureKeyValueStore) {}
@@ -38,6 +43,7 @@ export class AesGcmCacheCipher implements CacheCipher {
         try {
           this.key = await AESEncryptionKey.import(stored, 'base64');
         } catch (cause) {
+          this.unusableStored = stored;
           throw new CacheKeyUnusableError(cause); // the cache then discards it and its rows
         }
         return this.key;
@@ -65,6 +71,21 @@ export class AesGcmCacheCipher implements CacheCipher {
       additionalData: utf8Encode(associatedData),
     });
     return utf8Decode(plaintext);
+  }
+
+  discardUnusableKey(onDiscarded: () => Promise<void>): Promise<void> {
+    return this.serially(async () => {
+      const stored = await this.secureStore.get(CACHE_KEY_NAME);
+      if (stored !== null && stored !== this.unusableStored) {
+        return; // A newer key replaced the one that failed: keep it and its rows.
+      }
+      this.key = undefined;
+      this.unusableStored = undefined;
+      if (stored !== null) {
+        await this.secureStore.delete(CACHE_KEY_NAME);
+      }
+      await onDiscarded();
+    });
   }
 
   destroyKey(): Promise<void> {

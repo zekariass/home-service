@@ -1,5 +1,5 @@
 // Secure storage for credentials and keys: expo-secure-store (Android Keystore-encrypted
-// SharedPreferences, iOS Keychain). Tokens from real sign-in (P1.K1) go here and nowhere else:
+// SharedPreferences, iOS Keychain). The refresh token from sign-in (P1.K1) goes here and nowhere else:
 // never in the offline cache, preferences, logs or Redux-style state that gets persisted.
 import * as SecureStore from 'expo-secure-store';
 

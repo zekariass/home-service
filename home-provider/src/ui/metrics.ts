@@ -19,4 +19,17 @@ export const componentSize = {
   optionIconTile: space[40],
   /** Option card radio: 24, the large icon size. */
   radio: size.iconLg,
+  /** Small button: 36 high. No variable in the file. */
+  chipMinHeight: 36,
+  /** Secondary button and selected chip border: 1.5. No variable in the file. */
+  secondaryBorder: 1.5,
+  /** OTP cell: 48 wide, 56 high. No variable for 56 in the file. */
+  otpCellWidth: space[48],
+  otpCellHeight: 56,
+  /** Chip: 40 minimum height. */
+  chipHeight: space[40],
+  /** The locked-out illustration: 160 high. No variable in the file. */
+  illustrationHeight: 160,
+  /** Field border when focused or in error: 2. */
+  emphasisBorder: 2,
 } as const;

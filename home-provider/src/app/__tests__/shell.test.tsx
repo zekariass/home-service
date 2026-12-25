@@ -1,6 +1,6 @@
 // The navigation shell, rendered with the app's real routes (src/app) and memory mockServices.
-// Proves: Amharic first, the five tabs, the language switch, the placeholder sign-in and
-// sign-out, and the market screen loading from the API and from the offline cache.
+// Proves: Amharic first, the five tabs, the language switch, the development placeholder sign-in
+// (phone sign-in is in sign-in.test.tsx) and sign-out, and the market screen loading from the API and from the offline cache.
 import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 
 import type { NetworkStatus } from '@/network/network-status';
@@ -77,11 +77,11 @@ describe('provider app shell', () => {
     expect(mockServices.secureStore.values.has(SESSION_KEY)).toBe(true);
   });
 
-  it('release build: the sign-in screen offers no way in', async () => {
+  it('release build: phone sign-in only, without the development placeholder', async () => {
     mockServices = createTestServices({ isDevelopment: false });
     await renderRouter('./src/app', { initialUrl: '/sign-in' });
 
-    expect(await screen.findByText('መግቢያ ገና ዝግጁ አይደለም')).toBeOnTheScreen();
+    expect(await screen.findByTestId('phone-input')).toBeOnTheScreen();
     expect(screen.queryByTestId('placeholder-sign-in')).toBeNull();
   });
 

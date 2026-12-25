@@ -13,8 +13,7 @@ import { LocaleProvider } from '@/i18n/locale';
 import { DEFAULT_LOCALE, loadLocale, saveLocale } from '@/preferences/preferences';
 import { ServicesProvider, useServices, type AppServices } from '@/services/app-services';
 import { createDeviceServices } from '@/services/device-services';
-import { SessionProvider } from '@/session/session-context';
-import type { Session } from '@/session/session-store';
+import { SessionProvider, bindSession, loadSessionAtStart, sessionOf, useSession, type SessionCheck } from '@/session/session-context';
 import { FontsLoadedContext } from '@/ui/app-text';
 import { appFonts } from '@/ui/fonts';
 
@@ -22,7 +21,7 @@ void SplashScreen.preventAutoHideAsync();
 
 interface Boot {
   readonly locale: Locale;
-  readonly session: Session | null;
+  readonly session: SessionCheck;
 }
 
 export default function RootLayout() {
@@ -31,14 +30,17 @@ export default function RootLayout() {
   const [boot, setBoot] = useState<Boot | null>(null);
 
   useEffect(() => {
-    const { preferences, sessions, sessionWipe } = services;
-    // A sign-out wipe that did not finish runs first, before any screen can read the cache.
-    // While it still fails, no session loads.
-    const loadSession = async () => ((await sessionWipe.completePending()) ? sessions.load() : null);
-    void Promise.all([
-      loadLocale(preferences),
-      loadSession().catch(() => null),
-    ]).then(([locale, session]) => setBoot({ locale, session }), () => setBoot({ locale: DEFAULT_LOCALE, session: null }));
+    // The first-run check and an unfinished sign-out wipe run first, before the session loads
+    // and before any screen can read the cache. Either failing means no session (fail closed).
+    // The cache (its account) and the tokens are bound to the session before the first screen
+    // can read it.
+    void Promise.all([loadLocale(services.preferences), loadSessionAtStart(services)]).then(
+      ([locale, session]) => {
+        bindSession(services, sessionOf(session));
+        setBoot({ locale, session });
+      },
+      () => setBoot({ locale: DEFAULT_LOCALE, session: { status: 'unavailable' } }),
+    );
   }, [services]);
 
   // A font that fails to load does not block the app: text then uses the system font.
@@ -64,29 +66,35 @@ export default function RootLayout() {
 function Shell({ boot }: { readonly boot: Boot }) {
   const { preferences } = useServices();
   const [locale, setLocaleState] = useState(boot.locale);
-  const [session, setSession] = useState(boot.session);
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
     void saveLocale(preferences, next).catch(() => undefined);
   }, [preferences]);
-  const signedIn = session !== null;
 
   return (
     <LocaleProvider locale={locale} setLocale={setLocale}>
-      <SessionProvider session={session} onSessionChange={setSession}>
+      <SessionProvider initial={boot.session}>
         {/* Light mode only: the design defines no dark mode (design-tokens README, Known gaps). */}
         <StatusBar style="dark" />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg.canvas } }}>
-          <Stack.Protected guard={signedIn} redirectTo="welcome">
-            <Stack.Screen name="(tabs)" />
-          </Stack.Protected>
-          <Stack.Protected guard={!signedIn} redirectTo="(tabs)">
-            <Stack.Screen name="welcome" />
-            <Stack.Screen name="sign-in" />
-          </Stack.Protected>
-          <Stack.Screen name="market" />
-        </Stack>
+        <Navigator />
       </SessionProvider>
     </LocaleProvider>
+  );
+}
+
+function Navigator() {
+  const { session } = useSession();
+  const signedIn = session !== null;
+  return (
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg.canvas } }}>
+      <Stack.Protected guard={signedIn} redirectTo="welcome">
+        <Stack.Screen name="(tabs)" />
+      </Stack.Protected>
+      <Stack.Protected guard={!signedIn} redirectTo="(tabs)">
+        <Stack.Screen name="welcome" />
+        <Stack.Screen name="sign-in" />
+      </Stack.Protected>
+      <Stack.Screen name="market" />
+    </Stack>
   );
 }
