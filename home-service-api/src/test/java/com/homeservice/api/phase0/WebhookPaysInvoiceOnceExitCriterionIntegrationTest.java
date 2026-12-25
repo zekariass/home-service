@@ -5,7 +5,6 @@ import static com.homeservice.api.ledger.LedgerAccountType.PLATFORM_REVENUE;
 import static com.homeservice.api.phase0.Phase0Fixtures.CUSTOMER;
 import static com.homeservice.api.phase0.Phase0Fixtures.TIMEOUT;
 import static com.homeservice.api.phase0.Phase0Fixtures.VISIT_PRICE;
-import static com.homeservice.api.phase0.Phase0Fixtures.WALLET;
 import static com.homeservice.api.phase0.Phase0Fixtures.assertBalanced;
 import static com.homeservice.api.phase0.Phase0Fixtures.assertEntries;
 import static com.homeservice.api.phase0.Phase0Fixtures.inEthiopia;
@@ -34,6 +33,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.billing.BillingService;
+import com.homeservice.api.billing.CheckoutService;
 import com.homeservice.api.billing.InvoiceService;
 import com.homeservice.api.billing.InvoiceStatus;
 import com.homeservice.api.billing.InvoiceView;
@@ -95,6 +95,9 @@ class WebhookPaysInvoiceOnceExitCriterionIntegrationTest {
 	PaymentService payments;
 
 	@Autowired
+	CheckoutService checkout;
+
+	@Autowired
 	FakePaymentGateway gateway;
 
 	@Autowired
@@ -122,8 +125,8 @@ class WebhookPaysInvoiceOnceExitCriterionIntegrationTest {
 	@BeforeEach
 	void anIssuedFirstInvoiceWithAPendingAttempt() {
 		this.clock.fixAt(NOW);
-		this.fixtures = new Phase0Fixtures(this.agreements, this.payments, this.gateway, this.ledger, this.jdbc,
-				this.clock, this.port);
+		this.fixtures = new Phase0Fixtures(this.agreements, this.payments, this.checkout, this.gateway, this.ledger,
+				this.jdbc, this.clock, this.port);
 		this.order = this.fixtures.oneTimeOrder(VISIT_DAY, VISIT_PRICE);
 		inEthiopia(() -> this.billing.startBilling(this.order.id(), "customer-app"));
 		this.invoice = inEthiopia(() -> this.invoices.findByAgreement(this.order.id())).getFirst();
@@ -132,8 +135,7 @@ class WebhookPaysInvoiceOnceExitCriterionIntegrationTest {
 		this.intent = inEthiopia(() -> this.payments.createIntent(List.of(this.invoice.id()), CUSTOMER, "customer-app"));
 		this.fixtures.trackIntent(this.intent.id());
 		assertThat(this.intent.amount()).isEqualTo(VISIT_PRICE);
-		this.attempt = inEthiopia(() -> this.payments.startAttempt(this.intent.id(), WALLET,
-				"phase0-" + UuidV7.next(), CUSTOMER, "customer-app"));
+		this.attempt = this.fixtures.startWithFakeWallet(this.invoice.id(), this.intent.amount());
 		assertThat(this.attempt.status()).isEqualTo(PaymentAttemptStatus.PENDING);
 		assertThat(this.attempt.gateway()).isEqualTo(FakePaymentGateway.ID);
 	}

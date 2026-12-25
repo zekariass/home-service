@@ -19,6 +19,12 @@ public enum PaymentAttemptEvent {
 	CONFIRM_DUPLICATE_SUCCESS,
 
 	/** The gateway confirmed server-side that the payment failed. */
-	CONFIRM_FAILURE
+	CONFIRM_FAILURE,
+
+	/**
+	 * The gateway still had no record of the payment on the verify timer's last try, after the
+	 * grace period ({@code home-service.payments.checkout.attempt-not-found-grace}).
+	 */
+	CONFIRM_NOT_FOUND
 
 }

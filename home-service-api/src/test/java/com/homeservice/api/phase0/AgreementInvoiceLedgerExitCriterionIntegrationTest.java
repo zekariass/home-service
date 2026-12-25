@@ -42,6 +42,7 @@ import com.homeservice.api.administration.versioning.ConfigVersions;
 import com.homeservice.api.billing.BillingCadence;
 import com.homeservice.api.billing.BillingScheduleView;
 import com.homeservice.api.billing.BillingService;
+import com.homeservice.api.billing.CheckoutService;
 import com.homeservice.api.billing.InvoiceItem;
 import com.homeservice.api.billing.InvoiceKind;
 import com.homeservice.api.billing.InvoiceService;
@@ -127,6 +128,9 @@ class AgreementInvoiceLedgerExitCriterionIntegrationTest {
 	PaymentService payments;
 
 	@Autowired
+	CheckoutService checkout;
+
+	@Autowired
 	FakePaymentGateway gateway;
 
 	@Autowired
@@ -158,8 +162,8 @@ class AgreementInvoiceLedgerExitCriterionIntegrationTest {
 	@BeforeEach
 	void setUp() {
 		this.clock.fixAt(NOW);
-		this.fixtures = new Phase0Fixtures(this.agreements, this.payments, this.gateway, this.ledger, this.jdbc,
-				this.clock, this.port);
+		this.fixtures = new Phase0Fixtures(this.agreements, this.payments, this.checkout, this.gateway, this.ledger,
+				this.jdbc, this.clock, this.port);
 	}
 
 	@AfterEach

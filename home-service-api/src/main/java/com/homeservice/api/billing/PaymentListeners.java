@@ -33,10 +33,13 @@ class PaymentListeners {
 		this.payments = payments;
 	}
 
-	/** A webhook or the customer's return asked for a server-side verify call. */
+	/**
+	 * A webhook, a poll, the customer's return or the attempt's final verify timer asked for a
+	 * server-side verify call.
+	 */
 	@ApplicationModuleListener(propagation = Propagation.NOT_SUPPORTED)
 	void on(PaymentVerificationRequested event) {
-		this.payments.verify(event.attemptId());
+		this.payments.verify(event.attemptId(), PaymentService.FINAL_VERIFY_CAUSE.equals(event.cause()));
 	}
 
 	/** A payment succeeded: allocate it to its invoices. */

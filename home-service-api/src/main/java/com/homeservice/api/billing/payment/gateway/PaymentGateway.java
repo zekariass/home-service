@@ -1,5 +1,11 @@
 package com.homeservice.api.billing.payment.gateway;
 
+import java.time.Duration;
+
+import org.jspecify.annotations.Nullable;
+
+import com.homeservice.api.billing.PaymentFailureReason;
+
 /**
  * A payment gateway adapter (Design §10.2): the common interface every gateway implements, so the
  * payment core never depends on one gateway. Register an implementation as a Spring bean; the
@@ -37,6 +43,17 @@ public interface PaymentGateway {
 	GatewayCheckout createPayment(GatewayPaymentRequest request);
 
 	/**
+	 * The longest {@link #createPayment} may take before the adapter gives up with a
+	 * {@link GatewayException} whose outcome is unknown: the adapter's connect plus read timeout,
+	 * retries included. Must be shorter than {@code home-service.payments.checkout.request-lease}
+	 * ({@code PaymentGatewayRouter} refuses to start otherwise): while the call runs, a retry with the
+	 * same Idempotency-Key is answered "still being handled", and once the lease is over it may ask
+	 * the gateway again, which is safe (same gateway idempotency key) but should not race the first
+	 * call. Real adapters set it with their HTTP client's timeouts (P1.D2).
+	 */
+	Duration callTimeout();
+
+	/**
 	 * Asks the gateway, server-side, for the payment's current state. Never changes it. The only
 	 * proof of a payment's outcome, with the signed webhook (Design §10.1 step 5).
 	 * @throws GatewayException when the gateway does not answer
@@ -65,6 +82,14 @@ public interface PaymentGateway {
 	 * JSON mapper would store {@code 1250.10} as {@code 1250.1}.
 	 */
 	String redactWebhookPayload(String payload);
+
+	/**
+	 * The category of one of the gateway's failure codes, for the customer's message (Design §10.5).
+	 * An adapter maps the codes it knows; anything else is {@link PaymentFailureReason#OTHER}.
+	 */
+	default PaymentFailureReason failureReason(@Nullable String failureCode) {
+		return PaymentFailureReason.OTHER;
+	}
 
 	/** Whether the adapter may only run in local development and tests. */
 	default boolean developmentOnly() {

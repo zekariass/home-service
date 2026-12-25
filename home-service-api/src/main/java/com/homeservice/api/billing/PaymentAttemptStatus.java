@@ -29,6 +29,37 @@ public enum PaymentAttemptStatus {
 	 * The gateway confirmed the payment, but another attempt of the intent had already succeeded:
 	 * the customer paid twice, and this money must go back (refund flow, open question). Final.
 	 */
-	DUPLICATE
+	DUPLICATE,
+
+	/**
+	 * The gateway still had no record of the attempt on the verify timer's last try, long after the
+	 * customer could have approved it ({@code confirm-not-found}): it can never be paid. A later
+	 * confirmed success still counts.
+	 */
+	EXPIRED;
+
+	/**
+	 * Whether the attempt is still waiting for the customer: recorded or started at the gateway, and
+	 * not yet confirmed. An earlier attempt in one of these states makes a new start warn first
+	 * ({@code earlier-payment-awaiting}).
+	 */
+	public boolean awaitsCustomer() {
+		return this == CREATED || this == PENDING;
+	}
+
+	/**
+	 * Whether the customer has acted and money may be moving, so a new attempt must wait
+	 * ({@code payment-in-progress}). None of today's states says so: the gateway interface reports
+	 * only pending, succeeded, failed and not found. The design's PROCESSING and VERIFICATION_PENDING
+	 * (contract {@code billing.yaml}, follow-up of P1.D1) will.
+	 */
+	public boolean moneyMayBeMoving() {
+		return false;
+	}
+
+	/** Whether the customer's waiting screen is done with it: every state but those not final. */
+	public boolean isFinal() {
+		return !awaitsCustomer() && !moneyMayBeMoving();
+	}
 
 }

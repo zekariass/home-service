@@ -48,8 +48,16 @@ public class PaymentGatewayRouter {
 		}
 		this.properties = properties;
 		this.markets = markets;
+		for (PaymentGateway adapter : adapters) {
+			if (adapter.callTimeout().compareTo(properties.checkout().requestLease()) >= 0) {
+				throw new IllegalStateException("Gateway " + adapter.id() + " may take " + adapter.callTimeout()
+						+ " to answer, not shorter than home-service.payments.checkout.request-lease ("
+						+ properties.checkout().requestLease() + ")");
+			}
+		}
 		boolean development = environment.acceptsProfiles(DEVELOPMENT_PROFILES);
-		properties.markets().forEach((code, market) -> market.methods().forEach((method, gatewayId) -> {
+		properties.markets().forEach((code, market) -> market.methods().forEach((method, settings) -> {
+			String gatewayId = settings.gateway();
 			PaymentGateway gateway = this.gateways.get(gatewayId);
 			if (gateway == null) {
 				throw new IllegalStateException("home-service.payments.markets." + code + ".methods." + method
@@ -66,13 +74,13 @@ public class PaymentGatewayRouter {
 	public Optional<PaymentGateway> route(String marketCode, String method) {
 		return Optional.ofNullable(this.properties.markets().get(marketCode))
 			.map(market -> market.methods().get(method))
-			.map(this.gateways::get);
+			.map(settings -> this.gateways.get(settings.gateway()));
 	}
 
 	/** The gateway with this ID, if the market with this code routes any method to it. */
 	public Optional<PaymentGateway> enabledGateway(String marketCode, String gatewayId) {
 		return Optional.ofNullable(this.properties.markets().get(marketCode))
-			.filter(market -> market.methods().containsValue(gatewayId))
+			.filter(market -> market.methods().values().stream().anyMatch(method -> method.gateway().equals(gatewayId)))
 			.map(market -> this.gateways.get(gatewayId));
 	}
 

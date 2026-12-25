@@ -13,6 +13,9 @@ public final class PaymentRecords {
 	/** A payment attempt. */
 	public static final String PAYMENT_ATTEMPT = "billing.payment-attempt";
 
+	/** A payment link (its ID, never its token). */
+	public static final String PAYMENT_LINK = "billing.payment-link";
+
 	/**
 	 * A payment: the successful attempt of an intent, by its ID. Ledger entries and invoice
 	 * allocations reference it.

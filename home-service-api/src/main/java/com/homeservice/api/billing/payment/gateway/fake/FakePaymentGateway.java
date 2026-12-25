@@ -4,6 +4,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
@@ -20,6 +21,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+import com.homeservice.api.billing.PaymentFailureReason;
 import com.homeservice.api.billing.payment.gateway.GatewayCheckout;
 import com.homeservice.api.billing.payment.gateway.GatewayException;
 import com.homeservice.api.billing.payment.gateway.GatewayPaymentLookup;
@@ -67,6 +69,8 @@ public class FakePaymentGateway implements PaymentGateway {
 	/** The gateway's ID: in configuration, as the webhook source and in the webhook URL. */
 	public static final String ID = "fake";
 
+	static final Duration CALL_TIMEOUT = Duration.ofSeconds(1);
+
 	/** The profiles the fake exists in. */
 	public static final String PROFILES = "(local | test) & !(staging | prod)";
 
@@ -105,9 +109,20 @@ public class FakePaymentGateway implements PaymentGateway {
 		return ID;
 	}
 
+	/** The fake answers at once, in memory. */
+	@Override
+	public Duration callTimeout() {
+		return CALL_TIMEOUT;
+	}
+
 	@Override
 	public boolean developmentOnly() {
 		return true;
+	}
+
+	@Override
+	public PaymentFailureReason failureReason(@Nullable String failureCode) {
+		return DECLINED.equals(failureCode) ? PaymentFailureReason.DECLINED : PaymentFailureReason.OTHER;
 	}
 
 	@Override
@@ -116,8 +131,11 @@ public class FakePaymentGateway implements PaymentGateway {
 		if (failure != null) {
 			throw failure;
 		}
+		// Kept without the phone number to prompt: the fake prompts nobody, and keeps no personal data.
+		GatewayPaymentRequest kept = new GatewayPaymentRequest(request.marketCode(), request.merchantReference(),
+				request.idempotencyKey(), request.method(), request.amount());
 		FakePayment payment = this.payments.computeIfAbsent(request.merchantReference(),
-				reference -> new FakePayment(request, "fake_tx_" + UuidV7.next()));
+				reference -> new FakePayment(kept, "fake_tx_" + UuidV7.next()));
 		if (!payment.request.idempotencyKey().equals(request.idempotencyKey())
 				|| !payment.request.amount().equals(request.amount())) {
 			throw new GatewayException("The reference was used for another payment", true, "duplicate-reference");
@@ -127,8 +145,10 @@ public class FakePaymentGateway implements PaymentGateway {
 		if (lost != null) {
 			throw lost;
 		}
-		return new GatewayCheckout(payment.transactionId,
-				URI.create("https://checkout.fake-gateway.invalid/pay/" + payment.transactionId));
+		// A payment approved on the customer's phone has no hosted checkout page to send them to.
+		URI checkoutUrl = (request.phoneNumber() != null) ? null
+				: URI.create("https://checkout.fake-gateway.invalid/pay/" + payment.transactionId);
+		return new GatewayCheckout(payment.transactionId, checkoutUrl);
 	}
 
 	@Override

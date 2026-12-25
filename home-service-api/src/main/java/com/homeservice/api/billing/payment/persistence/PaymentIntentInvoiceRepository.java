@@ -14,6 +14,20 @@ public interface PaymentIntentInvoiceRepository extends JpaRepository<PaymentInt
 
 	List<PaymentIntentInvoiceEntity> findByIntentIdOrderByInvoiceId(UUID intentId);
 
+	/** The shares of every intent that pays this invoice, open or not. */
+	List<PaymentIntentInvoiceEntity> findByInvoiceId(UUID invoiceId);
+
+	/**
+	 * Only the IDs of the intents that pay this invoice, open or not, in ID order: read before those
+	 * intents are locked, so no copy of them is held while waiting for the locks.
+	 */
+	@Query("select distinct s.intentId from PaymentIntentInvoiceEntity s where s.invoiceId = :invoiceId "
+			+ "order by s.intentId")
+	List<UUID> findIntentIdsByInvoiceId(UUID invoiceId);
+
+	/** How many invoices the intent pays. */
+	long countByIntentId(UUID intentId);
+
 	/** The share that holds this invoice for an open intent, if any (at most one). */
 	Optional<PaymentIntentInvoiceEntity> findByOpenInvoiceId(UUID invoiceId);
 
