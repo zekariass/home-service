@@ -18,6 +18,8 @@
     "mobile": "npm run start -w home-mobile",
     "mobile:lint": "npm run lint -w home-mobile",
     "mobile:typecheck": "npm run typecheck -w home-mobile",
+    "mobile:test": "npm run test -w home-mobile",
+    "mobile:export": "npm run export:android -w home-mobile",
     "provider": "npm run start -w home-provider",
     "provider:lint": "npm run lint -w home-provider",
     "provider:typecheck": "npm run typecheck -w home-provider",

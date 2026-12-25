@@ -1,0 +1,40 @@
+// Fixed sizes of the Figma components (Components page). Where the file's Spacing collection
+// has a variable of that value it is used; the others have no variable in the file yet (a gap
+// to raise with the design-tokens package), so they are named here once instead of repeated
+// as bare numbers.
+import { size, space } from '@home-service/design-tokens';
+
+export const componentSize = {
+  /** App bar, Root and Back types: 56 high. No variable in the file. */
+  appBarHeight: 56,
+  /** Bottom navigation bar: 64 high. */
+  bottomNavigationHeight: space[64],
+  /** One bottom navigation item: 68 wide. No variable in the file. */
+  bottomNavigationItemWidth: 68,
+  /** Empty state illustration circle: 72. No variable in the file. */
+  emptyIllustration: 72,
+  /** Error state illustration circle: 80. No variable in the file. */
+  errorIllustration: 80,
+  /** Option card icon tile: 40. */
+  optionIconTile: space[40],
+  /** Option card radio: 24, the large icon size. */
+  radio: size.iconLg,
+  /** Market chip: 36 high (the Small button height). No variable in the file. */
+  chipMinHeight: 36,
+  /** Category tile: 76 wide, with a 56 icon tile. No variable in the file. */
+  categoryTileWidth: 76,
+  categoryIconTile: 56,
+  /** Welcome illustration placeholder: 150 high. No variable in the file. */
+  welcomeIllustrationHeight: 150,
+  /** Skeleton bars (States, "Loading skeleton · home"): heights 20, 16, 14 and 12, circle 40. */
+  skeletonTitle: space[20],
+  skeletonLine: space[16],
+  skeletonSubtitle: 14,
+  skeletonCaption: space[12],
+  skeletonCircle: space[40],
+  /** Skeleton bar corner radius: 8. No radius variable of that value in the file. */
+  skeletonRadius: space[8],
+} as const;
+
+/** Skeletons are drawn at 70 % opacity on the disabled background. */
+export const SKELETON_OPACITY = 0.7;
