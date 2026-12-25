@@ -7,8 +7,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { maskPhone } from '@/sign-in/phone';
+
 /** The message files of the namespaces this app shows (packages/i18n/<lang>/<namespace>.json). */
-const NAMESPACES = ['common', 'mobileShell'] as const;
+const NAMESPACES = ['common', 'mobileShell', 'mobileSignIn', 'mobileAccount'] as const;
 const MESSAGES_DIR = path.join(__dirname, '..', '..', '..', '..', 'packages', 'i18n');
 
 function messagesOf(lang: 'en' | 'am'): Record<string, string> {
@@ -141,5 +143,11 @@ describe('bundled fonts cover every character the app shows', () => {
     expect(Object.keys(english).length).toBeGreaterThan(50);
     expect(missing(english, FIGTREE, (message) => !ETHIOPIC.test(message))).toEqual([]);
     expect(missing(english, MENBERE, (message) => ETHIOPIC.test(message))).toEqual([]);
+  });
+
+  it('the masked phone number (src/sign-in/phone.ts) has its mask and digits in both fonts', () => {
+    // Alone it is set in Latin (lang="en"); inside an Amharic sentence ("Sent by SMS to …"), in Menbere.
+    expect(missing({ maskedPhone: maskPhone('+251900000012') }, FIGTREE, () => true)).toEqual([]);
+    expect(missing({ maskedPhone: maskPhone('+251900000012') }, MENBERE, () => true)).toEqual([]);
   });
 });

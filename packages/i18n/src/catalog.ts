@@ -9,7 +9,9 @@ import enAdminMarkets from '../en/adminMarkets.json';
 import enAdminShell from '../en/adminShell.json';
 import enCalendar from '../en/calendar.json';
 import enCommon from '../en/common.json';
+import enMobileAccount from '../en/mobileAccount.json';
 import enMobileShell from '../en/mobileShell.json';
+import enMobileSignIn from '../en/mobileSignIn.json';
 import enProviderShell from '../en/providerShell.json';
 import enProviderSignIn from '../en/providerSignIn.json';
 import enWebsiteAccount from '../en/websiteAccount.json';
@@ -20,7 +22,9 @@ import amAdminMarkets from '../am/adminMarkets.json';
 import amAdminShell from '../am/adminShell.json';
 import amCalendar from '../am/calendar.json';
 import amCommon from '../am/common.json';
+import amMobileAccount from '../am/mobileAccount.json';
 import amMobileShell from '../am/mobileShell.json';
+import amMobileSignIn from '../am/mobileSignIn.json';
 import amProviderShell from '../am/providerShell.json';
 import amProviderSignIn from '../am/providerSignIn.json';
 import amWebsiteAccount from '../am/websiteAccount.json';
@@ -36,7 +40,9 @@ export const en = {
   adminShell: enAdminShell,
   calendar: enCalendar,
   common: enCommon,
+  mobileAccount: enMobileAccount,
   mobileShell: enMobileShell,
+  mobileSignIn: enMobileSignIn,
   providerShell: enProviderShell,
   providerSignIn: enProviderSignIn,
   websiteAccount: enWebsiteAccount,
@@ -55,7 +61,9 @@ export const am = {
   adminShell: amAdminShell,
   calendar: amCalendar,
   common: amCommon,
+  mobileAccount: amMobileAccount,
   mobileShell: amMobileShell,
+  mobileSignIn: amMobileSignIn,
   providerShell: amProviderShell,
   providerSignIn: amProviderSignIn,
   websiteAccount: amWebsiteAccount,

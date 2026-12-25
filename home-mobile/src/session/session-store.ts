@@ -2,13 +2,19 @@
 //
 // What is stored is only what the next app start needs: the refresh token, its expiry and the
 // IDs it belongs to. The access token from `SessionTokens` is never written anywhere; it lives in
-// memory for the app run (P1.M1 adds that, with the refresh and rotation of
-// POST /api/v1/auth/tokens/refresh, contracts/openapi/modules/identity.yaml).
+// memory for the app run (access-tokens.ts), which also rotates the refresh token on every
+// refresh (POST /api/v1/auth/tokens/refresh, contracts/openapi/modules/identity.yaml).
 //
-// Real sign-in (phone number and SMS code) is task P1.M1; it calls `saveTokens` with the
-// `SessionTokens` of `verifySignInChallenge`. Until then a development build can start a
-// DEVELOPMENT PLACEHOLDER session that holds no token. A release build can neither create nor
-// load one (`isDevelopment` is `__DEV__`, false in every release build).
+// Sign-in (phone number and SMS code, src/app/sign-in) calls `saveTokens` with the
+// `SessionTokens` of `verifySignInChallenge`, and every refresh saves the rotated ones. A
+// development build can also start a DEVELOPMENT PLACEHOLDER session that holds no token, to look
+// at the signed-in shell without an SMS. A release build can neither create nor load one
+// (`isDevelopment` is `__DEV__`, false in every release build).
+//
+// Writes and `clear()` run one at a time, in order. A refresh that saves its rotated token while
+// sign-out runs therefore either lands before the wipe's `clear()` (which removes it) or finds,
+// through its `stillCurrent` guard, that its session has ended and writes nothing: a signed-out
+// session is never written back.
 import type { Schema } from '@home-service/api-client';
 
 import type { SecureKeyValueStore } from './secure-store';
@@ -90,7 +96,17 @@ function parseSession(raw: string | null, isDevelopment: boolean, now: Date): Se
   return null;
 }
 
+/** `saveTokens` was told its session has ended (signed out meanwhile): nothing was written. */
+export class SessionEndedError extends Error {
+  constructor() {
+    super('The session ended before its tokens could be saved.');
+    this.name = 'SessionEndedError';
+  }
+}
+
 export class SessionStore {
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly secureStore: SecureKeyValueStore,
     private readonly isDevelopment: boolean,
@@ -121,19 +137,16 @@ export class SessionStore {
    * access token is deliberately left out. Callers must have run the pending sign-out wipe first
    * (session-context.tsx does), so nothing of a previous session is readable in this one.
    */
-  async saveTokens(tokens: SessionTokens): Promise<CustomerSession> {
-    if (tokens.accountType !== 'CUSTOMER') {
-      throw new NotACustomerSessionError();
-    }
-    const session: CustomerSession = {
-      kind: 'customer',
-      refreshToken: tokens.refreshToken,
-      refreshTokenExpiresAt: tokens.refreshTokenExpiresAt,
-      sessionId: tokens.sessionId,
-      accountId: tokens.accountId,
-    };
-    await this.secureStore.set(SESSION_KEY, JSON.stringify(session));
-    return session;
+  async saveTokens(tokens: SessionTokens, options: { readonly stillCurrent?: () => boolean } = {}): Promise<CustomerSession> {
+    const session = customerSessionOf(tokens);
+    return this.exclusive(async () => {
+      // Checked inside the queue, right before the write: a sign-out queued its clear() first.
+      if (options.stillCurrent !== undefined && !options.stillCurrent()) {
+        throw new SessionEndedError();
+      }
+      await this.secureStore.set(SESSION_KEY, JSON.stringify(session));
+      return session;
+    });
   }
 
   async startDevelopmentPlaceholder(): Promise<Session> {
@@ -141,11 +154,37 @@ export class SessionStore {
       throw new PlaceholderSignInUnavailableError();
     }
     const session: Session = { kind: 'development-placeholder', startedAt: this.now().toISOString() };
-    await this.secureStore.set(SESSION_KEY, JSON.stringify(session));
-    return session;
+    return this.exclusive(async () => {
+      await this.secureStore.set(SESSION_KEY, JSON.stringify(session));
+      return session;
+    });
   }
 
   async clear(): Promise<void> {
-    await this.secureStore.delete(SESSION_KEY);
+    await this.exclusive(() => this.secureStore.delete(SESSION_KEY));
   }
+
+  /** Runs `work` after every write or clear queued before it. */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work, work);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+}
+
+/**
+ * The stored form of a sign-in or refresh answer. Throws `NotACustomerSessionError` for another
+ * account type: this app signs in customers only.
+ */
+export function customerSessionOf(tokens: SessionTokens): CustomerSession {
+  if (tokens.accountType !== 'CUSTOMER') {
+    throw new NotACustomerSessionError();
+  }
+  return {
+    kind: 'customer',
+    refreshToken: tokens.refreshToken,
+    refreshTokenExpiresAt: tokens.refreshTokenExpiresAt,
+    sessionId: tokens.sessionId,
+    accountId: tokens.accountId,
+  };
 }

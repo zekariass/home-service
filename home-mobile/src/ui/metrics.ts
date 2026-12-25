@@ -34,6 +34,24 @@ export const componentSize = {
   skeletonCircle: space[40],
   /** Skeleton bar corner radius: 8. No radius variable of that value in the file. */
   skeletonRadius: space[8],
+  /** Secondary button and selected chip border: 1.5. No variable in the file. */
+  secondaryBorder: 1.5,
+  /** OTP cell: 48 wide, 56 high. No variable for 56 in the file. */
+  otpCellWidth: space[48],
+  otpCellHeight: 56,
+  /** List item: 56 minimum height. No variable in the file. */
+  listItemMinHeight: 56,
+  /** Avatar, Large: 64. */
+  avatarLarge: space[64],
+  /** Chip: 40 minimum height. */
+  chipHeight: space[40],
+  /** Checkbox: 24, inside a 48 touch row. */
+  checkbox: size.iconLg,
+  /** Map placeholder of the address form, and the locked-out illustration: 160 high. No variable in the file. */
+  illustrationHeight: 160,
+  /** Field border when focused or in error: 2. */
+  emphasisBorder: 2,
+
 } as const;
 
 /** Skeletons are drawn at 70 % opacity on the disabled background. */
