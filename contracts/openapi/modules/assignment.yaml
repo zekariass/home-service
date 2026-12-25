@@ -2,11 +2,15 @@
 # and ranking, holds on providers' time, manual assignment with override reasons, job offers with
 # a response window and the pay shown up front, provider responses, release, replacement and
 # reassignment (Design §3.2, §4.3, §6.4, §7.2, §7.5, §8.1 to §8.3, §8.5, §8.6, §9.1, §9.2, §12.2
-# to §12.4, §15.2 to §15.5, §15.7, §15.8; Plan P1.C0-C). Owned by the assignment module. Not
-# implemented yet: every operation is `x-implementation: planned` until P1.C1 implements it and
-# removes the marker. P1.C2 (Admin: queue, candidate list and map, comparison, assign and override,
-# response tracking) and P1.K1 (provider app: job offers with pay shown, accept or decline within
-# the window, upcoming jobs, offline job details) build against the mock server meanwhile.
+# to §12.4, §15.2 to §15.5, §15.7, §15.8; Plan P1.C0-C), and the assignment settings and automatic
+# runs of configurable automatic assignment (Design §8.2, §9.1; Plan P1.C3-C; file section
+# AUTOMATIC ASSIGNMENT). Owned by the assignment module. Not implemented yet: every operation is
+# `x-implementation: planned` until P1.C1 (manual assignment) or P1.C3 (settings and automatic
+# runs) implements it and removes the marker. P1.C2 (Admin: queue, candidate list and map,
+# comparison, assign and override, response tracking), P1.C4 (Admin: assignment settings, automatic
+# runs in the queue with their steps, pause and take over) and P1.K1 (provider app: job offers with
+# pay shown, accept or decline within the window, upcoming jobs, offline job details) build against
+# the mock server meanwhile.
 #
 # RECORDS AND MODULE OWNERSHIP (proposed by P1.C0-C, for the owner to confirm in review)
 # - An ASSIGNMENT links one provider to one occurrence (scheduling module: a visit) in one TEAM
@@ -127,6 +131,16 @@
 #                                              what they approve (`getAdminAssignment`)
 #     assignment.view-provider-pay             the pay shown to providers, in staff responses
 #                                              (withheld as PAY without it; Q19)
+#     assignment.manage-automatic-runs         pause, resume and take over automatic runs (with
+#                                              view-assignments; AUTOMATIC ASSIGNMENT)
+#     assignment.view-settings                 the assignment settings and their versions (Design
+#                                              §9.2: the market manager's "assignment settings")
+#     assignment.manage-settings               start, edit and discard a draft of the settings
+#                                              (with view-settings)
+#     assignment.publish-settings              publish a draft of the settings (with view-settings)
+#   The automatic runs are read with `assignment.view-assignments`; the candidate facts of their
+#   steps (rank, score, distance, continuity) also need `assignment.search-candidates` (withheld as
+#   CANDIDATE_DETAILS without it, P1.C3-C Q10).
 #   A candidate search for a REQUEST target also needs `booking.view-requests` (403 without it),
 #   since it measures distances from the request's map pin.
 #   Withheld sections, as provider.yaml: VETTING_DETAILS without `provider.view-vetting-details`
@@ -415,7 +429,8 @@
 # distance, then as above; `sort: DISTANCE` orders them by rounded distance, then by score. The
 # `recommendedCandidateCount` best-scored candidates without flags are RECOMMENDED; assigning any
 # other candidate is an override. Rules only, no machine learning (§8.2). Automatic assignment
-# (offering to the top candidate, then the next) is Phase 2 (Design §17) and not in this contract.
+# (offering to the top RECOMMENDED candidate, then the next, never with an override) uses this same
+# search and ranking (file section AUTOMATIC ASSIGNMENT; Design §8.2, at the launch since v2.2).
 #   OPEN-QUESTION (P1.C0-C, Q4): the weights, the component formulas, the recommended count, and
 #   whether declines, expiries or withdrawals lower a provider's rank (placeholder: they do not,
 #   Design §7.5 fair work; the one consequence is RESPONDED_BEFORE, which makes offering the same
@@ -432,8 +447,9 @@
 #   the local day and the ISO week in the market's time zone as their periods, and rest between
 #   days is not modelled yet; and an enhanced-tier visit needs a recorded meet-and-greet, for which
 #   no record exists yet, so no provider can be assigned to an enhanced-tier visit for a household
-#   they have not served (enhanced-safeguarding services are Phase 2, Design §17; the
-#   meet-and-greet record is a follow-up).
+#   they have not served (enhanced-safeguarding services are in the launch, Design §17 v2.2; the
+#   meet-and-greet record is a follow-up). Enhanced-tier services are manual only until D12
+#   (AUTOMATIC ASSIGNMENT).
 #
 # OVERRIDES AND MAKER-CHECKER (Design §8.1: "override a recommendation with a recorded reason";
 # §9.2: "overrides on enhanced-tier assignments" are maker-checker; §15.5: "manual assignment is
@@ -574,7 +590,8 @@
 #       fit) leaves them: a timer whose record has moved on re-checks and does nothing. Hold-expiry
 #       timers are never cancelled (HOLDS), and lazy expiry never cancels a timer.
 #   (1) the staffing records, in ascending occurrence ID order (each by its optimistic
-#       `lockVersion`, then the row);
+#       `lockVersion`, then the row), each followed by its occurrence's automatic run row, if the
+#       transaction changes the run or must see it stable (AUTOMATIC ASSIGNMENT, Concurrency);
 #   (2) the assignments the transaction changes, in ascending ID order;
 #   (3) the provider locks, in ascending provider ID order (a replacement touches two providers);
 #   (4) the providers' time blocks and holds, in ascending ID order;
@@ -639,13 +656,17 @@
 #   `assignment.offer-response:<assignmentId>` at `respondBy`, which expires the offer, releases
 #   its hold and leaves the slot OPEN with LAST_OFFER_EXPIRED; `assignment.candidate-hold:<assignmentId>`
 #   at the end of a candidate hold. Each handler re-checks the assignment's status and does
-#   nothing if it has moved on. An expiry or a decline never re-offers by itself: the slot goes
-#   back to the queue for staff (Design §8.1: "reassign if the provider declines ... or doesn't
-#   respond within the window"), and the escalation below still applies.
+#   nothing if it has moved on. Outside an automatic run, an expiry or a decline never re-offers by
+#   itself: the slot goes back to the queue for staff (Design §8.1: "reassign if the provider
+#   declines ... or doesn't respond within the window"), and the escalation below still applies.
+#   Inside an automatic run, the run offers the job to the next candidate (AUTOMATIC ASSIGNMENT).
+# - `offerResponseWindowMinutes` is the effective value of the assignment settings for the
+#   occurrence's service and variant (AUTOMATIC ASSIGNMENT), read when the offer is made, for
+#   staff offers and automatic ones alike (Design §8.2: "the same ... response windows").
 #   OPEN-QUESTION (P1.C0-C, Q6): the response window (30 minutes, Design §8.3's configurable
 #   example), the cut-off before the start, the candidate hold, the quiet hours and whether there
-#   are any, and what happens on expiry (placeholder: back to staff, no automatic re-offer until
-#   automatic assignment, Phase 2) are per-market values labelled ILLUSTRATIVE. Not settled
+#   are any, and what happens on expiry (placeholder: back to staff in MANUAL mode; the next
+#   candidate inside an automatic run) are per-market values labelled ILLUSTRATIVE. Not settled
 #   either: an answer made offline before `respondBy` that reaches the server after it
 #   (placeholder: refused with 409 `job-offer-unavailable`, as fulfilment's Q6 does for check-in;
 #   the provider calls operations).
@@ -711,9 +732,10 @@
 # - Responses with job details are sent with `Cache-Control: no-store`. P1.K1 keeps them for
 #   offline use only in the app's encrypted storage, deletes them at `offlineRetainUntil`, and
 #   deletes a job the server answers with 404 at the next sync.
-# - Enhanced-safeguarding services (childcare, elderly assistance; Phase 2): no `child_or_elderly`
-#   form answer and no household detail beyond the above is in this contract; when they are added,
-#   each read is recorded in the AuditLog (Design §12.2: "every access is logged").
+# - Enhanced-safeguarding services (childcare, elderly assistance; in the launch, Design §17
+#   v2.2): no `child_or_elderly` form answer and no household detail beyond the above is in this
+#   contract yet; when they are added, each read is recorded in the AuditLog (Design §12.2: "every
+#   access is logged").
 #   OPEN-QUESTION (P1.C0-C, Q8): what a provider sees before and after accepting is a privacy
 #   question the design settles only in outline. Placeholders, the conservative ones: zone and a
 #   rounded distance before acceptance; address, pin, first name and notes only from 24 hours
@@ -860,6 +882,183 @@
 # escalated first, then by `startsAt`; it is where fulfilment's live board links occurrences
 # without a visit record (fulfilment.yaml, THE LIVE BOARD).
 #
+# AUTOMATIC ASSIGNMENT (Design §8.2: "Who assigns the provider is configuration, not code"; §8.3
+# "Automatic assignment handed over to staff"; §9.1; §17: at the launch, owner decision of
+# 2026-12-24, PR #66; Plan P1.C3-C, P1.C3, P1.C4). OPEN-QUESTIONs of this section are numbered
+# "P1.C3-C, Qn".
+# - ASSIGNMENT SETTINGS are versioned configuration (P0.20, Design §5.6): config type
+#   `assignment.settings`, one key (`default`) per market, so one version holds the whole market:
+#   the MARKET DEFAULT (mode MANUAL or AUTOMATIC, and the three limits: `candidatesBeforeHandOver`,
+#   `handOverHoursBeforeVisit`, `offerResponseWindowMinutes`) and the SERVICE SETTINGS, each naming
+#   a service and optionally one of its variants, with a mode (MARKET_DEFAULT, MANUAL or AUTOMATIC)
+#   and any of the three limits it overrides. A version is a DRAFT while it is edited and is
+#   PUBLISHED, in effect from a set time, by a holder of `assignment.publish-settings`; published
+#   versions never change and stay readable (`listAdminAssignmentSettingsVersions`). Design §8.2
+#   says the market manager changes them and the audit log records it, and names no
+#   maker-checker, so publication is direct (P0.20's PUBLISH) and recorded in the status history
+#   and the AuditLog (`config.version.published`). Like a service's form, the settings have at
+#   most one open version, a draft (another is answered with 409 `config-version-conflict`).
+#   Admin compares two versions by reading both (`getAdminAssignmentSettingsVersion`).
+# - EFFECTIVE MODE, worked out by the backend for every active service variant of the market, in
+#   this order (the first that applies wins), and shown with its reason (AssignmentModeReason):
+#   1. MANUAL_ENHANCED_TIER: the service's risk tier is the enhanced-safeguarding tier (childcare,
+#      elderly assistance). Such a service is MANUAL whatever is configured, until the owner
+#      decides D12 (Design §8.2, §19 item 18; Plan D12). A version that sets AUTOMATIC on such a
+#      service or one of its variants is refused with 422 `enhanced_tier_manual_only`; a market
+#      default of AUTOMATIC does not reach it; and a service whose risk tier becomes enhanced
+#      later is MANUAL from then on. The backend checks it from the catalogue's current risk tier
+#      and from the occurrence's snapshot, when a run starts and again before every offer, and
+#      never starts or continues a run when either is the enhanced tier. An override on these
+#      services stays a maker-checker action (OVERRIDES AND MAKER-CHECKER).
+#   2. VARIANT_SETTING: a service setting names this variant.
+#   3. SERVICE_SETTING: a service setting names the service without a variant.
+#   4. NEW_SERVICE: the version in effect does not name the service at all: MANUAL (Design §8.2:
+#      "A new service starts in manual mode until a market manager switches it"). So a service
+#      added to the catalogue after the last publication is manual, even when the market default
+#      is AUTOMATIC, until a version names it (with MARKET_DEFAULT to follow the default).
+#   A setting with mode MARKET_DEFAULT follows the market default's mode (reason MARKET_DEFAULT).
+#   The limits come from the same setting where it sets them, otherwise from the market default.
+#   The effective `offerResponseWindowMinutes` is used by every offer of that service, staff or
+#   automatic (JOB OFFERS).
+#   OPEN-QUESTION (P1.C3-C, Q1): the design leaves every value open ("Sample values are
+#   illustrative", §8.2). Placeholders, all ILLUSTRATIVE and seeded by P1.C3 as version 1 of
+#   each market: market default MANUAL, `candidatesBeforeHandOver` 3,
+#   `handOverHoursBeforeVisit` 12 (§8.3's 12-hour escalation example), `offerResponseWindowMinutes`
+#   30 (§8.3's example), every launch service named with MARKET_DEFAULT. The bounds a version must
+#   keep (`limitBounds`, 422 `out_of_range` outside them) are ILLUSTRATIVE per-market values too:
+#   `candidatesBeforeHandOver` 1 to 10, `handOverHoursBeforeVisit` 1 to 72,
+#   `offerResponseWindowMinutes` 5 to 240.
+#   OPEN-QUESTION (P1.C3-C, Q2): Design §8.2 says "each service can override it", but the approved
+#   Admin design lists a row per variant (house cleaning: deep clean and regular cleaning), and
+#   Plan P1.C4 switches "deep cleaning" to automatic, which the catalogue holds as a variant.
+#   Placeholder: a setting names a service and optionally a variant; the variant's wins.
+#   OPEN-QUESTION (P1.C3-C, Q3, Plan D12): whether enhanced-tier services may ever be automatic is
+#   the owner's decision D12. Placeholder: refused and ignored as above. When D12 is decided, no
+#   service becomes automatic by itself: the task that implements D12 decides how a market manager
+#   switches one, and with which extra checks.
+# - AUTOMATIC RUNS. When a job of a service whose effective mode is AUTOMATIC needs a provider,
+#   the backend starts a run for the occurrence (record `assignment.automatic-run`, one active run
+#   per occurrence at most, a partial unique index). The run stores the settings version and the
+#   three limits in effect when it started, and uses them to its end. It works on one slot at a
+#   time, the LEAD first, then the HELPER slots in their order (Design §8.2: "A team job is filled
+#   one role at a time, lead first"), always the first covered slot that is OPEN. For that slot it
+#   runs the candidate search (CANDIDATE SEARCH) with the market's default radius and offers the
+#   job (mode OFFER, with the same holds, pay shown, quiet hours, response window, cut-off and
+#   agreement gate as a staff offer) to the top-ranked RECOMMENDED candidate, which has no blocker
+#   and no flag: a run never makes an override (Design §8.2). A provider who declined, let an offer
+#   expire or was released from this occurrence has RESPONDED_BEFORE and is never offered it
+#   again by a run. The customer's "do not send again" (HOUSEHOLD_BLOCK) and preferred provider
+#   (CONTINUITY) apply as in a staff search (Q16). A candidate the run cannot offer the job to
+#   after all (a hold conflict, no pay, too late to offer) is not counted, is left out for the
+#   rest of the run, and the run tries the next.
+#   - Starts (one transaction each; the effective mode is AUTOMATIC at that moment, the agreement
+#     is ACTIVE, TRIAL or NOTICE_PERIOD, a slot is OPEN, no run is active, and the hand-over time
+#     has not passed): the timer `assignment.automatic-run-start:<occurrenceId>:<startsAt>`,
+#     scheduled with the staffing record and due `automaticRunLeadDays` before `startsAt` (at once
+#     if that has passed); the agreement becoming ACTIVE, TRIAL or NOTICE_PERIOD (after the booking
+#     hold conversion, HOLDS: a LEAD offer the conversion made becomes the run's first step for the
+#     LEAD slot, origin CONVERTED_HOLD, so a binding-price booking "is assigned after payment in
+#     the service's mode"); and a slot of an occurrence inside that lead time that opens without
+#     a staff action (a provider withdrew or was offboarded, or the system cancelled a pending
+#     offer). A staff action never starts a run.
+#   - Next offer. A decline, an expiry, or a cancellation of the run's open offer (by staff or the
+#     system) schedules `assignment.automatic-run-step:<runId>:<stepNumber>` (the number of the
+#     step that ended), due at once, in the transaction of that change; its handler makes the next
+#     offer, or hands over. The transaction of the
+#     provider's or staff's change never locks the run row (Concurrency, below).
+#   - Hand-over (Design §8.2: "If it reaches the configured number of candidates, or the hand-over
+#     time before the visit, it hands the job to the assignment queue with an alert for staff"):
+#     the run is HANDED_OVER when a slot has had `candidatesBeforeHandOver` offers from the run
+#     (counted per slot, whatever their outcome: declined, expired or cancelled; the converted hold
+#     counts) and none is accepted (CANDIDATE_LIMIT_REACHED); at `handOverAt` (`startsAt` minus
+#     `handOverHoursBeforeVisit`), by the timer `assignment.automatic-run-hand-over:<runId>`
+#     (HAND_OVER_TIME_REACHED); when no RECOMMENDED candidate is left (NO_RECOMMENDED_CANDIDATE);
+#     or when, before an offer, the effective mode is no longer AUTOMATIC (MODE_NOT_AUTOMATIC: a
+#     newer settings version made it manual) or the service is on the enhanced tier
+#     (MANUAL_ENHANCED_TIER). A run makes an offer only when its whole response window, from the
+#     window opening (after the quiet hours, if inside them), ends by `handOverAt`; otherwise it
+#     hands over with HAND_OVER_TIME_REACHED. So a handed-over run leaves no open offer behind. The
+#     slots still open show AUTOMATIC_RUN_HANDED_OVER for staff until they are staffed, and
+#     `AutomaticRunStatusChanged` to HANDED_OVER is the one alert (communications). The unstaffed
+#     escalation (ESCALATION AND THE QUEUE) still runs on its own timer.
+#   - Pause and take-over (Design §8.2: "They can pause a run or take it over and assign by hand at
+#     any time"). `pauseAdminAutomaticRun`: the run makes no new offer; an open offer stays open and
+#     its answer counts; at `handOverAt`, or when a slot reaches its limit, a paused run is handed
+#     over as a running one would be. `resumeAdminAutomaticRun`: the run goes on, at once with the
+#     next offer if its slot has none open. `takeOverAdminAutomaticRun`: the run ends TAKEN_OVER and
+#     makes no further offer; staff assign by hand (`createAdminAssignment`). While a run is RUNNING
+#     or PAUSED, staff cannot create assignments, replacements or slot changes on its occurrence
+#     (409 `automatic-run-active`: take it over first), so staff and the run never offer one slot
+#     at once. Staff can always cancel or release an assignment, including the run's open offer
+#     (for example for a safety concern); the run then counts it and goes on.
+#   - Ends: COMPLETED when every covered slot is FILLED (ALL_SLOTS_FILLED), HANDED_OVER,
+#     TAKEN_OVER, or CANCELLED when the occurrence ends (OCCURRENCE_ENDED), is retimed
+#     (OCCURRENCE_RETIMED; a new run may start for the new times) or its agreement stops being
+#     ACTIVE, TRIAL or NOTICE_PERIOD (AGREEMENT_NOT_ACTIVE).
+#   - Steps. Each offer the run makes is a step: its slot and role, the assignment it created, the
+#     provider, the candidate facts at that moment (rank, score, rounded distance from the search
+#     point, continuity; withheld as CANDIDATE_DETAILS without `assignment.search-candidates`),
+#     the times (offered, window opening, `respondBy`, ended) and the outcome, derived from the
+#     assignment's status, never stored twice.
+#   - History (Design §8.2: "Every automatic step is recorded in the assignment's history with the
+#     system as the actor"). Every assignment a run creates has `automaticRunId`, no `createdBy`,
+#     and history entries with actor type SYSTEM and source `automatic-run`; every run transition
+#     is in StatusHistory (record type `assignment.automatic-run`) with its actor: SYSTEM for
+#     start, completion, hand-over and cancellation, STAFF for pause, resume and take-over, which
+#     are also recorded in the AuditLog.
+#   Run status (`assignment.automatic-run`), the input to P1.C3's transition table:
+#     (start) -> RUNNING [system];
+#     RUNNING -pause-> PAUSED [staff];
+#     PAUSED -resume-> RUNNING [staff]; guards: before `handOverAt`, and the effective mode is still
+#       AUTOMATIC (otherwise 409 `assignment-state-conflict`, and the run is handed over in that
+#       transaction with MODE_NOT_AUTOMATIC or MANUAL_ENHANCED_TIER);
+#     RUNNING or PAUSED -complete-> COMPLETED [system: the last covered slot's offer is accepted];
+#     RUNNING or PAUSED -hand-over-> HANDED_OVER [system: the reasons above; a PAUSED run only for
+#       CANDIDATE_LIMIT_REACHED and HAND_OVER_TIME_REACHED];
+#     RUNNING or PAUSED -take-over-> TAKEN_OVER [staff];
+#     RUNNING or PAUSED -cancel-> CANCELLED [system: the occurrence or agreement changes above].
+#     COMPLETED, HANDED_OVER, TAKEN_OVER and CANCELLED are final; a later run of the same occurrence
+#     is a new record. Every non-final state has a way out: the hand-over timer ends both.
+#   - Concurrency (Plan P1.C3: "A take-over stops the run before its next offer, proven by a test
+#     that races the two"). The run row has an optimistic `lockVersion`, which changes with every
+#     run transition and every new step (a step's outcome is derived, so an answer to an offer does
+#     not change it). Every run transition and every new offer locks the run row (`SELECT ... FOR
+#     UPDATE`) at lock step (1), after the occurrence's staffing record when it takes that too, and
+#     re-checks the run's status under the lock: a step handler finds the run TAKEN_OVER, PAUSED
+#     or ended and makes no offer. Staff pause, resume and take over with the `lockVersion` they
+#     read. Of a take-over and the run's next offer racing each other, one commits first: if the
+#     take-over does, the step handler offers nobody; if the offer does, the take-over is answered
+#     with 409 `concurrent-change`, and staff reload, see the new open offer and take over again.
+#     Never both. Pause, resume and take-over cancel no timer (lock step 0): every run timer
+#     re-checks the run and does nothing once it has moved on. Staff writes on the occurrence take
+#     the staffing record first and then read the run under it, so they never miss a run's start.
+#   - A take-over leaves an open offer open: it may already be accepted in the app, and staff see
+#     it on the staffing record and can cancel it.
+#   OPEN-QUESTION (P1.C3-C, Q4): what a "candidate tried" is. Placeholder: every offer the run
+#   made for the slot, whatever its outcome, counted per slot, so a team of three can see three
+#   times `candidatesBeforeHandOver` offers.
+#   OPEN-QUESTION (P1.C3-C, Q5): the design does not say what happens to an offer whose window
+#   would end after the hand-over time. Placeholder: the run makes no such offer and hands over.
+#   OPEN-QUESTION (P1.C3-C, Q6): when a run starts is not settled ("When a job needs a provider").
+#   Placeholders: `automaticRunLeadDays` (14, ILLUSTRATIVE, CONFIGURATION) before the visit, so a
+#   recurring plan does not offer a year of visits at once; switching a service to AUTOMATIC
+#   starts no run for occurrences already inside the lead time (they stay with staff); a slot that
+#   opens without a staff action inside the lead time starts a new run, even after an earlier run
+#   of the occurrence was taken over.
+#   OPEN-QUESTION (P1.C3-C, Q7): Design §8.2 names pause and take-over, not resume; resume is the
+#   placeholder way out of a pause other than a take-over. Also open: whether a pause should have
+#   a time limit (placeholder: none, the hand-over time applies) and whether a take-over should
+#   withdraw the open offer (placeholder: no, above).
+#   OPEN-QUESTION (P1.C3-C, Q8): a newer settings version during a run. Placeholder: the run keeps
+#   its limits, re-reads the mode before every offer and hands over once it is not AUTOMATIC.
+#   OPEN-QUESTION (P1.C3-C, Q9): whether staff may assign by hand on an occurrence while its run
+#   is active. Placeholder: no (409 `automatic-run-active`), so staff and the run never compete;
+#   staff take over first. Cancelling and releasing stay allowed, and count as the run's tries.
+#   OPEN-QUESTION (P1.C3-C, Q10): the candidate facts of each step (rank, score, rounded distance,
+#   continuity, as at the offer) are shown only with `assignment.search-candidates`. They are
+#   fixed when the offer is made and cannot be re-queried, so they add no way of locating a
+#   search point (Q12, Q20); whether operations should see them at all is for the owner.
+#
 # PRIVACY OF PROVIDER DATA IN ADMIN (Design §7.2, §8.1, §16).
 # - Exact home coordinates are never in a response of this module, and no distance in one is
 #   computed from them: distance only, computed in the backend from the provider's search point
@@ -948,7 +1147,12 @@
 #     would exceed `providerSearchPointRedrawsPerYear` (CANDIDATE SEARCH), for the operations
 #     notification;
 #   `ProviderHoldEnded` (holdId, ownerType, ownerId, status), when a hold is RELEASED, EXPIRED or
-#     CONVERTED, so booking can show it.
+#     CONVERTED, so booking can show it;
+#   `AutomaticRunStatusChanged` (runId, occurrenceId, from, to, endReason), on every run
+#     transition; to HANDED_OVER it is the one alert for staff (communications, Design §8.3:
+#     "Alert immediately"), AUTOMATIC ASSIGNMENT.
+# Settings publication publishes P0.20's `ConfigVersionPublished`; assignment reads the version
+# in effect when it needs it and keeps no copy beyond what each run stores.
 # Assignment's listeners (ProcessedEvents.processOnce, in the event's market): scheduling's
 # `OccurrencesGenerated`, `OccurrenceStatusChanged`, `AgreementStatusChanged` and
 # `ChangeRequestStatusChanged` (APPLIED EXTENSION and RESCHEDULE, OCCURRENCE CHANGES), and the
@@ -959,7 +1163,13 @@
 # owner sets it (AGENTS.md section 5), except the API limits:
 #   candidateHoldMinutes                    30   (Q6)
 #   overrideApprovalHoldMinutes             240  (Q6)
-#   offerResponseWindowMinutes              30   (Design §8.3 example; Q6)
+#   offerResponseWindowMinutes              30   (Design §8.3 example; Q6); since P1.C3-C a value
+#                                           of the assignment settings, per market with a
+#                                           per-service override (AUTOMATIC ASSIGNMENT)
+#   candidatesBeforeHandOver                3    (assignment settings; P1.C3-C Q1)
+#   handOverHoursBeforeVisit                12   (assignment settings; P1.C3-C Q1)
+#   assignment settings bounds              1-10 candidates, 1-72 hours, 5-240 minutes (P1.C3-C Q1)
+#   automaticRunLeadDays                    14   (P1.C3-C Q6)
 #   offerResponseCutoffMinutesBeforeStart   120  (Q6)
 #   offerQuietHours                         21:00 to 07:00 local (Q6)
 #   unstaffedEscalationHoursBefore          12   (Design §8.3 example; Q6)
@@ -990,8 +1200,10 @@
 # target (CANDIDATE SEARCH),
 # every staff creation, offer, recorded response, cancellation, release and replacement, every
 # override with its reason code and the flags it covers, every override approval request, every
-# slot change, every system release on offboarding, and every search-point redraw refused by
-# the cap (CANDIDATE SEARCH). The AuditLog and StatusHistory never hold
+# slot change, every system release on offboarding, every search-point redraw refused by
+# the cap (CANDIDATE SEARCH), every publication of the assignment settings (P0.20's
+# `config.version.published`), and every pause, resume and take-over of an automatic run. The
+# AuditLog and StatusHistory never hold
 # free text: their entries carry IDs, reason codes and a reference to the note. Staff notes are
 # kept on the assignment, where they can be erased (for example on a data-subject request), are
 # never logged, are never shown to the provider, and must not hold contact or health details or ID
@@ -1005,6 +1217,11 @@
 # `urn:home-service:problem:override-approval-rejected`: an enhanced-tier override's approval.
 # `urn:home-service:problem:job-offer-unavailable` (providers only): the offer is no longer open,
 # whatever the reason. `urn:home-service:problem:idempotency-request-in-progress` (fulfilment's).
+# `urn:home-service:problem:automatic-run-active`: an automatic run is RUNNING or PAUSED on the
+# occurrence, so staff take it over before assigning by hand (AUTOMATIC ASSIGNMENT).
+# `urn:home-service:problem:config-version-state-conflict` and
+# `urn:home-service:problem:config-version-conflict` (catalogue's): a settings version's status does
+# not allow this, or the settings already have an open draft.
 # A deadlock or serialisation failure is answered as `concurrent-change`.
 # 400 for a body that breaks a rule of its own fields (for example a note missing with reason
 # OTHER, or a field the mode does not allow), checked by the schema. 422 lists what is wrong
@@ -1012,8 +1229,9 @@
 # `provider_not_assignable` (with one more error per blocker, code = the blocker in lower case, for
 # example `time_conflict` or `household_block`), `override_reason_required`,
 # `override_not_covering`, `pay_not_available`, `slot_skill_required`, `too_late_to_offer`,
-# `agreement_not_active`, `request_target_unknown`, `service_location_unknown` and
-# `unknown_slot`. 429: too many candidate searches by this staff user (`Retry-After`).
+# `agreement_not_active`, `request_target_unknown`, `service_location_unknown`, `unknown_slot`,
+# and for the assignment settings `unknown_service`, `unknown_variant`,
+# `duplicate_service_setting`, `enhanced_tier_manual_only`, `out_of_range` and `in_past`. 429: too many candidate searches by this staff user (`Retry-After`).
 #
 # Reused from other modules rather than redeclared: LockVersion, InputError, InvalidInputProblem,
 # Reference, AgreementKind, AgreementStatus, the Limit and Cursor parameters and the
@@ -1022,7 +1240,8 @@
 # NoStore header from provider; OccurrenceStatus, AssignmentRole, RatingCountBand, RecordedAt, the
 # IdempotencyKey parameter, IdempotencyKeyReusedProblem and its examples from fulfilment (which
 # copied AssignmentRole for this module: Follow-ups, move it here); CoverageZone from markets; Code
-# from catalogue; ApprovalStatus, Unauthorized, Forbidden and the RetryAfter header from identity;
+# and AdminConfigVersionStatus, the ConfigVersionStateConflictProblem and
+# ConfigVersionConflictProblem examples from catalogue; ApprovalStatus, Unauthorized, Forbidden and the RetryAfter header from identity;
 # ServiceAddress from
 # booking. JobPayLineType is copied from the ledger's PayRuleType (no contract yet).
 #
@@ -1514,7 +1733,9 @@ paths:
         skill changed (409 `assignment-state-conflict`: cancel or release it first). Only while the
         occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE, or, for adding and changing
         HELPER slots only, ARRIVED or IN_PROGRESS (409 otherwise). An unknown slot ID
-        is answered with 422 `unknown_slot`. Changes no price (Q3). Publishes
+        is answered with 422 `unknown_slot`. While an automatic run is RUNNING or PAUSED on the
+        occurrence, answered with 409 `automatic-run-active` (take it over first; P1.C3-C Q9).
+        Changes no price (Q3). Publishes
         `OccurrenceTeamChanged` and is recorded in the AuditLog. Staff:
         `assignment.manage-assignments` and `assignment.view-assignments` in the market named by
         `X-Market` (400 without the header).
@@ -1585,7 +1806,9 @@ paths:
         must be OPEN (409 `assignment-state-conflict` when it is PENDING or FILLED: replace the
         provider with `replaceAdminAssignment`), and the occurrence SCHEDULED, PROVIDER_CONFIRMED
         or EN_ROUTE (for a HELPER slot also ARRIVED or IN_PROGRESS), not ended; the agreement must
-        be ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active`, Q18). RECORD_ACCEPTANCE of
+        be ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active`, Q18). While an automatic
+        run is RUNNING or PAUSED on the occurrence, answered with 409 `automatic-run-active`: take
+        it over first (`takeOverAdminAutomaticRun`, P1.C3-C Q9). RECORD_ACCEPTANCE of
         the LEAD makes the occurrence PROVIDER_CONFIRMED. The body's fields depend on `mode`
         (`alsoSms` only with OFFER, `response` only and always with RECORD_ACCEPTANCE; 400
         otherwise). `lockVersion` is the staffing record's. Recorded in the AuditLog, with the
@@ -2023,7 +2246,8 @@ paths:
         EN_ROUTE (for a HELPER also ARRIVED or IN_PROGRESS), and a slot without another pending
         assignment (409
         `assignment-state-conflict`); the same provider is 422 `provider_not_assignable`
-        (ALREADY_ON_OCCURRENCE). The body's fields depend on `mode`, as for
+        (ALREADY_ON_OCCURRENCE). While an automatic run is RUNNING or PAUSED on the occurrence,
+        answered with 409 `automatic-run-active` (P1.C3-C Q9). The body's fields depend on `mode`, as for
         `createAdminAssignment` (400 otherwise). `lockVersion` is this assignment's. Recorded in
         the AuditLog. Pay withheld as PAY without `assignment.view-provider-pay`.
         Staff: `assignment.manage-assignments`, `assignment.view-assignments` and
@@ -2117,6 +2341,627 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/assignment-settings:
+    get:
+      operationId: getAdminAssignmentSettings
+      x-implementation: planned
+      tags: [assignment]
+      summary: Get the assignment settings in effect, with the effective mode of every service (staff)
+      description: >-
+        The market's assignment settings (Design §8.2, §9.1; file header, AUTOMATIC ASSIGNMENT):
+        the version in effect and its content (market default and service settings), the
+        EFFECTIVE mode and limits of every active service variant of the market with the reason
+        (`effective`: MARKET_DEFAULT, SERVICE_SETTING, VARIANT_SETTING, NEW_SERVICE, or
+        MANUAL_ENHANCED_TIER for an enhanced-safeguarding service, which is manual whatever is
+        configured until D12), the open draft and any published version not yet in effect, and the
+        bounds a version must keep (`limitBounds`). Codes only: Admin shows the service and
+        variant names from the catalogue (`getAdminCatalogueService`). A market without any published
+        version has no `inEffect` and every service is NEW_SERVICE (MANUAL). All values are
+        ILLUSTRATIVE until the owner sets them (P1.C3-C Q1). Sent with `Cache-Control: no-store`.
+        Staff: `assignment.view-settings` in the market named by `X-Market` (400 without the
+        header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The settings in effect.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAssignmentSettings'
+              examples:
+                withDraft:
+                  $ref: '#/components/examples/AdminAssignmentSettings'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/assignment-settings/versions:
+    get:
+      operationId: listAdminAssignmentSettingsVersions
+      x-implementation: planned
+      tags: [assignment]
+      summary: List every version of the assignment settings (staff)
+      description: >-
+        Every version of the market's assignment settings, oldest first, in every status, without
+        their content (read one version for it): the readable history of Design §5.6. Old
+        versions stay readable for good. Sent with `Cache-Control: no-store`. Staff:
+        `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The versions.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAssignmentSettingsVersionList'
+              examples:
+                history:
+                  $ref: '#/components/examples/AdminAssignmentSettingsVersionList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createAdminAssignmentSettingsDraft
+      x-implementation: planned
+      tags: [assignment]
+      summary: Start the next version of the assignment settings as a draft (staff)
+      description: >-
+        Starts the next version of the market's assignment settings as a DRAFT, with the whole
+        content (usually the version in effect, edited). The backend checks it against the
+        catalogue and the bounds (422, each problem with its pointer: `unknown_service`,
+        `unknown_variant`, `duplicate_service_setting` for two settings naming the same service
+        and variant, `enhanced_tier_manual_only` for AUTOMATIC on an enhanced-safeguarding
+        service or one of its variants (D12, P1.C3-C Q3), `out_of_range` outside `limitBounds`).
+        The settings have at most one open version: another draft is answered with 409
+        `config-version-conflict`. The `Idempotency-Key` makes a retry return the first answer
+        instead of a 409. Nothing changes for assignment until a version is published. Sent with
+        `Cache-Control: no-store`. Staff: `assignment.manage-settings` and
+        `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminAssignmentSettingsDraftInput'
+            examples:
+              deepCleanAutomatic:
+                $ref: '#/components/examples/AdminAssignmentSettingsDraftInput'
+      responses:
+        '201':
+          description: The new draft, with the effective modes it would give.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAssignmentSettingsVersion'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminAssignmentSettingsDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/AssignmentSettingsConflict'
+        '422':
+          $ref: '#/components/responses/AssignmentSettingsInvalidInput'
+  /api/v1/admin/assignment-settings/versions/{versionId}:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentSettingsVersionId'
+    get:
+      operationId: getAdminAssignmentSettingsVersion
+      x-implementation: planned
+      tags: [assignment]
+      summary: Read one version of the assignment settings (staff)
+      description: >-
+        One version of the market's assignment settings, in any status, with its content and the
+        effective mode and limits it gives each active service variant of the catalogue as it is
+        now (`effective`; for a draft, a preview). Admin compares two versions by reading both. A
+        version that is not one of the market's settings versions is answered with 404. Sent with
+        `Cache-Control: no-store`. Staff: `assignment.view-settings` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAssignmentSettingsVersion'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminAssignmentSettingsDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    put:
+      operationId: updateAdminAssignmentSettingsDraft
+      x-implementation: planned
+      tags: [assignment]
+      summary: Replace the content of a draft of the assignment settings (staff)
+      description: >-
+        Replaces the whole content (and the change summary) of a DRAFT version, with the
+        `lockVersion` the editor read: a stale one is answered with 409 `concurrent-change`, so
+        two market managers never overwrite each other. A version that is not a draft is answered
+        with 409 `config-version-state-conflict`, and content the backend refuses with 422 (as
+        `createAdminAssignmentSettingsDraft`). Sent with `Cache-Control: no-store`. Staff:
+        `assignment.manage-settings` and `assignment.view-settings` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminAssignmentSettingsDraftUpdate'
+            examples:
+              deepCleanAutomatic:
+                $ref: '#/components/examples/AdminAssignmentSettingsDraftUpdate'
+      responses:
+        '200':
+          description: The draft, with its new `lockVersion`.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAssignmentSettingsVersion'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminAssignmentSettingsDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AssignmentSettingsConflict'
+        '422':
+          $ref: '#/components/responses/AssignmentSettingsInvalidInput'
+  /api/v1/admin/assignment-settings/versions/{versionId}/publication:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentSettingsVersionId'
+    post:
+      operationId: publishAdminAssignmentSettingsVersion
+      x-implementation: planned
+      tags: [assignment]
+      summary: Publish a draft of the assignment settings (staff)
+      description: >-
+        Publishes a DRAFT version, with the `lockVersion` the publisher read, in effect from
+        `effectiveFrom` (in the future) or from now if it is left out (Design §5.6, §8.2: "changed
+        by a market manager and recorded in the audit log"). A published version is never changed
+        again; the one it supersedes stays readable. Publication is direct (Design §8.2 and §9.2
+        name no maker-checker for it) and recorded in the status history and the AuditLog
+        (`config.version.published`). The content is checked again against the catalogue as it is
+        then (422 as `createAdminAssignmentSettingsDraft`). From its effective time the new
+        version decides the mode of every job that starts needing a provider and the response
+        window of every new offer; runs already active keep their limits and re-check the mode
+        before each offer (P1.C3-C Q6, Q8). A stale `lockVersion` is answered with 409
+        `concurrent-change`, a version that is not a draft with 409
+        `config-version-state-conflict`, and an `effectiveFrom` in the past with 422 `in_past`.
+        Sent with `Cache-Control: no-store`. Staff: `assignment.publish-settings` and
+        `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminAssignmentSettingsPublication'
+            example:
+              lockVersion: 3
+      responses:
+        '200':
+          description: The published version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAssignmentSettingsVersion'
+              examples:
+                published:
+                  $ref: '#/components/examples/AdminAssignmentSettingsPublished'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AssignmentSettingsConflict'
+        '422':
+          $ref: '#/components/responses/AssignmentSettingsInvalidInput'
+  /api/v1/admin/assignment-settings/versions/{versionId}/discard:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentSettingsVersionId'
+    post:
+      operationId: discardAdminAssignmentSettingsDraft
+      x-implementation: planned
+      tags: [assignment]
+      summary: Abandon a draft of the assignment settings (staff)
+      description: >-
+        Abandons a DRAFT version, with the `lockVersion` the editor read; it stays readable as
+        DISCARDED, and a new draft can be started. Recorded in the status history. A stale
+        `lockVersion` is answered with 409 `concurrent-change`, and a version that is not a draft
+        with 409 `config-version-state-conflict`. Sent with `Cache-Control: no-store`. Staff:
+        `assignment.manage-settings` and `assignment.view-settings` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminAssignmentSettingsDiscard'
+            example:
+              lockVersion: 3
+              reason: Started from the wrong version.
+      responses:
+        '200':
+          description: The discarded version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAssignmentSettingsVersion'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AssignmentSettingsConflict'
+        '422':
+          $ref: '#/components/responses/AssignmentSettingsInvalidInput'
+  /api/v1/admin/automatic-runs:
+    get:
+      operationId: listAdminAutomaticRuns
+      x-implementation: planned
+      tags: [assignment]
+      summary: List automatic assignment runs (staff)
+      description: >-
+        The market's automatic runs (Design §8.2: "Staff see every automatic run in the assignment
+        queue"; file header, AUTOMATIC ASSIGNMENT) whose occurrence starts between `from` and `to`
+        (local dates in each occurrence's time zone; default today to today plus 7 days, at most 31
+        days), with the statuses in `status` (default RUNNING, PAUSED and HANDED_OVER), soonest
+        `handOverAt` first. Each item shows the run's status, its current slot and role, how many
+        candidates the slot has had of its limit, the open offer's `respondBy` and the hand-over
+        time, but no customer data and no provider names (read one run for its steps). The queue
+        and the staffing record also show each occurrence's run (`automaticRun`). Sent with
+        `Cache-Control: no-store`. Staff: `assignment.view-assignments` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/FromDate'
+        - $ref: '#/components/parameters/ToDate'
+        - $ref: '#/components/parameters/AutomaticRunStatusFilter'
+        - $ref: '#/components/parameters/StaffingServiceFilter'
+        - $ref: '#/components/parameters/AutomaticRunOccurrenceFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of runs.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAutomaticRunPage'
+              examples:
+                active:
+                  $ref: '#/components/examples/AdminAutomaticRunPage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/automatic-runs/{runId}:
+    parameters:
+      - $ref: '#/components/parameters/AutomaticRunId'
+    get:
+      operationId: getAdminAutomaticRun
+      x-implementation: planned
+      tags: [assignment]
+      summary: Get an automatic run, with its steps and history (staff)
+      description: >-
+        One automatic run: the occurrence, the settings version and limits it uses, its slots in
+        the order it fills them (LEAD first) with the candidates each has had, every step (who was
+        offered the job and when, the response window, the outcome), what happens after the open
+        offer (`outlook`), and its status history with the actor of each change (SYSTEM for the
+        run's own steps; Design §8.2). The candidate facts of each step are withheld as
+        CANDIDATE_DETAILS without `assignment.search-candidates` (P1.C3-C Q10). A run of another
+        market is answered with 404. Sent with `Cache-Control: no-store`. Staff:
+        `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The run.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAutomaticRun'
+              examples:
+                thirdCandidate:
+                  $ref: '#/components/examples/AdminAutomaticRunRunning'
+                handedOver:
+                  $ref: '#/components/examples/AdminAutomaticRunHandedOver'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/automatic-runs/{runId}/pause:
+    parameters:
+      - $ref: '#/components/parameters/AutomaticRunId'
+    post:
+      operationId: pauseAdminAutomaticRun
+      x-implementation: planned
+      tags: [assignment]
+      summary: Pause an automatic run (staff)
+      description: >-
+        RUNNING to PAUSED (Design §8.2: "They can pause a run"), with the run's `lockVersion` and
+        an optional reason code. The run makes no new offer; an open offer stays open and its
+        answer counts; at `handOverAt`, or when the slot reaches its candidate limit, the paused
+        run is handed over to staff as a running one would be. Resume it with
+        `resumeAdminAutomaticRun` or take it over. A stale `lockVersion` (for example the run made
+        an offer meanwhile) is answered with 409 `concurrent-change`, a run that is not RUNNING with
+        409 `assignment-state-conflict`. Recorded in the run's status history (actor STAFF) and the
+        AuditLog. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs`
+        and `assignment.view-assignments` in the market named by `X-Market` (400 without the
+        header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminAutomaticRunStaffActionInput'
+            example:
+              lockVersion: 4
+              reasonCode: CUSTOMER_REQUEST
+      responses:
+        '200':
+          description: The paused run.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAutomaticRun'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AutomaticRunConflict'
+  /api/v1/admin/automatic-runs/{runId}/resumption:
+    parameters:
+      - $ref: '#/components/parameters/AutomaticRunId'
+    post:
+      operationId: resumeAdminAutomaticRun
+      x-implementation: planned
+      tags: [assignment]
+      summary: Resume a paused automatic run (staff)
+      description: >-
+        PAUSED to RUNNING, with the run's `lockVersion` (P1.C3-C Q7: Design §8.2 names pause and
+        take-over; resume is the placeholder way back from a pause). If the current slot has no
+        open offer, the run offers the job to its next candidate at once. Refused with 409
+        `assignment-state-conflict` when the run is not PAUSED, `handOverAt` has passed, or the
+        effective mode of the service is no longer AUTOMATIC (a newer settings version, or the
+        enhanced tier); in the last case the run is handed over in the same transaction
+        (MODE_NOT_AUTOMATIC or MANUAL_ENHANCED_TIER). A stale `lockVersion` is answered with 409
+        `concurrent-change`. Recorded in the run's status history (actor STAFF) and the AuditLog.
+        Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and
+        `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminAutomaticRunResumeInput'
+            example:
+              lockVersion: 5
+      responses:
+        '200':
+          description: The running run.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAutomaticRun'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AutomaticRunConflict'
+  /api/v1/admin/automatic-runs/{runId}/take-over:
+    parameters:
+      - $ref: '#/components/parameters/AutomaticRunId'
+    post:
+      operationId: takeOverAdminAutomaticRun
+      x-implementation: planned
+      tags: [assignment]
+      summary: Take over an automatic run and assign by hand (staff)
+      description: >-
+        RUNNING or PAUSED to TAKEN_OVER (Design §8.2: "take it over and assign by hand at any
+        time"), with the run's `lockVersion` and an optional reason code. The run makes no further
+        offer: of a take-over and the run's next offer racing each other, one commits first, and
+        if the offer does, the take-over is answered with 409 `concurrent-change` (reload, see the
+        new open offer, and take over again); never both (file header, AUTOMATIC ASSIGNMENT,
+        Concurrency). An open offer stays open (it may already be accepted in the app); staff see
+        it on the staffing record and can cancel it (`cancelAdminAssignment`, P1.C3-C Q7). Staff
+        then assign by hand (`createAdminAssignment`), which is no longer refused with
+        `automatic-run-active`. A run that is not RUNNING or PAUSED is answered with 409
+        `assignment-state-conflict`. Recorded in the run's status history (actor STAFF) and the
+        AuditLog. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs`
+        and `assignment.view-assignments` in the market named by `X-Market` (400 without the
+        header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminAutomaticRunStaffActionInput'
+            example:
+              lockVersion: 4
+              reasonCode: SPECIFIC_PROVIDER_NEEDED
+      responses:
+        '200':
+          description: The run, TAKEN_OVER.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAutomaticRun'
+              examples:
+                takenOver:
+                  $ref: '#/components/examples/AdminAutomaticRunTakenOver'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AutomaticRunConflict'
 components:
   parameters:
     AssignmentId:
@@ -2183,6 +3028,45 @@ components:
       description: Only occurrences of this service.
       schema:
         $ref: './catalogue.yaml#/components/schemas/Code'
+    AssignmentSettingsVersionId:
+      name: versionId
+      in: path
+      required: true
+      description: The ID of one version of the market's assignment settings.
+      schema:
+        type: string
+        format: uuid
+      example: 0194a1b2-3c00-7d00-8e00-000000000f05
+    AutomaticRunId:
+      name: runId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      example: 0194a1b2-3c00-7d00-8e00-000000000a01
+    AutomaticRunStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only runs in one of these statuses (default RUNNING, PAUSED and HANDED_OVER).
+      schema:
+        type: array
+        uniqueItems: true
+        items:
+          $ref: '#/components/schemas/AutomaticRunStatus'
+    AutomaticRunOccurrenceFilter:
+      name: occurrenceId
+      in: query
+      required: false
+      description: >-
+        Only the runs of this occurrence, latest first (its whole run history); the default date
+        range and statuses then do not apply.
+      schema:
+        type: string
+        format: uuid
   schemas:
     AssignmentStatus:
       type: string
@@ -2310,8 +3194,10 @@ components:
         extension lengthened the visit, but an ACCEPTED provider's commitment could not be
         lengthened, because it would overlap their next block (file header, OCCURRENCE CHANGES,
         Q11). EXTENSION_OVER_WORK_LIMIT: the commitment was lengthened to the extended visit, and
-        the provider is now over the day or week work limit (Q5, Q11).
-      enum: [LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE, HOLD_CONVERSION_FAILED, OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED, REPLACEMENT_DECLINED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE, AGREEMENT_ENDED, EXTENSION_NOT_COVERED, EXTENSION_OVER_WORK_LIMIT]
+        the provider is now over the day or week work limit (Q5, Q11). AUTOMATIC_RUN_HANDED_OVER:
+        the occurrence's automatic run handed the job to staff and this slot is still not FILLED
+        (file header, AUTOMATIC ASSIGNMENT).
+      enum: [LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE, HOLD_CONVERSION_FAILED, OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED, REPLACEMENT_DECLINED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE, AGREEMENT_ENDED, EXTENSION_NOT_COVERED, EXTENSION_OVER_WORK_LIMIT, AUTOMATIC_RUN_HANDED_OVER]
     HoldConversionFailureReason:
       type: string
       description: >-
@@ -2354,7 +3240,10 @@ components:
       description: >-
         UNSTAFFED: a slot is OPEN. AWAITING_RESPONSE: a slot is PENDING. ATTENTION: a slot has an
         attention code. STAFFED: every slot is FILLED without attention (for browsing).
-      enum: [UNSTAFFED, AWAITING_RESPONSE, ATTENTION, STAFFED]
+        AUTOMATIC_RUN_ACTIVE: an automatic run is RUNNING or PAUSED on the occurrence.
+        AUTOMATIC_HANDED_OVER: a slot shows AUTOMATIC_RUN_HANDED_OVER (Design §8.3 "Automatic
+        assignment handed over to staff"). Neither is in the default.
+      enum: [UNSTAFFED, AWAITING_RESPONSE, ATTENTION, STAFFED, AUTOMATIC_RUN_ACTIVE, AUTOMATIC_HANDED_OVER]
     AssignmentActorType:
       type: string
       enum: [STAFF, PROVIDER, SYSTEM]
@@ -2707,8 +3596,10 @@ components:
         (`provider.view-vetting-details`): the `stage` of an eligibility reason that is a vetting
         check, and an `eligibleUntil` that rests on one (provider Q25). SERVICE_LOCATION
         (`booking.view-requests`): the map pin of the service address. PAY
-        (`assignment.view-provider-pay`): the pay shown to the provider (Q19).
-      enum: [VETTING_DETAILS, SERVICE_LOCATION, PAY]
+        (`assignment.view-provider-pay`): the pay shown to the provider (Q19). CANDIDATE_DETAILS
+        (`assignment.search-candidates`): the rank, score, distance and continuity of an automatic
+        run's candidates (P1.C3-C Q10).
+      enum: [VETTING_DETAILS, SERVICE_LOCATION, PAY, CANDIDATE_DETAILS]
     AssignmentWithheld:
       type: array
       description: >-
@@ -2792,6 +3683,11 @@ components:
         escalatedAt:
           type: string
           format: date-time
+        automaticRun:
+          $ref: '#/components/schemas/AdminAutomaticRunSummary'
+          description: >-
+            The occurrence's automatic run: the active one, or else the latest that ended. Absent
+            when the occurrence never had one.
     AdminAssignmentQueuePage:
       type: object
       required: [items]
@@ -2842,6 +3738,10 @@ components:
         replacesAssignmentId:
           type: string
           format: uuid
+        automaticRunId:
+          type: string
+          format: uuid
+          description: The automatic run that made this offer, if one did.
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
     AdminStaffingSlot:
@@ -2940,6 +3840,11 @@ components:
         holdConversion:
           $ref: '#/components/schemas/AdminHoldConversion'
           description: On the agreement's first occurrence, what became of the booking hold (HOLDS).
+        automaticRun:
+          $ref: '#/components/schemas/AdminAutomaticRunSummary'
+          description: >-
+            The occurrence's automatic run: the active one, or else the latest that ended
+            (`getAdminAutomaticRun` for its steps). Absent when the occurrence never had one.
         withheld:
           $ref: '#/components/schemas/AssignmentWithheld'
         lockVersion:
@@ -3777,7 +4682,9 @@ components:
           format: uuid
         source:
           type: string
-          description: Where the change came from, for example `admin`, `provider-app`, `timer` or `event`.
+          description: >-
+            Where the change came from, for example `admin`, `provider-app`, `timer`, `event` or
+            `automatic-run` (an offer of an automatic run, actor type SYSTEM).
         reasonCode:
           type: string
     AdminAssignment:
@@ -3814,7 +4721,9 @@ components:
         createdBy:
           type: string
           format: uuid
-          description: The staff user, or absent for a system conversion of a booking hold.
+          description: >-
+            The staff user, or absent when the system made it: a conversion of a booking hold, or
+            an offer of an automatic run (`automaticRunId`).
         createdAt:
           type: string
           format: date-time
@@ -3843,6 +4752,10 @@ components:
         replacedByAssignmentId:
           type: string
           format: uuid
+        automaticRunId:
+          type: string
+          format: uuid
+          description: The automatic run that made this offer, if one did (`getAdminAutomaticRun`).
         ended:
           $ref: '#/components/schemas/AdminAssignmentEnd'
         note:
@@ -3938,10 +4851,785 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AdminWorkDay'
+    AssignmentModeSetting:
+      type: string
+      description: >-
+        Who picks the provider (Design §8.2 "assignment mode"; file header, AUTOMATIC
+        ASSIGNMENT). MANUAL: an operations agent chooses from the ranked candidates and sends the
+        offer. AUTOMATIC: the backend offers the job to the top recommended candidate, then the
+        next, and hands it to staff at the configured limits. Not AssignmentMode, which is how
+        staff create one assignment.
+      enum: [MANUAL, AUTOMATIC]
+    ServiceAssignmentModeSetting:
+      type: string
+      description: >-
+        A service setting's mode. MARKET_DEFAULT: follow the market default's mode. MANUAL or
+        AUTOMATIC: override it. AUTOMATIC is refused for an enhanced-safeguarding service or one
+        of its variants until D12 (422 `enhanced_tier_manual_only`, P1.C3-C Q3).
+      enum: [MARKET_DEFAULT, MANUAL, AUTOMATIC]
+    AssignmentModeReason:
+      type: string
+      description: >-
+        Why a service variant has its effective mode, the first that applies (file header,
+        AUTOMATIC ASSIGNMENT). MANUAL_ENHANCED_TIER: the service is on the enhanced-safeguarding
+        tier, so it is MANUAL whatever is configured until D12. VARIANT_SETTING: a service setting
+        names this variant. SERVICE_SETTING: a service setting names the service. MARKET_DEFAULT: the
+        setting follows the market default. NEW_SERVICE: the settings in effect do not name the
+        service, so it is MANUAL (Design §8.2: "A new service starts in manual mode until a market
+        manager switches it").
+      enum: [MANUAL_ENHANCED_TIER, VARIANT_SETTING, SERVICE_SETTING, MARKET_DEFAULT, NEW_SERVICE]
+    CandidatesBeforeHandOver:
+      type: integer
+      minimum: 1
+      description: >-
+        How many candidates an automatic run offers a slot to before it hands the job to staff
+        (Design §8.2). Within `limitBounds` (422 `out_of_range`). ILLUSTRATIVE (P1.C3-C Q1, Q4).
+    HandOverHoursBeforeVisit:
+      type: integer
+      minimum: 1
+      description: >-
+        How many hours before the visit's start an automatic run hands the job to staff if no
+        provider has accepted (Design §8.2 "the hand-over time before the visit"). Within
+        `limitBounds`. ILLUSTRATIVE (P1.C3-C Q1, Q5).
+    OfferResponseWindowMinutes:
+      type: integer
+      minimum: 1
+      description: >-
+        How long a provider has to answer an offer, staff or automatic (Design §7.2, §8.2, §8.3;
+        `respondBy`, JOB OFFERS). Within `limitBounds`. ILLUSTRATIVE (Q6, P1.C3-C Q1).
+    AssignmentMarketDefault:
+      type: object
+      description: The market default, the mode and limits of every service without a setting of its own that sets them.
+      required: [mode, candidatesBeforeHandOver, handOverHoursBeforeVisit, offerResponseWindowMinutes]
+      additionalProperties: false
+      properties:
+        mode:
+          $ref: '#/components/schemas/AssignmentModeSetting'
+        candidatesBeforeHandOver:
+          $ref: '#/components/schemas/CandidatesBeforeHandOver'
+        handOverHoursBeforeVisit:
+          $ref: '#/components/schemas/HandOverHoursBeforeVisit'
+        offerResponseWindowMinutes:
+          $ref: '#/components/schemas/OfferResponseWindowMinutes'
+    AssignmentServiceSetting:
+      type: object
+      description: >-
+        A service's own setting (Design §8.2: "a service can override them"), for the whole
+        service or, with `variantCode`, for one of its variants (P1.C3-C Q2). A limit left out
+        comes from the market default. At most one setting per service and variant (422
+        `duplicate_service_setting`).
+      required: [serviceCode, mode]
+      additionalProperties: false
+      properties:
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        mode:
+          $ref: '#/components/schemas/ServiceAssignmentModeSetting'
+        candidatesBeforeHandOver:
+          $ref: '#/components/schemas/CandidatesBeforeHandOver'
+        handOverHoursBeforeVisit:
+          $ref: '#/components/schemas/HandOverHoursBeforeVisit'
+        offerResponseWindowMinutes:
+          $ref: '#/components/schemas/OfferResponseWindowMinutes'
+    AssignmentSettingsContent:
+      type: object
+      description: >-
+        The content of one version of the assignment settings (config type
+        `assignment.settings`, key `default`). A service it does not name is NEW_SERVICE: MANUAL.
+      required: [illustrative, marketDefault, services]
+      additionalProperties: false
+      properties:
+        illustrative:
+          type: boolean
+          description: >-
+            Whether the values are ILLUSTRATIVE placeholders (Design §5.2, P1.C3-C Q1), as in the
+            seeded version, rather than values the owner has set. Admin shows it.
+        marketDefault:
+          $ref: '#/components/schemas/AssignmentMarketDefault'
+        services:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/AssignmentServiceSetting'
+    AssignmentLimits:
+      type: object
+      description: The three limits as they apply (effective values, or those a run stores when it starts).
+      required: [candidatesBeforeHandOver, handOverHoursBeforeVisit, offerResponseWindowMinutes]
+      additionalProperties: false
+      properties:
+        candidatesBeforeHandOver:
+          $ref: '#/components/schemas/CandidatesBeforeHandOver'
+        handOverHoursBeforeVisit:
+          $ref: '#/components/schemas/HandOverHoursBeforeVisit'
+        offerResponseWindowMinutes:
+          $ref: '#/components/schemas/OfferResponseWindowMinutes'
+    AssignmentLimitBound:
+      type: object
+      required: [minimum, maximum]
+      additionalProperties: false
+      properties:
+        minimum:
+          type: integer
+          minimum: 1
+        maximum:
+          type: integer
+          minimum: 1
+    AssignmentLimitBounds:
+      type: object
+      description: >-
+        The values a settings version may use, per market (422 `out_of_range` outside them), for
+        Admin's controls. ILLUSTRATIVE until the owner sets them (P1.C3-C Q1).
+      required: [candidatesBeforeHandOver, handOverHoursBeforeVisit, offerResponseWindowMinutes, illustrative]
+      additionalProperties: false
+      properties:
+        candidatesBeforeHandOver:
+          $ref: '#/components/schemas/AssignmentLimitBound'
+        handOverHoursBeforeVisit:
+          $ref: '#/components/schemas/AssignmentLimitBound'
+        offerResponseWindowMinutes:
+          $ref: '#/components/schemas/AssignmentLimitBound'
+        illustrative:
+          type: boolean
+    AdminEffectiveAssignmentMode:
+      type: object
+      description: >-
+        How one active service variant of the market is assigned under a settings version, worked
+        out by the backend (file header, AUTOMATIC ASSIGNMENT, EFFECTIVE MODE). Clients display it
+        and never work it out.
+      required: [serviceCode, variantCode, riskTierCode, enhancedTier, effectiveMode, reason, limits]
+      additionalProperties: false
+      properties:
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        riskTierCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        enhancedTier:
+          type: boolean
+          description: Whether the service is on the enhanced-safeguarding tier, so manual only until D12.
+        configuredMode:
+          $ref: '#/components/schemas/ServiceAssignmentModeSetting'
+          description: The mode of the setting that applies, if a setting names the service or variant.
+        effectiveMode:
+          $ref: '#/components/schemas/AssignmentModeSetting'
+        reason:
+          $ref: '#/components/schemas/AssignmentModeReason'
+        limits:
+          $ref: '#/components/schemas/AssignmentLimits'
+    AssignmentSettingsVersionRef:
+      type: object
+      description: One version of the assignment settings, as a run stores it (P0.20 ConfigVersionRef).
+      required: [ref, version, versionId]
+      additionalProperties: false
+      properties:
+        ref:
+          type: string
+          example: assignment.settings/default/4
+        version:
+          type: integer
+          minimum: 1
+        versionId:
+          type: string
+          format: uuid
+    AdminAssignmentSettingsVersionSummary:
+      type: object
+      description: >-
+        One version of the assignment settings, without its content. `lockVersion` changes with
+        every edit of a draft; send it with the next change.
+      required: [version, versionId, ref, status, lockVersion, inEffect, contentHash, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        versionId:
+          type: string
+          format: uuid
+        ref:
+          type: string
+          example: assignment.settings/default/4
+        status:
+          $ref: './catalogue.yaml#/components/schemas/AdminConfigVersionStatus'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        inEffect:
+          type: boolean
+          description: Whether this is the version in effect now.
+        effectiveFrom:
+          type: string
+          format: date-time
+          description: When a published version takes, or took, effect (UTC). Absent before publication.
+        changeSummary:
+          type: string
+          maxLength: 500
+          description: The maker's note on what changed. Never personal data.
+        contentHash:
+          type: string
+          description: SHA-256 of the canonical content, which runs and audit entries record.
+          pattern: '^[0-9a-f]{64}$'
+        createdBy:
+          type: string
+          format: uuid
+          description: The staff user who started it; absent for a version seeded by a migration.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        publishedBy:
+          type: string
+          format: uuid
+          description: The staff user who published it; absent for a seeded version and before publication.
+        publishedAt:
+          type: string
+          format: date-time
+    AdminAssignmentSettingsVersionList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminAssignmentSettingsVersionSummary'
+    AdminAssignmentSettingsVersion:
+      type: object
+      description: >-
+        One version of the assignment settings (AdminAssignmentSettingsVersionSummary) with its
+        content, and the effective mode and limits it gives every active service variant of the
+        catalogue as it is now (for a draft, a preview of what publishing it would do).
+      required: [version, versionId, ref, status, lockVersion, inEffect, contentHash, createdAt, updatedAt, content, effective]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        versionId:
+          type: string
+          format: uuid
+        ref:
+          type: string
+          example: assignment.settings/default/5
+        status:
+          $ref: './catalogue.yaml#/components/schemas/AdminConfigVersionStatus'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        inEffect:
+          type: boolean
+        effectiveFrom:
+          type: string
+          format: date-time
+        changeSummary:
+          type: string
+          maxLength: 500
+        contentHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        publishedBy:
+          type: string
+          format: uuid
+        publishedAt:
+          type: string
+          format: date-time
+        content:
+          $ref: '#/components/schemas/AssignmentSettingsContent'
+        effective:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminEffectiveAssignmentMode'
+    AdminAssignmentSettings:
+      type: object
+      description: >-
+        The market's assignment settings now: the version in effect and its content, the effective
+        mode of every active service variant, the open draft, published versions not yet in
+        effect, and the bounds.
+      required: [effective, scheduled, limitBounds]
+      additionalProperties: false
+      properties:
+        inEffect:
+          $ref: '#/components/schemas/AdminAssignmentSettingsVersionSummary'
+          description: The version in effect. Absent when the market has none (every service is then MANUAL).
+        content:
+          $ref: '#/components/schemas/AssignmentSettingsContent'
+          description: The content of the version in effect. Absent with it.
+        effective:
+          type: array
+          description: Every active service variant of the market, in catalogue order, as it is assigned now.
+          items:
+            $ref: '#/components/schemas/AdminEffectiveAssignmentMode'
+        draft:
+          $ref: '#/components/schemas/AdminAssignmentSettingsVersionSummary'
+          description: The open draft, if any (at most one).
+        scheduled:
+          type: array
+          description: Published versions that take effect later, soonest first.
+          items:
+            $ref: '#/components/schemas/AdminAssignmentSettingsVersionSummary'
+        limitBounds:
+          $ref: '#/components/schemas/AssignmentLimitBounds'
+    AdminAssignmentSettingsDraftInput:
+      type: object
+      required: [content]
+      additionalProperties: false
+      properties:
+        changeSummary:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: What changes, for the history. Never personal data.
+        content:
+          $ref: '#/components/schemas/AssignmentSettingsContent'
+    AdminAssignmentSettingsDraftUpdate:
+      type: object
+      required: [lockVersion, content]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        changeSummary:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: What changes, for the history. Never personal data.
+        content:
+          $ref: '#/components/schemas/AssignmentSettingsContent'
+    AdminAssignmentSettingsPublication:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        effectiveFrom:
+          type: string
+          format: date-time
+          description: When it takes effect (UTC), in the future. Now if left out.
+    AdminAssignmentSettingsDiscard:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, for the status history. Never personal data.
+    AutomaticRunStatus:
+      type: string
+      description: >-
+        Where an automatic run is in its own lifecycle (file header, AUTOMATIC ASSIGNMENT).
+        RUNNING: it offers the job to one candidate at a time. PAUSED: staff paused it; it makes no
+        new offer, an open offer stays open. COMPLETED: every slot it covered was filled.
+        HANDED_OVER: it handed the job to the assignment queue with an alert (candidate limit,
+        hand-over time, no recommended candidate left, or the mode is no longer automatic).
+        TAKEN_OVER: staff took it over to assign by hand. CANCELLED: the occurrence ended or was
+        retimed, or its agreement stopped being active.
+      enum: [RUNNING, PAUSED, COMPLETED, HANDED_OVER, TAKEN_OVER, CANCELLED]
+    AutomaticRunEndReason:
+      type: string
+      description: >-
+        Why a run ended. COMPLETED: ALL_SLOTS_FILLED. HANDED_OVER: CANDIDATE_LIMIT_REACHED,
+        HAND_OVER_TIME_REACHED (including no full response window left before it, P1.C3-C Q5),
+        NO_RECOMMENDED_CANDIDATE, MODE_NOT_AUTOMATIC (a newer settings version made the service
+        manual, P1.C3-C Q8), MANUAL_ENHANCED_TIER. TAKEN_OVER: TAKEN_OVER_BY_STAFF. CANCELLED:
+        OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE.
+      enum: [ALL_SLOTS_FILLED, CANDIDATE_LIMIT_REACHED, HAND_OVER_TIME_REACHED, NO_RECOMMENDED_CANDIDATE, MODE_NOT_AUTOMATIC, MANUAL_ENHANCED_TIER, TAKEN_OVER_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE]
+    AutomaticRunStaffReasonCode:
+      type: string
+      description: >-
+        Why staff paused or took over a run, if they say. Internal, codes only. ILLUSTRATIVE list
+        (P1.C3-C Q7).
+      enum: [CUSTOMER_REQUEST, SPECIFIC_PROVIDER_NEEDED, TEAM_COMPOSITION, URGENT_VISIT, QUALITY_CONCERN, SAFETY_CONCERN, OTHER]
+    AutomaticRunStepOrigin:
+      type: string
+      description: >-
+        AUTOMATIC_OFFER: the run chose the candidate and made the offer. CONVERTED_HOLD: the offer
+        the booking hold's conversion made after payment, taken as the run's first LEAD step
+        (HOLDS).
+      enum: [AUTOMATIC_OFFER, CONVERTED_HOLD]
+    AutomaticRunStepOutcome:
+      type: string
+      description: >-
+        A step's outcome, derived from its assignment's status. OPEN: OFFERED or
+        AWAITING_RESPONSE. ACCEPTED: accepted (also when the provider was later RELEASED).
+        DECLINED. EXPIRED: no answer within the window. CANCELLED: withdrawn by staff or the system
+        before an answer.
+      enum: [OPEN, ACCEPTED, DECLINED, EXPIRED, CANCELLED]
+    AdminAutomaticRunCandidate:
+      type: object
+      description: >-
+        The candidate facts when the run chose this provider, stored with the step and never
+        recomputed (CANDIDATE SEARCH). Withheld as CANDIDATE_DETAILS without
+        `assignment.search-candidates` (P1.C3-C Q10).
+      required: [rank, score, distanceMeters, previousVisitsWithCustomer, preferredByCustomer]
+      additionalProperties: false
+      properties:
+        rank:
+          type: integer
+          minimum: 1
+          description: The provider's rank among the assignable candidates at that moment; always RECOMMENDED.
+        score:
+          type: number
+          minimum: 0
+          maximum: 1
+        distanceMeters:
+          type: integer
+          minimum: 0
+          description: From the provider's search point, rounded up to `candidateDistanceRoundingMeters` (Q12).
+        previousVisitsWithCustomer:
+          type: integer
+          minimum: 0
+        preferredByCustomer:
+          type: boolean
+    AdminAutomaticRunStep:
+      type: object
+      description: One offer the run made (Design §8.2, "who was offered the job and when, each response").
+      required: [stepNumber, slotId, role, origin, assignmentId, providerId, providerReference, displayName, assignmentStatus, outcome, offeredAt, respondBy]
+      additionalProperties: false
+      properties:
+        stepNumber:
+          type: integer
+          minimum: 1
+        slotId:
+          type: string
+          format: uuid
+        role:
+          $ref: './fulfilment.yaml#/components/schemas/AssignmentRole'
+        origin:
+          $ref: '#/components/schemas/AutomaticRunStepOrigin'
+        assignmentId:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        providerReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        displayName:
+          type: string
+          description: The provider's display name, as the provider module publishes it.
+        assignmentStatus:
+          $ref: '#/components/schemas/AssignmentStatus'
+        outcome:
+          $ref: '#/components/schemas/AutomaticRunStepOutcome'
+        offeredAt:
+          type: string
+          format: date-time
+        responseWindowOpensAt:
+          type: string
+          format: date-time
+          description: Later than `offeredAt` for an offer made inside the quiet hours (Q6).
+        respondBy:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          description: When the provider answered, the window ended or the offer was cancelled. Absent while OPEN.
+        candidate:
+          $ref: '#/components/schemas/AdminAutomaticRunCandidate'
+    AdminAutomaticRunSlot:
+      type: object
+      description: A slot the run covers, in the order it fills them (LEAD first).
+      required: [slotId, role, slotStatus, candidatesTried]
+      additionalProperties: false
+      properties:
+        slotId:
+          type: string
+          format: uuid
+        role:
+          $ref: './fulfilment.yaml#/components/schemas/AssignmentRole'
+        slotStatus:
+          $ref: '#/components/schemas/StaffingSlotStatus'
+        candidatesTried:
+          type: integer
+          minimum: 0
+          description: Offers the run has made for this slot, whatever their outcome (P1.C3-C Q4).
+    AdminAutomaticRunOutlook:
+      type: object
+      description: >-
+        What the run will do when the open offer ends, worked out by the backend; a hint for
+        Admin, the run re-checks everything when it gets there. Present while an offer is open.
+      required: [ifAccepted, ifNotAccepted]
+      additionalProperties: false
+      properties:
+        ifAccepted:
+          type: string
+          description: NEXT_SLOT (the next covered slot that is OPEN) or COMPLETE.
+          enum: [NEXT_SLOT, COMPLETE]
+        ifNotAccepted:
+          type: string
+          description: >-
+            OFFER_NEXT_CANDIDATE, or HAND_OVER when the slot will have reached its candidate limit
+            or no full response window fits before `handOverAt`. While PAUSED, OFFER_NEXT_CANDIDATE
+            waits for a resume.
+          enum: [OFFER_NEXT_CANDIDATE, HAND_OVER]
+    AdminAutomaticRunHistoryEntry:
+      type: object
+      description: One StatusHistory entry of the run. Codes and IDs only.
+      required: [to, at, actorType, source]
+      additionalProperties: false
+      properties:
+        from:
+          $ref: '#/components/schemas/AutomaticRunStatus'
+        to:
+          $ref: '#/components/schemas/AutomaticRunStatus'
+        at:
+          type: string
+          format: date-time
+        actorType:
+          $ref: '#/components/schemas/AssignmentActorType'
+        actorId:
+          type: string
+          format: uuid
+          description: The staff user, for STAFF.
+        source:
+          type: string
+          description: Where the change came from, for example `admin`, `timer`, `event` or `automatic-run`.
+        reasonCode:
+          type: string
+          description: An AutomaticRunEndReason, or an AutomaticRunStaffReasonCode for a staff change.
+    AdminAutomaticRunSummary:
+      type: object
+      description: An occurrence's automatic run in brief, for the queue and the staffing record.
+      required: [runId, status, candidatesTried, candidateLimit, handOverAt, startedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/AutomaticRunStatus'
+        endReason:
+          $ref: '#/components/schemas/AutomaticRunEndReason'
+        currentSlotId:
+          type: string
+          format: uuid
+          description: The slot the run is filling, while it is RUNNING or PAUSED.
+        currentRole:
+          $ref: './fulfilment.yaml#/components/schemas/AssignmentRole'
+        candidatesTried:
+          type: integer
+          minimum: 0
+          description: Offers made for the current slot (or, once ended, for the last slot it worked on).
+        candidateLimit:
+          $ref: '#/components/schemas/CandidatesBeforeHandOver'
+        openOfferRespondBy:
+          type: string
+          format: date-time
+          description: The `respondBy` of the run's open offer, if any.
+        handOverAt:
+          type: string
+          format: date-time
+          description: '`startsAt` minus the run''s `handOverHoursBeforeVisit`.'
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminAutomaticRunListItem:
+      type: object
+      description: A run in the list. No customer data and no provider names.
+      required: [runId, occurrenceId, agreementReference, serviceCode, variantCode, riskTierCode, startsAt, timeZone, status, candidatesTried, candidateLimit, handOverAt, startedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        runId:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        riskTierCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        startsAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+          example: Africa/Addis_Ababa
+        serviceZoneId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/AutomaticRunStatus'
+        endReason:
+          $ref: '#/components/schemas/AutomaticRunEndReason'
+        currentSlotId:
+          type: string
+          format: uuid
+        currentRole:
+          $ref: './fulfilment.yaml#/components/schemas/AssignmentRole'
+        candidatesTried:
+          type: integer
+          minimum: 0
+        candidateLimit:
+          $ref: '#/components/schemas/CandidatesBeforeHandOver'
+        openOfferRespondBy:
+          type: string
+          format: date-time
+        handOverAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminAutomaticRunPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminAutomaticRunListItem'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminAutomaticRun:
+      type: object
+      description: >-
+        An automatic run as staff see it (file header, AUTOMATIC ASSIGNMENT). `lockVersion`
+        changes with every run transition and every new step; send it to pause, resume or take
+        over. Step candidate facts are withheld (listed in `withheld` as CANDIDATE_DETAILS)
+        without `assignment.search-candidates`.
+      required: [id, occurrenceId, agreementId, agreementReference, serviceCode, variantCode, riskTierCode, startsAt, endsAt, timeZone, status, settingsVersion, limits, handOverAt, startedAt, slots, steps, history, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        riskTierCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+          example: Africa/Addis_Ababa
+        serviceZoneId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/AutomaticRunStatus'
+        endReason:
+          $ref: '#/components/schemas/AutomaticRunEndReason'
+        settingsVersion:
+          $ref: '#/components/schemas/AssignmentSettingsVersionRef'
+        limits:
+          $ref: '#/components/schemas/AssignmentLimits'
+        handOverAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        pausedAt:
+          type: string
+          format: date-time
+          description: When it was last paused, while PAUSED.
+        pausedBy:
+          type: string
+          format: uuid
+          description: The staff user who paused it, while PAUSED.
+        endedAt:
+          type: string
+          format: date-time
+        endedBy:
+          type: string
+          format: uuid
+          description: The staff user who took it over; absent when the system ended it.
+        staffReasonCode:
+          $ref: '#/components/schemas/AutomaticRunStaffReasonCode'
+          description: The reason code of the last pause or the take-over, if given.
+        currentSlotId:
+          type: string
+          format: uuid
+        slots:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdminAutomaticRunSlot'
+        steps:
+          type: array
+          description: Oldest first.
+          items:
+            $ref: '#/components/schemas/AdminAutomaticRunStep'
+        outlook:
+          $ref: '#/components/schemas/AdminAutomaticRunOutlook'
+        history:
+          type: array
+          description: Oldest first; starts with the start (actor SYSTEM).
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdminAutomaticRunHistoryEntry'
+        withheld:
+          $ref: '#/components/schemas/AssignmentWithheld'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminAutomaticRunStaffActionInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reasonCode:
+          $ref: '#/components/schemas/AutomaticRunStaffReasonCode'
+    AdminAutomaticRunResumeInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
   responses:
     AssignmentConflict:
       description: >-
-        409, with one of six problem types. `urn:home-service:problem:concurrent-change` (the
+        409, with one of seven problem types. `urn:home-service:problem:concurrent-change` (the
         shared ConcurrentChange response): a stale `lockVersion`, or another request changed the
         record at the same time; reload and retry. `urn:home-service:problem:assignment-state-conflict`:
         the assignment's, slot's or occurrence's state does not allow this; retrying does not help.
@@ -3949,7 +5637,8 @@ components:
         overlaps another hold or commitment (Design §8.6). `urn:home-service:problem:override-approval-pending`
         and `urn:home-service:problem:override-approval-rejected`: an enhanced-tier override not
         approved. `urn:home-service:problem:idempotency-request-in-progress`: the same
-        Idempotency-Key is still being handled.
+        Idempotency-Key is still being handled. `urn:home-service:problem:automatic-run-active`: an
+        automatic run is RUNNING or PAUSED on the occurrence; take it over first (P1.C3-C Q9).
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
@@ -3970,6 +5659,8 @@ components:
               $ref: '#/components/examples/OverrideApprovalRejectedProblem'
             inProgress:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+            automaticRunActive:
+              $ref: '#/components/examples/AutomaticRunActiveProblem'
     JobOfferConflict:
       description: >-
         409 for the provider. `urn:home-service:problem:job-offer-unavailable`: the offer can no
@@ -4102,6 +5793,99 @@ components:
                 correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
             inProgress:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    AssignmentSettingsConflict:
+      description: >-
+        409, with one of four problem types. `urn:home-service:problem:concurrent-change` (the
+        shared ConcurrentChange response): the `lockVersion` sent is stale, or another request
+        changed the version at the same time; reload and retry.
+        `urn:home-service:problem:config-version-state-conflict`: the version's status does not
+        allow this, for example editing a published version; retrying does not help.
+        `urn:home-service:problem:config-version-conflict`: the settings already have an open
+        draft. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same
+        Idempotency-Key is still being handled; retry shortly.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: './catalogue.yaml#/components/examples/ConfigVersionStateConflictProblem'
+            openVersion:
+              $ref: './catalogue.yaml#/components/examples/ConfigVersionConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    AssignmentSettingsInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors`, each with its JSON pointer into the body):
+        `unknown_service`, `unknown_variant`, `duplicate_service_setting`,
+        `enhanced_tier_manual_only` (AUTOMATIC on an enhanced-safeguarding service until D12),
+        `out_of_range` (outside `limitBounds`) or `in_past` (an `effectiveFrom` in the past). Or
+        `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without
+        `errors`).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            enhancedTierManualOnly:
+              summary: AUTOMATIC on an enhanced-safeguarding service, which is manual only until D12
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: These settings cannot be used.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /content/services/2/mode
+                    code: enhanced_tier_manual_only
+            outOfRange:
+              summary: A limit outside the market's bounds
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: These settings cannot be used.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /content/marketDefault/candidatesBeforeHandOver
+                    code: out_of_range
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+    AutomaticRunConflict:
+      description: >-
+        409, with one of two problem types. `urn:home-service:problem:concurrent-change` (the
+        shared ConcurrentChange response): the run's `lockVersion` is stale, for example because
+        the run made its next offer meanwhile; reload and retry.
+        `urn:home-service:problem:assignment-state-conflict`: the run's status does not allow this
+        (pausing a run that is not RUNNING, resuming one that is not PAUSED or past its hand-over
+        time, acting on an ended run); retrying does not help.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            runEnded:
+              summary: The run has already ended
+              value:
+                type: urn:home-service:problem:assignment-state-conflict
+                title: Not allowed in the current state
+                status: 409
+                detail: This automatic run has already ended.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
   examples:
     AssignmentStateConflictProblem:
       summary: The state does not allow this; retrying does not help
@@ -4110,6 +5894,14 @@ components:
         title: Not allowed in the current state
         status: 409
         detail: This slot already has a pending assignment.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    AutomaticRunActiveProblem:
+      summary: An automatic run is offering this job; take it over first
+      value:
+        type: urn:home-service:problem:automatic-run-active
+        title: Automatic assignment is running
+        status: 409
+        detail: An automatic run is offering this job. Take it over before assigning by hand.
         correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     OverrideApprovalPendingProblem:
       summary: The enhanced-tier override awaits its second approver
@@ -4568,6 +6360,17 @@ components:
             attention: []
             escalationDueAt: '2027-01-12T19:00:00Z'
             escalated: false
+            automaticRun:
+              runId: 0194a1b2-3c00-7d00-8e00-000000000a03
+              status: RUNNING
+              currentSlotId: 0194a1b2-3c00-7d00-8e00-000000000503
+              currentRole: LEAD
+              candidatesTried: 1
+              candidateLimit: 3
+              openOfferRespondBy: '2027-01-11T08:30:00Z'
+              handOverAt: '2027-01-12T19:00:00Z'
+              startedAt: '2027-01-11T08:00:00Z'
+              lockVersion: 1
         nextCursor: eyJwIjoyfQ
     AdminOccurrenceStaffingTeam:
       summary: A team of two, the lead accepted and the helper slot open after a decline (fake data)
@@ -5043,3 +6846,599 @@ components:
             assignedMinutes: 0
             maxAssignedMinutes: 600
             blocks: []
+    AdminAssignmentSettings:
+      summary: Version 4 in effect and draft 5 open (ILLUSTRATIVE values, fake codes and IDs)
+      value:
+        inEffect:
+          version: 4
+          versionId: 0194a1b2-3c00-7d00-8e00-000000000f04
+          ref: assignment.settings/default/4
+          status: PUBLISHED
+          lockVersion: 2
+          inEffect: true
+          effectiveFrom: '2026-12-30T21:00:00Z'
+          changeSummary: ILLUSTRATIVE values; childcare named
+          contentHash: 4a5b6c7d8e9f00112233445566778899aabbccddeeff00112233445566778899
+          createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+          createdAt: '2026-12-30T08:00:00Z'
+          updatedAt: '2026-12-30T09:00:00Z'
+          publishedBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+          publishedAt: '2026-12-30T09:00:00Z'
+        content:
+          illustrative: true
+          marketDefault:
+            mode: MANUAL
+            candidatesBeforeHandOver: 3
+            handOverHoursBeforeVisit: 12
+            offerResponseWindowMinutes: 30
+          services:
+            - serviceCode: house-cleaning
+              mode: MARKET_DEFAULT
+            - serviceCode: childcare
+              mode: MARKET_DEFAULT
+        effective:
+          - serviceCode: house-cleaning
+            variantCode: standard
+            riskTierCode: standard
+            enhancedTier: false
+            configuredMode: MARKET_DEFAULT
+            effectiveMode: MANUAL
+            reason: MARKET_DEFAULT
+            limits:
+              candidatesBeforeHandOver: 3
+              handOverHoursBeforeVisit: 12
+              offerResponseWindowMinutes: 30
+          - serviceCode: house-cleaning
+            variantCode: deep
+            riskTierCode: standard
+            enhancedTier: false
+            configuredMode: MARKET_DEFAULT
+            effectiveMode: MANUAL
+            reason: MARKET_DEFAULT
+            limits:
+              candidatesBeforeHandOver: 3
+              handOverHoursBeforeVisit: 12
+              offerResponseWindowMinutes: 30
+          - serviceCode: laundry-and-ironing
+            variantCode: standalone
+            riskTierCode: standard
+            enhancedTier: false
+            effectiveMode: MANUAL
+            reason: NEW_SERVICE
+            limits:
+              candidatesBeforeHandOver: 3
+              handOverHoursBeforeVisit: 12
+              offerResponseWindowMinutes: 30
+          - serviceCode: childcare
+            variantCode: babysitting
+            riskTierCode: enhanced-safeguarding
+            enhancedTier: true
+            configuredMode: MARKET_DEFAULT
+            effectiveMode: MANUAL
+            reason: MANUAL_ENHANCED_TIER
+            limits:
+              candidatesBeforeHandOver: 3
+              handOverHoursBeforeVisit: 12
+              offerResponseWindowMinutes: 30
+        draft:
+          version: 5
+          versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
+          ref: assignment.settings/default/5
+          status: DRAFT
+          lockVersion: 3
+          inEffect: false
+          changeSummary: Deep cleaning automatic (ILLUSTRATIVE)
+          contentHash: 5b6c7d8e9f00112233445566778899aabbccddeeff0011223344556677889900
+          createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+          createdAt: '2027-01-02T08:00:00Z'
+          updatedAt: '2027-01-02T08:20:00Z'
+        scheduled: []
+        limitBounds:
+          candidatesBeforeHandOver:
+            minimum: 1
+            maximum: 10
+          handOverHoursBeforeVisit:
+            minimum: 1
+            maximum: 72
+          offerResponseWindowMinutes:
+            minimum: 5
+            maximum: 240
+          illustrative: true
+    AdminAssignmentSettingsVersionList:
+      summary: The settings' history (ILLUSTRATIVE values, fake IDs)
+      value:
+        items:
+          - version: 3
+            versionId: 0194a1b2-3c00-7d00-8e00-000000000f03
+            ref: assignment.settings/default/3
+            status: PUBLISHED
+            lockVersion: 1
+            inEffect: false
+            effectiveFrom: '2026-12-26T21:00:00Z'
+            changeSummary: ILLUSTRATIVE limits
+            contentHash: 3a4b5c6d7e8f00112233445566778899aabbccddeeff00112233445566778899
+            createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+            createdAt: '2026-12-26T08:00:00Z'
+            updatedAt: '2026-12-26T09:00:00Z'
+            publishedBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+            publishedAt: '2026-12-26T09:00:00Z'
+          - version: 4
+            versionId: 0194a1b2-3c00-7d00-8e00-000000000f04
+            ref: assignment.settings/default/4
+            status: PUBLISHED
+            lockVersion: 2
+            inEffect: true
+            effectiveFrom: '2026-12-30T21:00:00Z'
+            changeSummary: ILLUSTRATIVE values; childcare named
+            contentHash: 4a5b6c7d8e9f00112233445566778899aabbccddeeff00112233445566778899
+            createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+            createdAt: '2026-12-30T08:00:00Z'
+            updatedAt: '2026-12-30T09:00:00Z'
+            publishedBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+            publishedAt: '2026-12-30T09:00:00Z'
+          - version: 5
+            versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
+            ref: assignment.settings/default/5
+            status: DRAFT
+            lockVersion: 3
+            inEffect: false
+            changeSummary: Deep cleaning automatic (ILLUSTRATIVE)
+            contentHash: 5b6c7d8e9f00112233445566778899aabbccddeeff0011223344556677889900
+            createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+            createdAt: '2027-01-02T08:00:00Z'
+            updatedAt: '2027-01-02T08:20:00Z'
+    AdminAssignmentSettingsDraftInput:
+      summary: Deep cleaning switched to automatic (ILLUSTRATIVE values)
+      value:
+        changeSummary: Deep cleaning automatic (ILLUSTRATIVE)
+        content:
+          illustrative: true
+          marketDefault:
+            mode: MANUAL
+            candidatesBeforeHandOver: 3
+            handOverHoursBeforeVisit: 12
+            offerResponseWindowMinutes: 30
+          services:
+            - serviceCode: house-cleaning
+              mode: MARKET_DEFAULT
+            - serviceCode: house-cleaning
+              variantCode: deep
+              mode: AUTOMATIC
+            - serviceCode: childcare
+              mode: MARKET_DEFAULT
+    AdminAssignmentSettingsDraftUpdate:
+      summary: The draft, edited (ILLUSTRATIVE values)
+      value:
+        lockVersion: 2
+        changeSummary: Deep cleaning automatic (ILLUSTRATIVE)
+        content:
+          illustrative: true
+          marketDefault:
+            mode: MANUAL
+            candidatesBeforeHandOver: 3
+            handOverHoursBeforeVisit: 12
+            offerResponseWindowMinutes: 30
+          services:
+            - serviceCode: house-cleaning
+              mode: MARKET_DEFAULT
+            - serviceCode: house-cleaning
+              variantCode: deep
+              mode: AUTOMATIC
+            - serviceCode: childcare
+              mode: MARKET_DEFAULT
+    AdminAssignmentSettingsDraft:
+      summary: Draft 5, with the effective modes it would give (ILLUSTRATIVE values)
+      value:
+        version: 5
+        versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
+        ref: assignment.settings/default/5
+        status: DRAFT
+        lockVersion: 3
+        inEffect: false
+        changeSummary: Deep cleaning automatic (ILLUSTRATIVE)
+        contentHash: 5b6c7d8e9f00112233445566778899aabbccddeeff0011223344556677889900
+        createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+        createdAt: '2027-01-02T08:00:00Z'
+        updatedAt: '2027-01-02T08:20:00Z'
+        content:
+          illustrative: true
+          marketDefault:
+            mode: MANUAL
+            candidatesBeforeHandOver: 3
+            handOverHoursBeforeVisit: 12
+            offerResponseWindowMinutes: 30
+          services:
+            - serviceCode: house-cleaning
+              mode: MARKET_DEFAULT
+            - serviceCode: house-cleaning
+              variantCode: deep
+              mode: AUTOMATIC
+            - serviceCode: childcare
+              mode: MARKET_DEFAULT
+        effective:
+          - serviceCode: house-cleaning
+            variantCode: standard
+            riskTierCode: standard
+            enhancedTier: false
+            configuredMode: MARKET_DEFAULT
+            effectiveMode: MANUAL
+            reason: MARKET_DEFAULT
+            limits:
+              candidatesBeforeHandOver: 3
+              handOverHoursBeforeVisit: 12
+              offerResponseWindowMinutes: 30
+          - serviceCode: house-cleaning
+            variantCode: deep
+            riskTierCode: standard
+            enhancedTier: false
+            configuredMode: AUTOMATIC
+            effectiveMode: AUTOMATIC
+            reason: VARIANT_SETTING
+            limits:
+              candidatesBeforeHandOver: 3
+              handOverHoursBeforeVisit: 12
+              offerResponseWindowMinutes: 30
+          - serviceCode: childcare
+            variantCode: babysitting
+            riskTierCode: enhanced-safeguarding
+            enhancedTier: true
+            configuredMode: MARKET_DEFAULT
+            effectiveMode: MANUAL
+            reason: MANUAL_ENHANCED_TIER
+            limits:
+              candidatesBeforeHandOver: 3
+              handOverHoursBeforeVisit: 12
+              offerResponseWindowMinutes: 30
+    AdminAssignmentSettingsPublished:
+      summary: Draft 5 published, in effect now (ILLUSTRATIVE values)
+      value:
+        version: 5
+        versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
+        ref: assignment.settings/default/5
+        status: PUBLISHED
+        lockVersion: 3
+        inEffect: true
+        effectiveFrom: '2027-01-02T08:30:00Z'
+        changeSummary: Deep cleaning automatic (ILLUSTRATIVE)
+        contentHash: 5b6c7d8e9f00112233445566778899aabbccddeeff0011223344556677889900
+        createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+        createdAt: '2027-01-02T08:00:00Z'
+        updatedAt: '2027-01-02T08:30:00Z'
+        publishedBy: 0194a1b2-3c00-7d00-8e00-000000000c02
+        publishedAt: '2027-01-02T08:30:00Z'
+        content:
+          illustrative: true
+          marketDefault:
+            mode: MANUAL
+            candidatesBeforeHandOver: 3
+            handOverHoursBeforeVisit: 12
+            offerResponseWindowMinutes: 30
+          services:
+            - serviceCode: house-cleaning
+              mode: MARKET_DEFAULT
+            - serviceCode: house-cleaning
+              variantCode: deep
+              mode: AUTOMATIC
+            - serviceCode: childcare
+              mode: MARKET_DEFAULT
+        effective:
+          - serviceCode: house-cleaning
+            variantCode: deep
+            riskTierCode: standard
+            enhancedTier: false
+            configuredMode: AUTOMATIC
+            effectiveMode: AUTOMATIC
+            reason: VARIANT_SETTING
+            limits:
+              candidatesBeforeHandOver: 3
+              handOverHoursBeforeVisit: 12
+              offerResponseWindowMinutes: 30
+    AdminAutomaticRunPage:
+      summary: A run on its third candidate and one handed over (ILLUSTRATIVE limits, fake data)
+      value:
+        items:
+          - runId: 0194a1b2-3c00-7d00-8e00-000000000a01
+            occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
+            agreementReference: OT-9R4T-6WZB
+            serviceCode: house-cleaning
+            variantCode: deep
+            riskTierCode: standard
+            startsAt: '2027-01-05T06:00:00Z'
+            timeZone: Africa/Addis_Ababa
+            serviceZoneId: 0194a1b2-3c00-7d00-8e00-000000000e01
+            status: RUNNING
+            currentSlotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            currentRole: LEAD
+            candidatesTried: 3
+            candidateLimit: 3
+            openOfferRespondBy: '2027-01-04T06:12:00Z'
+            handOverAt: '2027-01-04T18:00:00Z'
+            startedAt: '2027-01-04T05:00:00Z'
+            lockVersion: 4
+          - runId: 0194a1b2-3c00-7d00-8e00-000000000a02
+            occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000104
+            agreementReference: OT-2H8N-5KPD
+            serviceCode: house-cleaning
+            variantCode: deep
+            riskTierCode: standard
+            startsAt: '2027-01-05T11:00:00Z'
+            timeZone: Africa/Addis_Ababa
+            serviceZoneId: 0194a1b2-3c00-7d00-8e00-000000000e01
+            status: HANDED_OVER
+            endReason: CANDIDATE_LIMIT_REACHED
+            candidatesTried: 3
+            candidateLimit: 3
+            handOverAt: '2027-01-04T23:00:00Z'
+            startedAt: '2027-01-04T04:00:00Z'
+            endedAt: '2027-01-04T05:30:00Z'
+            lockVersion: 5
+    AdminAutomaticRunRunning:
+      summary: A deep clean on its third and last candidate (ILLUSTRATIVE limits, fake names)
+      value:
+        id: 0194a1b2-3c00-7d00-8e00-000000000a01
+        occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
+        agreementId: 0194a1b2-3c00-7d00-8e00-000000000203
+        agreementReference: OT-9R4T-6WZB
+        serviceCode: house-cleaning
+        variantCode: deep
+        riskTierCode: standard
+        startsAt: '2027-01-05T06:00:00Z'
+        endsAt: '2027-01-05T10:00:00Z'
+        timeZone: Africa/Addis_Ababa
+        serviceZoneId: 0194a1b2-3c00-7d00-8e00-000000000e01
+        status: RUNNING
+        settingsVersion:
+          ref: assignment.settings/default/5
+          version: 5
+          versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
+        limits:
+          candidatesBeforeHandOver: 3
+          handOverHoursBeforeVisit: 12
+          offerResponseWindowMinutes: 30
+        handOverAt: '2027-01-04T18:00:00Z'
+        startedAt: '2027-01-04T05:00:00Z'
+        currentSlotId: 0194a1b2-3c00-7d00-8e00-000000000504
+        slots:
+          - slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            slotStatus: PENDING
+            candidatesTried: 3
+        steps:
+          - stepNumber: 1
+            slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            origin: AUTOMATIC_OFFER
+            assignmentId: 0194a1b2-3c00-7d00-8e00-000000000311
+            providerId: 0194a1b2-3c00-7d00-8e00-000000000411
+            providerReference: PR-7A2C-4D6E
+            displayName: Example A.
+            assignmentStatus: DECLINED
+            outcome: DECLINED
+            offeredAt: '2027-01-04T05:00:00Z'
+            responseWindowOpensAt: '2027-01-04T05:00:00Z'
+            respondBy: '2027-01-04T05:30:00Z'
+            endedAt: '2027-01-04T05:12:00Z'
+            candidate:
+              rank: 1
+              score: 0.86
+              distanceMeters: 2500
+              previousVisitsWithCustomer: 0
+              preferredByCustomer: false
+          - stepNumber: 2
+            slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            origin: AUTOMATIC_OFFER
+            assignmentId: 0194a1b2-3c00-7d00-8e00-000000000312
+            providerId: 0194a1b2-3c00-7d00-8e00-000000000412
+            providerReference: PR-8B3D-5E7F
+            displayName: Example B.
+            assignmentStatus: EXPIRED
+            outcome: EXPIRED
+            offeredAt: '2027-01-04T05:12:00Z'
+            responseWindowOpensAt: '2027-01-04T05:12:00Z'
+            respondBy: '2027-01-04T05:42:00Z'
+            endedAt: '2027-01-04T05:42:00Z'
+            candidate:
+              rank: 1
+              score: 0.81
+              distanceMeters: 3500
+              previousVisitsWithCustomer: 0
+              preferredByCustomer: false
+          - stepNumber: 3
+            slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            origin: AUTOMATIC_OFFER
+            assignmentId: 0194a1b2-3c00-7d00-8e00-000000000313
+            providerId: 0194a1b2-3c00-7d00-8e00-000000000413
+            providerReference: PR-9C4E-6F8G
+            displayName: Example C.
+            assignmentStatus: AWAITING_RESPONSE
+            outcome: OPEN
+            offeredAt: '2027-01-04T05:42:00Z'
+            responseWindowOpensAt: '2027-01-04T05:42:00Z'
+            respondBy: '2027-01-04T06:12:00Z'
+            candidate:
+              rank: 1
+              score: 0.78
+              distanceMeters: 1500
+              previousVisitsWithCustomer: 2
+              preferredByCustomer: false
+        outlook:
+          ifAccepted: COMPLETE
+          ifNotAccepted: HAND_OVER
+        history:
+          - to: RUNNING
+            at: '2027-01-04T05:00:00Z'
+            actorType: SYSTEM
+            source: timer
+        lockVersion: 4
+    AdminAutomaticRunHandedOver:
+      summary: The same run after its third candidate did not answer in time (ILLUSTRATIVE limits)
+      value:
+        id: 0194a1b2-3c00-7d00-8e00-000000000a01
+        occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
+        agreementId: 0194a1b2-3c00-7d00-8e00-000000000203
+        agreementReference: OT-9R4T-6WZB
+        serviceCode: house-cleaning
+        variantCode: deep
+        riskTierCode: standard
+        startsAt: '2027-01-05T06:00:00Z'
+        endsAt: '2027-01-05T10:00:00Z'
+        timeZone: Africa/Addis_Ababa
+        status: HANDED_OVER
+        endReason: CANDIDATE_LIMIT_REACHED
+        settingsVersion:
+          ref: assignment.settings/default/5
+          version: 5
+          versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
+        limits:
+          candidatesBeforeHandOver: 3
+          handOverHoursBeforeVisit: 12
+          offerResponseWindowMinutes: 30
+        handOverAt: '2027-01-04T18:00:00Z'
+        startedAt: '2027-01-04T05:00:00Z'
+        endedAt: '2027-01-04T06:12:00Z'
+        slots:
+          - slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            slotStatus: OPEN
+            candidatesTried: 3
+        steps:
+          - stepNumber: 1
+            slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            origin: AUTOMATIC_OFFER
+            assignmentId: 0194a1b2-3c00-7d00-8e00-000000000311
+            providerId: 0194a1b2-3c00-7d00-8e00-000000000411
+            providerReference: PR-7A2C-4D6E
+            displayName: Example A.
+            assignmentStatus: DECLINED
+            outcome: DECLINED
+            offeredAt: '2027-01-04T05:00:00Z'
+            respondBy: '2027-01-04T05:30:00Z'
+            endedAt: '2027-01-04T05:12:00Z'
+          - stepNumber: 2
+            slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            origin: AUTOMATIC_OFFER
+            assignmentId: 0194a1b2-3c00-7d00-8e00-000000000312
+            providerId: 0194a1b2-3c00-7d00-8e00-000000000412
+            providerReference: PR-8B3D-5E7F
+            displayName: Example B.
+            assignmentStatus: EXPIRED
+            outcome: EXPIRED
+            offeredAt: '2027-01-04T05:12:00Z'
+            respondBy: '2027-01-04T05:42:00Z'
+            endedAt: '2027-01-04T05:42:00Z'
+          - stepNumber: 3
+            slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            origin: AUTOMATIC_OFFER
+            assignmentId: 0194a1b2-3c00-7d00-8e00-000000000313
+            providerId: 0194a1b2-3c00-7d00-8e00-000000000413
+            providerReference: PR-9C4E-6F8G
+            displayName: Example C.
+            assignmentStatus: EXPIRED
+            outcome: EXPIRED
+            offeredAt: '2027-01-04T05:42:00Z'
+            respondBy: '2027-01-04T06:12:00Z'
+            endedAt: '2027-01-04T06:12:00Z'
+        history:
+          - to: RUNNING
+            at: '2027-01-04T05:00:00Z'
+            actorType: SYSTEM
+            source: timer
+          - from: RUNNING
+            to: HANDED_OVER
+            at: '2027-01-04T06:12:00Z'
+            actorType: SYSTEM
+            source: automatic-run
+            reasonCode: CANDIDATE_LIMIT_REACHED
+        withheld: [CANDIDATE_DETAILS]
+        lockVersion: 5
+    AdminAutomaticRunTakenOver:
+      summary: Taken over by staff while the third offer is still open (ILLUSTRATIVE limits)
+      value:
+        id: 0194a1b2-3c00-7d00-8e00-000000000a01
+        occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
+        agreementId: 0194a1b2-3c00-7d00-8e00-000000000203
+        agreementReference: OT-9R4T-6WZB
+        serviceCode: house-cleaning
+        variantCode: deep
+        riskTierCode: standard
+        startsAt: '2027-01-05T06:00:00Z'
+        endsAt: '2027-01-05T10:00:00Z'
+        timeZone: Africa/Addis_Ababa
+        status: TAKEN_OVER
+        endReason: TAKEN_OVER_BY_STAFF
+        settingsVersion:
+          ref: assignment.settings/default/5
+          version: 5
+          versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
+        limits:
+          candidatesBeforeHandOver: 3
+          handOverHoursBeforeVisit: 12
+          offerResponseWindowMinutes: 30
+        handOverAt: '2027-01-04T18:00:00Z'
+        startedAt: '2027-01-04T05:00:00Z'
+        endedAt: '2027-01-04T05:50:00Z'
+        endedBy: 0194a1b2-3c00-7d00-8e00-000000000c01
+        staffReasonCode: SPECIFIC_PROVIDER_NEEDED
+        slots:
+          - slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            slotStatus: PENDING
+            candidatesTried: 3
+        steps:
+          - stepNumber: 1
+            slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            origin: AUTOMATIC_OFFER
+            assignmentId: 0194a1b2-3c00-7d00-8e00-000000000311
+            providerId: 0194a1b2-3c00-7d00-8e00-000000000411
+            providerReference: PR-7A2C-4D6E
+            displayName: Example A.
+            assignmentStatus: DECLINED
+            outcome: DECLINED
+            offeredAt: '2027-01-04T05:00:00Z'
+            respondBy: '2027-01-04T05:30:00Z'
+            endedAt: '2027-01-04T05:12:00Z'
+          - stepNumber: 2
+            slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            origin: AUTOMATIC_OFFER
+            assignmentId: 0194a1b2-3c00-7d00-8e00-000000000312
+            providerId: 0194a1b2-3c00-7d00-8e00-000000000412
+            providerReference: PR-8B3D-5E7F
+            displayName: Example B.
+            assignmentStatus: EXPIRED
+            outcome: EXPIRED
+            offeredAt: '2027-01-04T05:12:00Z'
+            respondBy: '2027-01-04T05:42:00Z'
+            endedAt: '2027-01-04T05:42:00Z'
+          - stepNumber: 3
+            slotId: 0194a1b2-3c00-7d00-8e00-000000000504
+            role: LEAD
+            origin: AUTOMATIC_OFFER
+            assignmentId: 0194a1b2-3c00-7d00-8e00-000000000313
+            providerId: 0194a1b2-3c00-7d00-8e00-000000000413
+            providerReference: PR-9C4E-6F8G
+            displayName: Example C.
+            assignmentStatus: AWAITING_RESPONSE
+            outcome: OPEN
+            offeredAt: '2027-01-04T05:42:00Z'
+            respondBy: '2027-01-04T06:12:00Z'
+        history:
+          - to: RUNNING
+            at: '2027-01-04T05:00:00Z'
+            actorType: SYSTEM
+            source: timer
+          - from: RUNNING
+            to: TAKEN_OVER
+            at: '2027-01-04T05:50:00Z'
+            actorType: STAFF
+            actorId: 0194a1b2-3c00-7d00-8e00-000000000c01
+            source: admin
+            reasonCode: SPECIFIC_PROVIDER_NEEDED
+        withheld: [CANDIDATE_DETAILS]
+        lockVersion: 5

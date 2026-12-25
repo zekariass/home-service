@@ -46,7 +46,7 @@ tags:
   - name: fulfilment
     description: Visit day (en route, check-in, start, completion), visit alerts, the live operations board and ratings (fulfilment module)
   - name: assignment
-    description: Assignment queue, team slots, candidate search, holds, assignments with overrides, job offers and provider responses (assignment module)
+    description: Assignment queue, team slots, candidate search, holds, assignments with overrides, job offers and provider responses, assignment settings and automatic runs (assignment module)
   - name: customer
     description: The customer's profile, language and display preferences, saved addresses and data-protection requests (customer module)
   - name: scheduling
@@ -382,6 +382,26 @@ paths:
     $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignments~1%7BassignmentId%7D~1replacement'
   /api/v1/admin/provider-schedules/{providerId}:
     $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1provider-schedules~1%7BproviderId%7D'
+  /api/v1/admin/assignment-settings:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignment-settings'
+  /api/v1/admin/assignment-settings/versions:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignment-settings~1versions'
+  /api/v1/admin/assignment-settings/versions/{versionId}:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignment-settings~1versions~1%7BversionId%7D'
+  /api/v1/admin/assignment-settings/versions/{versionId}/publication:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignment-settings~1versions~1%7BversionId%7D~1publication'
+  /api/v1/admin/assignment-settings/versions/{versionId}/discard:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1assignment-settings~1versions~1%7BversionId%7D~1discard'
+  /api/v1/admin/automatic-runs:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1automatic-runs'
+  /api/v1/admin/automatic-runs/{runId}:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1automatic-runs~1%7BrunId%7D'
+  /api/v1/admin/automatic-runs/{runId}/pause:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1automatic-runs~1%7BrunId%7D~1pause'
+  /api/v1/admin/automatic-runs/{runId}/resumption:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1automatic-runs~1%7BrunId%7D~1resumption'
+  /api/v1/admin/automatic-runs/{runId}/take-over:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1automatic-runs~1%7BrunId%7D~1take-over'
   /api/v1/markets/{code}/payment-methods:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1payment-methods'
   /api/v1/invoices/{invoiceId}/checkout:
