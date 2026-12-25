@@ -1,0 +1,155 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { openSession, sealSession, SESSION_COOKIE } from "@/lib/session/cookies";
+import { sessionKeys } from "@/lib/session/keys";
+import { forgetRefreshes } from "@/lib/session/refresh";
+import { isStaticPath, proxy } from "@/proxy";
+
+import { connectionReset, session, tokens } from "./fixtures";
+
+const KEY = Buffer.alloc(32, 5).toString("base64url");
+const ORIGIN = "http://shop.test";
+
+function request(path: string, init: { method?: string; headers?: Record<string, string> } = {}) {
+  return new NextRequest(`${ORIGIN}${path}`, { method: init.method ?? "GET", headers: { host: "shop.test", ...init.headers } });
+}
+
+beforeEach(() => {
+  vi.stubEnv("HOME_WEBSITE_SESSION_KEYS", KEY);
+  vi.stubEnv("HOME_SERVICE_API_BASE_URL", "http://api.test");
+  vi.stubEnv("HOME_WEBSITE_ORIGIN", ORIGIN);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  forgetRefreshes();
+});
+
+describe("CSRF check", () => {
+  it("lets a same-origin form post through", async () => {
+    const response = await proxy(request("/en/account/settings", { method: "POST", headers: { origin: ORIGIN, "sec-fetch-site": "same-origin" } }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+  });
+
+  it("answers a cross-site post with 403 before anything else", async () => {
+    const response = await proxy(request("/en/account/settings", { method: "POST", headers: { origin: "http://evil.test" } }));
+    expect(response.status).toBe(403);
+  });
+
+  // A server action runs on whatever path it is posted to, a static file's included (security review).
+  it.each(["/en", "/icons/x", "/_next/x", "/_next/static/chunks/x.js", "/favicon.ico", "/favicon.icox", "/robots.txt", "/x"])(
+    "refuses a post without an Origin to %s",
+    async (path) => {
+      expect((await proxy(request(path, { method: "POST" }))).status).toBe(403);
+    },
+  );
+
+  it("refuses every post when a production server has no HOME_WEBSITE_ORIGIN (fail closed)", async () => {
+    vi.stubEnv("HOME_WEBSITE_ORIGIN", "");
+    const response = await proxy(request("/en/account/settings", { method: "POST", headers: { origin: ORIGIN } }));
+    expect(response.status).toBe(403);
+  });
+
+  it("serves a static file untouched, and refuses a same-origin post to one", async () => {
+    const icon = await proxy(request("/icons/check.svg"));
+    expect(icon.headers.get("x-middleware-next")).toBe("1");
+    expect(icon.headers.get("location")).toBeNull();
+    expect((await proxy(request("/icons/check.svg", { method: "POST", headers: { origin: ORIGIN } }))).status).toBe(405);
+    expect(isStaticPath("/favicon.icox")).toBe(false);
+    expect(isStaticPath("/en/icons/x")).toBe(false);
+  });
+});
+
+describe("language in the path", () => {
+  it("redirects a path without a language to the remembered one", async () => {
+    const response = await proxy(request("/account?x=1", { headers: { cookie: "hs-locale=am" } }));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("http://shop.test/am/account?x=1");
+  });
+
+  it("falls back to the browser's language, then English", async () => {
+    expect((await proxy(request("/", { headers: { "accept-language": "am-ET,am;q=0.9,en;q=0.5" } }))).headers.get("location")).toBe("http://shop.test/am");
+    expect((await proxy(request("/", { headers: { "accept-language": "fr" } }))).headers.get("location")).toBe("http://shop.test/en");
+  });
+
+  it("remembers the language of a page the visitor opens, not of a prefetch", async () => {
+    const opened = await proxy(request("/am", { headers: { "sec-fetch-dest": "document" } }));
+    expect(opened.cookies.get("hs-locale")?.value).toBe("am");
+    const prefetched = await proxy(request("/am", { headers: { "sec-fetch-dest": "empty" } }));
+    expect(prefetched.cookies.get("hs-locale")).toBeUndefined();
+  });
+});
+
+/** The value of one cookie in a Cookie header. */
+function cookieValue(header: string | null, name: string): string | undefined {
+  return header
+    ?.split(/;\s*/)
+    .find((pair) => pair.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
+}
+
+/** Asserts the response deletes the session cookie with the attributes a __Host- cookie needs. */
+function expectSessionDeleted(response: Response) {
+  const header = response.headers.get("set-cookie") ?? "";
+  expect(SESSION_COOKIE).toBe("__Host-hs-session");
+  expect(header).toMatch(/^__Host-hs-session=;/);
+  expect(header).toMatch(/;\s*Secure/i);
+  expect(header).toMatch(/;\s*Path=\//);
+  expect(header).toMatch(/;\s*Max-Age=0/);
+  expect(header).toMatch(/;\s*HttpOnly/i);
+}
+
+describe("session refresh", () => {
+  async function sealed(expiresInMs: number) {
+    const keys = await sessionKeys();
+    return sealSession(keys!, { ...session, accessTokenExpiresAt: Date.now() + expiresInMs, refreshTokenExpiresAt: Date.now() + 86_400_000 });
+  }
+
+  it("leaves a fresh session alone", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const response = await proxy(request("/en/account", { headers: { cookie: `${SESSION_COOKIE}=${await sealed(600_000)}` } }));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(response.cookies.get(SESSION_COOKIE)).toBeUndefined();
+  });
+
+  it("refreshes an expiring session and sends the new sealed cookie, httpOnly, with no token in clear", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(tokens), { status: 200, headers: { "content-type": "application/json" } })));
+    const response = await proxy(request("/en/account", { headers: { cookie: `${SESSION_COOKIE}=${await sealed(10_000)}` } }));
+    const cookie = response.headers.get("set-cookie") ?? "";
+    expect(cookie).toContain(`${SESSION_COOKIE}=`);
+    expect(cookie.toLowerCase()).toContain("httponly");
+    expect(cookie.toLowerCase()).toContain("samesite=lax");
+    expect(cookie).not.toContain(tokens.refreshToken);
+    expect(cookie).not.toContain(tokens.accessToken);
+  });
+
+  it("hands the refreshed session to this request's render too, in its Cookie header", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(tokens), { status: 200, headers: { "content-type": "application/json" } })));
+    const response = await proxy(request("/en/account", { headers: { cookie: `hs-locale=en; ${SESSION_COOKIE}=${await sealed(10_000)}` } }));
+    const sent = cookieValue(response.headers.get("set-cookie")?.split(";")[0] ?? null, SESSION_COOKIE);
+    const forwarded = cookieValue(response.headers.get("x-middleware-request-cookie"), SESSION_COOKIE);
+    expect(forwarded).toBe(sent);
+    const opened = await openSession((await sessionKeys())!, forwarded, Date.now());
+    expect(opened?.refreshToken).toBe(tokens.refreshToken);
+    expect(opened?.accessToken).toBe(tokens.accessToken);
+    expect(cookieValue(response.headers.get("x-middleware-request-cookie"), "hs-locale")).toBe("en");
+  });
+
+  it("drops the session when identity refuses the refresh token, with the cookie's own attributes", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: 401 }), { status: 401, headers: { "content-type": "application/problem+json" } })));
+    expectSessionDeleted(await proxy(request("/en/account", { headers: { cookie: `${SESSION_COOKIE}=${await sealed(10_000)}` } })));
+  });
+
+  it("drops the session when the refresh's answer was lost (the token may have been rotated)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => connectionReset()()));
+    expectSessionDeleted(await proxy(request("/en/account", { headers: { cookie: `${SESSION_COOKIE}=${await sealed(10_000)}` } })));
+  });
+
+  it("drops a cookie that does not open, with the cookie's own attributes", async () => {
+    expectSessionDeleted(await proxy(request("/en/account", { headers: { cookie: `${SESSION_COOKIE}=forged` } })));
+  });
+});

@@ -1,0 +1,231 @@
+/* The design's components (Figma Components page) as CSS classes, from the tokens only. */
+
+/* Button. Large = 48 px (the touch target), Small = 36 px inside a 48 px hit area is not used on
+ * the website: every button here is Large or has 48 px of height. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  min-height: var(--size-touch-min);
+  padding: var(--space-12) var(--space-20);
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-md);
+  font: var(--site-text-label-l);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-label-l);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary {
+  background: var(--color-bg-brand);
+  color: var(--color-text-on-brand);
+}
+
+.primary:hover {
+  background: var(--color-bg-brand-pressed);
+}
+
+.secondary {
+  background: var(--color-bg-surface);
+  border-color: var(--color-border-brand);
+  color: var(--color-text-brand);
+}
+
+.secondary:hover,
+.tertiary:hover {
+  background: var(--color-bg-brand-subtle);
+}
+
+.tertiary {
+  background: transparent;
+  color: var(--color-text-brand);
+}
+
+.danger {
+  background: var(--color-bg-danger);
+  color: var(--color-text-on-brand);
+}
+
+.danger:hover {
+  background: var(--color-bg-danger-pressed);
+}
+
+.button:disabled,
+.button[aria-disabled="true"] {
+  background: var(--color-bg-disabled);
+  border-color: transparent;
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+/* Card. */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-20);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+/* Form field: label above, input, then hint or error. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.label {
+  color: var(--color-text-primary);
+}
+
+.hint {
+  color: var(--color-text-secondary);
+}
+
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  color: var(--color-text-danger);
+}
+
+.input {
+  width: 100%;
+  min-height: var(--size-touch-min);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font: var(--site-text-body-l);
+  font-family: var(--site-font);
+}
+
+.input:focus-visible {
+  outline: var(--space-2) solid var(--color-border-focus);
+  outline-offset: 0;
+  border-color: var(--color-border-focus);
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--color-border-danger);
+}
+
+textarea.input {
+  min-height: calc(var(--size-touch-min) * 2);
+  resize: vertical;
+}
+
+.checkboxRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: var(--size-touch-min);
+}
+
+.checkbox {
+  width: var(--size-icon-md);
+  height: var(--size-icon-md);
+  accent-color: var(--color-bg-brand);
+}
+
+/* Status chip: colour, icon and label together, never colour alone. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) 10px var(--space-4) var(--space-8);
+  border-radius: var(--radius-full);
+  font: var(--site-text-label-s);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-label-s);
+  width: fit-content;
+}
+
+.chipNeutral {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+}
+
+.chipBrand {
+  background: var(--color-bg-brand-subtle);
+  color: var(--color-text-brand);
+}
+
+.chipSuccess {
+  background: var(--color-bg-success-subtle);
+  color: var(--color-text-success);
+}
+
+.chipWarning {
+  background: var(--color-bg-warning-subtle);
+  color: var(--color-text-warning);
+}
+
+.chipDanger {
+  background: var(--color-bg-danger-subtle);
+  color: var(--color-text-danger);
+}
+
+/* Notice: an inline message box. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border-radius: var(--radius-md);
+}
+
+.notice > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.noticeInfo {
+  background: var(--color-bg-info-subtle);
+  color: var(--color-text-primary);
+}
+
+.noticeInfo > span:first-child {
+  color: var(--color-icon-brand);
+}
+
+.noticeSuccess {
+  background: var(--color-bg-success-subtle);
+  color: var(--color-text-primary);
+}
+
+.noticeSuccess > span:first-child {
+  color: var(--color-icon-success);
+}
+
+.noticeDanger {
+  background: var(--color-bg-danger-subtle);
+  color: var(--color-text-primary);
+}
+
+.noticeDanger > span:first-child {
+  color: var(--color-icon-danger);
+}
+
+.noticeWarning {
+  background: var(--color-bg-warning-subtle);
+  color: var(--color-text-primary);
+}
+
+.noticeWarning > span:first-child {
+  color: var(--color-icon-warning);
+}
+
+.reference {
+  color: var(--color-text-secondary);
+}

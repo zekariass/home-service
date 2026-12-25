@@ -1,0 +1,90 @@
+.hero {
+  background: var(--color-bg-surface);
+}
+
+.heroInner {
+  display: grid;
+  gap: var(--space-40);
+  align-items: center;
+  padding-block: var(--space-48);
+}
+
+@media (min-width: 960px) {
+  .heroInner {
+    grid-template-columns: 1fr 1fr;
+    padding-block: var(--space-64);
+  }
+}
+
+.heroText {
+  display: grid;
+  gap: var(--space-20);
+  max-width: 600px;
+}
+
+.eyebrow {
+  color: var(--color-text-brand);
+  text-transform: uppercase;
+}
+
+.title {
+  color: var(--color-text-primary);
+}
+
+.lead {
+  color: var(--color-text-secondary);
+}
+
+.heroArt {
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  border-radius: var(--radius-2xl);
+  background: var(--color-bg-brand-subtle);
+  color: var(--color-icon-brand);
+}
+
+@media (min-width: 960px) {
+  .heroArt {
+    min-height: 380px;
+  }
+}
+
+.steps {
+  padding-block: var(--space-64);
+}
+
+.stepList {
+  display: grid;
+  gap: var(--space-24);
+  margin-top: var(--space-32);
+  list-style: none;
+}
+
+@media (min-width: 768px) {
+  .stepList {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.step {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-12);
+  align-items: start;
+}
+
+.stepNumber {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-brand);
+  color: var(--color-text-on-brand);
+}
+
+.stepBody {
+  margin-top: var(--space-8);
+  color: var(--color-text-secondary);
+}

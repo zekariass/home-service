@@ -1,26 +1,247 @@
-@import "tailwindcss";
+/* Global styles of the customer website. Every colour, length and type value comes from
+ * @home-service/design-tokens (tokens.css, imported in app/[locale]/layout.tsx); no raw values here.
+ *
+ * Typography, as in the admin console: tokens.css gives each text style as a `font` shorthand
+ * naming the family ("Figtree", "Menbere"); next/font/local serves those families under generated
+ * names (app/fonts.ts), so each .text-* class takes the size, weight and line height from the token
+ * and the family from the loaded fonts. Amharic pages (lang="am") switch every style to its
+ * Ethiopic twin, which has a taller line height. */
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* The design defines no dark mode (Color collection: Light only). */
+  color-scheme: light;
+  --site-font-latin: var(--font-figtree), var(--font-menbere-ethiopic), system-ui, sans-serif;
+  --site-font-ethiopic: var(--font-menbere-ethiopic), var(--font-menbere-latin), "Noto Sans Ethiopic", "Nyala", "Kefa", "Abyssinica SIL", var(--font-figtree), system-ui, sans-serif;
+  --site-font: var(--site-font-latin);
+  --site-page-width: 1200px;
+  --site-gutter: var(--space-16);
+  --site-text-display: var(--text-latin-display);
+  --site-tracking-display: var(--letter-spacing-latin-display);
+  --site-text-title-l: var(--text-latin-title-l);
+  --site-tracking-title-l: var(--letter-spacing-latin-title-l);
+  --site-text-title-m: var(--text-latin-title-m);
+  --site-tracking-title-m: var(--letter-spacing-latin-title-m);
+  --site-text-title-s: var(--text-latin-title-s);
+  --site-tracking-title-s: var(--letter-spacing-latin-title-s);
+  --site-text-body-l: var(--text-latin-body-l);
+  --site-tracking-body-l: var(--letter-spacing-latin-body-l);
+  --site-text-body-m: var(--text-latin-body-m);
+  --site-tracking-body-m: var(--letter-spacing-latin-body-m);
+  --site-text-body-s: var(--text-latin-body-s);
+  --site-tracking-body-s: var(--letter-spacing-latin-body-s);
+  --site-text-label-l: var(--text-latin-label-l);
+  --site-tracking-label-l: var(--letter-spacing-latin-label-l);
+  --site-text-label-m: var(--text-latin-label-m);
+  --site-tracking-label-m: var(--letter-spacing-latin-label-m);
+  --site-text-label-s: var(--text-latin-label-s);
+  --site-tracking-label-s: var(--letter-spacing-latin-label-s);
+  --site-text-caption: var(--text-latin-caption);
+  --site-tracking-caption: var(--letter-spacing-latin-caption);
+  --site-text-web-display: var(--text-latin-web-display);
+  --site-tracking-web-display: var(--letter-spacing-latin-web-display);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
+@media (min-width: 768px) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --site-gutter: var(--space-40);
   }
 }
 
+:root:lang(am) {
+  --site-font: var(--site-font-ethiopic);
+  --site-text-display: var(--text-ethiopic-display);
+  --site-tracking-display: var(--letter-spacing-ethiopic-display);
+  --site-text-title-l: var(--text-ethiopic-title-l);
+  --site-tracking-title-l: var(--letter-spacing-ethiopic-title-l);
+  --site-text-title-m: var(--text-ethiopic-title-m);
+  --site-tracking-title-m: var(--letter-spacing-ethiopic-title-m);
+  --site-text-title-s: var(--text-ethiopic-title-s);
+  --site-tracking-title-s: var(--letter-spacing-ethiopic-title-s);
+  --site-text-body-l: var(--text-ethiopic-body-l);
+  --site-tracking-body-l: var(--letter-spacing-ethiopic-body-l);
+  --site-text-body-m: var(--text-ethiopic-body-m);
+  --site-tracking-body-m: var(--letter-spacing-ethiopic-body-m);
+  --site-text-body-s: var(--text-ethiopic-body-s);
+  --site-tracking-body-s: var(--letter-spacing-ethiopic-body-s);
+  --site-text-label-l: var(--text-ethiopic-label-l);
+  --site-tracking-label-l: var(--letter-spacing-ethiopic-label-l);
+  --site-text-label-m: var(--text-ethiopic-label-m);
+  --site-tracking-label-m: var(--letter-spacing-ethiopic-label-m);
+  --site-text-label-s: var(--text-ethiopic-label-s);
+  --site-tracking-label-s: var(--letter-spacing-ethiopic-label-s);
+  --site-text-caption: var(--text-ethiopic-caption);
+  --site-tracking-caption: var(--letter-spacing-ethiopic-caption);
+  --site-text-web-display: var(--text-ethiopic-web-display);
+  --site-tracking-web-display: var(--letter-spacing-ethiopic-web-display);
+}
+
+/* Text in Amharic inside an English page (the language switch) uses the Ethiopic stack. */
+[lang="am"] {
+  font-family: var(--site-font-ethiopic);
+}
+
+.text-display {
+  font: var(--site-text-display);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-display);
+}
+
+.text-title-l {
+  font: var(--site-text-title-l);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-title-l);
+}
+
+.text-title-m {
+  font: var(--site-text-title-m);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-title-m);
+}
+
+.text-title-s {
+  font: var(--site-text-title-s);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-title-s);
+}
+
+.text-body-l {
+  font: var(--site-text-body-l);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-body-l);
+}
+
+.text-body-m {
+  font: var(--site-text-body-m);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-body-m);
+}
+
+.text-body-s {
+  font: var(--site-text-body-s);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-body-s);
+}
+
+.text-label-l {
+  font: var(--site-text-label-l);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-label-l);
+}
+
+.text-label-m {
+  font: var(--site-text-label-m);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-label-m);
+}
+
+.text-label-s {
+  font: var(--site-text-label-s);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-label-s);
+}
+
+.text-caption {
+  font: var(--site-text-caption);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-caption);
+}
+
+.text-web-display {
+  font: var(--site-text-web-display);
+  font-family: var(--site-font);
+  letter-spacing: var(--site-tracking-web-display);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--color-bg-canvas);
+  color: var(--color-text-primary);
+  font: var(--site-text-body-m);
+  font-family: var(--site-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd,
+fieldset {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+}
+
+fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+legend {
+  padding: 0;
+}
+
+a {
+  color: var(--color-text-brand);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: var(--space-2) solid var(--color-border-focus);
+  outline-offset: var(--space-2);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The page's main column: the design's 120 px margins at 1440, narrower below. */
+.page-width {
+  width: 100%;
+  max-width: calc(var(--site-page-width) + 2 * var(--site-gutter));
+  margin-inline: auto;
+  padding-inline: var(--site-gutter);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,0 +1,6 @@
+.page {
+  display: grid;
+  gap: var(--space-16);
+  justify-items: start;
+  padding-block: var(--space-64);
+}

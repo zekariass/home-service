@@ -78,8 +78,9 @@ export const APPS = [
     title: 'Website',
     npm: ['run', 'dev', '-w', 'home-website', '--', '--port', '3000'],
     port: 3000,
-    url: 'http://localhost:3000',
-    ready: { url: 'http://localhost:3000/', expect: 'HTTP 200', check: isOk },
+    url: 'http://127.0.0.1:3000',
+    // "/" redirects to a language (/en or /am), and redirects don't count as an answer.
+    ready: { url: 'http://127.0.0.1:3000/en', expect: 'HTTP 200', check: isOk },
   },
   {
     // `expo start` with piped output is non-interactive: no key shortcuts and no prompts. With an

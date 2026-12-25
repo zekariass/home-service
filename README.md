@@ -82,7 +82,7 @@ Run these from the repository root.
 | `npm run provider:export` | Bundle the provider app for Android (`expo export --platform android`), as CI does |
 | `npm run web` | Start the website dev server |
 | `npm run web:build` | Build the website |
-| `npm run web:lint` / `web:typecheck` | Lint or typecheck the website |
+| `npm run web:lint` / `web:typecheck` / `web:test` | Lint, typecheck or test the website |
 | `npm run admin` | Start the admin console dev server on http://localhost:3001 (loopback only) (see [`home-admin/README.md`](home-admin/README.md)) |
 | `npm run admin:build` | Build the admin console |
 | `npm run admin:lint` / `admin:typecheck` / `admin:test` | Lint, typecheck or test the admin console |
@@ -152,7 +152,7 @@ GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on 
 | Job | Runs |
 |---|---|
 | `api` | `./mvnw -B -ntp verify` in `home-service-api/` on JDK 25, including the Testcontainers integration tests |
-| `website` | Root `npm ci`, then lint, typecheck (`next typegen` then `tsc --noEmit`) and build of `home-website/` |
+| `website` | Root `npm ci`, then lint, typecheck (`next typegen` then `tsc --noEmit`), tests, build, a production smoke test and the navigation append-only check of `home-website/` |
 | `admin` | Root `npm ci`, then lint, typecheck, unit tests (Vitest) and build of `home-admin/`, a smoke test of the production build (`next start`: no development sign-in, security headers sent), and the append-only check of its navigation registry against the same base as `migrations` |
 | `mobile` | Root `npm ci`, then `npx expo lint` in `home-mobile/`, `npm run mobile:typecheck` (writes `expo-env.d.ts`, then `tsc --noEmit`) and `npx expo export --platform web` |
 | `provider` | Root `npm ci`, then `npx expo lint` in `home-provider/`, `npm run provider:typecheck`, `npm run provider:test` (Jest, including the shell rendered in Amharic) and `npx expo export --platform android` |

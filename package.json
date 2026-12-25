@@ -29,6 +29,7 @@
     "web:build": "npm run build -w home-website",
     "web:lint": "npm run lint -w home-website",
     "web:typecheck": "npm run typecheck -w home-website",
+    "web:test": "npm run test -w home-website",
     "admin": "npm run dev -w home-admin",
     "admin:build": "npm run build -w home-admin",
     "admin:lint": "npm run lint -w home-admin",

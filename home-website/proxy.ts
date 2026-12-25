@@ -1,0 +1,98 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+import { apiBaseUrl } from "@/lib/api/config";
+import { isLocale, LOCALE_COOKIE, preferredLocale } from "@/lib/i18n/locale";
+import { isSameOriginRequest, originPolicy } from "@/lib/security/origin";
+import { cookieDefaults, expiredCookieOptions, openSession, sealSession, SESSION_COOKIE, sessionCookieMaxAge } from "@/lib/session/cookies";
+import { sessionKeys } from "@/lib/session/keys";
+import { needsRefresh, refreshSession } from "@/lib/session/refresh";
+
+/*
+ * Runs before every request (Next.js 16 Proxy, Node.js runtime), static files included:
+ *
+ * 1. CSRF. Server actions are POSTs, and Next.js already refuses one whose Origin names another
+ *    host; it lets one without an Origin through. The website refuses every non-GET request whose
+ *    Origin is missing or not HOME_WEBSITE_ORIGIN (lib/security/origin.ts), on top of the
+ *    SameSite=Lax session cookie, on EVERY path: a server action runs on whatever path it is posted
+ *    to, a static file's included. Each action repeats the check (lib/security/server-action.ts).
+ *    Only after it, a GET or HEAD of a static file goes on untouched.
+ * 2. Language. A path without a language is redirected to one (lib/i18n/locale.ts), and the
+ *    language of the path is remembered in hs-locale for the next visit to "/".
+ * 3. Session refresh. When the access token is about to expire, the tokens are refreshed here,
+ *    because server components cannot set cookies: the new sealed session goes to the browser in
+ *    Set-Cookie and to this request's render in its Cookie header. A refused refresh token, or a
+ *    refresh whose answer was lost, ends the session (the cookie is dropped). lib/session/refresh.ts
+ *    makes concurrent refreshes share one and never sends a refresh token twice.
+ */
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** Next.js's own files and the files of public/: served as they are, with no language or session. */
+const STATIC_PATH = /^\/(?:_next\/|icons\/|favicon\.ico$|robots\.txt$)/;
+
+export function isStaticPath(pathname: string): boolean {
+  return STATIC_PATH.test(pathname);
+}
+
+export async function proxy(request: NextRequest): Promise<NextResponse> {
+  // First, on every path and before anything else.
+  if (!SAFE_METHODS.has(request.method) && !isSameOriginRequest(request.headers, originPolicy())) {
+    return new NextResponse(null, { status: 403 });
+  }
+
+  const { pathname, search } = request.nextUrl;
+  if (isStaticPath(pathname)) {
+    return SAFE_METHODS.has(request.method) ? NextResponse.next() : new NextResponse(null, { status: 405 });
+  }
+  const first = pathname.split("/")[1];
+  if (!isLocale(first)) {
+    if (!SAFE_METHODS.has(request.method)) return new NextResponse(null, { status: 404 });
+    const locale = preferredLocale(request.cookies.get(LOCALE_COOKIE)?.value, request.headers.get("accept-language"));
+    const target = request.nextUrl.clone();
+    target.pathname = `/${locale}${pathname === "/" ? "" : pathname}`;
+    target.search = search;
+    return NextResponse.redirect(target, 307);
+  }
+
+  const now = Date.now();
+  const setCookies: Array<(response: NextResponse) => void> = [];
+  const sealed = request.cookies.get(SESSION_COOKIE)?.value;
+  if (sealed !== undefined) {
+    const keys = await sessionKeys();
+    const session = keys === null ? null : await openSession(keys, sealed, now);
+    if (keys === null) {
+      // Not configured: sessions are not read anywhere; leave the cookie alone.
+    } else if (session === null) {
+      request.cookies.delete(SESSION_COOKIE);
+      setCookies.push((response) => response.cookies.set(SESSION_COOKIE, "", expiredCookieOptions));
+    } else if (needsRefresh(session, now)) {
+      const baseUrl = apiBaseUrl();
+      const outcome = baseUrl === null ? ({ kind: "unavailable" } as const) : await refreshSession({ baseUrl }, session, now);
+      if (outcome.kind === "refreshed") {
+        const value = await sealSession(keys, outcome.session);
+        request.cookies.set(SESSION_COOKIE, value);
+        setCookies.push((response) =>
+          response.cookies.set(SESSION_COOKIE, value, { ...cookieDefaults, maxAge: sessionCookieMaxAge(outcome.session, now) }),
+        );
+      } else if (outcome.kind === "rejected" || outcome.kind === "lost") {
+        // Refused, or rotated without the website getting the new tokens: the session is over.
+        request.cookies.delete(SESSION_COOKIE);
+        setCookies.push((response) => response.cookies.set(SESSION_COOKIE, "", expiredCookieOptions));
+      }
+    }
+  }
+
+  const response = NextResponse.next({ request: { headers: request.headers } });
+  for (const set of setCookies) set(response);
+  // Only a page the visitor opens counts as a choice, never a prefetch of the other language's link.
+  const isDocument = request.headers.get("sec-fetch-dest") === "document";
+  if (request.method === "GET" && isDocument && request.cookies.get(LOCALE_COOKIE)?.value !== first) {
+    response.cookies.set(LOCALE_COOKIE, first, { ...cookieDefaults, maxAge: 60 * 60 * 24 * 365 });
+  }
+  return response;
+}
+
+export const config = {
+  // Every path: the CSRF check must see every post (isStaticPath skips the rest for static files).
+  matcher: ["/:path*"],
+};
