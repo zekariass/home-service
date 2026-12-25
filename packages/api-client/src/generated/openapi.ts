@@ -6098,7 +6098,7 @@ export interface components {
             informational: boolean;
             /**
              * @description True on a line derived from a withheld answer; the client shows a generic "withheld" label. Absent otherwise.
-             * @enum {boolean}
+             * @constant
              */
             withheld?: true;
         };
