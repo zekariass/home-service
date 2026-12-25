@@ -3570,7 +3570,7 @@ export interface paths {
         };
         /**
          * List occurrences that need staffing or attention (staff)
-         * @description The assignment queue (Design §8.1, §8.3, §9.1; Plan P1.C2): the market's occurrences that are SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (and ARRIVED or IN_PROGRESS with an open or flagged HELPER slot) and start between `from` and `to` (local dates in each occurrence's time zone; default today to today plus 7 days, at most 31 days), whose staffing matches `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION). Occurrences of agreements that are not ACTIVE, TRIAL or NOTICE_PERIOD are listed only when they have a pending or ACCEPTED assignment, with AGREEMENT_NOT_ACTIVE or AGREEMENT_ENDED (Q18). ESCALATED ones first, then by `startsAt`. Each item shows its agreement's status, its slots, the earliest `respondBy` and its attention codes, but no customer name, address or contact. Filters are codes and IDs only. Sent with `Cache-Control: no-store`, like every other success response with a body in this module. Staff: `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         * @description The assignment queue (Design §8.1, §8.3, §9.1; Plan P1.C2): the market's occurrences that are SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (and ARRIVED or IN_PROGRESS with an open or flagged HELPER slot) and start between `from` and `to` (local dates in each occurrence's time zone; default today to today plus 7 days, at most 31 days), whose staffing matches `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, which leaves out an occurrence while a RUNNING or PAUSED automatic run covers every slot that is not FILLED and no FILLED slot shows an attention code: AUTOMATIC_RUN_ACTIVE lists it). Occurrences of agreements that are not ACTIVE, TRIAL or NOTICE_PERIOD are listed only when they have a pending or ACCEPTED assignment, with AGREEMENT_NOT_ACTIVE or AGREEMENT_ENDED (Q18). ESCALATED ones first, then by `startsAt`. Each item shows its agreement's status, its slots, the earliest `respondBy` and its attention codes, but no customer name, address or contact. Filters are codes and IDs only. Sent with `Cache-Control: no-store`, like every other success response with a body in this module. Staff: `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
          */
         get: operations["listAdminAssignmentQueue"];
         put?: never;
@@ -3617,7 +3617,7 @@ export interface paths {
         get?: never;
         /**
          * Set an occurrence's team slots (staff)
-         * @description Replaces the occurrence's team slots (Design §8.1 team jobs; Q3): exactly one LEAD and at most `maxTeamSize` slots in all (422 otherwise), each with an optional skill. A slot keeps its ID when it is sent with it; a slot sent without an ID is new; a slot left out is removed. A slot with a pending or ACCEPTED assignment cannot be removed or have its role or skill changed (409 `assignment-state-conflict`: cancel or release it first). Only while the occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE, or, for adding and changing HELPER slots only, ARRIVED or IN_PROGRESS (409 otherwise). An unknown slot ID is answered with 422 `unknown_slot`. Changes no price (Q3). Publishes `OccurrenceTeamChanged` and is recorded in the AuditLog. Staff: `assignment.manage-assignments` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         * @description Replaces the occurrence's team slots (Design §8.1 team jobs; Q3): exactly one LEAD and at most `maxTeamSize` slots in all (422 otherwise), each with an optional skill. A slot keeps its ID when it is sent with it; a slot sent without an ID is new; a slot left out is removed. A slot with a pending or ACCEPTED assignment cannot be removed or have its role or skill changed (409 `assignment-state-conflict`: cancel or release it first). Only while the occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE, or, for adding and changing HELPER slots only, ARRIVED or IN_PROGRESS (409 otherwise). An unknown slot ID is answered with 422 `unknown_slot`. While an automatic run is RUNNING or PAUSED on the occurrence, any change is answered with 409 `automatic-run-active` (take it over first; P1.C3-C Q9, Q13). Changes no price (Q3). Publishes `OccurrenceTeamChanged` and is recorded in the AuditLog. Staff: `assignment.manage-assignments` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
          */
         put: operations["replaceAdminStaffingSlots"];
         post?: never;
@@ -3641,7 +3641,7 @@ export interface paths {
         put?: never;
         /**
          * Assign a provider to a team slot (staff)
-         * @description Creates an assignment of `providerId` to `slotId` (Design §8.1: "assign a provider, or override a recommendation with a recorded reason"), in one of three modes: IDENTIFY_CANDIDATE (CANDIDATE_IDENTIFIED: the provider's time is held while staff call them), OFFER (AWAITING_RESPONSE, or OFFERED inside the quiet hours: the offer is sent with its response window, Q6) or RECORD_ACCEPTANCE (ACCEPTED: the provider already agreed by phone, SMS or in person; `response` says how and when). Every mode holds or commits the provider's time under the provider lock (409 `provider-hold-conflict` if it overlaps another hold or commitment, CONCURRENCY), evaluates and stores the pay shown (422 `pay_not_available`, Q9), and re-computes the provider's blockers, flags and rank for the slot on the server: any blocker is a 422 `provider_not_assignable` with one error per blocker; a flag, or a provider who is not RECOMMENDED, needs `override` (422 `override_reason_required` without it, whoever asks), and sending `override` needs `assignment.override-recommendations` (403 without it). An override on an enhanced-safeguarding service is maker-checker: the assignment is created CANDIDATE_IDENTIFIED whatever the mode, with an approval request (`override.approval`), and the mode is carried out by `offerAdminAssignment` or `recordAdminAssignmentResponse` once it is APPROVED. The slot must be OPEN (409 `assignment-state-conflict` when it is PENDING or FILLED: replace the provider with `replaceAdminAssignment`), and the occurrence SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (for a HELPER slot also ARRIVED or IN_PROGRESS), not ended; the agreement must be ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active`, Q18). RECORD_ACCEPTANCE of the LEAD makes the occurrence PROVIDER_CONFIRMED. The body's fields depend on `mode` (`alsoSms` only with OFFER, `response` only and always with RECORD_ACCEPTANCE; 400 otherwise). `lockVersion` is the staffing record's. Recorded in the AuditLog, with the override. The pay in the answer is withheld as PAY without `assignment.view-provider-pay` (Q19); sent with `Cache-Control: no-store`. Staff: `assignment.manage-assignments`, `assignment.view-assignments` and `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
+         * @description Creates an assignment of `providerId` to `slotId` (Design §8.1: "assign a provider, or override a recommendation with a recorded reason"), in one of three modes: IDENTIFY_CANDIDATE (CANDIDATE_IDENTIFIED: the provider's time is held while staff call them), OFFER (AWAITING_RESPONSE, or OFFERED inside the quiet hours: the offer is sent with its response window, Q6) or RECORD_ACCEPTANCE (ACCEPTED: the provider already agreed by phone, SMS or in person; `response` says how and when). Every mode holds or commits the provider's time under the provider lock (409 `provider-hold-conflict` if it overlaps another hold or commitment, CONCURRENCY), evaluates and stores the pay shown (422 `pay_not_available`, Q9), and re-computes the provider's blockers, flags and rank for the slot on the server: any blocker is a 422 `provider_not_assignable` with one error per blocker; a flag, or a provider who is not RECOMMENDED, needs `override` (422 `override_reason_required` without it, whoever asks), and sending `override` needs `assignment.override-recommendations` (403 without it). An override on an enhanced-safeguarding service is maker-checker: the assignment is created CANDIDATE_IDENTIFIED whatever the mode, with an approval request (`override.approval`), and the mode is carried out by `offerAdminAssignment` or `recordAdminAssignmentResponse` once it is APPROVED. The slot must be OPEN (409 `assignment-state-conflict` when it is PENDING or FILLED: replace the provider with `replaceAdminAssignment`), and the occurrence SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (for a HELPER slot also ARRIVED or IN_PROGRESS), not ended; the agreement must be ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active`, Q18). On a slot that a RUNNING or PAUSED automatic run covers, answered with 409 `automatic-run-active`: take it over first (`takeOverAdminAutomaticRun`, P1.C3-C Q9, Q13). RECORD_ACCEPTANCE of the LEAD makes the occurrence PROVIDER_CONFIRMED. The body's fields depend on `mode` (`alsoSms` only with OFFER, `response` only and always with RECORD_ACCEPTANCE; 400 otherwise). `lockVersion` is the staffing record's. Recorded in the AuditLog, with the override. The pay in the answer is withheld as PAY without `assignment.view-provider-pay` (Q19); sent with `Cache-Control: no-store`. Staff: `assignment.manage-assignments`, `assignment.view-assignments` and `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
          */
         post: operations["createAdminAssignment"];
         delete?: never;
@@ -3793,7 +3793,7 @@ export interface paths {
         put?: never;
         /**
          * Offer or assign a replacement for an accepted provider (staff)
-         * @description Creates a new assignment of `providerId` to the same slot, linked by `replacesAssignmentId`, while this ACCEPTED assignment keeps the slot until the replacement is accepted (Design §6.5 replacement flow; §8.1 reassignment). The modes, checks, override rules, pay and conflicts are those of `createAdminAssignment`. When the replacement is accepted (by the provider, or at once with RECORD_ACCEPTANCE), this assignment becomes RELEASED (reason REPLACED) first and the replacement ACCEPTED, in one transaction, and for the LEAD the occurrence stays PROVIDER_CONFIRMED (`replace-lead`, also from EN_ROUTE). If this assignment was released or withdrew before the replacement is accepted, the replacement's acceptance is a plain one (`confirm-provider` for the LEAD). If the replacement is declined, expires or is cancelled, nothing changes for this one. Only for an ACCEPTED assignment of an occurrence that is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (for a HELPER also ARRIVED or IN_PROGRESS), and a slot without another pending assignment (409 `assignment-state-conflict`); the same provider is 422 `provider_not_assignable` (ALREADY_ON_OCCURRENCE). The body's fields depend on `mode`, as for `createAdminAssignment` (400 otherwise). `lockVersion` is this assignment's. Recorded in the AuditLog. Pay withheld as PAY without `assignment.view-provider-pay`. Staff: `assignment.manage-assignments`, `assignment.view-assignments` and `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
+         * @description Creates a new assignment of `providerId` to the same slot, linked by `replacesAssignmentId`, while this ACCEPTED assignment keeps the slot until the replacement is accepted (Design §6.5 replacement flow; §8.1 reassignment). The modes, checks, override rules, pay and conflicts are those of `createAdminAssignment`. When the replacement is accepted (by the provider, or at once with RECORD_ACCEPTANCE), this assignment becomes RELEASED (reason REPLACED) first and the replacement ACCEPTED, in one transaction, and for the LEAD the occurrence stays PROVIDER_CONFIRMED (`replace-lead`, also from EN_ROUTE). If this assignment was released or withdrew before the replacement is accepted, the replacement's acceptance is a plain one (`confirm-provider` for the LEAD). If the replacement is declined, expires or is cancelled, nothing changes for this one. Only for an ACCEPTED assignment of an occurrence that is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (for a HELPER also ARRIVED or IN_PROGRESS), and a slot without another pending assignment (409 `assignment-state-conflict`); the same provider is 422 `provider_not_assignable` (ALREADY_ON_OCCURRENCE). On a slot that a RUNNING or PAUSED automatic run covers, answered with 409 `automatic-run-active` (P1.C3-C Q9, Q13). The body's fields depend on `mode`, as for `createAdminAssignment` (400 otherwise). `lockVersion` is this assignment's. Recorded in the AuditLog. Pay withheld as PAY without `assignment.view-provider-pay`. Staff: `assignment.manage-assignments`, `assignment.view-assignments` and `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
          */
         post: operations["replaceAdminAssignment"];
         delete?: never;
@@ -3818,6 +3818,244 @@ export interface paths {
         get: operations["getAdminProviderWorkSchedule"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/assignment-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the assignment settings in effect, with the effective mode of every service (staff)
+         * @description The market's assignment settings (Design §8.2, §9.1; file header, AUTOMATIC ASSIGNMENT): the version in effect and its content (market default and service settings), the EFFECTIVE mode and limits of every active service variant of the market with the reason (`effective`: MARKET_DEFAULT, SERVICE_SETTING, VARIANT_SETTING, NEW_SERVICE, or MANUAL_ENHANCED_TIER for a service whose risk tier is not in the market's `automaticAssignmentRiskTierCodes`, which is manual whatever is configured), the open draft and any published version not yet in effect, and the bounds a version must keep (`limitBounds`). Codes only: Admin shows the service and variant names from the catalogue (`getAdminCatalogueService`). A market without any published version has no `inEffect` and every service is NEW_SERVICE (MANUAL). The seeded version holds the launch defaults the owner decided (P1.C3-C Q1). Sent with `Cache-Control: no-store`. Staff: `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminAssignmentSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/assignment-settings/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List every version of the assignment settings (staff)
+         * @description Every version of the market's assignment settings, oldest first, in every status, without their content (read one version for it): the readable history of Design §5.6. Old versions stay readable for good. Sent with `Cache-Control: no-store`. Staff: `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminAssignmentSettingsVersions"];
+        put?: never;
+        /**
+         * Start the next version of the assignment settings as a draft (staff)
+         * @description Starts the next version of the market's assignment settings as a DRAFT, with the whole content (usually the version in effect, edited). The backend checks it against the catalogue and the bounds (422, each problem with its pointer: `unknown_service`, `unknown_variant`, `duplicate_service_setting` for two settings naming the same service and variant, `enhanced_tier_manual_only` for a mode other than MANUAL on a service, or one of its variants, whose risk tier is not in `automaticAssignmentRiskTierCodes` (D12, P1.C3-C Q3), `out_of_range` outside `limitBounds`). The settings have at most one open version: another draft is answered with 409 `config-version-conflict`. The `Idempotency-Key` makes a retry return the first answer instead of a 409. Nothing changes for assignment until a version is published. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-settings` and `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["createAdminAssignmentSettingsDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/assignment-settings/versions/{versionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The ID of one version of the market's assignment settings.
+                 * @example 0194a1b2-3c00-7d00-8e00-000000000f05
+                 */
+                versionId: components["parameters"]["AssignmentSettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one version of the assignment settings (staff)
+         * @description One version of the market's assignment settings, in any status, with its content and the effective mode and limits it gives each active service variant of the catalogue as it is now (`effective`; for a draft, a preview). Admin compares two versions by reading both. A version that is not one of the market's settings versions is answered with 404. Sent with `Cache-Control: no-store`. Staff: `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminAssignmentSettingsVersion"];
+        /**
+         * Replace the content of a draft of the assignment settings (staff)
+         * @description Replaces the whole content (and the change summary) of a DRAFT version, with the `lockVersion` the editor read: a stale one is answered with 409 `concurrent-change`, so two market managers never overwrite each other. A version that is not a draft is answered with 409 `config-version-state-conflict`, and content the backend refuses with 422 (as `createAdminAssignmentSettingsDraft`). Sent with `Cache-Control: no-store`. Staff: `assignment.manage-settings` and `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+         */
+        put: operations["updateAdminAssignmentSettingsDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/assignment-settings/versions/{versionId}/publication": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The ID of one version of the market's assignment settings.
+                 * @example 0194a1b2-3c00-7d00-8e00-000000000f05
+                 */
+                versionId: components["parameters"]["AssignmentSettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a draft of the assignment settings (staff)
+         * @description Publishes a DRAFT version, with the `lockVersion` the publisher read, in effect from `effectiveFrom` (in the future) or from now if it is left out (Design §5.6, §8.2: "changed by a market manager and recorded in the audit log"). A published version is never changed again; the one it supersedes stays readable. Publication is direct, the placeholder of P1.C3-C Q11 (an approval step can be added later without a breaking change), and recorded in the status history and the AuditLog (`config.version.published`). The content is checked again against the catalogue as it is then (422 as `createAdminAssignmentSettingsDraft`). From its effective time the new version decides the mode of every job that starts needing a provider and the response window of every new offer; runs already active keep their limits and re-check the mode before each offer (P1.C3-C Q6, Q8). A stale `lockVersion` is answered with 409 `concurrent-change`, a version that is not a draft with 409 `config-version-state-conflict`, and an `effectiveFrom` in the past with 422 `in_past`. Sent with `Cache-Control: no-store`. Staff: `assignment.publish-settings` and `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["publishAdminAssignmentSettingsVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/assignment-settings/versions/{versionId}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The ID of one version of the market's assignment settings.
+                 * @example 0194a1b2-3c00-7d00-8e00-000000000f05
+                 */
+                versionId: components["parameters"]["AssignmentSettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abandon a draft of the assignment settings (staff)
+         * @description Abandons a DRAFT version, with the `lockVersion` the editor read; it stays readable as DISCARDED, and a new draft can be started. Recorded in the status history. A stale `lockVersion` is answered with 409 `concurrent-change`, and a version that is not a draft with 409 `config-version-state-conflict`. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-settings` and `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["discardAdminAssignmentSettingsDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/automatic-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List automatic assignment runs (staff)
+         * @description The market's automatic runs (Design §8.2: "Staff see every automatic run in the assignment queue"; file header, AUTOMATIC ASSIGNMENT) whose occurrence starts between `from` and `to` (local dates in each occurrence's time zone; default today to today plus 7 days, at most 31 days), with the statuses in `status` (default RUNNING, PAUSED and HANDED_OVER), soonest `handOverAt` first. Each item shows the run's status, its current slot and role, how many candidates the slot has had of its limit, the open offer's `respondBy` and the hand-over time, but no customer data and no provider names (read one run for its steps). The queue and the staffing record also show each occurrence's run (`automaticRun`). Sent with `Cache-Control: no-store`. Staff: `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminAutomaticRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/automatic-runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
+                runId: components["parameters"]["AutomaticRunId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get an automatic run, with its steps and history (staff)
+         * @description One automatic run: the occurrence, the settings version and limits it uses, its slots in the order it fills them (LEAD first) with the candidates each has had, every step (who was offered the job and when, the response window, the outcome), what happens after the open offer (`outlook`), and its status history with the actor of each change (SYSTEM for the run's own steps; Design §8.2). The candidate facts of each step are withheld as CANDIDATE_DETAILS without `assignment.search-candidates` (P1.C3-C Q10). A run of another market is answered with 404. Sent with `Cache-Control: no-store`. Staff: `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminAutomaticRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/automatic-runs/{runId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
+                runId: components["parameters"]["AutomaticRunId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause an automatic run (staff)
+         * @description RUNNING to PAUSED (Design §8.2: "They can pause a run"), with the run's `lockVersion` and an optional reason code. The run makes no new offer; an open offer stays open and its answer counts; at `handOverAt`, or when the slot reaches its candidate limit, the paused run is handed over to staff as a running one would be. Resume it with `resumeAdminAutomaticRun` or take it over. A stale `lockVersion` (for example the run made an offer meanwhile) is answered with 409 `concurrent-change`, a run that is not RUNNING with 409 `assignment-state-conflict`. Recorded in the run's status history (actor STAFF) and the AuditLog. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["pauseAdminAutomaticRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/automatic-runs/{runId}/resumption": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
+                runId: components["parameters"]["AutomaticRunId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a paused automatic run (staff)
+         * @description PAUSED to RUNNING, with the run's `lockVersion` (Design §8.2 names pause and take-over; the owner decided that a paused run can be resumed, P1.C3-C Q7). The resume schedules the run's next step, with a timer key of its own (`automatic-run-step:<runId>:resume:<lockVersion>`) due at the resume's stored time, and never offers inline: the step handler offers the job to the next candidate if the current slot has no open offer. A resume that finds `handOverAt` passed, or the effective mode of the service no longer AUTOMATIC (a newer settings version, or a tier no longer allowed), applies the system's hand-over instead in the same transaction (HAND_OVER_TIME_REACHED, MODE_NOT_AUTOMATIC or MANUAL_ENHANCED_TIER; the history entry has actor SYSTEM, the AuditLog records the staff request) and is answered with 200 and the HANDED_OVER run, which staff then assign. A run that is not PAUSED is answered with 409 `assignment-state-conflict`, and a stale `lockVersion` with 409 `concurrent-change`. Recorded in the run's status history (actor STAFF for a resume; SYSTEM for the hand-over a late resume applies) and the AuditLog. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["resumeAdminAutomaticRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/automatic-runs/{runId}/take-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
+                runId: components["parameters"]["AutomaticRunId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take over an automatic run and assign by hand (staff)
+         * @description RUNNING or PAUSED to TAKEN_OVER (Design §8.2: "take it over and assign by hand at any time"), with the run's `lockVersion` and an optional reason code. The run makes no further offer: of a take-over and the run's next offer racing each other, one commits first, and if the offer does, the take-over is answered with 409 `concurrent-change` (reload, see the new open offer, and take over again); never both (file header, AUTOMATIC ASSIGNMENT, Concurrency). An open offer stays open (it may already be accepted in the app); staff see it on the staffing record and can cancel it (`cancelAdminAssignment`, P1.C3-C Q7). Staff then assign by hand (`createAdminAssignment`), which is no longer refused with `automatic-run-active`. A run that is not RUNNING or PAUSED is answered with 409 `assignment-state-conflict`. Recorded in the run's status history (actor STAFF) and the AuditLog. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["takeOverAdminAutomaticRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8077,10 +8315,10 @@ export interface components {
             recordedAt?: components["schemas"]["RecordedAt"];
         };
         /**
-         * @description UNSTAFFED: a slot is OPEN. AWAITING_RESPONSE: a slot is PENDING. ATTENTION: a slot has an attention code. STAFFED: every slot is FILLED without attention (for browsing).
+         * @description UNSTAFFED: a slot is OPEN. AWAITING_RESPONSE: a slot is PENDING. ATTENTION: a slot has an attention code. STAFFED: every slot is FILLED without attention (for browsing). AUTOMATIC_RUN_ACTIVE: an automatic run is RUNNING or PAUSED on the occurrence. AUTOMATIC_HANDED_OVER: a slot shows AUTOMATIC_RUN_HANDED_OVER (Design §8.3 "Automatic assignment handed over to staff"). Neither is in the default (UNSTAFFED, AWAITING_RESPONSE and ATTENTION), which also leaves out an occurrence while its active run covers every slot that is not FILLED and no FILLED slot shows an attention code (file header, ESCALATION AND THE QUEUE).
          * @enum {string}
          */
-        AssignmentQueueNeed: "UNSTAFFED" | "AWAITING_RESPONSE" | "ATTENTION" | "STAFFED";
+        AssignmentQueueNeed: "UNSTAFFED" | "AWAITING_RESPONSE" | "ATTENTION" | "STAFFED" | "AUTOMATIC_RUN_ACTIVE" | "AUTOMATIC_HANDED_OVER";
         /**
          * @description A team slot's status, derived from its assignments (file header, STATUS DOMAINS). OPEN: no pending and no ACCEPTED assignment. PENDING: a pending one. FILLED: an ACCEPTED one. ENDED: the occurrence was skipped, rescheduled or cancelled.
          * @enum {string}
@@ -8093,10 +8331,53 @@ export interface components {
             status: components["schemas"]["StaffingSlotStatus"];
         };
         /**
-         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a provider is still committed to a kept occurrence (Q18). EXTENSION_NOT_COVERED: an approved extension lengthened the visit, but an ACCEPTED provider's commitment could not be lengthened, because it would overlap their next block (file header, OCCURRENCE CHANGES, Q11). EXTENSION_OVER_WORK_LIMIT: the commitment was lengthened to the extended visit, and the provider is now over the day or week work limit (Q5, Q11).
+         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a provider is still committed to a kept occurrence (Q18). EXTENSION_NOT_COVERED: an approved extension lengthened the visit, but an ACCEPTED provider's commitment could not be lengthened, because it would overlap their next block (file header, OCCURRENCE CHANGES, Q11). EXTENSION_OVER_WORK_LIMIT: the commitment was lengthened to the extended visit, and the provider is now over the day or week work limit (Q5, Q11). AUTOMATIC_RUN_HANDED_OVER: the occurrence's automatic run handed the job to staff and this slot is still not FILLED (file header, AUTOMATIC ASSIGNMENT).
          * @enum {string}
          */
-        StaffingAttention: "LAST_OFFER_DECLINED" | "LAST_OFFER_EXPIRED" | "PROVIDER_WITHDREW" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_ON_LEAVE" | "PROVIDER_UNAVAILABLE" | "HOLD_CONVERSION_FAILED" | "OVERRIDE_APPROVAL_PENDING" | "OVERRIDE_APPROVAL_REJECTED" | "REPLACEMENT_DECLINED" | "OCCURRENCE_RETIMED" | "AGREEMENT_NOT_ACTIVE" | "AGREEMENT_ENDED" | "EXTENSION_NOT_COVERED" | "EXTENSION_OVER_WORK_LIMIT";
+        StaffingAttention: "LAST_OFFER_DECLINED" | "LAST_OFFER_EXPIRED" | "PROVIDER_WITHDREW" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_ON_LEAVE" | "PROVIDER_UNAVAILABLE" | "HOLD_CONVERSION_FAILED" | "OVERRIDE_APPROVAL_PENDING" | "OVERRIDE_APPROVAL_REJECTED" | "REPLACEMENT_DECLINED" | "OCCURRENCE_RETIMED" | "AGREEMENT_NOT_ACTIVE" | "AGREEMENT_ENDED" | "EXTENSION_NOT_COVERED" | "EXTENSION_OVER_WORK_LIMIT" | "AUTOMATIC_RUN_HANDED_OVER";
+        /**
+         * @description Where an automatic run is in its own lifecycle (file header, AUTOMATIC ASSIGNMENT). RUNNING: it offers the job to one candidate at a time. PAUSED: staff paused it; it makes no new offer, an open offer stays open. COMPLETED: every slot it covered was filled. HANDED_OVER: it handed the job to the assignment queue with an alert (candidate limit, hand-over time, no recommended candidate left, or the mode is no longer automatic). TAKEN_OVER: staff took it over to assign by hand. CANCELLED: the occurrence ended or was retimed, or its agreement stopped being active.
+         * @enum {string}
+         */
+        AutomaticRunStatus: "RUNNING" | "PAUSED" | "COMPLETED" | "HANDED_OVER" | "TAKEN_OVER" | "CANCELLED";
+        /**
+         * @description Why a run ended. COMPLETED: ALL_SLOTS_FILLED. HANDED_OVER: CANDIDATE_LIMIT_REACHED, HAND_OVER_TIME_REACHED (`handOverAt`, the earliest of the hand-over time, the offer cut-off and the escalation time, reached; no full response window left before it, P1.C3-C Q5; or an offer refused with `too_late_to_offer`), NO_RECOMMENDED_CANDIDATE, MODE_NOT_AUTOMATIC (a newer settings version made the service manual, P1.C3-C Q8), MANUAL_ENHANCED_TIER. TAKEN_OVER: TAKEN_OVER_BY_STAFF. CANCELLED: OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE.
+         * @enum {string}
+         */
+        AutomaticRunEndReason: "ALL_SLOTS_FILLED" | "CANDIDATE_LIMIT_REACHED" | "HAND_OVER_TIME_REACHED" | "NO_RECOMMENDED_CANDIDATE" | "MODE_NOT_AUTOMATIC" | "MANUAL_ENHANCED_TIER" | "TAKEN_OVER_BY_STAFF" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_NOT_ACTIVE";
+        /** @description How many candidates an automatic run offers a slot to before it hands the job to staff (Design §8.2). Within `limitBounds` (422 `out_of_range`). Launch default 3, decided by the owner (P1.C3-C Q1, Q4). */
+        CandidatesBeforeHandOver: number;
+        /** @description An occurrence's automatic run in brief, for the queue and the staffing record. */
+        AdminAutomaticRunSummary: {
+            /** Format: uuid */
+            runId: string;
+            status: components["schemas"]["AutomaticRunStatus"];
+            endReason?: components["schemas"]["AutomaticRunEndReason"];
+            /**
+             * Format: uuid
+             * @description The slot the run is filling, while it is RUNNING or PAUSED.
+             */
+            currentSlotId?: string;
+            currentRole?: components["schemas"]["AssignmentRole"];
+            /** @description Offers made for the current slot (or, once ended, for the last slot it worked on). */
+            candidatesTried: number;
+            candidateLimit: components["schemas"]["CandidatesBeforeHandOver"];
+            /**
+             * Format: date-time
+             * @description The `respondBy` of the run's open offer, if any.
+             */
+            openOfferRespondBy?: string;
+            /**
+             * Format: date-time
+             * @description The run's deadline: the earliest of `startsAt` minus its `handOverHoursBeforeVisit`, `startsAt` minus `offerResponseCutoffMinutesBeforeStart` and `startsAt` minus `unstaffedEscalationHoursBefore` (file header, AUTOMATIC ASSIGNMENT, Deadline).
+             */
+            handOverAt: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            endedAt?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
         /** @description An occurrence in the queue. No customer name, address or contact. */
         AdminAssignmentQueueItem: {
             /** Format: uuid */
@@ -8137,6 +8418,8 @@ export interface components {
             escalated: boolean;
             /** Format: date-time */
             escalatedAt?: string;
+            /** @description The occurrence's automatic run: the active one, or else the latest that ended. Absent when the occurrence never had one. */
+            automaticRun?: components["schemas"]["AdminAutomaticRunSummary"];
         };
         AdminAssignmentQueuePage: {
             items: components["schemas"]["AdminAssignmentQueueItem"][];
@@ -8175,6 +8458,11 @@ export interface components {
             endReason?: components["schemas"]["AssignmentEndReason"];
             /** Format: uuid */
             replacesAssignmentId?: string;
+            /**
+             * Format: uuid
+             * @description The automatic run that made this offer, if one did.
+             */
+            automaticRunId?: string;
             lockVersion: components["schemas"]["LockVersion"];
         };
         AdminStaffingSlot: {
@@ -8215,10 +8503,10 @@ export interface components {
             at: string;
         };
         /**
-         * @description A section left out because the caller lacks its permission. VETTING_DETAILS (`provider.view-vetting-details`): the `stage` of an eligibility reason that is a vetting check, and an `eligibleUntil` that rests on one (provider Q25). SERVICE_LOCATION (`booking.view-requests`): the map pin of the service address. PAY (`assignment.view-provider-pay`): the pay shown to the provider (Q19).
+         * @description A section left out because the caller lacks its permission. VETTING_DETAILS (`provider.view-vetting-details`): the `stage` of an eligibility reason that is a vetting check, and an `eligibleUntil` that rests on one (provider Q25). SERVICE_LOCATION (`booking.view-requests`): the map pin of the service address. PAY (`assignment.view-provider-pay`): the pay shown to the provider (Q19). CANDIDATE_DETAILS (`assignment.search-candidates`): the rank, score, distance and continuity of an automatic run's candidates (P1.C3-C Q10).
          * @enum {string}
          */
-        AssignmentWithheldSection: "VETTING_DETAILS" | "SERVICE_LOCATION" | "PAY";
+        AssignmentWithheldSection: "VETTING_DETAILS" | "SERVICE_LOCATION" | "PAY" | "CANDIDATE_DETAILS";
         /** @description Every section this response leaves out for the caller, whatever the record holds. Absent when nothing is withheld. */
         AssignmentWithheld: components["schemas"]["AssignmentWithheldSection"][];
         /** @description An occurrence's staffing record (file header, RECORDS). `lockVersion` changes with every change of its slots or any of its assignments. */
@@ -8261,6 +8549,8 @@ export interface components {
             escalatedAt?: string;
             /** @description On the agreement's first occurrence, what became of the booking hold (HOLDS). */
             holdConversion?: components["schemas"]["AdminHoldConversion"];
+            /** @description The occurrence's automatic run: the active one, or else the latest that ended (`getAdminAutomaticRun` for its steps). Absent when the occurrence never had one. */
+            automaticRun?: components["schemas"]["AdminAutomaticRunSummary"];
             withheld?: components["schemas"]["AssignmentWithheld"];
             lockVersion: components["schemas"]["LockVersion"];
         };
@@ -8511,7 +8801,7 @@ export interface components {
             actorType: components["schemas"]["AssignmentActorType"];
             /** Format: uuid */
             actorId?: string;
-            /** @description Where the change came from, for example `admin`, `provider-app`, `timer` or `event`. */
+            /** @description Where the change came from, for example `admin`, `provider-app`, `timer`, `event` or `automatic-run` (an offer of an automatic run, actor type SYSTEM). */
             source: string;
             reasonCode?: string;
         };
@@ -8533,7 +8823,7 @@ export interface components {
             mode: components["schemas"]["AssignmentMode"];
             /**
              * Format: uuid
-             * @description The staff user, or absent for a system conversion of a booking hold.
+             * @description The staff user, or absent when the system made it: a conversion of a booking hold, or an offer of an automatic run (`automaticRunId`).
              */
             createdBy?: string;
             /** Format: date-time */
@@ -8553,6 +8843,11 @@ export interface components {
             replacesAssignmentId?: string;
             /** Format: uuid */
             replacedByAssignmentId?: string;
+            /**
+             * Format: uuid
+             * @description The automatic run that made this offer, if one did (`getAdminAutomaticRun`).
+             */
+            automaticRunId?: string;
             ended?: components["schemas"]["AdminAssignmentEnd"];
             note?: components["schemas"]["AssignmentStaffNote"];
             /** @description Oldest first; starts with the creation. */
@@ -8887,6 +9182,396 @@ export interface components {
             /** Format: date */
             to: string;
             days: components["schemas"]["AdminWorkDay"][];
+        };
+        /** @description One version of the assignment settings, without its content. `lockVersion` changes with every edit of a draft; send it with the next change. */
+        AdminAssignmentSettingsVersionSummary: {
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+            /** @example assignment.settings/default/4 */
+            ref: string;
+            status: components["schemas"]["AdminConfigVersionStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Whether this is the version in effect now. */
+            inEffect: boolean;
+            /**
+             * Format: date-time
+             * @description When a published version takes, or took, effect (UTC). Absent before publication.
+             */
+            effectiveFrom?: string;
+            /** @description The maker's note on what changed. Never personal data. */
+            changeSummary?: string;
+            /** @description SHA-256 of the canonical content, which runs and audit entries record. */
+            contentHash: string;
+            /**
+             * Format: uuid
+             * @description The staff user who started it; absent for a version seeded by a migration.
+             */
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user who published it; absent for a seeded version and before publication.
+             */
+            publishedBy?: string;
+            /** Format: date-time */
+            publishedAt?: string;
+        };
+        /**
+         * @description Who picks the provider (Design §8.2 "assignment mode"; file header, AUTOMATIC ASSIGNMENT). MANUAL: an operations agent chooses from the ranked candidates and sends the offer. AUTOMATIC: the backend offers the job to the top recommended candidate, then the next, and hands it to staff at the configured limits. Not AssignmentMode, which is how staff create one assignment.
+         * @enum {string}
+         */
+        AssignmentModeSetting: "MANUAL" | "AUTOMATIC";
+        /** @description How many hours before the visit's start an automatic run hands the job to staff if no provider has accepted (Design §8.2 "the hand-over time before the visit"). Within `limitBounds`. Launch default 12, decided by the owner (P1.C3-C Q1, Q5). */
+        HandOverHoursBeforeVisit: number;
+        /** @description How long a provider has to answer an offer, staff or automatic (Design §7.2, §8.2, §8.3; `respondBy`, JOB OFFERS). Within `limitBounds`. Launch default 30, decided by the owner (P1.C3-C Q1). */
+        OfferResponseWindowMinutes: number;
+        /** @description The market default, the mode and limits of every service without a setting of its own that sets them. */
+        AssignmentMarketDefault: {
+            mode: components["schemas"]["AssignmentModeSetting"];
+            candidatesBeforeHandOver: components["schemas"]["CandidatesBeforeHandOver"];
+            handOverHoursBeforeVisit: components["schemas"]["HandOverHoursBeforeVisit"];
+            offerResponseWindowMinutes: components["schemas"]["OfferResponseWindowMinutes"];
+        };
+        /**
+         * @description A service or variant setting's mode. MARKET_DEFAULT: follow the service's setting (for a variant) or the market default. MANUAL or AUTOMATIC: override it. A service, or one of its variants, whose risk tier is not in `automaticAssignmentRiskTierCodes` must be MANUAL: MARKET_DEFAULT and AUTOMATIC are refused with 422 `enhanced_tier_manual_only` (P1.C3-C Q3).
+         * @enum {string}
+         */
+        ServiceAssignmentModeSetting: "MARKET_DEFAULT" | "MANUAL" | "AUTOMATIC";
+        /** @description A service's own setting (Design §8.2: "a service can override them"), for the whole service or, with `variantCode`, for one of its variants (P1.C3-C Q2). A variant's limit left out comes from its service's setting, then the market default; a service's from the market default. At most one setting per service and variant (422 `duplicate_service_setting`). */
+        AssignmentServiceSetting: {
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            mode: components["schemas"]["ServiceAssignmentModeSetting"];
+            candidatesBeforeHandOver?: components["schemas"]["CandidatesBeforeHandOver"];
+            handOverHoursBeforeVisit?: components["schemas"]["HandOverHoursBeforeVisit"];
+            offerResponseWindowMinutes?: components["schemas"]["OfferResponseWindowMinutes"];
+        };
+        /** @description The content of one version of the assignment settings (config type `assignment.settings`, key `default`). A variant it does not name is NEW_SERVICE (MANUAL), even when its service is named, so a version names every variant it decides (P1.C3 seeds every launch service and variant). */
+        AssignmentSettingsContent: {
+            /** @description Whether the values are illustrative placeholders (Design §5.2) rather than values the owner has set. The seeded version holds the owner-decided launch defaults (P1.C3-C Q1), so it is false there. Admin shows it. Only holders of `assignment.manage-settings` change it, in a draft; the publication's AuditLog entry records the content hash, so a change is audited. */
+            illustrative: boolean;
+            marketDefault: components["schemas"]["AssignmentMarketDefault"];
+            services: components["schemas"]["AssignmentServiceSetting"][];
+        };
+        /**
+         * @description Why a service variant has its effective mode, the first that applies (file header, AUTOMATIC ASSIGNMENT, EFFECTIVE MODE). MANUAL_ENHANCED_TIER: the service's risk tier is not in `automaticAssignmentRiskTierCodes` (the enhanced-safeguarding tier, a tier added later, an unknown code), so it is MANUAL whatever is configured. NEW_SERVICE: the version does not name this variant, even if it names its service, so it is MANUAL (Design §8.2: "A new service starts in manual mode until a market manager switches it"). VARIANT_SETTING: the variant's setting is MANUAL or AUTOMATIC. SERVICE_SETTING: the variant's setting is MARKET_DEFAULT and the service's setting is MANUAL or AUTOMATIC. MARKET_DEFAULT: both follow the market default.
+         * @enum {string}
+         */
+        AssignmentModeReason: "MANUAL_ENHANCED_TIER" | "VARIANT_SETTING" | "SERVICE_SETTING" | "MARKET_DEFAULT" | "NEW_SERVICE";
+        /** @description The three limits as they apply (effective values, or those a run stores when it starts). */
+        AssignmentLimits: {
+            candidatesBeforeHandOver: components["schemas"]["CandidatesBeforeHandOver"];
+            handOverHoursBeforeVisit: components["schemas"]["HandOverHoursBeforeVisit"];
+            offerResponseWindowMinutes: components["schemas"]["OfferResponseWindowMinutes"];
+        };
+        /** @description How one active service variant of the market is assigned under a settings version, worked out by the backend (file header, AUTOMATIC ASSIGNMENT, EFFECTIVE MODE). Clients display it and never work it out. */
+        AdminEffectiveAssignmentMode: {
+            serviceCode: components["schemas"]["Code"];
+            variantCode: components["schemas"]["Code"];
+            riskTierCode: components["schemas"]["Code"];
+            /** @description Whether the service's risk tier is outside the market's `automaticAssignmentRiskTierCodes` (the enhanced-safeguarding tier, a tier added later or an unknown code), so it is manual only (MANUAL_ENHANCED_TIER). */
+            enhancedTier: boolean;
+            /** @description The mode of this variant's own setting, if the version names the variant (so MARKET_DEFAULT for SERVICE_SETTING and MARKET_DEFAULT). Absent for NEW_SERVICE. */
+            configuredMode?: components["schemas"]["ServiceAssignmentModeSetting"];
+            effectiveMode: components["schemas"]["AssignmentModeSetting"];
+            reason: components["schemas"]["AssignmentModeReason"];
+            limits: components["schemas"]["AssignmentLimits"];
+        };
+        AssignmentLimitBound: {
+            minimum: number;
+            maximum: number;
+        };
+        /** @description The values a settings version may use, per market (422 `out_of_range` outside them), for Admin's controls. Launch bounds decided by the owner (P1.C3-C Q1): candidates 1 to 10, hours 1 to 72, minutes 5 to 240; `illustrative` is false for them. */
+        AssignmentLimitBounds: {
+            candidatesBeforeHandOver: components["schemas"]["AssignmentLimitBound"];
+            handOverHoursBeforeVisit: components["schemas"]["AssignmentLimitBound"];
+            offerResponseWindowMinutes: components["schemas"]["AssignmentLimitBound"];
+            illustrative: boolean;
+        };
+        /** @description The market's assignment settings now: the version in effect and its content, the effective mode of every active service variant, the open draft, published versions not yet in effect, and the bounds. */
+        AdminAssignmentSettings: {
+            /** @description The version in effect. Absent when the market has none (every service is then MANUAL). */
+            inEffect?: components["schemas"]["AdminAssignmentSettingsVersionSummary"];
+            /** @description The content of the version in effect. Absent with it. */
+            content?: components["schemas"]["AssignmentSettingsContent"];
+            /** @description Every active service variant of the market, in catalogue order, as it is assigned now. */
+            effective: components["schemas"]["AdminEffectiveAssignmentMode"][];
+            /** @description The open draft, if any (at most one). */
+            draft?: components["schemas"]["AdminAssignmentSettingsVersionSummary"];
+            /** @description Published versions that take effect later, soonest first. */
+            scheduled: components["schemas"]["AdminAssignmentSettingsVersionSummary"][];
+            limitBounds: components["schemas"]["AssignmentLimitBounds"];
+        };
+        AdminAssignmentSettingsVersionList: {
+            items: components["schemas"]["AdminAssignmentSettingsVersionSummary"][];
+        };
+        AdminAssignmentSettingsDraftInput: {
+            /** @description What changes, for the history. Never personal data. */
+            changeSummary?: string;
+            content: components["schemas"]["AssignmentSettingsContent"];
+        };
+        /** @description One version of the assignment settings (AdminAssignmentSettingsVersionSummary) with its content, and the effective mode and limits it gives every active service variant of the catalogue as it is now (for a draft, a preview of what publishing it would do). */
+        AdminAssignmentSettingsVersion: {
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+            /** @example assignment.settings/default/5 */
+            ref: string;
+            status: components["schemas"]["AdminConfigVersionStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            inEffect: boolean;
+            /** Format: date-time */
+            effectiveFrom?: string;
+            changeSummary?: string;
+            contentHash: string;
+            /** Format: uuid */
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: uuid */
+            publishedBy?: string;
+            /** Format: date-time */
+            publishedAt?: string;
+            content: components["schemas"]["AssignmentSettingsContent"];
+            effective: components["schemas"]["AdminEffectiveAssignmentMode"][];
+        };
+        AdminAssignmentSettingsDraftUpdate: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description What changes, for the history. Never personal data. */
+            changeSummary?: string;
+            content: components["schemas"]["AssignmentSettingsContent"];
+        };
+        AdminAssignmentSettingsPublication: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: date-time
+             * @description When it takes effect (UTC), in the future. Now if left out.
+             */
+            effectiveFrom?: string;
+        };
+        AdminAssignmentSettingsDiscard: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, for the status history. Never personal data. */
+            reason?: string;
+        };
+        /** @description A run in the list. No customer data and no provider names. */
+        AdminAutomaticRunListItem: {
+            /** Format: uuid */
+            runId: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            agreementReference: components["schemas"]["Reference"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode: components["schemas"]["Code"];
+            riskTierCode: components["schemas"]["Code"];
+            /** Format: date-time */
+            startsAt: string;
+            /** @example Africa/Addis_Ababa */
+            timeZone: string;
+            /** Format: uuid */
+            serviceZoneId?: string;
+            status: components["schemas"]["AutomaticRunStatus"];
+            endReason?: components["schemas"]["AutomaticRunEndReason"];
+            /** Format: uuid */
+            currentSlotId?: string;
+            currentRole?: components["schemas"]["AssignmentRole"];
+            candidatesTried: number;
+            candidateLimit: components["schemas"]["CandidatesBeforeHandOver"];
+            /** Format: date-time */
+            openOfferRespondBy?: string;
+            /**
+             * Format: date-time
+             * @description The run's deadline: the earliest of `startsAt` minus its `handOverHoursBeforeVisit`, `startsAt` minus `offerResponseCutoffMinutesBeforeStart` and `startsAt` minus `unstaffedEscalationHoursBefore` (file header, AUTOMATIC ASSIGNMENT, Deadline).
+             */
+            handOverAt: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            endedAt?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminAutomaticRunPage: {
+            items: components["schemas"]["AdminAutomaticRunListItem"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description One version of the assignment settings, as a run stores it (P0.20 ConfigVersionRef). */
+        AssignmentSettingsVersionRef: {
+            /** @example assignment.settings/default/4 */
+            ref: string;
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+        };
+        /**
+         * @description Why staff paused or took over a run, if they say. Internal, codes only. ILLUSTRATIVE list (P1.C3-C Q7).
+         * @enum {string}
+         */
+        AutomaticRunStaffReasonCode: "CUSTOMER_REQUEST" | "SPECIFIC_PROVIDER_NEEDED" | "TEAM_COMPOSITION" | "URGENT_VISIT" | "QUALITY_CONCERN" | "SAFETY_CONCERN" | "OTHER";
+        /** @description A slot the run covers, in the order it fills them (LEAD first): the slots OPEN when it started, plus a LEAD with the converted offer; a slot whose provider staff released has left it (P1.C3-C Q13). */
+        AdminAutomaticRunSlot: {
+            /** Format: uuid */
+            slotId: string;
+            role: components["schemas"]["AssignmentRole"];
+            slotStatus: components["schemas"]["StaffingSlotStatus"];
+            /** @description Offers the run has made for this slot, whatever their outcome (P1.C3-C Q4). */
+            candidatesTried: number;
+        };
+        /**
+         * @description AUTOMATIC_OFFER: the run chose the candidate and made the offer. CONVERTED_HOLD: the offer the booking hold's conversion made after payment, taken as the run's first LEAD step (HOLDS).
+         * @enum {string}
+         */
+        AutomaticRunStepOrigin: "AUTOMATIC_OFFER" | "CONVERTED_HOLD";
+        /**
+         * @description A step's outcome, derived from its assignment's status. OPEN: OFFERED or AWAITING_RESPONSE. ACCEPTED: accepted (also when the provider was later RELEASED). DECLINED. EXPIRED: no answer within the window. CANCELLED: withdrawn by staff or the system before an answer.
+         * @enum {string}
+         */
+        AutomaticRunStepOutcome: "OPEN" | "ACCEPTED" | "DECLINED" | "EXPIRED" | "CANCELLED";
+        /** @description The candidate facts when the run chose this provider, stored with the step and never recomputed (CANDIDATE SEARCH). Withheld as CANDIDATE_DETAILS without `assignment.search-candidates` (P1.C3-C Q10). */
+        AdminAutomaticRunCandidate: {
+            /** @description The provider's position by score in that moment's search for the slot, counting the providers this run had already offered the slot to as if they had no RESPONDED_BEFORE flag, so successive steps of a slot usually show 1, 2, 3. Always RECOMMENDED. */
+            rank: number;
+            score: number;
+            /** @description From the provider's search point, rounded up to `candidateDistanceRoundingMeters` (500, ILLUSTRATIVE, Q12), so Admin shows for example "2.5 km", never a finer distance. */
+            distanceMeters: number;
+            previousVisitsWithCustomer: number;
+            preferredByCustomer: boolean;
+        };
+        /** @description One offer the run made (Design §8.2, "who was offered the job and when, each response"). */
+        AdminAutomaticRunStep: {
+            stepNumber: number;
+            /** Format: uuid */
+            slotId: string;
+            role: components["schemas"]["AssignmentRole"];
+            origin: components["schemas"]["AutomaticRunStepOrigin"];
+            /** Format: uuid */
+            assignmentId: string;
+            /** Format: uuid */
+            providerId: string;
+            providerReference: components["schemas"]["Reference"];
+            /** @description The provider's display name, as the provider module publishes it. */
+            displayName: string;
+            assignmentStatus: components["schemas"]["AssignmentStatus"];
+            outcome: components["schemas"]["AutomaticRunStepOutcome"];
+            /** Format: date-time */
+            offeredAt: string;
+            /**
+             * Format: date-time
+             * @description Later than `offeredAt` for an offer made inside the quiet hours (Q6).
+             */
+            responseWindowOpensAt?: string;
+            /** Format: date-time */
+            respondBy: string;
+            /**
+             * Format: date-time
+             * @description When the provider answered, the window ended or the offer was cancelled. Absent while OPEN.
+             */
+            endedAt?: string;
+            candidate?: components["schemas"]["AdminAutomaticRunCandidate"];
+        };
+        /** @description What the run will do when the open offer ends, worked out by the backend; a hint for Admin, the run re-checks everything when it gets there. Present while an offer is open. */
+        AdminAutomaticRunOutlook: {
+            /**
+             * @description NEXT_SLOT: another covered slot is OPEN, which the run offers next. COMPLETE: every other covered slot is FILLED, so the run completes.
+             * @enum {string}
+             */
+            ifAccepted: "NEXT_SLOT" | "COMPLETE";
+            /**
+             * @description OFFER_NEXT_CANDIDATE, or HAND_OVER when the slot will have reached its candidate limit or no full response window fits before `handOverAt`. While PAUSED, OFFER_NEXT_CANDIDATE waits for a resume.
+             * @enum {string}
+             */
+            ifNotAccepted: "OFFER_NEXT_CANDIDATE" | "HAND_OVER";
+        };
+        /** @description One StatusHistory entry of the run. Codes and IDs only. */
+        AdminAutomaticRunHistoryEntry: {
+            from?: components["schemas"]["AutomaticRunStatus"];
+            to: components["schemas"]["AutomaticRunStatus"];
+            /** Format: date-time */
+            at: string;
+            actorType: components["schemas"]["AssignmentActorType"];
+            /**
+             * Format: uuid
+             * @description The staff user, for STAFF.
+             */
+            actorId?: string;
+            /** @description Where the change came from, for example `admin`, `timer`, `event` or `automatic-run`. */
+            source: string;
+            /** @description An AutomaticRunEndReason, or an AutomaticRunStaffReasonCode for a staff change. */
+            reasonCode?: string;
+        };
+        /** @description An automatic run as staff see it (file header, AUTOMATIC ASSIGNMENT). `lockVersion` changes with every run transition and every new step; send it to pause, resume or take over. Step candidate facts are withheld (listed in `withheld` as CANDIDATE_DETAILS) without `assignment.search-candidates`. */
+        AdminAutomaticRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            agreementReference: components["schemas"]["Reference"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode: components["schemas"]["Code"];
+            riskTierCode: components["schemas"]["Code"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @example Africa/Addis_Ababa */
+            timeZone: string;
+            /** Format: uuid */
+            serviceZoneId?: string;
+            status: components["schemas"]["AutomaticRunStatus"];
+            endReason?: components["schemas"]["AutomaticRunEndReason"];
+            settingsVersion: components["schemas"]["AssignmentSettingsVersionRef"];
+            limits: components["schemas"]["AssignmentLimits"];
+            /**
+             * Format: date-time
+             * @description The run's deadline: the earliest of `startsAt` minus its `handOverHoursBeforeVisit`, `startsAt` minus `offerResponseCutoffMinutesBeforeStart` and `startsAt` minus `unstaffedEscalationHoursBefore` (file header, AUTOMATIC ASSIGNMENT, Deadline).
+             */
+            handOverAt: string;
+            /** Format: date-time */
+            startedAt: string;
+            /**
+             * Format: date-time
+             * @description When it was last paused, while PAUSED.
+             */
+            pausedAt?: string;
+            /**
+             * Format: uuid
+             * @description The staff user who paused it, while PAUSED.
+             */
+            pausedBy?: string;
+            /** Format: date-time */
+            endedAt?: string;
+            /**
+             * Format: uuid
+             * @description The staff user who took it over; absent when the system ended it.
+             */
+            endedBy?: string;
+            /** @description The reason code of the last pause or the take-over, if given. */
+            staffReasonCode?: components["schemas"]["AutomaticRunStaffReasonCode"];
+            /** Format: uuid */
+            currentSlotId?: string;
+            slots: components["schemas"]["AdminAutomaticRunSlot"][];
+            /** @description Oldest first. */
+            steps: components["schemas"]["AdminAutomaticRunStep"][];
+            outlook?: components["schemas"]["AdminAutomaticRunOutlook"];
+            /** @description Oldest first; starts with the start (actor SYSTEM). */
+            history: components["schemas"]["AdminAutomaticRunHistoryEntry"][];
+            withheld?: components["schemas"]["AssignmentWithheld"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminAutomaticRunStaffActionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            reasonCode?: components["schemas"]["AutomaticRunStaffReasonCode"];
+        };
+        AdminAutomaticRunResumeInput: {
+            lockVersion: components["schemas"]["LockVersion"];
         };
         /**
          * @description A payment method's code in the market's configuration, as main's PaymentProperties validates it. Codes never change; clients show `names`. The fake gateway's `fake-wallet` and `fake-card` exist in local development and tests only.
@@ -10093,8 +10778,8 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description 409, with one of six problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:assignment-state-conflict`: the assignment's, slot's or occurrence's state does not allow this; retrying does not help. `urn:home-service:problem:provider-hold-conflict` (booking's): the provider's time overlaps another hold or commitment (Design §8.6). `urn:home-service:problem:override-approval-pending` and `urn:home-service:problem:override-approval-rejected`: an enhanced-tier override not approved. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
-        AssignmentConflict: {
+        /** @description 409 for the operations that create or replace assignments or change the slots, with one of seven problem types: AssignmentConflict's six and `automatic-run-active`. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:assignment-state-conflict`: the assignment's, slot's or occurrence's state does not allow this; retrying does not help. `urn:home-service:problem:provider-hold-conflict` (booking's): the provider's time overlaps another hold or commitment (Design §8.6). `urn:home-service:problem:override-approval-pending` and `urn:home-service:problem:override-approval-rejected`: an enhanced-tier override not approved. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. `urn:home-service:problem:automatic-run-active`: an automatic run is RUNNING or PAUSED on the occurrence and covers the slot, or the request changes the slots; take it over first (P1.C3-C Q9, Q13). */
+        StaffingWriteConflict: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];
                 [name: string]: unknown;
@@ -10129,6 +10814,46 @@ export interface components {
                  *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
                  *     }
                  */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409, with one of six problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:assignment-state-conflict`: the assignment's, slot's or occurrence's state does not allow this; retrying does not help. `urn:home-service:problem:provider-hold-conflict` (booking's): the provider's time overlaps another hold or commitment (Design §8.6). `urn:home-service:problem:override-approval-pending` and `urn:home-service:problem:override-approval-rejected`: an enhanced-tier override not approved. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
+        AssignmentConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409, with one of four problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the version at the same time; reload and retry. `urn:home-service:problem:config-version-state-conflict`: the version's status does not allow this, for example editing a published version; retrying does not help. `urn:home-service:problem:config-version-conflict`: the settings already have an open draft. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
+        AssignmentSettingsConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`, each with its JSON pointer into the body): `unknown_service`, `unknown_variant`, `duplicate_service_setting`, `enhanced_tier_manual_only` (a mode other than MANUAL on a service whose risk tier is not in `automaticAssignmentRiskTierCodes`), `out_of_range` (outside `limitBounds`) or `in_past` (an `effectiveFrom` in the past). Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
+        AssignmentSettingsInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 409, with one of two problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the run's `lockVersion` is stale, for example because the run made its next offer meanwhile; reload and retry. `urn:home-service:problem:assignment-state-conflict`: the run's status does not allow this (pausing a run that is not RUNNING, resuming one that is not PAUSED, acting on an ended run); retrying does not help. A late resume is not a conflict: it hands the run over (`resumeAdminAutomaticRun`). */
+        AutomaticRunConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -10504,7 +11229,7 @@ export interface components {
          * @example 2027-01-18
          */
         ToDate: string;
-        /** @description Only occurrences whose staffing is in one of these situations (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION). */
+        /** @description Only occurrences whose staffing is in one of these situations (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, leaving out an occurrence while an active automatic run covers every slot that needs staff, which AUTOMATIC_RUN_ACTIVE lists). */
         QueueNeedFilter: components["schemas"]["AssignmentQueueNeed"][];
         /** @description Only occurrences whose service address is in this city of the market (markets module's `listCities`). */
         StaffingCityFilter: string;
@@ -10512,6 +11237,17 @@ export interface components {
         StaffingServiceFilter: components["schemas"]["Code"];
         /** @description The occurrence's ID (scheduling module); its staffing record has the same ID. */
         StaffingOccurrenceId: string;
+        /**
+         * @description The ID of one version of the market's assignment settings.
+         * @example 0194a1b2-3c00-7d00-8e00-000000000f05
+         */
+        AssignmentSettingsVersionId: string;
+        /** @description Only runs in one of these statuses (default RUNNING, PAUSED and HANDED_OVER). */
+        AutomaticRunStatusFilter: components["schemas"]["AutomaticRunStatus"][];
+        /** @description Only the runs of this occurrence, latest first (its whole run history); the default date range and statuses then do not apply. */
+        AutomaticRunOccurrenceFilter: string;
+        /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
+        AutomaticRunId: string;
         /**
          * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
          * @example 192.0.2.10
@@ -19379,7 +20115,7 @@ export interface operations {
                  * @example 2027-01-18
                  */
                 to?: components["parameters"]["ToDate"];
-                /** @description Only occurrences whose staffing is in one of these situations (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION). */
+                /** @description Only occurrences whose staffing is in one of these situations (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, leaving out an occurrence while an active automatic run covers every slot that needs staff, which AUTOMATIC_RUN_ACTIVE lists). */
                 need?: components["parameters"]["QueueNeedFilter"];
                 /** @description Only occurrences whose service address is in this city of the market (markets module's `listCities`). */
                 cityId?: components["parameters"]["StaffingCityFilter"];
@@ -19487,7 +20223,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["AssignmentConflict"];
+            409: components["responses"]["StaffingWriteConflict"];
             422: components["responses"]["InvalidInput"];
         };
     };
@@ -19532,7 +20268,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["AssignmentConflict"];
+            409: components["responses"]["StaffingWriteConflict"];
             422: components["responses"]["AssignmentInvalidInput"];
         };
     };
@@ -19819,7 +20555,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["AssignmentConflict"];
+            409: components["responses"]["StaffingWriteConflict"];
             422: components["responses"]["AssignmentInvalidInput"];
         };
     };
@@ -19865,6 +20601,513 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getAdminAssignmentSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings in effect. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAssignmentSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listAdminAssignmentSettingsVersions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAssignmentSettingsVersionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAdminAssignmentSettingsDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminAssignmentSettingsDraftInput"];
+            };
+        };
+        responses: {
+            /** @description The new draft, with the effective modes it would give. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAssignmentSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["AssignmentSettingsConflict"];
+            422: components["responses"]["AssignmentSettingsInvalidInput"];
+        };
+    };
+    getAdminAssignmentSettingsVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The ID of one version of the market's assignment settings.
+                 * @example 0194a1b2-3c00-7d00-8e00-000000000f05
+                 */
+                versionId: components["parameters"]["AssignmentSettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAssignmentSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAdminAssignmentSettingsDraft: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The ID of one version of the market's assignment settings.
+                 * @example 0194a1b2-3c00-7d00-8e00-000000000f05
+                 */
+                versionId: components["parameters"]["AssignmentSettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminAssignmentSettingsDraftUpdate"];
+            };
+        };
+        responses: {
+            /** @description The draft, with its new `lockVersion`. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAssignmentSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AssignmentSettingsConflict"];
+            422: components["responses"]["AssignmentSettingsInvalidInput"];
+        };
+    };
+    publishAdminAssignmentSettingsVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The ID of one version of the market's assignment settings.
+                 * @example 0194a1b2-3c00-7d00-8e00-000000000f05
+                 */
+                versionId: components["parameters"]["AssignmentSettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminAssignmentSettingsPublication"];
+            };
+        };
+        responses: {
+            /** @description The published version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAssignmentSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AssignmentSettingsConflict"];
+            422: components["responses"]["AssignmentSettingsInvalidInput"];
+        };
+    };
+    discardAdminAssignmentSettingsDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The ID of one version of the market's assignment settings.
+                 * @example 0194a1b2-3c00-7d00-8e00-000000000f05
+                 */
+                versionId: components["parameters"]["AssignmentSettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "reason": "Started from the wrong version."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminAssignmentSettingsDiscard"];
+            };
+        };
+        responses: {
+            /** @description The discarded version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAssignmentSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AssignmentSettingsConflict"];
+            422: components["responses"]["AssignmentSettingsInvalidInput"];
+        };
+    };
+    listAdminAutomaticRuns: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The first local date of the range (the operation says its default and its time zone).
+                 * @example 2027-01-11
+                 */
+                from?: components["parameters"]["FromDate"];
+                /**
+                 * @description The last local date of the range, inclusive, on or after `from` and at most 31 days after it (400 otherwise).
+                 * @example 2027-01-18
+                 */
+                to?: components["parameters"]["ToDate"];
+                /** @description Only runs in one of these statuses (default RUNNING, PAUSED and HANDED_OVER). */
+                status?: components["parameters"]["AutomaticRunStatusFilter"];
+                /** @description Only occurrences of this service. */
+                serviceCode?: components["parameters"]["StaffingServiceFilter"];
+                /** @description Only the runs of this occurrence, latest first (its whole run history); the default date range and statuses then do not apply. */
+                occurrenceId?: components["parameters"]["AutomaticRunOccurrenceFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of runs. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAutomaticRunPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminAutomaticRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
+                runId: components["parameters"]["AutomaticRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAutomaticRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    pauseAdminAutomaticRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
+                runId: components["parameters"]["AutomaticRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "reasonCode": "CUSTOMER_REQUEST"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminAutomaticRunStaffActionInput"];
+            };
+        };
+        responses: {
+            /** @description The paused run. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAutomaticRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AutomaticRunConflict"];
+        };
+    };
+    resumeAdminAutomaticRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
+                runId: components["parameters"]["AutomaticRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 4
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminAutomaticRunResumeInput"];
+            };
+        };
+        responses: {
+            /** @description The run, RUNNING again, or HANDED_OVER when the resume found `handOverAt` passed or the mode no longer AUTOMATIC. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAutomaticRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AutomaticRunConflict"];
+        };
+    };
+    takeOverAdminAutomaticRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
+                runId: components["parameters"]["AutomaticRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "reasonCode": "SPECIFIC_PROVIDER_NEEDED"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminAutomaticRunStaffActionInput"];
+            };
+        };
+        responses: {
+            /** @description The run, TAKEN_OVER. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAutomaticRun"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AutomaticRunConflict"];
         };
     };
     listMarketPaymentMethods: {
