@@ -34,11 +34,17 @@ import com.homeservice.api.shared.money.Money;
  * one (P1.A1). {@code null} makes an agreement whose service location is unknown, like those made
  * before the snapshot existed: assignment can then neither search candidates for its occurrences
  * nor show job details.
+ * @param jobDetails what the job is, from the accepted offer and its request: the service and
+ * variant codes, the recipient's first name and the customer's notes, the agreement's job-details
+ * snapshot, which never changes afterwards (Plan P1.SL2). Scheduling adds the service's risk tier
+ * from the catalogue. Booking passes one (P1.A1, with {@link #withJobDetails}). {@code null} makes
+ * an agreement whose job details are unknown, like those made before the snapshot existed:
+ * assignment can then neither check eligibility for its occurrences nor show the job card.
  */
 public record NewAgreement(UUID offerId, int offerVersion, AgreementKind kind, UUID payerCustomerId,
 		UUID recipientCustomerId, @Nullable UUID businessAccountId, String policyKey, ZoneId serviceTimeZone,
 		ScheduleRule schedule, Money agreedPrice, @Nullable HolidayRule holidayRule,
-		@Nullable NewServiceLocation serviceLocation) {
+		@Nullable NewServiceLocation serviceLocation, @Nullable NewJobDetails jobDetails) {
 
 	/**
 	 * An agreement without a service-location snapshot. <b>Test-only</b>: it keeps the fixtures
@@ -53,7 +59,23 @@ public record NewAgreement(UUID offerId, int offerVersion, AgreementKind kind, U
 			UUID recipientCustomerId, @Nullable UUID businessAccountId, String policyKey, ZoneId serviceTimeZone,
 			ScheduleRule schedule, Money agreedPrice, @Nullable HolidayRule holidayRule) {
 		this(offerId, offerVersion, kind, payerCustomerId, recipientCustomerId, businessAccountId, policyKey,
-				serviceTimeZone, schedule, agreedPrice, holidayRule, null);
+				serviceTimeZone, schedule, agreedPrice, holidayRule, null, null);
+	}
+
+	/**
+	 * An agreement with a service-location snapshot but no job details (Plan P1.SL's form, before
+	 * P1.SL2). It keeps booking's call (P1.A1) compiling and working unchanged; booking moves to
+	 * passing job details by adding {@code .withJobDetails(new NewJobDetails(...))} to it, or with
+	 * the canonical constructor.
+	 * @deprecated pass job details: {@link #withJobDetails} or the canonical constructor
+	 */
+	@Deprecated
+	public NewAgreement(UUID offerId, int offerVersion, AgreementKind kind, UUID payerCustomerId,
+			UUID recipientCustomerId, @Nullable UUID businessAccountId, String policyKey, ZoneId serviceTimeZone,
+			ScheduleRule schedule, Money agreedPrice, @Nullable HolidayRule holidayRule,
+			@Nullable NewServiceLocation serviceLocation) {
+		this(offerId, offerVersion, kind, payerCustomerId, recipientCustomerId, businessAccountId, policyKey,
+				serviceTimeZone, schedule, agreedPrice, holidayRule, serviceLocation, null);
 	}
 
 	public NewAgreement {
@@ -71,6 +93,13 @@ public record NewAgreement(UUID offerId, int offerVersion, AgreementKind kind, U
 		if (agreedPrice.isNegative()) {
 			throw new IllegalArgumentException("The agreed price must not be negative: " + agreedPrice);
 		}
+	}
+
+	/** The same agreement with these job details (Plan P1.SL2), replacing any it had. */
+	public NewAgreement withJobDetails(@Nullable NewJobDetails details) {
+		return new NewAgreement(this.offerId, this.offerVersion, this.kind, this.payerCustomerId,
+				this.recipientCustomerId, this.businessAccountId, this.policyKey, this.serviceTimeZone, this.schedule,
+				this.agreedPrice, this.holidayRule, this.serviceLocation, details);
 	}
 
 	/**
