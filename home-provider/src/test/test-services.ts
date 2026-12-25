@@ -70,6 +70,40 @@ export const testMarkets = {
   ],
 };
 
+/** The catalogue's services (catalogue.yaml ServiceSummaryList). Fake and illustrative. */
+export const testServices = {
+  items: [
+    {
+      code: 'house-cleaning',
+      categoryCode: 'cleaning',
+      riskTier: 'standard',
+      models: ['ONE_TIME_VISIT', 'RECURRING_PLAN'],
+      illustrative: true,
+      texts: [
+        { language: 'am', name: 'የቤት ጽዳት', description: 'ለማሳያ የቀረበ አገልግሎት።' },
+        { language: 'en', name: 'House cleaning', description: 'Illustrative sample service.' },
+      ],
+    },
+  ],
+};
+
+/** Ethiopia's address fields (markets.yaml AddressSchema), as the seed has them. */
+export const testAddressSchema = {
+  fields: [
+    { key: 'location', inputType: 'LOCATION', required: true, maxLength: 64, labels: [{ language: 'en', text: 'Location' }, { language: 'am', text: 'አካባቢ' }] },
+    { key: 'house_number', inputType: 'TEXT', required: false, maxLength: 32, labels: [{ language: 'en', text: 'House number' }, { language: 'am', text: 'የቤት ቁጥር' }] },
+    { key: 'landmark', inputType: 'TEXT', required: false, maxLength: 200, labels: [{ language: 'en', text: 'Landmark' }, { language: 'am', text: 'መለያ ቦታ' }] },
+  ],
+};
+
+/** Public reference data the screens load, by path; undefined for anything else. */
+export function referenceAnswer(path: string): unknown {
+  if (path === '/api/v1/markets') return testMarkets;
+  if (path === '/api/v1/markets/ET/catalogue/services') return testServices;
+  if (path === '/api/v1/markets/ET/address-schema') return testAddressSchema;
+  return undefined;
+}
+
 /** A minimal fetch Response, independent of the test environment's fetch implementation. */
 export function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   const lower = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
@@ -84,9 +118,9 @@ export function jsonResponse(status: number, body: unknown, headers: Record<stri
 /** Answers the reference-data path the shell reads (the markets list), like the contract mock does. */
 export function referenceDataFetch(): jest.Mock {
   return jest.fn(async (url: string) => {
-    const path = new URL(url).pathname;
-    if (path === '/api/v1/markets') {
-      return jsonResponse(200, testMarkets);
+    const answer = referenceAnswer(new URL(url).pathname);
+    if (answer !== undefined) {
+      return jsonResponse(200, answer);
     }
     return jsonResponse(404, { title: 'Not Found', status: 404 });
   });

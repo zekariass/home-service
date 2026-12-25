@@ -1,6 +1,6 @@
 // Root layout: loads the fonts, the language and the session while the splash screen shows,
-// then the navigation shell. Signed out: welcome and sign-in. Signed in: the tabs. The market
-// screen is open to both (it is public reference data).
+// then the navigation shell. Signed out: welcome and sign-in. Signed in: the tabs, a job offer
+// and a job. The market screen is open to both (it is public reference data).
 import { color } from '@home-service/design-tokens';
 import type { Locale } from '@home-service/i18n';
 import { useFonts } from 'expo-font';
@@ -10,6 +10,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 
 import { LocaleProvider } from '@/i18n/locale';
+import { JobsProvider } from '@/jobs/jobs-context';
 import { DEFAULT_LOCALE, loadLocale, saveLocale } from '@/preferences/preferences';
 import { ServicesProvider, useServices, type AppServices } from '@/services/app-services';
 import { createDeviceServices } from '@/services/device-services';
@@ -76,7 +77,9 @@ function Shell({ boot }: { readonly boot: Boot }) {
       <SessionProvider initial={boot.session}>
         {/* Light mode only: the design defines no dark mode (design-tokens README, Known gaps). */}
         <StatusBar style="dark" />
-        <Navigator />
+        <JobsProvider>
+          <Navigator />
+        </JobsProvider>
       </SessionProvider>
     </LocaleProvider>
   );
@@ -89,6 +92,8 @@ function Navigator() {
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg.canvas } }}>
       <Stack.Protected guard={signedIn} redirectTo="welcome">
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="offers/[assignmentId]" />
+        <Stack.Screen name="jobs/[assignmentId]" />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn} redirectTo="(tabs)">
         <Stack.Screen name="welcome" />

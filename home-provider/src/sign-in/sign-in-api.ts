@@ -62,7 +62,7 @@ function common(error: unknown): SignInProblem {
   return { kind: 'message', key: 'errors.generic' };
 }
 
-/** A failure to send a code . */
+/** A failure to send a code. */
 export function codeRequestProblem(error: unknown): SignInProblem {
   if (error instanceof ApiError && error.kind === 'http') {
     if (error.status === 400) {
@@ -76,7 +76,7 @@ export function codeRequestProblem(error: unknown): SignInProblem {
   return common(error);
 }
 
-/** A failure to verify a code . */
+/** A failure to verify a code. */
 export function verificationProblem(error: unknown): SignInProblem {
   if (error instanceof ApiError && error.kind === 'http') {
     // Wrong, expired or used: the contract does not say which, and neither does the app.
