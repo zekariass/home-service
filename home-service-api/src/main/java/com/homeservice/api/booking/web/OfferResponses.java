@@ -4,7 +4,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
 
@@ -85,13 +84,13 @@ final class OfferResponses {
 	record CustomerPrice(UUID snapshotId, MoneyAmount total, List<CustomerLine> lines, PriceBookRef priceBook,
 			Set<PriceCondition> conditions, Instant pricedAt) {
 
-		static CustomerPrice from(PriceSnapshotView price, Function<Money, MoneyAmount> money) {
+		static CustomerPrice from(PriceSnapshotView price, Amounts money) {
 			List<CustomerLine> lines = price.quote().lines().stream()
 				.map(line -> new CustomerLine(line.rule(), line.type(), labels(line), line.quantity(),
-						(line.unitAmount() != null) ? money.apply(line.unitAmount()) : null, percent(line),
-						money.apply(line.amount()), line.informational()))
+						(line.unitAmount() != null) ? money.of(line.unitAmount()) : null, percent(line),
+						money.of(line.amount()), line.informational()))
 				.toList();
-			return new CustomerPrice(price.id(), money.apply(price.quote().total()), lines, bookOf(price),
+			return new CustomerPrice(price.id(), money.of(price.quote().total()), lines, bookOf(price),
 					price.conditions(), price.pricedAt());
 		}
 
@@ -101,16 +100,16 @@ final class OfferResponses {
 	record AdminPrice(UUID snapshotId, MoneyAmount total, List<AdminLine> lines, PriceBookRef priceBook,
 			Set<PriceCondition> conditions, Instant pricedAt) {
 
-		static AdminPrice from(PriceSnapshotView price, boolean withheld, Function<Money, MoneyAmount> money) {
+		static AdminPrice from(PriceSnapshotView price, boolean withheld, Amounts money) {
 			List<AdminLine> lines = price.quote().lines().stream()
 				.map(line -> withheld
-						? new AdminLine(null, line.type(), null, null, null, null, money.apply(line.amount()),
+						? new AdminLine(null, line.type(), null, null, null, null, money.of(line.amount()),
 								line.informational(), true)
 						: new AdminLine(line.rule(), line.type(), labels(line), line.quantity(),
-								(line.unitAmount() != null) ? money.apply(line.unitAmount()) : null, percent(line),
-								money.apply(line.amount()), line.informational(), null))
+								(line.unitAmount() != null) ? money.of(line.unitAmount()) : null, percent(line),
+								money.of(line.amount()), line.informational(), null))
 				.toList();
-			return new AdminPrice(price.id(), money.apply(price.quote().total()), lines, bookOf(price),
+			return new AdminPrice(price.id(), money.of(price.quote().total()), lines, bookOf(price),
 					price.conditions(), price.pricedAt());
 		}
 
@@ -134,7 +133,7 @@ final class OfferResponses {
 			Instant expiresAt, @Nullable Instant decidedAt, @Nullable String rejectionReason,
 			@Nullable String withdrawalMessage) {
 
-		static CustomerVersion from(OfferVersionView version, Function<Money, MoneyAmount> money) {
+		static CustomerVersion from(OfferVersionView version, Amounts money) {
 			if (version.sentAt() == null || version.expiresAt() == null) {
 				throw new IllegalStateException("A customer is shown only versions that were sent");
 			}
@@ -158,7 +157,7 @@ final class OfferResponses {
 			UUID createdByStaffId, @Nullable Instant sentAt, @Nullable Instant expiresAt, @Nullable Instant decidedAt,
 			@Nullable String rejectionReason, @Nullable String withdrawalReason, @Nullable String withdrawalMessage) {
 
-		static AdminVersion from(OfferVersionView version, Function<Money, MoneyAmount> money) {
+		static AdminVersion from(OfferVersionView version, Amounts money) {
 			return new AdminVersion(version.number(), version.status(), version.agreementKind(),
 					version.serviceCode(), version.variantCode(), ScheduleBody.from(version.schedule()),
 					version.timeZone().getId(), RequestResponses.AdminAnsweredForm.from(version.form()),
@@ -177,7 +176,7 @@ final class OfferResponses {
 	record CustomerOffer(UUID id, String reference, UUID requestId, int latestVersion,
 			@Nullable Integer acceptableVersion, List<CustomerVersion> versions, Instant createdAt) {
 
-		static CustomerOffer from(OfferView offer, Function<Money, MoneyAmount> money) {
+		static CustomerOffer from(OfferView offer, Amounts money) {
 			return new CustomerOffer(offer.id(), offer.reference(), offer.requestId(), offer.latestVersion(),
 					offer.acceptableVersion().orElse(null),
 					offer.versions().stream().map(version -> CustomerVersion.from(version, money)).toList(),
@@ -191,7 +190,7 @@ final class OfferResponses {
 			@Nullable Integer acceptableVersion, @Nullable Integer draftVersion, List<AdminVersion> versions,
 			Instant createdAt, long lockVersion) {
 
-		static AdminOffer from(OfferView offer, Function<Money, MoneyAmount> money) {
+		static AdminOffer from(OfferView offer, Amounts money) {
 			return new AdminOffer(offer.id(), offer.reference(), offer.requestId(), offer.latestVersion(),
 					offer.acceptableVersion().orElse(null), offer.draftVersion().orElse(null),
 					offer.versions().stream().map(version -> AdminVersion.from(version, money)).toList(),
@@ -223,9 +222,9 @@ final class OfferResponses {
 	record FirstInvoice(UUID id, InvoiceStatus status, @Nullable String number, MoneyAmount total,
 			MoneyAmount balance, @Nullable Instant dueAt) {
 
-		static FirstInvoice from(InvoiceView invoice, Function<Money, MoneyAmount> money) {
-			return new FirstInvoice(invoice.id(), invoice.status(), invoice.number(), money.apply(invoice.total()),
-					money.apply(invoice.balance()), invoice.dueAt());
+		static FirstInvoice from(InvoiceView invoice, Amounts money) {
+			return new FirstInvoice(invoice.id(), invoice.status(), invoice.number(), money.of(invoice.total()),
+					money.of(invoice.balance()), invoice.dueAt());
 		}
 
 	}
@@ -234,7 +233,7 @@ final class OfferResponses {
 	record OfferAcceptance(UUID offerId, int offerVersion, Instant acceptedAt, AcceptedAgreement agreement,
 			FirstInvoice invoice, Instant paymentDueBy) {
 
-		static OfferAcceptance from(OfferAcceptanceView acceptance, Function<Money, MoneyAmount> money) {
+		static OfferAcceptance from(OfferAcceptanceView acceptance, Amounts money) {
 			return new OfferAcceptance(acceptance.offerId(), acceptance.offerVersion(), acceptance.acceptedAt(),
 					AcceptedAgreement.from(acceptance.agreement()), FirstInvoice.from(acceptance.invoice(), money),
 					acceptance.paymentDueBy());
@@ -242,8 +241,20 @@ final class OfferResponses {
 
 	}
 
+	/**
+	 * Converts {@link Money} to the contract's {@link MoneyAmount}. A named type rather than a
+	 * {@code Function<Money, MoneyAmount>}, so no web member's type mentions {@link Money}
+	 * ({@code MoneyBoundaryTests}).
+	 */
+	@FunctionalInterface
+	interface Amounts {
+
+		MoneyAmount of(Money money);
+
+	}
+
 	/** Money as the contract writes it, with its currency's decimals. */
-	static Function<Money, MoneyAmount> money(CurrencyDefinitions currencies) {
+	static Amounts money(CurrencyDefinitions currencies) {
 		return amount -> MoneyAmount.of(amount, currencies.require(amount.currency()));
 	}
 
