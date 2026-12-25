@@ -28,11 +28,11 @@ Run from the repository root:
 |---|---|
 | `npm run admin` | Dev server on http://localhost:3001 (`next dev`, listening on 127.0.0.1 only), with the development sign-in placeholder |
 | `npm run admin:build` | Production build. It needs no running API: every page renders at request time. |
-| `node home-admin/scripts/smoke-production.mjs` | After a build: `next start` on a free port and the checks CI runs on it (no development sign-in, security headers) |
+| `node home-admin/scripts/smoke-production.mjs` | After a build: `next start` on free ports and the checks CI runs on it (no development sign-in, security headers, posts without the console's origin refused on every path, no start without `HOME_ADMIN_ORIGIN`) |
 | `npm run admin:lint` / `admin:typecheck` / `admin:test` | ESLint; `next typegen` then `tsc --noEmit`; Vitest unit and component tests |
 | `node home-admin/scripts/check-navigation-append-only.mjs origin/main` | The append-only check CI runs on the navigation registry (exit 2 if the base is not a commit) |
 
-Copy `.env.example` to `.env.local` for `HOME_SERVICE_API_BASE_URL`. Without the API, point it at the contract mock (`npm run contract:mock`, port 4010).
+Copy `.env.example` to `.env.local` for `HOME_SERVICE_API_BASE_URL` (and, for a production server, `HOME_ADMIN_ORIGIN`). Without the API, point it at the contract mock (`npm run contract:mock`, port 4010).
 
 ## Layout of the app
 
@@ -43,12 +43,15 @@ app/(console)/<feature>/       one route folder per feature (AGENTS.md §3), e.g
 app/(console)/error.tsx        error boundary of the console's pages: the error state with a retry
 app/sign-in/                   the sign-in placeholder
 app/actions.ts                 server actions: market switch, language switch, sign-in and sign-out
+proxy.ts                       runs on every path: refuses a post that does not come from HOME_ADMIN_ORIGIN (CSRF)
+instrumentation.ts             start-up check: a production server without HOME_ADMIN_ORIGIN does not start
 features/<feature>/            the feature's views and data loading, kept free of Next.js request APIs so tests render them
 lib/navigation/                the navigation registry and the role filter
 lib/session/                   who is signed in (today only the development placeholder)
 lib/api/                       the API base URL and the typed client (X-Market)
 lib/market/                    the selected market
-lib/runtime/                   the build and run-time environment rules (development build, run-time variables)
+lib/runtime/                   the build and run-time environment rules (development build, run-time variables), the start-up check
+lib/security/                  the origin allowed to post, and sameOriginAction, which wraps every server action
 components/                    shell, states (empty, error, loading) and icons from the design
 ```
 
@@ -69,7 +72,11 @@ components/                    shell, states (empty, error, loading) and icons f
   3. a request addressed to the loopback interface (Host `localhost`, `127.0.0.1` or `[::1]`). `npm run admin` also listens on 127.0.0.1 only.
 
   A production build shows "Staff sign-in is not available yet"; the CI smoke test (`scripts/smoke-production.mjs`) starts it with the variable set and checks over HTTP that the form is absent, that a hand-made call of the sign-in action sets no cookie, and that a forged session cookie is not read. When the staff part of P0.12 lands, replace the placeholder: the real session keeps its tokens server-side (httpOnly, `Secure` cookies with the `__Host-` prefix and `SameSite=Strict`, set by a server action or route handler, never `localStorage`), and `permissionsInMarket` calls `GET /api/v1/auth/me` with the market's `X-Market` header.
-- **Server-only modules.** `lib/session`, `lib/api`, `lib/market/server.ts`, `lib/i18n/server.ts` and `lib/runtime` start with `import "server-only"`, so importing one into a client component fails the build. Vitest maps `server-only` to Next.js's empty server copy.
+- **Server-only modules.** `lib/session`, `lib/api`, `lib/market/server.ts`, `lib/i18n/server.ts`, `lib/runtime` and `lib/security` start with `import "server-only"`, so importing one into a client component fails the build. Vitest maps `server-only` to Next.js's empty server copy.
+- **CSRF: posts only from the console's own origin (H-5).** Every mutation is a server action, and a server action runs on whatever path it is posted to, a static file's included. Next.js refuses an action whose Origin names another host, but lets one without an Origin through (docs: `serverActions.allowedOrigins`). The console therefore checks every post twice, with the website's rule (W1a):
+  1. `proxy.ts` runs on **every** path (matcher `/:path*`) and answers 403 to every request other than GET, HEAD and OPTIONS whose `Origin` is missing, `null` or not exactly `HOME_ADMIN_ORIGIN` (scheme, host and port), or whose `Sec-Fetch-Site` is `cross-site`. Only after that, a non-GET request to a static path (`/_next/`, `/icons/`, `/favicon.ico`) gets 405. It does nothing else: the session, permission and market checks stay in the pages and actions.
+  2. Every exported server action is wrapped in `sameOriginAction` (`lib/security/server-action.ts`), which repeats the check from the request's own headers and throws `CrossOriginActionError` before the action runs. A new action is written `export const doThing = sameOriginAction(async function doThing(...) { ... });`; `test/server-actions.test.ts` fails for a `"use server"` file that exports anything else (types aside), and for an inline `"use server"`.
+  `HOME_ADMIN_ORIGIN` (`lib/security/origin.ts`) is read at run time. A production build requires it and fails closed: `instrumentation.ts` stops the server at start-up without a valid one, and should it run anyway, every post is refused. Only a development build (`next dev`) without it compares the Origin's host with the request's Host, so `npm run admin` works on `localhost:3001` and `127.0.0.1:3001` alike. The smoke test checks all of this against the production build. Staff sign-in (D5) must not go live without it.
 - **Security headers.** `next.config.ts` sends, on every route, `Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, and no `X-Powered-By`. A full CSP with nonces for scripts and styles is a follow-up.
 - **Market switcher.** The design's Market chip, with a native select over it. The active markets come from `GET /api/v1/markets`, fetched without `X-Market` because it is platform-wide reference data. The choice is stored in an httpOnly cookie, validated against that list on every request and in the server action, and sent as `X-Market` on market-scoped calls (`apiForSelectedMarket`). `X-Market` is provisional in the contract; the identity module now checks staff permissions in the market it names.
 - **API calls from the server only.** Server components and server actions call `HOME_SERVICE_API_BASE_URL` with `cache: "no-store"`. The base URL is not a `NEXT_PUBLIC_` variable and never reaches the browser. `lib/api/client.ts` types requests and responses from `@home-service/api-client`; a shared runtime client (with authentication) is a later task.
@@ -80,4 +87,4 @@ components/                    shell, states (empty, error, loading) and icons f
 
 ## Tests
 
-Vitest in Node (`vitest.config.mts`). Components render with `react-dom/server`, so feature views must be plain components that take their data as props; the page component does the request-time work (cookies, session) and passes it in. Mock the API by passing an `ApiClient` or a `fetch` to `createApiClient`. `test/session.test.tsx` shows how to run the real session gate and page guards: it mocks `next/headers`, `next/navigation` (a `redirect` that throws) and the registry, and stubs the environment with `vi.stubEnv`. What only the production build can show is in the smoke test.
+Vitest in Node (`vitest.config.mts`). Components render with `react-dom/server`, so feature views must be plain components that take their data as props; the page component does the request-time work (cookies, session) and passes it in. Mock the API by passing an `ApiClient` or a `fetch` to `createApiClient`. `test/session.test.tsx` shows how to run the real session gate and page guards: it mocks `next/headers`, `next/navigation` (a `redirect` that throws) and the registry, and stubs the environment with `vi.stubEnv`. Tests that call server actions give the mocked `headers()` an `Origin` that matches the Host (`http://localhost:3001`), as the console's own page sends it; without one, `sameOriginAction` refuses the call. What only the production build can show is in the smoke test.

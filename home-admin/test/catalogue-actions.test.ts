@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PERMISSIONS } from "@/features/catalogue/access";
 import { MADE_VERSIONS_COOKIE, madeVersionIds } from "@/features/catalogue/made-versions";
 import { planAttempt, retryOwed, type ActionOutcome, type Attempt } from "@/features/catalogue/outcome";
+import { CrossOriginActionError } from "@/lib/security/server-action";
 import { DEVELOPMENT_SESSION_COOKIE, encodeDevelopmentSession } from "@/lib/session/development-session";
 
 import { BASE, content, fakeFetch, FINGERPRINT, PRICE_BOOK_PATH, SERVICE_CODE, SUBMISSION_ID, V2_ID, version } from "./catalogue-fixtures";
@@ -10,6 +11,8 @@ import { BASE, content, fakeFetch, FINGERPRINT, PRICE_BOOK_PATH, SERVICE_CODE, S
 // The request the server actions see (as in test/session.test.tsx): next/headers, next/navigation
 // and next/cache are replaced by this fake, so the real session gate, context and checks run.
 const request = vi.hoisted(() => ({
+  /** The request headers: by default a post from the console's own page (`next dev`, no HOME_ADMIN_ORIGIN). */
+  headers: {} as Record<string, string>,
   cookies: new Map<string, string>(),
   refreshed: 0,
   fetch: null as null | typeof globalThis.fetch,
@@ -24,7 +27,7 @@ class Redirect extends Error {
 }
 
 vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ host: "localhost:3001" }),
+  headers: async () => new Headers(request.headers),
   cookies: async () => ({
     get: (name: string) => (request.cookies.has(name) ? { name, value: request.cookies.get(name)! } : undefined),
     set: (name: string, value: string) => {
@@ -116,6 +119,7 @@ beforeEach(() => {
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("HOME_ADMIN_DEVELOPMENT_SIGN_IN", "enabled");
   vi.stubEnv("HOME_SERVICE_API_BASE_URL", BASE);
+  request.headers = { host: "localhost:3001", origin: "http://localhost:3001" };
   request.cookies.clear();
   request.refreshed = 0;
   request.marketsDown = false;
@@ -127,6 +131,24 @@ afterEach(() => {
 });
 
 describe("Catalogue server actions", () => {
+  // H-5: a post that does not come from the console's own page runs nothing, whatever the session.
+  const FOREIGN: [string, Record<string, string>][] = [
+    ["no Origin", { host: "localhost:3001" }],
+    ['the "null" Origin', { host: "localhost:3001", origin: "null" }],
+    ["another origin", { host: "localhost:3001", origin: "https://evil.test" }],
+    ["another port", { host: "localhost:3001", origin: "http://localhost:3000" }],
+  ];
+  describe.each(FOREIGN)("with %s", (_name, values) => {
+    it.each(CASES)("$name throws and calls nothing", async ({ name, form }) => {
+      const calls = api(200, version());
+      signIn(ALL);
+      request.headers = values;
+      await expect(call(name, form)).rejects.toThrow(CrossOriginActionError);
+      expect(calls).toHaveLength(0);
+      expect(request.refreshed).toBe(0);
+    });
+  });
+
   it.each(CASES)("$name without its permission is refused as forbidden and sends nothing", async ({ name, needs, form }) => {
     const calls = api(200, version());
     signIn(ALL.filter((code) => code !== needs));

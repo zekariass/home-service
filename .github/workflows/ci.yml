@@ -154,8 +154,10 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build -w home-admin
       - name: Production smoke test
-        # next start on a free port: no development sign-in form, the sign-in action sets no
-        # cookie, a forged session cookie is not read, and the security headers are sent.
+        # next start on free ports against a fake API: no development sign-in form, the sign-in
+        # action sets no cookie, a forged session cookie is not read, the security headers are sent,
+        # actions posted without the console's origin get 403 on every path and call no API, and a
+        # server without HOME_ADMIN_ORIGIN does not start. The smoke test sets the origin itself.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 3
         run: node home-admin/scripts/smoke-production.mjs
