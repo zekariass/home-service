@@ -1,0 +1,256 @@
+/* Orders and visits (Figma "Customer web / Account / Orders and visits" 40:1034, "Visit day" 29:2614, "Rate the visit" 30:2933). Tokens only. */
+
+.summary {
+  display: grid;
+  gap: var(--space-16);
+}
+
+@media (min-width: 900px) {
+  .summary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+}
+
+.ordersCard {
+  min-width: 0;
+}
+
+.orderList {
+  display: grid;
+  gap: var(--space-12);
+  list-style: none;
+}
+
+.orderItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.titleLink {
+  color: var(--color-text-primary);
+}
+
+.titleLink:hover {
+  color: var(--color-text-brand);
+}
+
+.block {
+  display: block;
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-24);
+  list-style: none;
+  border-bottom: 1px solid var(--color-border-default);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-touch-min);
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-secondary);
+  text-decoration: none;
+}
+
+.tab:hover {
+  color: var(--color-text-primary);
+}
+
+.tab[aria-current="page"] {
+  border-bottom-color: var(--color-border-brand);
+  color: var(--color-text-brand);
+}
+
+.tableCard {
+  padding: 0;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.table th,
+.table td {
+  padding: var(--space-16) var(--space-20);
+  text-align: start;
+  vertical-align: middle;
+  border-top: 1px solid var(--color-border-default);
+}
+
+.table thead th {
+  border-top: 0;
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+}
+
+.rowLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-touch-min);
+  color: var(--color-text-primary);
+}
+
+.rowLink:hover {
+  color: var(--color-text-brand);
+}
+
+.rateLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-touch-min);
+  margin-inline-start: var(--space-8);
+  color: var(--color-text-brand);
+}
+
+.checkIn {
+  display: grid;
+  gap: var(--space-12);
+  justify-items: center;
+  text-align: center;
+}
+
+.code {
+  display: flex;
+  gap: var(--space-12);
+}
+
+.digit {
+  display: inline-grid;
+  place-items: center;
+  width: 64px;
+  height: 72px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+}
+
+.qr {
+  display: block;
+}
+
+.qrLight {
+  fill: var(--color-bg-surface);
+}
+
+.qrDark {
+  fill: var(--color-text-primary);
+}
+
+.photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--space-8);
+  list-style: none;
+}
+
+.photo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+}
+
+.team {
+  display: grid;
+  gap: var(--space-12);
+  list-style: none;
+}
+
+.member {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.stars {
+  display: grid;
+  gap: var(--space-8);
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.starRow {
+  display: flex;
+  gap: var(--space-4);
+}
+
+/* Each star is a radio button; the stars up to the chosen one are filled. */
+.star {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--size-touch-min);
+  height: var(--size-touch-min);
+  cursor: pointer;
+}
+
+.starInput {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.starShape {
+  width: 32px;
+  height: 32px;
+  background: var(--color-border-strong);
+  mask: url("/icons/star.svg") center / contain no-repeat;
+  -webkit-mask: url("/icons/star.svg") center / contain no-repeat;
+}
+
+.starRow:has(.starInput:checked) .starShape {
+  background: var(--color-icon-warning);
+}
+
+.star:has(.starInput:checked) ~ .star .starShape {
+  background: var(--color-border-strong);
+}
+
+.starRow:hover .starShape {
+  background: var(--color-icon-warning);
+}
+
+.star:hover ~ .star .starShape {
+  background: var(--color-border-strong);
+}
+
+.starInput:focus-visible + .starShape {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+
+/* Forced colours (Windows high contrast): the masked star keeps a system colour, the chosen ones Highlight. */
+@media (forced-colors: active) {
+  .starShape {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
+  .starRow:has(.starInput:checked) .starShape,
+  .starRow:hover .starShape {
+    background: Highlight;
+  }
+
+  .star:has(.starInput:checked) ~ .star .starShape,
+  .star:hover ~ .star .starShape {
+    background: GrayText;
+  }
+
+  .starInput:focus-visible + .starShape {
+    outline-color: Highlight;
+  }
+}

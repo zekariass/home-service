@@ -28,6 +28,8 @@ describe("server actions", () => {
     expect(actionFiles.map((path) => relative(ROOT, path).replace(/\\/g, "/")).sort()).toEqual([
       "app/actions.ts",
       "features/addresses/actions.ts",
+      "features/orders/actions.ts",
+      "features/requests/actions.ts",
       "features/settings/actions.ts",
       "features/sign-in/actions.ts",
     ]);

@@ -175,6 +175,12 @@ textarea.input {
   color: var(--color-text-danger);
 }
 
+/* Info = processing (Figma "Status chip" tone mapping), for example a request under review. */
+.chipInfo {
+  background: var(--color-bg-info-subtle);
+  color: var(--color-text-info);
+}
+
 /* Notice: an inline message box. */
 .notice {
   display: flex;

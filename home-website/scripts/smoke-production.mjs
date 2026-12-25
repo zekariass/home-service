@@ -11,6 +11,8 @@
 //      (Secure, Path=/, the __Host- name);
 //    - CSRF: a post from another origin, or with none, is refused (403) on every path, static files
 //      included, and runs no action; the same post from the website's origin does run it;
+//    - the visit page shows the check-in code to the signed-in customer only, and is sent with
+//      Cache-Control private, no-store (P1.W1b);
 //    - languages, fonts and the security headers (HSTS included).
 // B. The development key configured as the key, with the development flag on: sign-in is not set
 //    up, and a cookie sealed with that key does not open the account (A proves the same check
@@ -39,6 +41,8 @@ const encoder = new TextEncoder();
 
 const FAKE_NAME = "Fakename";
 const FAKE_PHONE = "+251900000001";
+const FAKE_VISIT_ID = "01942a10-0000-7a00-8000-000000000701";
+const FAKE_CHECK_IN_CODE = "4829";
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -120,6 +124,9 @@ async function startFakeApi() {
       if (path === "/api/v1/customer/profile") return send(200, profile);
       if (path === "/api/v1/customer/addresses") return send(200, { items: [] });
       if (path === "/api/v1/customer/data-requests") return send(200, { items: [] });
+      // P1.W1b: one visit on the way, with its check-in code (fake values).
+      if (path === `/api/v1/visits/${FAKE_VISIT_ID}`) return send(200, { occurrenceId: FAKE_VISIT_ID, occurrenceStatus: "EN_ROUTE", startsAt: "2027-01-12T05:00:00Z", endsAt: "2027-01-12T09:00:00Z", timeZone: "Africa/Addis_Ababa", providers: [{ firstName: "Example", role: "LEAD" }], completionPhotoConsent: { granted: false }, rating: { rated: false, canRate: false } });
+      if (path === `/api/v1/visits/${FAKE_VISIT_ID}/check-in-code`) return send(200, { code: FAKE_CHECK_IN_CODE, qrValue: "Zm9yLWV4YW1wbGVzLW9ubHktZmFrZQ", validFrom: "2027-01-12T04:30:00Z", validUntil: "2027-01-12T09:30:00Z" });
       if (path === "/api/v1/auth/sessions/current" && request.method === "DELETE") return (response.writeHead(204), response.end());
       send(404, { status: 404 });
     });
@@ -236,6 +243,15 @@ try {
     check(signedInHome.includes("My account") && !englishHtml.includes("My account"), "the header shows the account to a signed-in customer only");
     const signedOut = await (await fetch(`${origin}/en/account`, { redirect: "manual" })).text();
     check(!signedOut.includes(FAKE_NAME) && signedOut.includes("/en/sign-in?next="), "the account without a session sends to sign-in");
+    // The check-in code (P1.W1b) is the signed-in customer's only, and its page is never stored by a cache.
+    const visitPath = `/en/account/visits/${FAKE_VISIT_ID}`;
+    const visitPage = await fetch(`${origin}${visitPath}`, { redirect: "manual", headers: { Cookie: cookie } });
+    const visitHtml = await visitPage.text();
+    const visitCache = visitPage.headers.get("cache-control") ?? "";
+    check(visitPage.status === 200 && visitHtml.includes(FAKE_CHECK_IN_CODE.split("").join(" ")), `GET ${visitPath} with a session shows the check-in code (${visitPage.status})`);
+    check(/\bno-store\b/.test(visitCache) && /\bprivate\b/.test(visitCache), `the visit page with the check-in code is sent with Cache-Control private, no-store (${visitCache})`);
+    const visitSignedOut = await (await fetch(`${origin}${visitPath}`, { redirect: "manual" })).text();
+    check(!visitSignedOut.includes(FAKE_CHECK_IN_CODE.split("").join(" ")) && visitSignedOut.includes("/en/sign-in?next="), "the visit page without a session sends to sign-in and shows no code");
     const signIn = await (await fetch(`${origin}/en/sign-in`)).text();
     check(signIn.includes('type="tel"') && !signIn.includes("Sign-in is not set up on this website yet."), "sign-in offers the phone form on a configured server");
     const developmentSealed = await (await fetch(`${origin}/en/account`, { redirect: "manual", headers: { Cookie: `${SESSION_COOKIE}=${await sealedSession(developmentKey)}` } })).text();

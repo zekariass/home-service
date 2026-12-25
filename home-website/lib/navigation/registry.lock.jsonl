@@ -2,3 +2,5 @@
 {"id":"account-overview","area":"account","href":"/account"}
 {"id":"account-addresses","area":"account","href":"/account/addresses"}
 {"id":"account-settings","area":"account","href":"/account/settings"}
+{"id":"account-orders","area":"account","href":"/account/orders"}
+{"id":"account-requests","area":"account","href":"/account/requests"}

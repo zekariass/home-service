@@ -25,7 +25,7 @@ describe("navigation registry", () => {
   });
 
   it("shows the account entries in the design's order, whatever the line order", () => {
-    expect(entriesOf(navigationRegistry, "account").map((entry) => entry.id)).toEqual(["account-overview", "account-addresses", "account-settings"]);
+    expect(entriesOf(navigationRegistry, "account").map((entry) => entry.id)).toEqual(["account-overview", "account-orders", "account-requests", "account-addresses", "account-settings"]);
   });
 });
 
