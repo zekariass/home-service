@@ -18,6 +18,18 @@ import { PhoneForm } from "@/features/sign-in/PhoneForm";
 import { LockedView, SignInCard } from "@/features/sign-in/SignInViews";
 import type { CustomerProfile, DataRequest, SavedAddress } from "@/lib/api/customer";
 
+import { AgreementView } from "@/features/orders/AgreementView";
+import { OrdersView } from "@/features/orders/OrdersView";
+import { RateVisitForm } from "@/features/orders/VisitForms";
+import { aspectName, RateVisitView, VisitView } from "@/features/orders/VisitView";
+import { OfferView } from "@/features/requests/OfferView";
+import { RequestListView } from "@/features/requests/RequestListView";
+import { RequestView } from "@/features/requests/RequestView";
+import { catalogueNames } from "@/lib/catalogue/server";
+import { DEFAULT_DISPLAY } from "@/lib/format/when";
+
+import * as booking from "./booking-fixtures";
+import { NOW } from "./fixtures";
 import { addressSchema, cities, ethiopia, subCities } from "./market-fixtures";
 
 /*
@@ -107,6 +119,8 @@ function account(locale: Locale, path: string, content: ReactNode): string {
 }
 
 const model = (locale: Locale) => addressFormModel(locale, addressSchema, cities, subCities);
+const names = (locale: Locale) => catalogueNames(locale, [booking.houseCleaning], [booking.houseCleaningDetail]);
+const ETHIOPIAN = { calendar: "ETHIOPIAN", showLocalTime: true } as const;
 
 /** Each main page, by name, in one language. */
 export const mainPages: Record<string, (locale: Locale) => string> = {
@@ -168,6 +182,114 @@ export const mainPages: Record<string, (locale: Locale) => string> = {
         status={null}
         reference={null}
         idempotencyKey="0195c0de-0000-7000-8000-00000000abce"
+      />,
+    ),
+  // P1.W1b: requests, offers, orders and visits.
+  requests: (locale) =>
+    account(
+      locale,
+      `/${locale}/account/requests`,
+      <RequestListView locale={locale} requests={booking.requestSummaries} nextCursor="cursor-2" names={names(locale)} timeZone="Africa/Addis_Ababa" display={DEFAULT_DISPLAY} />,
+    ),
+  "requests empty": (locale) =>
+    account(locale, `/${locale}/account/requests`, <RequestListView locale={locale} requests={[]} nextCursor={null} names={names(locale)} timeZone="Africa/Addis_Ababa" display={DEFAULT_DISPLAY} />),
+  "request under review": (locale) =>
+    account(
+      locale,
+      `/${locale}/account/requests/${booking.IDS.request}`,
+      <RequestView locale={locale} request={booking.requestUnderReview} names={names(locale)} location="Example sub-city, Example city" timeZone="Africa/Addis_Ababa" display={DEFAULT_DISPLAY} now={NOW} status="replied" />,
+    ),
+  "request clarification": (locale) =>
+    account(
+      locale,
+      `/${locale}/account/requests/${booking.IDS.request}`,
+      <RequestView locale={locale} request={booking.requestClarification} names={names(locale)} location={null} timeZone="Africa/Addis_Ababa" display={ETHIOPIAN} now={NOW} status={null} />,
+    ),
+  "offer ready": (locale) =>
+    account(
+      locale,
+      `/${locale}/account/offers/${booking.IDS.offer}`,
+      <OfferView locale={locale} offer={booking.offer} request={booking.requestOffered} names={names(locale)} location="Example sub-city, Example city" display={DEFAULT_DISPLAY} now={NOW} status={null} />,
+    ),
+  "offer expired": (locale) =>
+    account(
+      locale,
+      `/${locale}/account/offers/${booking.IDS.offer}`,
+      <OfferView locale={locale} offer={booking.expiredOffer} request={null} names={names(locale)} location={null} display={ETHIOPIAN} now={NOW} status={null} />,
+    ),
+  orders: (locale) =>
+    account(
+      locale,
+      `/${locale}/account/orders`,
+      <OrdersView
+        locale={locale}
+        period="UPCOMING"
+        visits={[booking.visitSummary]}
+        nextCursor="cursor-2"
+        nextVisit={booking.visitSummary}
+        agreements={[booking.agreementSummary]}
+        names={names(locale)}
+        display={DEFAULT_DISPLAY}
+      />,
+    ),
+  "orders past": (locale) =>
+    account(
+      locale,
+      `/${locale}/account/orders`,
+      <OrdersView locale={locale} period="PAST" visits={[booking.pastVisitSummary]} nextCursor={null} nextVisit={null} agreements={[]} names={names(locale)} display={ETHIOPIAN} />,
+    ),
+  order: (locale) =>
+    account(
+      locale,
+      `/${locale}/account/orders/${booking.IDS.agreement}`,
+      <AgreementView locale={locale} agreement={booking.agreement} visits={[booking.visitSummary]} names={names(locale)} location="Example sub-city, Example city" display={DEFAULT_DISPLAY} />,
+    ),
+  "visit with check-in code": (locale) =>
+    account(
+      locale,
+      `/${locale}/account/visits/${booking.IDS.visit}`,
+      <VisitView
+        locale={locale}
+        visit={booking.visit}
+        agreement={{ reference: "OR-EXAMPLE1", serviceCode: "house-cleaning", variantCode: "deep" }}
+        names={names(locale)}
+        checkInCode={{ kind: "code", code: booking.checkInCode }}
+        completion={null}
+        display={DEFAULT_DISPLAY}
+        status={null}
+      />,
+    ),
+  "visit completed": (locale) =>
+    account(
+      locale,
+      `/${locale}/account/visits/${booking.IDS.pastVisit}`,
+      <VisitView
+        locale={locale}
+        visit={booking.completedVisit}
+        agreement={null}
+        names={names(locale)}
+        checkInCode={{ kind: "none" }}
+        completion={booking.completion}
+        display={ETHIOPIAN}
+        status="confirmed"
+      />,
+    ),
+  "rate visit": (locale) =>
+    account(
+      locale,
+      `/${locale}/account/visits/${booking.IDS.pastVisit}/rate`,
+      <RateVisitView
+        locale={locale}
+        visit={booking.completedVisit}
+        display={DEFAULT_DISPLAY}
+        form={
+          <RateVisitForm
+            locale={locale}
+            occurrenceId={booking.IDS.pastVisit}
+            aspects={["punctuality", "quality", "conduct"].map((code) => ({ code, name: aspectName(locale, code) }))}
+            initialKey="0195c0de-0000-7000-8000-00000000abcf"
+          />
+        }
       />,
     ),
 };

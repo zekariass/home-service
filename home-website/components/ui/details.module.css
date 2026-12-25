@@ -1,0 +1,147 @@
+/* Record pages: breadcrumbs, timeline, rows and avatar (Figma 38:767, 38:869, 29:2614). Tokens only. */
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  list-style: none;
+  color: var(--color-text-secondary);
+}
+
+.crumbs > li + li::before {
+  content: "/";
+  margin-inline-end: var(--space-4);
+}
+
+.crumbLink {
+  color: var(--color-text-secondary);
+}
+
+.crumbLink:hover {
+  color: var(--color-text-brand);
+}
+
+/* Timeline: a rail of markers joined by a line, and each event's title and time beside it. */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  gap: var(--space-12);
+  align-items: stretch;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  width: var(--size-icon-lg);
+}
+
+.marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-icon-lg);
+  height: var(--size-icon-lg);
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.done .marker {
+  background: var(--color-bg-brand);
+  color: var(--color-icon-on-brand);
+}
+
+.current .marker {
+  color: var(--color-icon-brand);
+}
+
+.upcoming .marker {
+  border: var(--space-2) solid var(--color-border-strong);
+  background: var(--color-bg-surface);
+}
+
+.line {
+  flex: 1 0 0;
+  width: var(--space-2);
+  min-height: var(--space-12);
+  background: var(--color-border-default);
+}
+
+.done .line {
+  background: var(--color-border-brand);
+}
+
+.event {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-bottom: var(--space-20);
+}
+
+.meta,
+.upcoming .event {
+  color: var(--color-text-secondary);
+}
+
+/* Rows: the label on the left, the value on the right (Figma "Row"). */
+.rows {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-16);
+}
+
+.row > dt {
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.row > dd {
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+/* Avatar (Figma 12:285): Small 32 px, Medium 40 px. */
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-accent-subtle);
+  color: var(--color-text-accent);
+  object-fit: cover;
+}
+
+.avatarSmall {
+  width: var(--space-32);
+  height: var(--space-32);
+}
+
+.avatarMedium {
+  width: var(--space-40);
+  height: var(--space-40);
+}
+
+/* A notice that receives the focus after a server action (FocusTarget). */
+.focusTarget:focus {
+  outline: none;
+}
+
+.focusTarget:focus-visible {
+  outline: var(--space-2) solid var(--color-border-focus);
+  outline-offset: var(--space-2);
+  border-radius: var(--radius-md);
+}

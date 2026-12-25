@@ -13,7 +13,7 @@ export function buttonClass(variant: ButtonVariant, options: { fullWidth?: boole
   return [styles.button, styles[variant], options.fullWidth ? styles.fullWidth : ""].filter(Boolean).join(" ");
 }
 
-export type ChipTone = "neutral" | "brand" | "success" | "warning" | "danger";
+export type ChipTone = "neutral" | "brand" | "success" | "warning" | "danger" | "info";
 
 const chipTones: Record<ChipTone, string> = {
   neutral: styles.chipNeutral!,
@@ -21,6 +21,7 @@ const chipTones: Record<ChipTone, string> = {
   success: styles.chipSuccess!,
   warning: styles.chipWarning!,
   danger: styles.chipDanger!,
+  info: styles.chipInfo!,
 };
 
 /** A status chip: tone, icon and label (Figma "Status chip"; colour is never the only signal). */

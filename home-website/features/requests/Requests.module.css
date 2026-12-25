@@ -1,0 +1,141 @@
+/* Requests and offers (Figma "Customer web / Request status" 38:767 and "Offer / Ready" 38:869). Tokens only. */
+
+.heading {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.columns {
+  display: grid;
+  gap: var(--space-24);
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr) 400px;
+  }
+}
+
+.main {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+
+.cardGrid {
+  align-items: start;
+}
+
+@media (min-width: 768px) {
+  .cardGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.side {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+}
+
+.sla {
+  display: flex;
+  gap: var(--space-12);
+  align-items: flex-start;
+  color: var(--color-text-primary);
+}
+
+.sla > span:first-child {
+  color: var(--color-icon-brand);
+  flex: none;
+}
+
+.quote {
+  padding-inline-start: var(--space-12);
+  border-inline-start: 2px solid var(--color-border-default);
+  color: var(--color-text-secondary);
+}
+
+.textarea {
+  min-height: 112px;
+  resize: vertical;
+}
+
+.panel {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.decision {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.priceLines {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.priceLine {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-16);
+}
+
+.priceLine > dd {
+  white-space: nowrap;
+}
+
+.priceTotal {
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--color-border-default);
+}
+
+.scope {
+  display: grid;
+  gap: var(--space-12);
+  list-style: none;
+}
+
+.scope > li {
+  display: flex;
+  gap: var(--space-12);
+  align-items: flex-start;
+}
+
+.included > span:first-child {
+  color: var(--color-icon-success);
+  flex: none;
+}
+
+.excluded > span:first-child {
+  color: var(--color-icon-danger);
+  flex: none;
+}
+
+.terms {
+  display: flex;
+  gap: var(--space-12);
+  align-items: flex-start;
+}
+
+.terms > span:first-child {
+  color: var(--color-icon-brand);
+  flex: none;
+}
+
+@media (min-width: 768px) {
+  .terms {
+    grid-column: 1 / -1;
+  }
+}

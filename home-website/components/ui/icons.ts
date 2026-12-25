@@ -21,6 +21,16 @@ export const icons = {
   "alert-circle": { src: "/icons/alert-circle-sm.svg", inset: "8.33%", outset: "-8.57%" },
   "alert-circle-large": { src: "/icons/alert-circle-lg.svg", inset: "8.33%", outset: "-3.33%" },
   globe: { src: "/icons/globe.svg", inset: "8.33%", outset: "-6%" },
+  // P1.W1b: requests, offers, orders and visits (Figma 38:767, 38:869, 40:1034, 29:2614, 30:2933).
+  "close-small": { src: "/icons/close-16.svg", inset: "25%", outset: "-12.5%" },
+  "clock-large": { src: "/icons/clock-24.svg", inset: "8.33%", outset: "-5%" },
+  calendar: { src: "/icons/calendar-20.svg", inset: "8.33% 12.5%", outset: "-6% -6.67%" },
+  "calendar-small": { src: "/icons/calendar-14.svg", inset: "8.33% 12.5%", outset: "-8.57% -9.52%" },
+  chat: { src: "/icons/chat-20.svg", inset: "12.5%", outset: "-6.67%" },
+  "file-text": { src: "/icons/file-text.svg", inset: "8.33% 16.67%", outset: "-6% -7.5%" },
+  "refresh-small": { src: "/icons/refresh-14.svg", inset: "12.5%", outset: "-9.52%" },
+  // The timeline's current step: a filled circle whose centre dot is cut out (drawn in the text colour).
+  "timeline-current": { src: "/icons/timeline-current.svg", inset: "0", outset: "0" },
 } as const satisfies Record<string, { src: string; inset: string; outset: string }>;
 
 export type IconName = keyof typeof icons;
