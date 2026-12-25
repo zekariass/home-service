@@ -94,6 +94,37 @@ final class BookingRequests {
 
 	}
 
+	/**
+	 * AdminRequestChanges: RequestChanges with the staff reason, and a recipient that can also be a
+	 * customer account (AdminRecipient).
+	 */
+	record AdminRequestChangesInput(@NotNull @Min(0) Long lockVersion, @Nullable @Size(min = 1, max = 500) String reason,
+			@Nullable String variantCode, @Nullable ServiceModel model, @Nullable @Valid FormAnswersChange form,
+			@Nullable @Valid ServiceAddressInput serviceAddress, @Nullable @Valid ScheduleBody preferredSchedule,
+			@Nullable Optional<RecipientBodies.@Valid AdminView> recipient,
+			@Nullable Optional<@Size(max = 1000) String> customerNotes) {
+
+		RequestChanges toChanges() {
+			return new RequestChanges(this.lockVersion, this.variantCode, this.model,
+					(this.form != null) ? this.form.toChange() : null,
+					(this.serviceAddress != null) ? this.serviceAddress.values() : null,
+					(this.preferredSchedule != null) ? rule(this.preferredSchedule, "/preferredSchedule") : null,
+					(this.recipient != null)
+							? new RequestChanges.Replacement<>(this.recipient.map(RecipientBodies.AdminView::toRecipient)
+								.orElse(null))
+							: null,
+					(this.customerNotes != null) ? new RequestChanges.Replacement<>(this.customerNotes.orElse(null))
+							: null);
+		}
+
+		/** Without the details, which can be personal data. */
+		@Override
+		public String toString() {
+			return "AdminRequestChangesInput[lockVersion=" + this.lockVersion + "]";
+		}
+
+	}
+
 	record LockVersionInput(@NotNull @Min(0) Long lockVersion) {
 
 	}

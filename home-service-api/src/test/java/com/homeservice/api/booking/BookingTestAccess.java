@@ -1,15 +1,28 @@
 package com.homeservice.api.booking;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import com.homeservice.api.booking.persistence.RequestEntity;
+import com.homeservice.api.booking.persistence.RequestRepository;
 import com.homeservice.api.catalogue.CatalogueAdministration;
 import com.homeservice.api.catalogue.ServiceForms;
+import com.homeservice.api.catalogue.ServiceModel;
 import com.homeservice.api.pricing.PricingAdministration;
+import com.homeservice.api.scheduling.agreement.ScheduleRule;
+import com.homeservice.api.shared.reference.ReferenceCodeGenerator;
+import com.homeservice.api.shared.statemachine.Actor;
+
+import tools.jackson.databind.node.ObjectNode;
 
 /** {@link BookingFixtures} for the booking tests in other packages (the web contract test). */
 public final class BookingTestAccess {
@@ -42,6 +55,40 @@ public final class BookingTestAccess {
 	/** Publishes the safeguarded test service (see {@link BookingFixtures#publishSafeguardedService}). */
 	public static Service publishSafeguardedService(ApplicationContext context) {
 		return new Service(fixtures(context).publishSafeguardedService());
+	}
+
+	/**
+	 * A DRAFT an operator started for the customer by phone, stored directly in the current
+	 * market: {@code createRequestOnBehalf} stays planned until a published customer-account check
+	 * exists (P1.A1b). Complete means the illustrative answers, a fake Bole address and a visit ten
+	 * days ahead, as {@link BookingFixtures#details()}.
+	 */
+	public static UUID staffStartedDraft(ApplicationContext context, String serviceCode, UUID customerId,
+			UUID staffId, boolean complete) {
+		RequestRepository repository = context.getBean(RequestRepository.class);
+		ReferenceCodeGenerator references = context.getBean(ReferenceCodeGenerator.class);
+		ServiceForms forms = context.getBean(ServiceForms.class);
+		Clock clock = context.getBean(Clock.class);
+		return Objects.requireNonNull(context.getBean(TransactionTemplate.class).execute(status -> {
+			String reference = references
+				.next(RequestService.REFERENCE_FORMAT, code -> repository.existsByReference(code.value()))
+				.value();
+			RequestEntity request = new RequestEntity(reference, customerId, staffId, RequestSource.PHONE,
+					serviceCode);
+			request.chooseModel(ServiceModel.ONE_TIME_VISIT);
+			if (complete) {
+				request.answer(1, forms.getPublishedForm(serviceCode, 1).versionId(),
+						(ObjectNode) BookingFixtures.json(BookingFixtures.ANSWERS));
+				request.locate(BookingFixtures.address());
+				request.prefer(new ScheduleRule.OneTime(
+						LocalDate.ofInstant(clock.instant(), BookingFixtures.BOLE_TIME).plusDays(10), LocalTime.of(9, 0),
+						Duration.ofHours(4)));
+			}
+			repository.saveAndFlush(request);
+			context.getBean(BookingWorkflow.class).requestCreated(request, Actor.staff(staffId.toString()),
+					BookingRecords.STAFF_SOURCE);
+			return request.id();
+		}));
 	}
 
 	private static BookingFixtures fixtures(ApplicationContext context) {

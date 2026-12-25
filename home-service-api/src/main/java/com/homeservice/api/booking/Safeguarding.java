@@ -55,6 +55,25 @@ class Safeguarding {
 	}
 
 	/**
+	 * The questions whose answers decide whether a question about children or elderly people is
+	 * shown: those its {@code showIf} names, and theirs in turn. Changing one could hide it (Q18).
+	 */
+	Set<String> questionsProtectedVisibilityDependsOn(String serviceCode, int formNumber) {
+		FormDefinition form = definition(serviceCode, formNumber);
+		Set<String> found = new java.util.HashSet<>();
+		for (Question question : form.questions()) {
+			if (question.sensitivity() != Sensitivity.CHILD_OR_ELDERLY) {
+				continue;
+			}
+			Question current = question;
+			while (current.showIf() != null && found.add(current.showIf().question())) {
+				current = form.question(current.showIf().question()).orElseThrow();
+			}
+		}
+		return Set.copyOf(found);
+	}
+
+	/**
 	 * Answers as a reader sees them.
 	 * @param withhold whether the reader is staff without the safeguarding permission
 	 */
