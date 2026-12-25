@@ -9,6 +9,7 @@ import { draftDefaults } from "@/features/requests/offer-model";
 import { problemKind, refreshesPage } from "@/features/requests/problems";
 import { scheduleFrom, scheduleText } from "@/features/requests/schedule";
 import { durationText, slaLabel, slaState } from "@/features/requests/sla";
+import { fieldErrorText } from "@/features/requests/ui";
 
 import {
   BASE,
@@ -190,6 +191,10 @@ describe("SLA timer", () => {
     expect(slaState("2027-01-08T09:30:00Z", NOW)).toEqual({ state: "onTrack", minutes: 30 });
     expect(slaState("2027-01-08T08:48:00Z", NOW)).toEqual({ state: "breached", minutes: 12 });
     expect(slaState("2027-01-08T09:00:00Z", NOW)).toEqual({ state: "breached", minutes: 0 });
+    // Seconds count as part of a minute that has not passed: 30 min 30 s left is "30 min".
+    expect(slaState("2027-01-08T09:30:30Z", NOW)).toEqual({ state: "onTrack", minutes: 30 });
+    expect(slaState("2027-01-08T08:47:30Z", NOW)).toEqual({ state: "breached", minutes: 12 });
+    expect(slaState("2027-01-08T09:00:59.999Z", NOW)).toEqual({ state: "onTrack", minutes: 0 });
     expect(slaState(undefined, NOW)).toEqual({ state: "none" });
     expect(slaState("not a time", NOW)).toEqual({ state: "none" });
   });
@@ -310,6 +315,14 @@ describe("Commands", () => {
     expect(result.outcome).toEqual({ status: "failed", kind: "sendStateConflict", correlationId: "corr-409", errors: [] });
   });
 
+  it("sends the offer's lockVersion and the draft version it names, and nothing else", async () => {
+    const { api, calls } = posting();
+    expect((await commands.sendOffer(api, form({ requestId: REQUEST_ID, offerId: OFFER_ID, lockVersion: "7", offerVersion: "2" }))).outcome).toEqual({ status: "done", action: "send" });
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0]!.url).pathname).toBe(`${OFFER_PATH}/sending`);
+    expect(calls[0]!.body).toEqual({ lockVersion: 7, offerVersion: 2 });
+  });
+
   it("withdraws a sent version with its message, and discards a draft without one", async () => {
     const { api, calls } = posting();
     const base = { offerId: OFFER_ID, lockVersion: "7", offerVersion: "1", reason: "Duplicate (test)", messageToCustomer: "We will call you (test)" };
@@ -326,5 +339,14 @@ describe("Commands", () => {
     await commands.reviseOffer(api, form({ offerId: OFFER_ID, lockVersion: "7" }));
     await commands.reviseOffer(api, form({ offerId: OFFER_ID, lockVersion: "7", fromVersion: "1" }));
     expect(calls.map((call) => call.body)).toEqual([{ lockVersion: 7 }, { lockVersion: 7, fromVersion: 1 }]);
+  });
+});
+
+describe("Field problems", () => {
+  it("names the field in words, and keeps a pointer the console does not know", () => {
+    expect(fieldErrorText("en", { pointer: "/schedule/startTime", code: "too_soon" })).toMatch(/^Start time: too soon\./);
+    expect(fieldErrorText("en", { pointer: "/providerArrangement/kind", code: "arrangement_not_supported" })).toMatch(/^Provider: provisional allocation/);
+    expect(fieldErrorText("am", { pointer: "/reason", code: "required" })).toBe("የውስጥ ምክንያት፦ ያስፈልጋል።");
+    expect(fieldErrorText("en", { pointer: "/somethingNew", code: "invalid" })).toBe("/somethingNew: not valid.");
   });
 });

@@ -8,7 +8,7 @@ import { IDLE } from "@/features/requests/outcome";
 import { QueueLoading, QueueView } from "@/features/requests/QueueView";
 import { RequestLoading, RequestView } from "@/features/requests/RequestView";
 
-import { NOW, offer, offerVersion, price, request, REQUEST_ID, revised, summary } from "./requests-fixtures";
+import { NOW, offer, OFFER_ID, offerVersion, price, request, REQUEST_ID, revised, summary } from "./requests-fixtures";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 
@@ -29,6 +29,19 @@ function review(state: RequestState, abilities = operator, locale: "en" | "am" =
 }
 
 const loaded = (overrides: Partial<Extract<RequestState, { kind: "loaded" }>> = {}): RequestState => ({ kind: "loaded", request: request(), offer: null, offerFailure: null, ...overrides });
+
+/** The form whose submit button has this label: its markup, hidden inputs included. */
+function formOf(html: string, label: string): string {
+  const index = html.indexOf(`>${label}</button>`);
+  expect(index, `button "${label}"`).toBeGreaterThan(-1);
+  const start = html.lastIndexOf("<form", index);
+  return html.slice(start, html.indexOf("</form>", index));
+}
+
+/** A form's hidden inputs, by name. */
+function hiddenOf(formHtml: string): Record<string, string> {
+  return Object.fromEntries([...formHtml.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"\/>/g)].map((match) => [match[1]!, match[2]!]));
+}
 
 /** The button with this label: its opening tag. */
 function button(html: string, label: string): string {
@@ -143,6 +156,54 @@ describe("Request review", () => {
     const html = review(loaded({ offer: offer([offerVersion({ price: withheld })]) }));
     expect(html).toContain("Withheld (safeguarding)");
     expect(html).toContain("ETB 200.00");
+  });
+
+  it("never shows a withheld line's rule, label, quantity, unit amount or percent, even if a response held them", () => {
+    const leaky = price({
+      lines: [
+        {
+          rule: "children",
+          type: "PER_UNIT",
+          labels: [{ language: "en", name: "Per child (secret)" }],
+          quantity: 3,
+          unitAmount: { amount: "66.67", currency: "ETB" },
+          percent: "15",
+          amount: { amount: "200.00", currency: "ETB" },
+          informational: false,
+          withheld: true,
+        },
+      ],
+    });
+    const html = review(loaded({ offer: offer([offerVersion({ price: leaky })]) }));
+    expect(html).toContain("Withheld (safeguarding)");
+    expect(html).toContain("ETB 200.00");
+    expect(html).not.toContain("Per child (secret)");
+    expect(html).not.toContain("3 ×");
+    expect(html).not.toContain("66.67");
+    expect(html).not.toContain("15 %");
+    expect(html).not.toContain("children");
+  });
+
+  it("puts the request's lockVersion in the review forms and the offer's in the offer forms", () => {
+    // request() has lockVersion 4, offer() has 7: a mix-up of the two shows here.
+    const submitted = review(loaded({ request: request({ status: "SUBMITTED" }) }));
+    expect(hiddenOf(formOf(submitted, "Start review"))).toEqual({ market: "ET", requestId: REQUEST_ID, lockVersion: "4" });
+    expect(hiddenOf(formOf(submitted, "Decline request"))).toEqual({ market: "ET", requestId: REQUEST_ID, lockVersion: "4" });
+    const html = review(loaded({ offer: offer() }));
+    expect(hiddenOf(formOf(html, "Send the question"))).toEqual({ market: "ET", requestId: REQUEST_ID, lockVersion: "4" });
+    expect(hiddenOf(formOf(html, "Send offer v1"))).toEqual({ market: "ET", requestId: REQUEST_ID, offerId: OFFER_ID, lockVersion: "7", offerVersion: "1" });
+    expect(hiddenOf(formOf(html, "Save draft and recalculate"))).toEqual({ market: "ET", requestId: REQUEST_ID, offerId: OFFER_ID, lockVersion: "7", offerVersion: "1" });
+    const sent = review(loaded({ request: request({ status: "OFFERED" }), offer: revised() }));
+    expect(hiddenOf(formOf(sent, "Send offer v2"))).toMatchObject({ lockVersion: "7", offerVersion: "2" });
+    expect(hiddenOf(formOf(sent, "Withdraw v1"))).toEqual({ market: "ET", requestId: REQUEST_ID, offerId: OFFER_ID, lockVersion: "7", offerVersion: "1", which: "sent" });
+  });
+
+  it("offers to resume the review of a request awaiting clarification", () => {
+    const html = review(loaded({ request: request({ status: "CLARIFICATION_REQUIRED", clarification: { message: "Which floor? (test)", requestedAt: "2027-01-08T08:40:00Z" } }) }));
+    expect(html).toContain(">Resume review</button>");
+    expect(html).not.toContain(">Start review</button>");
+    expect(html).toContain('<span aria-hidden="true">—</span>');
+    expect(review(loaded({ request: request({ status: "SUBMITTED" }) }))).toContain(">Start review</button>");
   });
 
   it("lets a draft be sent, naming the version, unless the request awaits clarification", () => {

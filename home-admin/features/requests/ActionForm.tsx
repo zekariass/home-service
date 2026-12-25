@@ -83,11 +83,15 @@ export function ActionForm({
   children: (state: { pending: boolean; outcome: ActionOutcome }) => ReactNode;
   className?: string;
 }) {
-  const [outcome, dispatch, pending] = useActionState(action, IDLE);
   const notify = useContext(NoticeContext);
-  useEffect(() => {
-    if (outcome.status !== "idle") notify(outcome);
-  }, [outcome, notify]);
+  // The outcome goes to the page's notice from inside the action, not from an effect of this form:
+  // a done action renders the page again, and that render often removes this form (its action no
+  // longer applies, or the builder is remounted for the new draft), so an effect here would never run.
+  const [outcome, dispatch, pending] = useActionState(async (previous: ActionOutcome, formData: FormData) => {
+    const result = await action(previous, formData);
+    if (result.status !== "idle") notify(result);
+    return result;
+  }, IDLE);
   return (
     <form className={className ?? styles.form} action={dispatch}>
       <ActionFormFields hidden={hidden} pending={pending} outcome={outcome}>

@@ -12,6 +12,8 @@ export interface ReviewActionsProps {
   readonly market: string;
   readonly requestId: string;
   readonly lockVersion: number;
+  /** The request awaits the customer's clarification: starting the review resumes it. */
+  readonly resuming: boolean;
   /** Which review actions the request's status allows and the staff member may take. */
   readonly offered: { readonly startReview: boolean; readonly requestClarification: boolean; readonly decline: boolean };
   readonly actions: { readonly startReview: ServerAction; readonly requestClarification: ServerAction; readonly decline: ServerAction };
@@ -22,7 +24,7 @@ export interface ReviewActionsProps {
  * declineRequest): start or resume the review, ask the customer a question, or decline. Each form
  * carries the request's lockVersion and the page's market.
  */
-export function ReviewActions({ locale, market, requestId, lockVersion, offered, actions }: ReviewActionsProps) {
+export function ReviewActions({ locale, market, requestId, lockVersion, resuming, offered, actions }: ReviewActionsProps) {
   const t = createTranslator(locale, "adminRequests");
   if (!offered.startReview && !offered.requestClarification && !offered.decline) return null;
   const hidden = { market, requestId, lockVersion };
@@ -35,10 +37,10 @@ export function ReviewActions({ locale, market, requestId, lockVersion, offered,
         <ActionForm action={actions.startReview} hidden={hidden}>
           {({ pending }) => (
             <>
-              <p className={`text-body-s ${styles.secondary}`}>{t("review.startHint")}</p>
+              <p className={`text-body-s ${styles.secondary}`}>{resuming ? t("review.resumeHint") : t("review.startHint")}</p>
               <div>
                 <button type="submit" className={`text-label-l ${styles.button}`} disabled={pending}>
-                  {t("review.start")}
+                  {resuming ? t("review.resume") : t("review.start")}
                 </button>
               </div>
             </>

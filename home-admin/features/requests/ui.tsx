@@ -66,9 +66,37 @@ export function SlaChip({ locale, kind, state }: { locale: Locale; kind: Deadlin
   );
 }
 
+/** The form fields the API's and the console's JSON pointers name, for messages in words. */
+const FIELDS: Readonly<Record<string, string>> = {
+  "/variantCode": "variantCode",
+  "/agreementKind": "agreementKind",
+  "/schedule": "schedule",
+  "/schedule/type": "scheduleType",
+  "/schedule/date": "date",
+  "/schedule/startTime": "startTime",
+  "/schedule/durationMinutes": "durationMinutes",
+  "/schedule/startsOn": "startsOn",
+  "/schedule/endsOn": "endsOn",
+  "/schedule/days": "days",
+  "/schedule/intervalWeeks": "intervalWeeks",
+  "/conditions": "conditions",
+  "/providerArrangement": "providerArrangement",
+  "/providerArrangement/kind": "providerArrangement",
+  "/providerArrangement/providerId": "providerId",
+  "/messageToCustomer": "messageToCustomer",
+  "/message": "message",
+  "/reason": "reason",
+};
+
+/** The field a pointer names, in words ("Start time"); a pointer the console does not know stays as it is. */
+export function fieldName(locale: Locale, pointer: string): string {
+  const field = FIELDS[pointer] ?? (pointer.startsWith("/answerChanges") || pointer.startsWith("/form") ? "answers" : undefined);
+  return field === undefined ? pointer : createTranslator(locale, "adminRequests")("field.name", { field });
+}
+
 /** One field problem, from the API (`errors`, with a pointer) or from the console, in words. */
 export function fieldErrorText(locale: Locale, error: InputError): string {
-  return createTranslator(locale, "adminRequests")("fieldError.message", { code: error.code, pointer: error.pointer });
+  return createTranslator(locale, "adminRequests")("fieldError.message", { code: error.code, pointer: fieldName(locale, error.pointer) });
 }
 
 /** The field problems of one pointer, for the field's own error text. */
@@ -136,21 +164,28 @@ export function PricePreview({ locale, id, price, heading, caption }: { locale: 
         <StatusChip tone="brand" icon="check-brand-small" label={t("price.priceBook", { version: price.priceBook.version })} />
       </div>
       <ul className={styles.priceLines}>
-        {price.lines.map((line, index) => (
-          <li key={`${line.rule ?? "withheld"}-${index}`} className={`text-body-m ${styles.priceLine}`}>
-            <span className={styles.priceLabel}>
-              <span>{line.withheld === true || line.labels === undefined ? t("price.withheldLine") : pickLabel(locale, line.labels) || line.rule}</span>
-              {line.quantity !== undefined && line.unitAmount !== undefined ? (
-                <span className="text-caption">{t("price.quantity", { quantity: line.quantity })} <Money locale={locale} value={line.unitAmount} /></span>
-              ) : null}
-              {line.percent !== undefined ? <span className="text-caption">{t("price.percent", { percent: line.percent })}</span> : null}
-              {line.informational ? <span className="text-caption">{t("price.informational")}</span> : null}
-            </span>
-            <span className={`text-label-l ${styles.numeric}`}>
-              <Money locale={locale} value={line.amount} />
-            </span>
-          </li>
-        ))}
+        {price.lines.map((line, index) => {
+          // A withheld line shows its generic label and amount only, whatever else a response
+          // holds: its rule, labels, quantity, unit amount and percent could tell the answer.
+          const withheld = line.withheld === true || line.labels === undefined;
+          return (
+            <li key={withheld ? `withheld-${index}` : `${line.rule}-${index}`} className={`text-body-m ${styles.priceLine}`}>
+              <span className={styles.priceLabel}>
+                <span>{withheld || line.labels === undefined ? t("price.withheldLine") : pickLabel(locale, line.labels) || line.rule}</span>
+                {!withheld && line.quantity !== undefined && line.unitAmount !== undefined ? (
+                  <span className="text-caption">
+                    {t("price.quantity", { quantity: line.quantity })} <Money locale={locale} value={line.unitAmount} />
+                  </span>
+                ) : null}
+                {!withheld && line.percent !== undefined ? <span className="text-caption">{t("price.percent", { percent: line.percent })}</span> : null}
+                {line.informational ? <span className="text-caption">{t("price.informational")}</span> : null}
+              </span>
+              <span className={`text-label-l ${styles.numeric}`}>
+                <Money locale={locale} value={line.amount} />
+              </span>
+            </li>
+          );
+        })}
         <li className={`${styles.priceLine} ${styles.priceTotal}`}>
           <span className="text-body-m">{t("price.total")}</span>
           <span className={`text-title-s ${styles.numeric}`}>

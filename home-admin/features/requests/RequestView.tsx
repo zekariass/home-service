@@ -118,7 +118,7 @@ export function RequestView({
               <dl className={styles.facts}>
                 <Fact label={t("clarification.asked", { at: formatInstant(locale, request.clarification.requestedAt, market.timeZone) })}>{request.clarification.message}</Fact>
                 <Fact label={request.clarification.respondedAt === undefined ? t("clarification.noAnswer") : t("clarification.answered", { at: formatInstant(locale, request.clarification.respondedAt, market.timeZone) })}>
-                  {request.clarification.response ?? "—"}
+                  {request.clarification.response ?? <span aria-hidden="true">—</span>}
                 </Fact>
               </dl>
             </section>
@@ -140,6 +140,7 @@ export function RequestView({
               market={market.code}
               requestId={request.id}
               lockVersion={request.lockVersion}
+              resuming={request.status === "CLARIFICATION_REQUIRED"}
               offered={{ startReview: allowed.startReview, requestClarification: allowed.requestClarification, decline: allowed.decline }}
               actions={{ startReview: actions.startReview, requestClarification: actions.requestClarification, decline: actions.decline }}
             />
