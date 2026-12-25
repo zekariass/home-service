@@ -33,11 +33,12 @@ export function areaName(area: { readonly name: string; readonly names: readonly
 }
 
 /**
- * Milliseconds left to answer, by this phone's clock. OPEN-QUESTION (assignment.yaml has no
- * server time; follow-up in P1.K1's pull request): a phone whose clock is wrong counts down
- * wrongly. The server decides (`respondBy`, its own clock) and the app only follows its answer:
- * when the count reaches zero the offer is read again, and Accept stays available while the
- * server still says ACCEPT.
+ * Milliseconds left to answer, by this phone's clock.
+ *
+ * OPEN-QUESTION: https://github.com/zekariass/home-service/pull/80 ("Server time for the countdown"; assignment.yaml
+ * has no server time, Q6). A phone whose clock is wrong counts down wrongly. The server decides
+ * (`respondBy`, its own clock) and the app only follows its answer: when the count reaches zero
+ * the offer is read again, and Accept stays available while the server still says ACCEPT.
  */
 export function timeLeftMs(offer: Pick<MyJobOffer, 'respondBy'>, now: Date): number | undefined {
   if (offer.respondBy === undefined) {

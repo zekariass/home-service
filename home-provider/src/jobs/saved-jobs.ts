@@ -22,11 +22,11 @@ import type { CachedResource, OfflineCache } from '@/cache/offline-cache';
 import type { MyJob } from './jobs-api';
 
 /**
- * OPEN-QUESTION (assignment.yaml Q8, Design §13.1, follow P1.K1's pull request): how long the
- * app may keep a job's details after the visit ends. ILLUSTRATIVE: 2 hours, the same value as the
- * contract's illustrative `jobDetailsRetainAfterVisitHours`. The server's `offlineRetainUntil`
- * applies when it is earlier; this cap only stops a wrong or missing server value from keeping
- * personal data longer.
+ * OPEN-QUESTION: https://github.com/zekariass/home-service/pull/80 (assignment.yaml Q8, Design §13.1): how long the
+ * app may keep a job's details after the visit ends. ILLUSTRATIVE: 2 hours, the same value as
+ * the contract's illustrative `jobDetailsRetainAfterVisitHours`. The server's
+ * `offlineRetainUntil` applies when it is earlier; this cap only stops a wrong or missing server
+ * value from keeping personal data longer.
  */
 export const RETAIN_AFTER_JOB_MS_ILLUSTRATIVE = 2 * 60 * 60 * 1000;
 
