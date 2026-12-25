@@ -34,6 +34,24 @@ const icons = {
   check: { source: require('../../assets/icons/check-on-brand.svg'), width: 11.3333, height: 8.41667, box: 14 },
   // Error state, 36 px box.
   alertCircle: { source: require('../../assets/icons/alert-circle.svg'), width: 32, height: 32, box: 36 },
+  // P1.M1, sign-in and account (Figma "Customer mobile / 01 Sign-in", "06 Address", "20 Profile").
+  // App bar close, 24 px box.
+  close: { source: require('../../assets/icons/close.svg'), width: 14, height: 14, box: 24 },
+  // Locked-out illustration and list items, 24 px boxes.
+  lock: { source: require('../../assets/icons/lock.svg'), width: 20, height: 22, box: 24 },
+  pinLarge: { source: require('../../assets/icons/pin-large.svg'), width: 20, height: 24, box: 24 },
+  globeLarge: { source: require('../../assets/icons/globe-large.svg'), width: 22, height: 22, box: 24 },
+  // Address form map pin, 36 px box.
+  pinMap: { source: require('../../assets/icons/pin-map.svg'), width: 29, height: 35, box: 36 },
+  // Field, button and list-trailing icons, 20 px boxes.
+  pinField: { source: require('../../assets/icons/pin-field.svg'), width: 17, height: 20.3333, box: 20 },
+  plus: { source: require('../../assets/icons/plus.svg'), width: 13.6667, height: 13.6667, box: 20 },
+  chevronRight: { source: require('../../assets/icons/chevron-right.svg'), width: 7, height: 12, box: 20 },
+  calendarSmall: { source: require('../../assets/icons/calendar-small.svg'), width: 17, height: 18.6667, box: 20 },
+  // Small button, chip check and field error, 16 px boxes.
+  navigation: { source: require('../../assets/icons/navigation.svg'), width: 14.6667, height: 14.6667, box: 16 },
+  checkSmall: { source: require('../../assets/icons/check-small.svg'), width: 12.6667, height: 9.33333, box: 16 },
+  alertCircleSmall: { source: require('../../assets/icons/alert-circle-small.svg'), width: 15.3333, height: 15.3333, box: 16 },
 } as const;
 
 export type IconName = keyof typeof icons;

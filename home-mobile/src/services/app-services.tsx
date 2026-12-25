@@ -5,7 +5,11 @@ import { createContext, useContext, type ReactNode } from 'react';
 import type { ApiClient } from '@/api/client';
 import type { OfflineCache } from '@/cache/offline-cache';
 import type { ApiConfigResult } from '@/config/api-config';
+import type { DeviceLocation } from '@/location/device-location';
 import type { PreferenceStore } from '@/preferences/preferences';
+import type { AccessTokens } from '@/session/access-tokens';
+import type { AuthorizedApi } from '@/session/authorized-api';
+import type { DeviceIdentity } from '@/session/device-id';
 import type { Installation } from '@/session/installation';
 import type { SessionStore } from '@/session/session-store';
 import type { SessionWipe } from '@/session/session-wipe';
@@ -19,9 +23,19 @@ export interface AppServices {
   readonly preferences: PreferenceStore;
   /** What sign-out removes; retried at start-up when it could not finish. */
   readonly sessionWipe: SessionWipe;
-  /** The first-run marker and installation ID (P1.M1's `deviceId`). */
+  /** The first-run marker. Not the `deviceId`: see `device`. */
   readonly installation: Installation;
+  /** The `deviceId` of sign-in and refresh, kept in secure storage only (device-id.ts). */
+  readonly device: DeviceIdentity;
+  /** The signed-in customer's access token (memory only) and the refresh-token rotation. */
+  readonly accessTokens: AccessTokens;
+  /** Requests as the signed-in customer. Null when the build has no usable API address. */
+  readonly authorizedApi: AuthorizedApi | null;
   /** `__DEV__`: a development build. Release builds show no developer detail and no placeholder sign-in. */
+  /** The phone's position, for the address pin. */
+  readonly location: DeviceLocation;
+  /** A new random UUID, for example an Idempotency-Key. */
+  readonly newId: () => string;
   readonly isDevelopment: boolean;
   readonly now: () => Date;
 }

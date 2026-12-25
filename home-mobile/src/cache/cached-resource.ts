@@ -124,6 +124,16 @@ export function useCachedResource<T>(
 
   useEffect(() => {
     const controller = new AbortController();
+    // The cache's clear signal (sign-out's wipe starting, and ending) stops this load. Without a
+    // new one the screen would stay on what it showed, the loading skeleton included: load again,
+    // in the new epoch (follow-up of PR #65). The screen going away is not such an abort.
+    const clearSignal = cache.clearSignal;
+    const onClear = () => {
+      if (!controller.signal.aborted) {
+        setAttempt((value) => value + 1);
+      }
+    };
+    clearSignal.addEventListener('abort', onClear, { once: true });
     void loadCachedResource({
       cache,
       resource,
@@ -134,7 +144,10 @@ export function useCachedResource<T>(
       signal: controller.signal,
       onUpdate: setState,
     });
-    return () => controller.abort();
+    return () => {
+      clearSignal.removeEventListener('abort', onClear);
+      controller.abort();
+    };
   }, [cache, resource, key, fetch, networkStatus, now, attempt]);
 
   return { state, reload };

@@ -204,3 +204,58 @@ describe('loadCachedResource', () => {
     });
   });
 });
+
+// Follow-up of PR #65: a load stopped by the cache's clear signal (sign-out's wipe) loads again,
+// so a mounted screen does not stay on its loading skeleton. Leaving the screen does not.
+describe('useCachedResource', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { renderHook, waitFor } = require('@testing-library/react-native') as typeof import('@testing-library/react-native');
+  const { createElement } = require('react') as typeof import('react');
+  const { ServicesProvider } = require('@/services/app-services') as typeof import('@/services/app-services');
+  const { useCachedResource } = require('@/cache/cached-resource') as typeof import('@/cache/cached-resource');
+  const { createTestServices } = require('@/test/test-services') as typeof import('@/test/test-services');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  async function mount(fetch: (signal: AbortSignal) => Promise<{ n: number }>) {
+    const services = createTestServices();
+    const view = await renderHook(() => useCachedResource(resource, 'k', fetch, 'online'), {
+      wrapper: ({ children }) => createElement(ServicesProvider, { services, children }),
+    });
+    return { services, view };
+  }
+
+  it('loads again when the clear signal aborted its load, and shows the new answer', async () => {
+    const signals: AbortSignal[] = [];
+    let call = 0;
+    const fetch = jest.fn(
+      (signal: AbortSignal) =>
+        new Promise<{ n: number }>((resolve) => {
+          signals.push(signal);
+          call += 1;
+          if (call > 1) {
+            resolve({ n: call });
+          } // the first never answers: sign-out stops it
+        }),
+    );
+    const { services, view } = await mount(fetch);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    await services.cache.clear();
+
+    await waitFor(() => expect(view.result.current.state).toMatchObject({ status: 'ready', data: { n: 2 } }));
+    expect(signals[0].aborted).toBe(true);
+    await view.unmount();
+  });
+
+  it('does not load again when the screen went away', async () => {
+    const fetch = jest.fn((_signal: AbortSignal) => new Promise<{ n: number }>(() => undefined));
+    const { services, view } = await mount(fetch);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    await view.unmount();
+    await services.cache.clear();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});

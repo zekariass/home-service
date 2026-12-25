@@ -2,7 +2,8 @@
 // Proves: the welcome screen with the language switch and the city from the API, Amharic set in
 // the Ethiopic font, the five tabs, home's categories from the catalogue API (with the market in
 // the path and the X-Market header), the shared loading, empty, error and offline states, the
-// signed-out shell, the placeholder sign-in with its error message, and sign-out.
+// signed-out shell, the placeholder sign-in (development builds only) with its error message, and
+// sign-out. Phone sign-in and the account screens are in sign-in.test.tsx and account.test.tsx.
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { AppState, StyleSheet, type AppStateStatus, type NativeEventSubscription, type TextStyle } from 'react-native';
 
@@ -50,7 +51,16 @@ beforeAll(() => {
   require('../_layout');
   require('../welcome');
   require('../city');
-  require('../sign-in');
+  require('../sign-in/_layout');
+  require('../sign-in/index');
+  require('../sign-in/code');
+  require('../sign-in/paused');
+  require('../account/_layout');
+  require('../account/details');
+  require('../account/settings');
+  require('../account/addresses');
+  require('../account/address-pin');
+  require('../account/address-form');
   require('../(tabs)/_layout');
   require('../(tabs)/index');
   require('../(tabs)/bookings');
@@ -226,7 +236,7 @@ describe('customer app shell', () => {
 
     expect(await screen.findByText('Sign in to see your bookings and visits.')).toBeOnTheScreen();
     await fireEvent.press(screen.getByTestId('signed-out-sign-in'));
-    expect(await screen.findByText('Sign-in is not ready yet')).toBeOnTheScreen();
+    expect(await screen.findByText('What is your phone number?')).toBeOnTheScreen();
     expect(screen).toHavePathname('/sign-in');
   });
 
@@ -250,7 +260,7 @@ describe('customer app shell', () => {
     await renderRouter('./src/app', { initialUrl: '/sign-in' });
 
     await fireEvent.press(await screen.findByTestId('placeholder-sign-in'));
-    expect(await screen.findByText('We could not sign you in')).toBeOnTheScreen();
+    expect(await screen.findByTestId('placeholder-failed')).toBeOnTheScreen();
     expect(mockServices.secureStore.values.has(SESSION_KEY)).toBe(false);
 
     failing.mockRestore();
@@ -258,13 +268,14 @@ describe('customer app shell', () => {
     expect(await screen.findByText('Cleaning')).toBeOnTheScreen();
   });
 
-  it('release build: the sign-in screen offers no way in', async () => {
+  it('release build: phone sign-in only, without the development placeholder', async () => {
     mockServices = createTestServices({ isDevelopment: false });
     await returning('am');
     await renderRouter('./src/app', { initialUrl: '/sign-in' });
 
-    expect(await screen.findByText('መግቢያው ገና ዝግጁ አይደለም')).toBeOnTheScreen();
+    expect(await screen.findByTestId('phone-input')).toBeOnTheScreen();
     expect(screen.queryByTestId('placeholder-sign-in')).toBeNull();
+    expect(screen.queryByText(/development/i)).toBeNull();
   });
 
   it('sign-out ends the session and wipes the cache; the language and city stay', async () => {
@@ -279,8 +290,13 @@ describe('customer app shell', () => {
 
     expect(await screen.findByTestId('profile-sign-in')).toBeOnTheScreen();
     expect(mockServices.secureStore.values.has(SESSION_KEY)).toBe(false);
-    expect(mockServices.store.rows.size).toBe(0);
     expect(mockServices.cipher.destroyed).toBe(1);
+    // Everything saved before is gone. The screens still open load their public reference data
+    // again (follow-up of PR #65), sealed with the new key.
+    expect([...mockServices.store.rows.values()].every((row) => row.payload.startsWith('k2:'))).toBe(true);
+    for (const row of mockServices.store.rows.values()) {
+      expect(['market', 'cities', 'catalogueCategories']).toContain(row.resource);
+    }
     expect(mockServices.preferenceStore.values.get('locale')).toBe('en');
     expect(mockServices.preferenceStore.values.get('city-id')).toBe(CITY_ID);
   });

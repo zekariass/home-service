@@ -5,7 +5,8 @@
 // - First launch: the welcome screen (language and city) until "Get started".
 // - Then the tabs, signed in or not: the catalogue is public, so a customer can look around
 //   before signing in. Tabs that need an account show the signed-out state with "Sign in".
-// - `sign-in` is for signed-out customers only; `city` is open to everyone.
+// - `sign-in` is for signed-out customers only, `account` for signed-in customers only (a sign-out
+//   or a refused session closes it); `city` is open to everyone.
 import { color } from '@home-service/design-tokens';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
@@ -18,7 +19,7 @@ import { DEFAULT_PREFERENCES, loadPreferences, saveLocale, type DevicePreference
 import { ServicesProvider, useServices, type AppServices } from '@/services/app-services';
 import { createDeviceServices } from '@/services/device-services';
 import { ShellPreferencesProvider, useShellPreferences } from '@/shell/shell-preferences';
-import { SessionProvider, accountOf, loadSessionAtStart, sessionOf, useSession, type SessionCheck } from '@/session/session-context';
+import { SessionProvider, bindSession, loadSessionAtStart, sessionOf, useSession, type SessionCheck } from '@/session/session-context';
 import { FontsLoadedContext } from '@/ui/app-text';
 import { appFonts } from '@/ui/fonts';
 
@@ -37,10 +38,10 @@ export default function RootLayout() {
   useEffect(() => {
     // The first-run check and an unfinished sign-out wipe run first, before the session loads
     // and before any screen can read the cache. Either failing means no session (fail closed).
-    // The cache is bound to the session's account before the first screen can read it.
+    // The cache (its account) and the tokens are bound to the session before the first screen can read it.
     void Promise.all([loadPreferences(services.preferences), loadSessionAtStart(services)]).then(
       ([preferences, session]) => {
-        services.cache.setAccount(accountOf(sessionOf(session)));
+        bindSession(services, sessionOf(session));
         setBoot({ preferences, session });
       },
       () => setBoot({ preferences: DEFAULT_PREFERENCES, session: { status: 'unavailable' } }),
@@ -93,7 +94,10 @@ function Shell({ boot }: { readonly boot: Boot }) {
 
 function Navigator() {
   const { welcomeDone } = useShellPreferences();
-  const signedIn = useSession().session !== null;
+  const { session } = useSession();
+  const signedIn = session !== null;
+  // The account screens need a customer session; the development placeholder has no account.
+  const customer = session?.kind === 'customer';
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg.canvas } }}>
       <Stack.Protected guard={welcomeDone} redirectTo="welcome">
@@ -104,6 +108,9 @@ function Navigator() {
       </Stack.Protected>
       <Stack.Protected guard={!signedIn} redirectTo="(tabs)">
         <Stack.Screen name="sign-in" />
+      </Stack.Protected>
+      <Stack.Protected guard={customer} redirectTo="(tabs)">
+        <Stack.Screen name="account" />
       </Stack.Protected>
       <Stack.Screen name="city" />
     </Stack>

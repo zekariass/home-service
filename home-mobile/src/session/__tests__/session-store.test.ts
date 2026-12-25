@@ -3,6 +3,7 @@ import {
   NotACustomerSessionError,
   PlaceholderSignInUnavailableError,
   SESSION_KEY,
+  SessionEndedError,
   SessionStore,
   type SessionTokens,
 } from '@/session/session-store';
@@ -110,5 +111,22 @@ describe('SessionStore', () => {
     await sessions.clear();
 
     expect(await sessions.load()).toBeNull();
+  });
+
+  // A refresh's save and sign-out's clear never interleave (access-tokens.ts): a rotated token
+  // that answers after sign-out started is never written back.
+  it('writes and clears in order, and refuses a save whose session ended meanwhile', async () => {
+    const secureStore = new MemorySecureStore();
+    const sessions = new SessionStore(secureStore, false, now);
+    await sessions.saveTokens(tokens);
+    let current = true;
+
+    const clearing = sessions.clear();
+    current = false; // sign-out ended the session before the refresh's answer arrived
+    const saving = sessions.saveTokens({ ...tokens, refreshToken: 'hsrt_fake-rotated' }, { stillCurrent: () => current });
+
+    await clearing;
+    await expect(saving).rejects.toBeInstanceOf(SessionEndedError);
+    expect(secureStore.values.has(SESSION_KEY)).toBe(false);
   });
 });

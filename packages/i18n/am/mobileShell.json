@@ -46,7 +46,6 @@
   "profile.language": "ቋንቋ",
   "profile.city": "ከተማ",
   "profile.account": "አካውንት",
-  "profile.signedIn": "ገብተዋል።",
   "offline.title": "ከመስመር ውጭ ነዎት",
   "offline.body": "የተቀመጠው መረጃ ይታያል። መስመር ላይ ሲመለሱ ይዘምናል።",
   "error.title": "ይህንን መጫን አልቻልንም",
@@ -58,13 +57,5 @@
   "actions.signIn": "ግባ",
   "actions.signOut": "ውጣ",
   "actions.bookService": "አገልግሎት ያስይዙ",
-  "signIn.title": "ግባ",
-  "signIn.heading": "መግቢያው ገና ዝግጁ አይደለም",
-  "signIn.body": "በስልክ ቁጥርዎ እና በኤስኤምኤስ ኮድ መግባት በሚቀጥለው የመተግበሪያው ስሪት ይመጣል።",
-  "signIn.developmentOnly": "ሳይገቡ ይቀጥሉ (ለልማት ብቻ)",
-  "signIn.developmentTitle": "የልማት ስሪት",
-  "signIn.developmentNote": "ይህ ቁልፍ በልማት ስሪቶች ብቻ ይገኛል። እውነተኛ ሳይሆን ጊዜያዊ ክፍለ ጊዜ ያስቀምጣል።",
-  "signIn.failed.title": "ልናስገባዎ አልቻልንም",
-  "signIn.failed.body": "በዚህ ስልክ ላይ ያለው የመጨረሻው ክፍለ ጊዜ ገና እየተሰረዘ ነው። ትንሽ ቆይተው እንደገና ይሞክሩ።",
   "a11y.titleWithSubtitle": "{title}፣ {subtitle}"
 }

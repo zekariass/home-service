@@ -11,9 +11,9 @@
 // same installation ID, with an empty Keychain. Android does not back the database up: the
 // expo-secure-store plugin's backup rules include only shared preferences (and exclude secure
 // storage), so there a restore starts without the marker and the wipe finds nothing.
-// FOLLOW-UP (P1.M1, PR #65): the installation ID is sent as the `deviceId` of sign-in and token
-// refresh (identity.yaml), so device binding must not rely on it alone; for example, regenerate
-// it when secure storage is found empty while the marker exists.
+// That is why sessions are NOT bound to the installation ID: the `deviceId` of sign-in and token
+// refresh is a separate ID kept in secure storage only (device-id.ts), which a restore onto
+// another phone does not bring, so the restored app makes a new one (P1.M1, follow-up of PR #65).
 import type { PreferenceStore } from '@/preferences/preferences';
 
 import type { SecureKeyValueStore } from './secure-store';
@@ -30,6 +30,8 @@ export class Installation {
       /** Secure-storage keys an earlier install may have left behind. */
       readonly secureKeys: readonly string[];
       readonly newId: () => string;
+      /** After the fresh-install wipe: forget what was read from the deleted keys (the device ID). */
+      readonly onWiped?: () => void;
     },
   ) {}
 
@@ -51,6 +53,7 @@ export class Installation {
       }
       // Fresh install: nothing of an earlier one may be read. Every key must go first.
       await Promise.all(secureKeys.map((key) => secureStore.delete(key)));
+      this.options.onWiped?.();
       const id = newId();
       await preferences.set(INSTALLATION_ID_KEY, id);
       this.id = id;

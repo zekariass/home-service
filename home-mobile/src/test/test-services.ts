@@ -3,8 +3,12 @@ import { createApiClient } from '@/api/client';
 import { MemoryCacheStore } from '@/cache/memory-store';
 import { OfflineCache, type CacheCipher } from '@/cache/offline-cache';
 import type { ApiConfigResult } from '@/config/api-config';
+import type { DeviceLocation, LocateResult } from '@/location/device-location';
 import { MemoryPreferenceStore } from '@/preferences/preferences';
 import type { AppServices } from '@/services/app-services';
+import { AccessTokens } from '@/session/access-tokens';
+import { createAuthorizedApi } from '@/session/authorized-api';
+import { DeviceIdentity } from '@/session/device-id';
 import { Installation, INSTALLATION_ID_KEY } from '@/session/installation';
 import { SECURE_STORE_KEYS } from '@/session/secure-keys';
 import { MemorySecureStore } from '@/session/secure-store';
@@ -127,6 +131,8 @@ export interface TestServices extends AppServices {
   readonly secureStore: MemorySecureStore;
   readonly preferenceStore: MemoryPreferenceStore;
   readonly fetch: jest.Mock;
+  /** What "Use my location" answers next. */
+  nextLocation: LocateResult;
 }
 
 export function createTestServices(
@@ -137,6 +143,10 @@ export function createTestServices(
     apiConfig?: ApiConfigResult;
     /** False starts as a fresh install (no first-run marker yet). */
     installed?: boolean;
+    /** Milliseconds one attempt may take (the throttled-network tests make it short). */
+    timeoutMs?: number;
+    /** Waits between attempts; no wait by default. */
+    sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   } = {},
 ): TestServices {
   const now = options.now ?? (() => new Date('2026-12-24T05:00:00Z'));
@@ -155,15 +165,21 @@ export function createTestServices(
   const cache = new OfflineCache({ store, cipher, now });
   const isDevelopment = options.isDevelopment ?? true;
   const sessions = new SessionStore(secureStore, isDevelopment, now);
-  return {
-    api: apiConfig.ok
-      ? createApiClient({
-          config: apiConfig.config,
-          fetch: fetch as unknown as typeof globalThis.fetch,
-          sleep: async () => undefined,
-          newCorrelationId: () => 'test-correlation-id',
-        })
-      : null,
+  const api = apiConfig.ok
+    ? createApiClient({
+        config: apiConfig.config,
+        fetch: fetch as unknown as typeof globalThis.fetch,
+        sleep: options.sleep ?? (async () => undefined),
+        timeoutMs: options.timeoutMs,
+        newCorrelationId: () => 'test-correlation-id',
+      })
+    : null;
+  let deviceIds = 0;
+  let ids = 0;
+  const device = new DeviceIdentity({ secureStore, newId: () => `test-device-${++deviceIds}` });
+  const accessTokens = new AccessTokens({ api, sessions, device, now });
+  const services: TestServices = {
+    api,
     apiConfig,
     cache,
     sessions,
@@ -174,7 +190,13 @@ export function createTestServices(
       secureStore,
       secureKeys: SECURE_STORE_KEYS,
       newId: () => '0b7c2d3e-0000-4000-8000-000000000002',
+      onWiped: () => device.forget(),
     }),
+    device,
+    accessTokens,
+    authorizedApi: api === null ? null : createAuthorizedApi(api, accessTokens),
+    location: { locate: async () => services.nextLocation } satisfies DeviceLocation,
+    newId: () => `0b7c2d3e-0000-4000-8000-${String(++ids).padStart(12, '0')}`,
     isDevelopment,
     now,
     store,
@@ -182,5 +204,7 @@ export function createTestServices(
     secureStore,
     preferenceStore,
     fetch,
+    nextLocation: { status: 'denied' },
   };
+  return services;
 }

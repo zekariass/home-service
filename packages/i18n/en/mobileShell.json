@@ -46,7 +46,6 @@
   "profile.language": "Language",
   "profile.city": "City",
   "profile.account": "Account",
-  "profile.signedIn": "You are signed in.",
   "offline.title": "You are offline",
   "offline.body": "Saved information is shown. It updates when you are back online.",
   "error.title": "We could not load this",
@@ -58,13 +57,5 @@
   "actions.signIn": "Sign in",
   "actions.signOut": "Sign out",
   "actions.bookService": "Book a service",
-  "signIn.title": "Sign in",
-  "signIn.heading": "Sign-in is not ready yet",
-  "signIn.body": "Signing in with your phone number and an SMS code comes in the next version of the app.",
-  "signIn.developmentOnly": "Continue without signing in (development only)",
-  "signIn.developmentTitle": "Development build",
-  "signIn.developmentNote": "This button exists only in development builds. It stores a placeholder session, not a real one.",
-  "signIn.failed.title": "We could not sign you in",
-  "signIn.failed.body": "The last session on this phone is still being removed. Try again in a moment.",
   "a11y.titleWithSubtitle": "{title}, {subtitle}"
 }

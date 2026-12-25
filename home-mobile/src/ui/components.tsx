@@ -20,39 +20,52 @@ const SHELL_TEXT: Readonly<Record<Locale, Translator<'mobileShell'>>> = {
   am: createTranslator('am', 'mobileShell'),
 };
 
-/** Button, Large: 48 px minimum height (the touch target). Primary or Tertiary (text). */
+/**
+ * Button. Large: 48 px minimum height (the touch target). Small: 36 px, with a 48 px hit area.
+ * Primary (filled), Secondary (outlined) or Tertiary (text).
+ */
 export function Button({
   label,
   onPress,
   kind = 'primary',
+  size: buttonSize = 'large',
   icon,
   disabled = false,
   fullWidth = false,
+  accessibilityLabel,
   testID,
 }: {
   readonly label: string;
   readonly onPress: () => void;
-  readonly kind?: 'primary' | 'tertiary';
+  readonly kind?: 'primary' | 'secondary' | 'tertiary';
+  readonly size?: 'large' | 'small';
   readonly icon?: IconName;
   readonly disabled?: boolean;
   readonly fullWidth?: boolean;
+  readonly accessibilityLabel?: string;
   readonly testID?: string;
 }) {
   const primary = kind === 'primary';
+  const secondary = kind === 'secondary';
+  const small = buttonSize === 'small';
   // Disabled changes the label colour too, never colour alone on the background.
   const labelColor = disabled ? color.text.disabled : primary ? color.text.onBrand : color.text.brand;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled }}
+      accessibilityLabel={accessibilityLabel}
       disabled={disabled}
       onPress={onPress}
       testID={testID}
+      hitSlop={small ? (size.touchMin - componentSize.chipMinHeight) / 2 : undefined}
       style={({ pressed }) => ({
-        minHeight: size.touchMin,
-        paddingHorizontal: space[20],
-        paddingVertical: space[12],
+        minHeight: small ? componentSize.chipMinHeight : size.touchMin,
+        paddingHorizontal: small ? space[16] : space[20],
+        paddingVertical: small ? space[8] : space[12],
         borderRadius: radius.md,
+        borderWidth: secondary ? componentSize.secondaryBorder : 0,
+        borderColor: disabled ? color.border.default : color.border.brand,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -66,10 +79,12 @@ export function Button({
               : color.bg.brand
           : pressed
             ? color.bg.brandSubtle
-            : undefined,
+            : secondary
+              ? color.bg.surface
+              : undefined,
       })}>
       {icon !== undefined && <Icon name={icon} tint={labelColor} />}
-      <AppText variant="labelL" color={labelColor} align="center">
+      <AppText variant={small ? 'labelM' : 'labelL'} color={labelColor} align="center">
         {label}
       </AppText>
     </Pressable>
@@ -95,8 +110,21 @@ export function RootAppBar({ title }: { readonly title: string }) {
   );
 }
 
-/** App bar, Back type: back button and title, for screens pushed on the stack. */
-export function BackAppBar({ title, backLabel, onBack }: { readonly title: string; readonly backLabel: string; readonly onBack: () => void }) {
+/**
+ * App bar, Back type: back button and title, for screens pushed on the stack. Flow screens
+ * (sign-in, address) add the trailing close button, which leaves the whole flow.
+ */
+export function BackAppBar({
+  title,
+  backLabel,
+  onBack,
+  close,
+}: {
+  readonly title: string;
+  readonly backLabel: string;
+  readonly onBack: () => void;
+  readonly close?: { readonly label: string; readonly onPress: () => void };
+}) {
   return (
     <View
       style={{
@@ -107,24 +135,43 @@ export function BackAppBar({ title, backLabel, onBack }: { readonly title: strin
         gap: space[8],
         backgroundColor: color.bg.canvas,
       }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={backLabel}
-        onPress={onBack}
-        style={({ pressed }) => ({
-          width: size.touchMin,
-          height: size.touchMin,
-          borderRadius: radius.full,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: pressed ? color.bg.subtle : undefined,
-        })}>
-        <Icon name="chevronLeft" tint={color.icon.primary} />
-      </Pressable>
+      <IconButton icon="chevronLeft" label={backLabel} onPress={onBack} />
       <AppText variant="titleS" accessibilityRole="header" style={{ flex: 1 }}>
         {title}
       </AppText>
+      {close !== undefined && <IconButton icon="close" label={close.label} onPress={close.onPress} testID="app-bar-close" />}
     </View>
+  );
+}
+
+/** Icon button: 48 x 48, icon only, always with an accessibility label (Figma "Icon button"). */
+export function IconButton({
+  icon,
+  label,
+  onPress,
+  testID,
+}: {
+  readonly icon: IconName;
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly testID?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      testID={testID}
+      style={({ pressed }) => ({
+        width: size.touchMin,
+        height: size.touchMin,
+        borderRadius: radius.full,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: pressed ? color.bg.subtle : undefined,
+      })}>
+      <Icon name={icon} tint={color.icon.primary} />
+    </Pressable>
   );
 }
 
@@ -139,7 +186,7 @@ export function Banner({
   readonly tone: 'inverse' | 'info' | 'danger';
   readonly icon: IconName;
   readonly title: string;
-  readonly body: string;
+  readonly body?: string;
   readonly testID?: string;
 }) {
   const inverse = tone === 'inverse';
@@ -163,9 +210,11 @@ export function Banner({
         <AppText variant="labelM" color={inverse ? color.text.onBrand : color.text.primary}>
           {title}
         </AppText>
-        <AppText variant="bodyS" color={inverse ? color.text.onBrand : color.text.secondary}>
-          {body}
-        </AppText>
+        {body !== undefined && (
+          <AppText variant="bodyS" color={inverse ? color.text.onBrand : color.text.secondary}>
+            {body}
+          </AppText>
+        )}
       </View>
     </View>
   );

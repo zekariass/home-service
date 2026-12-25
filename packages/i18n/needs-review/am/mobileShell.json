@@ -46,7 +46,6 @@
   "profile.language",
   "profile.city",
   "profile.account",
-  "profile.signedIn",
   "offline.title",
   "offline.body",
   "error.title",
@@ -57,14 +56,6 @@
   "actions.signIn",
   "actions.signOut",
   "actions.bookService",
-  "signIn.title",
-  "signIn.heading",
-  "signIn.body",
-  "signIn.developmentOnly",
-  "signIn.developmentTitle",
-  "signIn.developmentNote",
-  "signIn.failed.title",
-  "signIn.failed.body",
   "error.notConfiguredDetail",
   "a11y.titleWithSubtitle"
 ]

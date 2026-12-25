@@ -17,6 +17,10 @@ export type City = Schema<'City'>;
 export type CityList = Schema<'CityList'>;
 export type Category = Schema<'Category'>;
 export type CategoryList = Schema<'CategoryList'>;
+export type SubCity = Schema<'SubCity'>;
+export type SubCityList = Schema<'SubCityList'>;
+export type AddressSchema = Schema<'AddressSchema'>;
+export type AddressField = Schema<'AddressField'>;
 
 /** Public reference data that rarely changes. An engineering choice, not a product rule. */
 const REFERENCE_DATA_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -46,6 +50,32 @@ function isCategoryList(value: unknown): value is CategoryList {
   );
 }
 
+function isSubCityList(value: unknown): value is SubCityList {
+  return (
+    isObject(value) &&
+    Array.isArray(value.items) &&
+    value.items.every((subCity) => isObject(subCity) && isString(subCity.id) && isString(subCity.name) && Array.isArray(subCity.names))
+  );
+}
+
+const INPUT_TYPES = new Set(['LOCATION', 'CITY', 'SUB_CITY', 'TEXT']);
+
+function isAddressSchema(value: unknown): value is AddressSchema {
+  return (
+    isObject(value) &&
+    Array.isArray(value.fields) &&
+    value.fields.every(
+      (field) =>
+        isObject(field) &&
+        isString(field.key) &&
+        isString(field.inputType) &&
+        INPUT_TYPES.has(field.inputType) &&
+        typeof field.required === 'boolean' &&
+        Array.isArray(field.labels),
+    )
+  );
+}
+
 export const marketResource: CachedResource<Market> = {
   name: 'market',
   version: 1,
@@ -66,6 +96,28 @@ export const categoriesResource: CachedResource<CategoryList> = {
   maxAgeMs: REFERENCE_DATA_MAX_AGE_MS,
   parse: (value) => (isCategoryList(value) ? value : undefined),
 };
+
+export const subCitiesResource: CachedResource<SubCityList> = {
+  name: 'subCities',
+  version: 1,
+  maxAgeMs: REFERENCE_DATA_MAX_AGE_MS,
+  parse: (value) => (isSubCityList(value) ? value : undefined),
+};
+
+export const addressSchemaResource: CachedResource<AddressSchema> = {
+  name: 'addressSchema',
+  version: 1,
+  maxAgeMs: REFERENCE_DATA_MAX_AGE_MS,
+  parse: (value) => (isAddressSchema(value) ? value : undefined),
+};
+
+export function fetchAddressSchema(api: ApiClient, code: string, signal?: AbortSignal): Promise<AddressSchema> {
+  return api.get('/api/v1/markets/{code}/address-schema', { pathParams: { code }, signal });
+}
+
+export function fetchSubCities(api: ApiClient, code: string, cityId: string, signal?: AbortSignal): Promise<SubCityList> {
+  return api.get('/api/v1/markets/{code}/cities/{cityId}/sub-cities', { pathParams: { code, cityId }, signal });
+}
 
 export function fetchMarket(api: ApiClient, code: string, signal?: AbortSignal): Promise<Market> {
   return api.get('/api/v1/markets/{code}', { pathParams: { code }, signal });
@@ -94,6 +146,15 @@ export function cityName(city: City, locale: Locale): string {
   return inLocale(city.names, locale)?.text ?? city.name;
 }
 
+export function subCityName(subCity: SubCity, locale: Locale): string {
+  return inLocale(subCity.names, locale)?.text ?? subCity.name;
+}
+
+/** An address field's label in the UI language (the same fallback as every reference text). */
+export function fieldLabel(field: AddressField, locale: Locale): string {
+  return inLocale(field.labels, locale)?.text ?? field.key;
+}
+
 export function categoryName(category: Category, locale: Locale): string {
   return inLocale(category.texts, locale)?.name ?? category.code;
 }
@@ -120,5 +181,22 @@ function useMarketResource<T>(
 }
 
 export const useMarket = () => useMarketResource(marketResource, fetchMarket);
+export const useAddressSchema = () => useMarketResource(addressSchemaResource, fetchAddressSchema);
+
+/** The sub-cities of one city of the market. Nothing is loaded without a city. */
+export function useSubCities(cityId: string | undefined): { readonly state: ResourceState<SubCityList>; readonly reload: () => void } {
+  const { api } = useServices();
+  const market = useMarketCode();
+  const network = useNetworkStatus();
+  const configured = api !== null && market !== undefined && cityId !== undefined;
+  const fetch = useCallback(
+    (signal: AbortSignal) =>
+      api === null || market === undefined || cityId === undefined
+        ? Promise.reject(new ApiNotConfiguredError())
+        : fetchSubCities(api, market, cityId, signal),
+    [api, market, cityId],
+  );
+  return useCachedResource(subCitiesResource, `${market ?? '-'}:${cityId ?? '-'}`, configured ? fetch : null, network);
+}
 export const useCities = () => useMarketResource(citiesResource, fetchCities);
 export const useCategories = () => useMarketResource(categoriesResource, fetchCategories);
