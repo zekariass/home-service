@@ -219,8 +219,12 @@ public class RequestService {
 	@Transactional
 	public RequestView withdraw(UUID customerId, UUID requestId, long lockVersion, @Nullable String reason) {
 		RequestEntity request = lockOwn(customerId, requestId, lockVersion);
+		// The customer's words stay on the request, which can be erased; the history only says a
+		// reason was given.
 		transition(request, RequestEvent.WITHDRAW, Actor.customer(customerId.toString()),
-				RequestLifecycle.Context.NONE, BookingRecords.CUSTOMER_SOURCE, reason);
+				RequestLifecycle.Context.NONE, BookingRecords.CUSTOMER_SOURCE,
+				(reason == null) ? null : BookingRecords.CUSTOMER_REASON);
+		request.withdrawnBecause(reason);
 		this.requests.saveAndFlush(request);
 		return view(request, null);
 	}

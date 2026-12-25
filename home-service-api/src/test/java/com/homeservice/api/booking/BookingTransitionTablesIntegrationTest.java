@@ -40,11 +40,19 @@ import tools.jackson.databind.node.JsonNodeFactory;
 
 /**
  * The booking transition tables, tested row by row, guard by guard, actor by actor and for every
- * (state, event) pair without a row (AGENTS.md, state machines), through the module's own
- * transition path ({@link BookingWorkflow#applyRequest}, {@link BookingWorkflow#applyVersion}):
- * the record stores the new status and the status history records it. Each case runs in a
- * transaction that is rolled back, so it leaves nothing behind (the history is append-only).
- * The side effects of each row are tested with the flows ({@code BookingFlowIntegrationTest}).
+ * (state, event) pair without a row (AGENTS.md, state machines), through the module's transition
+ * path with the rows' side effects ({@link BookingWorkflow#request}, {@link BookingWorkflow#version}):
+ * the record stores the new status, the status history records it, and the side effects run (the
+ * SLA, the expiry timer, the request's reaction to its offer). Each case runs in a transaction that
+ * is rolled back, so it leaves nothing behind (the history is append-only).
+ * <p>
+ * Not through the public services ({@code RequestService}, {@code OfferService}): they reach a
+ * state only by the whole flow (a priced, located request, a published service), and their own
+ * checks (ownership, lock versions, the request's status) would refuse many generated cases
+ * before the table is asked, so a test of a missing row would pass for the wrong reason. The one
+ * exception to the side effects is a passing ACCEPT: creating the agreement and invoice needs that
+ * whole flow, so it runs {@link BookingWorkflow#applyVersion} (the table, the status, the
+ * history), and {@code BookingFlowIntegrationTest} proves its side effects.
  */
 @IntegrationTest
 class BookingTransitionTablesIntegrationTest {
@@ -143,7 +151,7 @@ class BookingTransitionTablesIntegrationTest {
 		return MarketScope.call(ETHIOPIA, () -> this.transactions.execute(status -> {
 			status.setRollbackOnly();
 			RequestEntity request = request(from, context.startedByStaff());
-			TransitionResult<RequestStatus, RequestEvent> result = this.workflow.applyRequest(request, event, actor,
+			TransitionResult<RequestStatus, RequestEvent> result = this.workflow.request(request, event, actor,
 					context, "test", null);
 			if (request.getStatus() != result.to()) {
 				throw new AssertionError("The request stored " + request.getStatus() + ", not " + result.to());
@@ -168,8 +176,10 @@ class BookingTransitionTablesIntegrationTest {
 			version.moveTo(from);
 			this.history.recordTransition(StatusChange.created(BookingRecords.OFFER_VERSION, version.id(), ETHIOPIA,
 					from, "CREATE", actor, "test", null, NOW));
-			TransitionResult<OfferStatus, OfferEvent> result = this.workflow.applyVersion(request, offer, version,
-					event, actor, "test", null);
+			TransitionResult<OfferStatus, OfferEvent> result = (event == OfferEvent.ACCEPT)
+					? this.workflow.applyVersion(request, offer, version, event, actor, "test", null)
+					: this.workflow.version(request, offer, version, event, actor, "test", null, stamped -> {
+					});
 			assertStored(version.getStatus(), result.to());
 			return result;
 		}));

@@ -1,5 +1,6 @@
 package com.homeservice.api.booking;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Comparator;
@@ -7,11 +8,14 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.springframework.stereotype.Component;
 
+import com.homeservice.api.billing.BillingRefusedException;
 import com.homeservice.api.billing.BillingService;
 import com.homeservice.api.billing.InvoiceService;
+import com.homeservice.api.billing.InvoiceNumberingNotConfiguredException;
 import com.homeservice.api.billing.InvoiceView;
 import com.homeservice.api.booking.persistence.OfferVersionEntity;
 import com.homeservice.api.booking.persistence.RequestEntity;
@@ -51,12 +55,15 @@ class AgreementCreation {
 
 	private final PricingService pricing;
 
+	private final Clock clock;
+
 	AgreementCreation(AgreementService agreements, BillingService billing, InvoiceService invoices,
-			PricingService pricing) {
+			PricingService pricing, Clock clock) {
 		this.agreements = agreements;
 		this.billing = billing;
 		this.invoices = invoices;
 		this.pricing = pricing;
+		this.clock = clock;
 	}
 
 	/** The agreement and the first invoice created for an accepted version. */
@@ -67,7 +74,7 @@ class AgreementCreation {
 	/**
 	 * The policy key of a service variant: the key its policies are configured under.
 	 * <p>
-	 * OPEN-QUESTION (P1.A1, Q-A1-1, issue for P1.A1): the catalogue has no policy key per variant
+	 * OPEN-QUESTION (P1.A1, Q-A1-1, https://github.com/zekariass/home-service/issues/72): the catalogue has no policy key per variant
 	 * yet. Placeholder: {@code <serviceCode>.<variantCode>}, the form of the contract's example
 	 * ({@code house-cleaning.deep}). A market without policies for the key gets an agreement
 	 * without them, which then refuses the changes that need one (scheduling, P0.22).
@@ -80,8 +87,9 @@ class AgreementCreation {
 	 * Creates the agreement and first invoice of an accepted version.
 	 * @param acceptedAt when the customer accepted it
 	 * @throws BookingStateConflictException if the request has no resolved service location, its
-	 * location is no longer valid, the one-time visit no longer starts in the future, or the
-	 * agreement does not hold the policy versions the offer showed
+	 * location is no longer valid, the one-time visit no longer starts in the future, the
+	 * agreement does not hold the policy versions the offer showed, or billing refuses it
+	 * @throws BookingUnavailableException if the market has no invoice number series
 	 */
 	Created create(RequestEntity request, OfferVersionEntity version, Actor acceptedBy, String source,
 			Instant acceptedAt) {
@@ -98,24 +106,19 @@ class AgreementCreation {
 					"schedule in-the-past");
 		}
 		Money price = this.pricing.getSnapshot(version.getPriceSnapshotId()).quote().total();
-		// OPEN-QUESTION (P1.A0-C, Q14): who the recipient of a request for someone else is in
-		// scheduling (a customer account, or a contact) is not settled. Placeholder: the payer.
-		// OPEN-QUESTION (P1.A0-C, Q9): the agreed price of a recurring plan or placement (per
+		// OPEN-QUESTION (P1.A0-C, Q14, https://github.com/zekariass/home-service/issues/72): who the
+		// recipient of a request for someone else is in scheduling (a customer account, or a contact)
+		// is not settled. Placeholder: the payer.
+		// OPEN-QUESTION (P1.A0-C, Q9, https://github.com/zekariass/home-service/issues/72): the agreed price of a recurring plan or placement (per
 		// visit, per cycle or per month) is not settled. Placeholder: the snapshot's total.
 		NewAgreement terms = new NewAgreement(version.getOfferId(), version.getNumber(), version.getAgreementKind(),
 				request.getCustomerId(), request.getCustomerId(), null,
 				policyKey(version.getServiceCode(), version.getVariantCode()), version.getTimeZone(),
 				version.getSchedule(), price, null, new NewServiceLocation(address, zoneId));
-		AgreementView agreement;
-		try {
-			agreement = this.agreements.createFromAcceptedOffer(terms, acceptedBy, source);
-		}
-		catch (InvalidServiceLocationException ex) {
-			throw new BookingStateConflictException("The service address can no longer be agreed.",
-					"service-location " + ex.reason());
-		}
+		AgreementView agreement = agreed(() -> this.agreements.createFromAcceptedOffer(terms, acceptedBy, source),
+				version.getSchedule(), version.getTimeZone(), this.clock);
 		requireOfferedPolicies(agreement, version.getPolicies());
-		this.billing.startBilling(agreement.id(), source);
+		billed(() -> this.billing.startBilling(agreement.id(), source));
 		InvoiceView first = this.invoices.findByAgreement(agreement.id()).stream()
 			.min(Comparator.comparing((InvoiceView invoice) -> invoice.periodNumber() == null ? Integer.MAX_VALUE
 					: invoice.periodNumber()).thenComparing(InvoiceView::id))
@@ -128,8 +131,9 @@ class AgreementCreation {
 	 * ones the offer showed. If a policy changed in between, the terms differ, so acceptance is
 	 * refused and staff send a revision with the new policies.
 	 * <p>
-	 * OPEN-QUESTION (P1.A1, Q-A1-2): scheduling cannot be given the offer's policy versions (it
-	 * takes those in force now, P0.22 N3). Placeholder: refuse with 409 when they differ.
+	 * OPEN-QUESTION (P1.A1, Q-A1-2, https://github.com/zekariass/home-service/issues/72): scheduling
+	 * cannot be given the offer's policy versions (it takes those in force now, P0.22 N3).
+	 * Placeholder: refuse with 409 when they differ.
 	 */
 	private static void requireOfferedPolicies(AgreementView agreement, List<PolicyRef> offered) {
 		Map<PolicyKind, PolicyVersion> held = new EnumMap<>(PolicyKind.class);
@@ -141,7 +145,48 @@ class AgreementCreation {
 		});
 		if (!same) {
 			throw new BookingStateConflictException(
-					"The policies changed after the offer was sent. A revised offer is needed.", "policies changed");
+					"The policies changed after the offer was sent. A revised offer is needed.",
+					OfferService.POLICIES_CHANGED);
+		}
+	}
+
+	/**
+	 * Creates the agreement, with scheduling's refusals as booking's problems: a location that no
+	 * longer fits, and a one-time visit that started meanwhile (scheduling checks it again with its
+	 * own reading of the clock), are 409 conflicts, never a 500.
+	 */
+	static AgreementView agreed(Supplier<AgreementView> creation, ScheduleRule schedule, ZoneId zone, Clock clock) {
+		try {
+			return creation.get();
+		}
+		catch (InvalidServiceLocationException ex) {
+			throw new BookingStateConflictException("The service address can no longer be agreed.",
+					"service-location " + ex.reason());
+		}
+		catch (IllegalArgumentException ex) {
+			if (schedule instanceof ScheduleRule.OneTime oneTime && !startsAfter(oneTime, zone, clock.instant())) {
+				throw new BookingStateConflictException("The visit no longer starts in the future.",
+						"schedule in-the-past");
+			}
+			throw ex;
+		}
+	}
+
+	/**
+	 * Starts billing, with its refusals as booking's problems: billing refusing the agreement is a
+	 * 409 conflict ({@code billing <reason>}), and a market without an invoice number series is
+	 * 503 (the market is not ready to take acceptances).
+	 */
+	static void billed(Runnable start) {
+		try {
+			start.run();
+		}
+		catch (BillingRefusedException ex) {
+			throw new BookingStateConflictException("Billing cannot invoice this agreement.",
+					"billing " + ex.reason().name().toLowerCase(java.util.Locale.ROOT).replace('_', '-'));
+		}
+		catch (InvoiceNumberingNotConfiguredException ex) {
+			throw new BookingUnavailableException("Offers cannot be accepted in this market yet.");
 		}
 	}
 

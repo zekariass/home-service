@@ -21,6 +21,13 @@ final class BookingRecords {
 	/** Source of a staff action in Admin. */
 	static final String STAFF_SOURCE = "admin-console";
 
+	/**
+	 * The status history's reason for a transition with a customer's own reason. The history can
+	 * never be erased, so the customer's words are kept on the booking record instead, where they
+	 * can be.
+	 */
+	static final String CUSTOMER_REASON = "customer-provided";
+
 	/** Source of the booking module's own reactions and timers. */
 	static final String SYSTEM_SOURCE = "booking-system";
 

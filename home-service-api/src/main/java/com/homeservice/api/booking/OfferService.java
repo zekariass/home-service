@@ -2,6 +2,8 @@ package com.homeservice.api.booking;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -19,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.AuditRecord;
 import com.homeservice.api.billing.InvoiceService;
+import com.homeservice.api.billing.InvoiceView;
 import com.homeservice.api.booking.persistence.OfferEntity;
 import com.homeservice.api.booking.persistence.OfferRepository;
 import com.homeservice.api.booking.persistence.OfferVersionEntity;
@@ -29,6 +32,7 @@ import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.pricing.PriceSnapshotView;
 import com.homeservice.api.pricing.PricingService;
 import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.ScheduleRule;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.reference.ReferenceCodeFormat;
 import com.homeservice.api.shared.reference.ReferenceCodeGenerator;
@@ -54,6 +58,9 @@ public class OfferService {
 	static final String SENT_ACTION = "booking.offer.sent";
 
 	static final String WITHDRAWN_ACTION = "booking.offer.withdrawn";
+
+	/** The conflict reason when the policies in force differ from a version's (Q-A1-2). */
+	static final String POLICIES_CHANGED = "policies changed";
 
 	/** The request statuses an offer's draft can be changed or revised in (contract, Q2). */
 	static final Set<RequestStatus> DRAFTING = Set.of(RequestStatus.UNDER_REVIEW, RequestStatus.OFFERED,
@@ -173,8 +180,10 @@ public class OfferService {
 		Locked locked = lockOwn(customerId, offerId);
 		OfferVersionEntity version = sentVersion(locked.offer(), offerVersion);
 		Instant now = this.clock.instant();
+		// The customer's words stay on the version, which can be erased; the history only says a
+		// reason was given.
 		transition(locked, version, OfferEvent.REJECT, Actor.customer(customerId.toString()),
-				BookingRecords.CUSTOMER_SOURCE, reason, rejected -> {
+				BookingRecords.CUSTOMER_SOURCE, (reason == null) ? null : BookingRecords.CUSTOMER_REASON, rejected -> {
 					rejected.decided(now);
 					rejected.rejectedBecause(reason);
 				});
@@ -288,7 +297,15 @@ public class OfferService {
 		return staffView(locked.offer(), locked.request(), staff);
 	}
 
-	/** Sends the open draft: the SENT version before it is superseded, and its expiry starts. */
+	/**
+	 * Sends the open draft: the SENT version before it is superseded, and its expiry starts. The
+	 * version expires after the market's payment window, but at the latest when its first visit
+	 * starts (less the market's minimum lead time, Q-A1-5).
+	 * @throws InvalidBookingInputException if its choices no longer fit (the address, the provider
+	 * arrangement, the date, the answers or the price book)
+	 * @throws BookingStateConflictException if the policies in force changed since the draft was
+	 * priced (reason {@code policies changed}): update the draft first
+	 */
 	@Transactional
 	public OfferView send(StaffAccess staff, UUID offerId, long lockVersion, int offerVersion) {
 		Locked locked = lockForStaff(offerId, lockVersion);
@@ -297,11 +314,19 @@ public class OfferService {
 			.filter(found -> found.getStatus() == OfferStatus.DRAFT)
 			.orElseThrow(() -> new BookingStateConflictException("Only the open draft can be sent.",
 					"version not draft"));
-		// The choices are checked again now: the address, the provider arrangement and the date.
-		this.terms.build(locked.request(), OfferTerms.choicesOf(version), version.getFormNumber(),
-				version.getAnswers());
+		// The choices are checked again now (the address, the provider arrangement, the date and the
+		// price), storing nothing: the version keeps the price snapshot it was priced with.
+		List<PolicyRef> inForce = this.terms.recheck(locked.request(), version);
+		if (!Set.copyOf(inForce).equals(Set.copyOf(version.getPolicies()))) {
+			// OPEN-QUESTION (P1.A1, Q-A1-2, https://github.com/zekariass/home-service/issues/72): the
+			// customer would see policies that are no longer in force, and acceptance would refuse
+			// them. Placeholder: refused until staff update the draft, which takes the new ones.
+			throw new BookingStateConflictException(
+					"The policies changed since the draft was priced. Update the draft before sending it.",
+					POLICIES_CHANGED);
+		}
 		Instant now = this.clock.instant();
-		Instant expiresAt = now.plus(this.properties.market(this.markets.currentMarket().code()).paymentWindow());
+		Instant expiresAt = expiresAt(version, now);
 		transition(locked, version, OfferEvent.SEND, staff.actor(), BookingRecords.STAFF_SOURCE, null,
 				sent -> sent.sent(now, expiresAt));
 		Map<String, Object> details = new LinkedHashMap<>();
@@ -341,6 +366,11 @@ public class OfferService {
 	/**
 	 * Expires a SENT version whose {@code expiresAt} has come (the expiry timer). A version that is
 	 * no longer SENT is left as it is.
+	 * <p>
+	 * The timer's transaction holds the timer's row; an acceptance holding the request's lock
+	 * cancels that timer, so the request is locked without waiting: if it is locked, this throws
+	 * {@link org.springframework.dao.PessimisticLockingFailureException} and the timer retries later
+	 * (by then the acceptance has cancelled it, or the version is still SENT and expires).
 	 * @return whether it expired
 	 */
 	@Transactional
@@ -349,7 +379,7 @@ public class OfferService {
 		if (offerId.isEmpty()) {
 			return false;
 		}
-		Locked locked = lock(offerId.get());
+		Locked locked = lockWithoutWaiting(offerId.get());
 		OfferVersionEntity version = this.versions.findById(offerVersionId).orElseThrow();
 		if (version.getStatus() != OfferStatus.SENT) {
 			return false;
@@ -374,6 +404,75 @@ public class OfferService {
 			.orElseThrow(() -> new OfferNotFoundException(offerId));
 		OfferEntity offer = this.offers.lockById(offerId).orElseThrow(() -> new OfferNotFoundException(offerId));
 		return new Locked(request, offer);
+	}
+
+	/** As {@link #lock}, but fails at once if another transaction holds the request's lock. */
+	private Locked lockWithoutWaiting(UUID offerId) {
+		UUID requestId = this.offers.findRequestId(offerId).orElseThrow(() -> new OfferNotFoundException(offerId));
+		RequestEntity request = this.requests.lockByIdWithoutWaiting(requestId)
+			.orElseThrow(() -> new OfferNotFoundException(offerId));
+		OfferEntity offer = this.offers.lockById(offerId).orElseThrow(() -> new OfferNotFoundException(offerId));
+		return new Locked(request, offer);
+	}
+
+	/**
+	 * When a version sent now expires: after the market's payment window, but at the latest when
+	 * its first visit starts, less the minimum lead time (Q-A1-5), since a visit that has started
+	 * can no longer be accepted.
+	 * @throws InvalidBookingInputException if that leaves no time to accept it
+	 */
+	private Instant expiresAt(OfferVersionEntity version, Instant now) {
+		BookingProperties.Market market = this.properties.market(this.markets.currentMarket().code());
+		Instant expiresAt = now.plus(market.paymentWindow());
+		Instant firstVisit = firstVisitStart(version.getSchedule(), version.getTimeZone(), now);
+		if (firstVisit != null) {
+			Instant latest = firstVisit.minus(market.minimumLeadTime());
+			if (latest.isBefore(expiresAt)) {
+				expiresAt = latest;
+			}
+		}
+		if (!expiresAt.isAfter(now)) {
+			throw new InvalidBookingInputException("The first visit starts too soon to send this offer.",
+					new InputError("/schedule/startTime", "too_soon"));
+		}
+		return expiresAt;
+	}
+
+	/** When the schedule's first visit after {@code now} starts, or {@code null} if it has none. */
+	static @Nullable Instant firstVisitStart(ScheduleRule schedule, ZoneId zone, Instant now) {
+		LocalDate date = schedule.startsOn();
+		LocalDate today = LocalDate.ofInstant(now, zone);
+		if (date.isBefore(today)) {
+			date = today;
+		}
+		// A weekly rule with an interval of n weeks has a slot within n weeks of any date it covers.
+		LocalDate last = date.plusWeeks(53);
+		for (; !date.isAfter(last); date = date.plusDays(1)) {
+			LocalDate end = schedule.endsOn();
+			if (end != null && date.isAfter(end)) {
+				return null;
+			}
+			if (schedule.occursOn(date)) {
+				Instant start = date.atTime(schedule.startTime()).atZone(zone).toInstant();
+				if (start.isAfter(now)) {
+					return start;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The deadline the customer is shown for paying the first invoice: the version's expiry, or
+	 * billing's due time of the first invoice if that is earlier.
+	 * <p>
+	 * OPEN-QUESTION (P1.A0-C, Q11, https://github.com/zekariass/home-service/issues/72): whether
+	 * billing's first-invoice due time should follow the offer's deadline, and what happens when it
+	 * passes unpaid, are not settled. Placeholder: the earlier of the two, so the customer is never
+	 * told a later time than billing holds them to.
+	 */
+	static Instant paymentDueBy(Instant expiresAt, @Nullable Instant invoiceDueAt) {
+		return (invoiceDueAt != null && invoiceDueAt.isBefore(expiresAt)) ? invoiceDueAt : expiresAt;
 	}
 
 	private Locked lockOwn(UUID customerId, UUID offerId) {
@@ -438,8 +537,9 @@ public class OfferService {
 		if (agreementId == null || invoiceId == null || acceptedAt == null || expiresAt == null) {
 			throw new IllegalStateException("An accepted version has its agreement and invoice");
 		}
+		InvoiceView invoice = this.invoices.get(invoiceId);
 		return new OfferAcceptanceView(offer.id(), version.getNumber(), acceptedAt, this.agreements.get(agreementId),
-				this.invoices.get(invoiceId), expiresAt, created);
+				invoice, paymentDueBy(expiresAt, invoice.dueAt()), created);
 	}
 
 	private Optional<OfferView> customerView(OfferEntity offer, RequestEntity request) {

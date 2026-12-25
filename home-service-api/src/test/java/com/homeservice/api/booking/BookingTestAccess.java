@@ -17,6 +17,15 @@ public final class BookingTestAccess {
 	/** Answers to the illustrative house-cleaning form (fake). */
 	public static final String ANSWERS = BookingFixtures.ANSWERS;
 
+	/** {@link #ANSWERS} with the answer the safeguarded service protects (fake). */
+	public static final String ANSWERS_WITH_HOUSEHOLD = BookingFixtures.ANSWERS_WITH_HOUSEHOLD;
+
+	/** The {@code child_or_elderly} question of the safeguarded service. */
+	public static final String PROTECTED_QUESTION = BookingFixtures.PROTECTED_QUESTION;
+
+	/** The audit action of staff shown protected answers. */
+	public static final String SAFEGUARDING_VIEWED = Safeguarding.VIEWED_ACTION;
+
 	private BookingTestAccess() {
 	}
 
@@ -27,11 +36,18 @@ public final class BookingTestAccess {
 
 	/** Publishes a priced test service in Ethiopia (see {@link BookingFixtures#publishService}). */
 	public static Service publishService(ApplicationContext context) {
-		BookingFixtures fixtures = new BookingFixtures(context.getBean(CatalogueAdministration.class),
-				context.getBean(ServiceForms.class), context.getBean(PricingAdministration.class),
-				context.getBean(RequestService.class), context.getBean(OfferService.class),
-				context.getBean(JdbcClient.class), context.getBean(Clock.class));
-		return new Service(fixtures.publishService());
+		return new Service(fixtures(context).publishService());
+	}
+
+	/** Publishes the safeguarded test service (see {@link BookingFixtures#publishSafeguardedService}). */
+	public static Service publishSafeguardedService(ApplicationContext context) {
+		return new Service(fixtures(context).publishSafeguardedService());
+	}
+
+	private static BookingFixtures fixtures(ApplicationContext context) {
+		return new BookingFixtures(context.getBean(CatalogueAdministration.class), context.getBean(ServiceForms.class),
+				context.getBean(PricingAdministration.class), context.getBean(RequestService.class),
+				context.getBean(OfferService.class), context.getBean(JdbcClient.class), context.getBean(Clock.class));
 	}
 
 	/** A published test service. */

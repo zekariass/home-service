@@ -10,10 +10,12 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 
 import com.homeservice.api.booking.RequestStatus;
 
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.QueryHint;
 
 /** Requests of the current market (scoped by Hibernate). */
 public interface RequestRepository extends JpaRepository<RequestEntity, UUID> {
@@ -28,6 +30,17 @@ public interface RequestRepository extends JpaRepository<RequestEntity, UUID> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select r from RequestEntity r where r.id = :id")
 	Optional<RequestEntity> lockById(UUID id);
+
+	/**
+	 * As {@link #lockById}, but fails at once ({@code NOWAIT}) when another transaction holds the
+	 * lock, with {@link org.springframework.dao.PessimisticLockingFailureException}. For the expiry
+	 * timer, whose transaction holds the timer's row while an acceptance holding the request waits
+	 * to cancel that timer: waiting here would deadlock, so the timer gives way and retries.
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "0"))
+	@Query("select r from RequestEntity r where r.id = :id")
+	Optional<RequestEntity> lockByIdWithoutWaiting(UUID id);
 
 	/** A customer's requests, newest first. */
 	@Query("select r from RequestEntity r where r.customerId = :customerId order by r.createdAt desc, r.id desc")

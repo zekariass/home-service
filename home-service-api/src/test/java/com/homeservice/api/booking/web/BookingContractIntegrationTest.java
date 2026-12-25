@@ -24,6 +24,10 @@ import com.homeservice.api.OpenApiContract;
 import com.homeservice.api.booking.BookingTestAccess;
 import com.homeservice.api.identity.IdentityApi;
 import com.homeservice.api.identity.IdentityTestData;
+import com.homeservice.api.pricing.PriceSnapshotView;
+import com.homeservice.api.pricing.PricingService;
+import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.time.TestClock;
 
@@ -42,6 +46,8 @@ class BookingContractIntegrationTest {
 	/** Monday 2 May 2033, 09:00 in Addis Ababa. */
 	static final Instant NOW = Instant.parse("2033-05-02T06:00:00Z");
 
+	static final UUID ETHIOPIA = UUID.fromString("01a2a257-e900-707e-b680-b0b449442485");
+
 	@LocalServerPort
 	int port;
 
@@ -53,6 +59,16 @@ class BookingContractIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	PricingService pricing;
+
+	@Autowired
+	CurrencyDefinitions currencies;
+
+	/** The application's own mapper, as the controllers write responses with it. */
+	@Autowired
+	JsonMapper mapper;
 
 	private final OpenApiContract contract = OpenApiContract.load();
 
@@ -161,6 +177,91 @@ class BookingContractIntegrationTest {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
+	void safeguardingAnswersAsTheContractSays() {
+		BookingTestAccess.Service guarded = BookingTestAccess.publishSafeguardedService(this.context);
+		try {
+			String requestId = submittedRequest(guarded.code(), BookingTestAccess.ANSWERS_WITH_HOUSEHOLD);
+			String admin = "/api/v1/admin/requests/" + requestId;
+			Map<String, Object> request = call(HttpMethod.GET, admin, "/api/v1/admin/requests/{requestId}", null, "ET",
+					this.staff, 200);
+			call(HttpMethod.POST, admin + "/review", "/api/v1/admin/requests/{requestId}/review",
+					body("lockVersion", request.get("lockVersion")), "ET", this.staff, 200);
+			String question = BookingTestAccess.PROTECTED_QUESTION;
+
+			// Naming a protected answer without the permission: 403, and no offer.
+			Map<String, Object> changing = offerDraft();
+			changing.put("answerChanges", body("formVersion", 1, "set", body(question, 4)));
+			call(HttpMethod.POST, admin + "/offers", "/api/v1/admin/requests/{requestId}/offers", changing, "ET",
+					this.staff, 403);
+
+			Map<String, Object> drafted = call(HttpMethod.POST, admin + "/offers",
+					"/api/v1/admin/requests/{requestId}/offers", offerDraft(), "ET", this.staff, 201);
+			Map<String, Object> withheld = firstVersion(drafted);
+			Map<String, Object> form = (Map<String, Object>) withheld.get("form");
+			assertThat((Map<String, Object>) form.get("answers")).doesNotContainKey(question).containsKey("bedrooms");
+			assertThat(form.get("withheldQuestions")).isEqualTo(List.of(question));
+			Map<String, Object> price = (Map<String, Object>) withheld.get("price");
+			String offerId = (String) drafted.get("id");
+
+			// Q21: a version priced from a protected answer shows staff without the permission only
+			// each line's type, amount and whether it is informational. Pricing refuses a price book
+			// that reads such an answer, so no flow reaches it: the mapping is checked on this
+			// version's real snapshot, against the contract's schema.
+			PriceSnapshotView snapshot = MarketScope.call(ETHIOPIA,
+					() -> this.pricing.getSnapshot(UUID.fromString((String) price.get("snapshotId"))));
+			Map<String, Object> mapped = this.mapper.convertValue(
+					OfferResponses.AdminPrice.from(snapshot, true, OfferResponses.money(this.currencies)), Map.class);
+			assertThat(this.contract.violations(mapped,
+					this.contract.at("./modules/booking.yaml#/components/schemas/AdminOfferPrice"))).isEmpty();
+			assertThat((List<Map<String, Object>>) mapped.get("lines")).isNotEmpty().allSatisfy(line -> {
+				assertThat(line.keySet()).containsExactlyInAnyOrder("type", "amount", "informational", "withheld");
+				assertThat(line.get("withheld")).isEqualTo(true);
+			});
+			assertThat(mapped.get("total")).isEqualTo(price.get("total"));
+			assertThat(viewed(offerId)).isZero();
+
+			String allowed = this.identity.staffToken(this.identity.staffUser("test-booking-guard-" + UuidV7.next(),
+					List.of("ET"), "booking.view-requests", "booking.manage-offers",
+					"booking.view-safeguarding-details"), NOW);
+			Map<String, Object> shown = firstVersion(call(HttpMethod.GET, "/api/v1/admin/offers/" + offerId,
+					"/api/v1/admin/offers/{offerId}", null, "ET", allowed, 200));
+			Map<String, Object> full = (Map<String, Object>) shown.get("form");
+			assertThat(((Map<String, Object>) full.get("answers")).get(question)).isEqualTo(3);
+			assertThat(full).doesNotContainKey("withheldQuestions");
+			assertThat((List<Map<String, Object>>) ((Map<String, Object>) shown.get("price")).get("lines"))
+				.allSatisfy(line -> assertThat(line).containsKey("rule").doesNotContainKey("withheld"));
+			assertThat(viewed(offerId)).isEqualTo(1);
+		}
+		finally {
+			guarded.deleteCreated();
+		}
+	}
+
+	@Test
+	void anotherCustomersOfferIsNotFound() {
+		String requestId = submittedRequest(this.service.code(), BookingTestAccess.ANSWERS);
+		String admin = "/api/v1/admin/requests/" + requestId;
+		Map<String, Object> request = call(HttpMethod.GET, admin, "/api/v1/admin/requests/{requestId}", null, "ET",
+				this.staff, 200);
+		call(HttpMethod.POST, admin + "/review", "/api/v1/admin/requests/{requestId}/review",
+				body("lockVersion", request.get("lockVersion")), "ET", this.staff, 200);
+		Map<String, Object> drafted = call(HttpMethod.POST, admin + "/offers",
+				"/api/v1/admin/requests/{requestId}/offers", offerDraft(), "ET", this.staff, 201);
+		String offerId = (String) drafted.get("id");
+		call(HttpMethod.POST, "/api/v1/admin/offers/" + offerId + "/sending", "/api/v1/admin/offers/{offerId}/sending",
+				body("lockVersion", drafted.get("lockVersion"), "offerVersion", 1), "ET", this.staff, 200);
+		String stranger = signIn("+251900000303");
+
+		call(HttpMethod.POST, "/api/v1/offers/" + offerId + "/acceptance", "/api/v1/offers/{offerId}/acceptance",
+				body("offerVersion", 1), null, stranger, 404);
+		call(HttpMethod.GET, "/api/v1/offers/" + offerId, "/api/v1/offers/{offerId}", null, null, stranger, 404);
+		assertThat(this.service.agreementsOf(UUID.fromString(offerId))).isZero();
+		call(HttpMethod.POST, "/api/v1/offers/" + offerId + "/acceptance", "/api/v1/offers/{offerId}/acceptance",
+				body("offerVersion", 1), null, this.customer, 201);
+	}
+
+	@Test
 	void theDocumentedExamplesMatchTheirSchemas() {
 		for (String operation : this.contract.operations()) {
 			if (!operation.contains("/api/v1/requests") && !operation.contains("/api/v1/offers")
@@ -202,12 +303,41 @@ class BookingContractIntegrationTest {
 		return answer.json();
 	}
 
+	/** A request for the service with these answers, created and submitted by the customer. */
+	private String submittedRequest(String serviceCode, String answers) {
+		Map<String, Object> created = call(HttpMethod.POST, "/api/v1/requests", "/api/v1/requests",
+				requestInput(serviceCode, answers), null, this.customer, 201);
+		String requestId = (String) created.get("id");
+		call(HttpMethod.POST, "/api/v1/requests/" + requestId + "/submission", "/api/v1/requests/{requestId}/submission",
+				body("lockVersion", created.get("lockVersion")), null, this.customer, 200);
+		return requestId;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> firstVersion(Map<String, Object> offer) {
+		return ((List<Map<String, Object>>) offer.get("versions")).stream()
+			.filter(version -> Integer.valueOf(1).equals(version.get("version")))
+			.findFirst()
+			.orElseThrow();
+	}
+
+	private int viewed(String offerId) {
+		return this.jdbc.sql("SELECT count(*) FROM audit_log WHERE action = :action AND target_id = :target")
+			.param("action", BookingTestAccess.SAFEGUARDING_VIEWED)
+			.param("target", offerId)
+			.query(Integer.class)
+			.single();
+	}
+
 	private Map<String, Object> requestInput() {
+		return requestInput(this.service.code(), BookingTestAccess.ANSWERS);
+	}
+
+	private Map<String, Object> requestInput(String serviceCode, String answers) {
 		Map<String, Object> input = new LinkedHashMap<>();
-		input.put("serviceCode", this.service.code());
+		input.put("serviceCode", serviceCode);
 		input.put("model", "ONE_TIME_VISIT");
-		input.put("form", body("formVersion", 1, "answers", JsonMapper.shared().readValue(BookingTestAccess.ANSWERS,
-				Map.class)));
+		input.put("form", body("formVersion", 1, "answers", JsonMapper.shared().readValue(answers, Map.class)));
 		input.put("serviceAddress", body("values", BookingTestAccess.address()));
 		input.put("preferredSchedule", schedule());
 		input.put("recipient", body("type", "CONTACT", "name", "Test Recipient", "phoneNumber", "+251900000302"));

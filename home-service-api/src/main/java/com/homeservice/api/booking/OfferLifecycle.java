@@ -40,7 +40,7 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * so a version past its deadline can never be accepted, and so never paid. Staff can never accept
  * for a customer (Design §6.2): the ACCEPT row allows only the customer.
  * <p>
- * OPEN-QUESTION (P1.A0-C, Q16): the SENT version stays acceptable while staff prepare a revision,
+ * OPEN-QUESTION (P1.A0-C, Q16, https://github.com/zekariass/home-service/issues/72): the SENT version stays acceptable while staff prepare a revision,
  * until the revision is sent (placeholder of the contract).
  */
 final class OfferLifecycle {

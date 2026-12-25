@@ -2,7 +2,7 @@ package com.homeservice.api.booking;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -50,6 +50,9 @@ import tools.jackson.databind.node.ObjectNode;
 @Component
 class OfferTerms {
 
+	/** The error code for a provider arrangement booking cannot make yet (Q-A1-4). */
+	static final String ARRANGEMENT_NOT_SUPPORTED = "arrangement_not_supported";
+
 	private final CatalogueService catalogue;
 
 	private final ServiceForms forms;
@@ -86,12 +89,66 @@ class OfferTerms {
 	}
 
 	/**
-	 * The terms of a version with these choices.
+	 * The terms of a version with these choices, with a new price snapshot.
 	 * @param formNumber the form version the answers were given to
 	 * @param answers the answers after the operator's corrections
 	 * @throws InvalidBookingInputException with every problem
 	 */
 	OfferVersionEntity.Terms build(RequestEntity request, OfferDraft draft, int formNumber, ObjectNode answers) {
+		Checked checked = check(request, draft, formNumber, answers);
+		PriceSnapshotView snapshot;
+		try {
+			snapshot = this.pricing.createSnapshot(checked.priceRequest());
+		}
+		catch (PriceBookNotFoundException | PriceBookFormMismatchException | InvalidPriceInputException ex) {
+			throw noPrice();
+		}
+		Instant now = this.clock.instant();
+		OfferVersionEntity.PayBookRef payBook = this.payRules.activeAt(this.properties.payBookKey(), now)
+			.map(version -> new OfferVersionEntity.PayBookRef(version.ref().key(), version.ref().number(),
+					version.contentHash()))
+			.orElse(null);
+		List<ScopeItem> inclusions = new ArrayList<>();
+		List<ScopeItem> exclusions = new ArrayList<>();
+		List<ScopeItemView> scope = new ArrayList<>(checked.service().scope());
+		scope.addAll(checked.variant().scope());
+		for (ScopeItemView item : scope) {
+			(item.kind() == ScopeItemKind.INCLUDED ? inclusions : exclusions)
+				.add(new ScopeItem(item.code(), item.names()));
+		}
+		return new OfferVersionEntity.Terms(draft.agreementKind(), draft.variantCode(), draft.schedule(),
+				checked.timeZone(), formNumber, checked.answered().formVersionId(),
+				(ObjectNode) checked.answered().answers(), checked.conditions(), snapshot.id(), payBook, inclusions,
+				exclusions, policiesInForce(request.getServiceCode(), draft.variantCode(), now),
+				draft.providerArrangement(), draft.messageToCustomer());
+	}
+
+	/**
+	 * Checks a version's choices again before it is sent (the address, the provider arrangement,
+	 * the date, the answers, and that it can still be priced) without storing anything: the
+	 * version keeps its own price snapshot.
+	 * @return the policy versions in force now for the version's variant, to compare with the
+	 * version's own
+	 * @throws InvalidBookingInputException with every problem
+	 */
+	List<PolicyRef> recheck(RequestEntity request, OfferVersionEntity version) {
+		Checked checked = check(request, choicesOf(version), version.getFormNumber(), version.getAnswers());
+		try {
+			this.pricing.quote(checked.priceRequest());
+		}
+		catch (PriceBookNotFoundException | PriceBookFormMismatchException | InvalidPriceInputException ex) {
+			throw noPrice();
+		}
+		return policiesInForce(version.getServiceCode(), version.getVariantCode(), this.clock.instant());
+	}
+
+	/** What {@link #check} found valid: everything a version's terms are built from. */
+	private record Checked(ServiceView service, VariantView variant, ZoneId timeZone, AnsweredForm answered,
+			Set<PriceCondition> conditions, PriceRequest priceRequest) {
+
+	}
+
+	private Checked check(RequestEntity request, OfferDraft draft, int formNumber, ObjectNode answers) {
 		List<InputError> errors = new ArrayList<>();
 		ServiceView service;
 		try {
@@ -107,13 +164,16 @@ class OfferTerms {
 			errors.add(new InputError("/variantCode", "unknown"));
 		}
 		if (request.getModel() != null && kindOf(request.getModel()) != draft.agreementKind()) {
-			// OPEN-QUESTION (P1.A0-C, Q20): an offer for another model is not settled; the kinds correspond.
+			// OPEN-QUESTION (P1.A0-C, Q20, https://github.com/zekariass/home-service/issues/72):
+			// an offer for another model is not settled; the kinds correspond.
 			errors.add(new InputError("/agreementKind", "does_not_fit_model"));
 		}
 		if (draft.providerArrangement().kind() == ProviderArrangementKind.PROVISIONALLY_ALLOCATED) {
-			// OPEN-QUESTION (P1.A1, Q-A1-4): provisional allocation needs provider eligibility and
-			// holds (assignment module, P1.C1), which do not exist yet. Placeholder: refused.
-			errors.add(new InputError("/providerArrangement/providerId", "provider_not_eligible"));
+			// OPEN-QUESTION (P1.A1, Q-A1-4, https://github.com/zekariass/home-service/issues/72):
+			// provisional allocation needs provider holds (assignment module, P1.C1), which do not
+			// exist yet. Placeholder: refused, with arrangement_not_supported (not
+			// provider_not_eligible: no provider was judged).
+			errors.add(new InputError("/providerArrangement/kind", ARRANGEMENT_NOT_SUPPORTED));
 		}
 		Map<String, String> address = request.getServiceAddress();
 		ServiceLocationCheck.Result location = null;
@@ -153,38 +213,24 @@ class OfferTerms {
 				&& this.calendar.calendar().isHoliday(oneTime.date())) {
 			conditions.add(PriceCondition.PUBLIC_HOLIDAY);
 		}
-		PriceSnapshotView snapshot;
-		try {
-			snapshot = this.pricing.createSnapshot(new PriceRequest(draft.variantCode(), answered, conditions));
-		}
-		catch (PriceBookNotFoundException | PriceBookFormMismatchException | InvalidPriceInputException ex) {
-			throw new InvalidBookingInputException("No price can be calculated for this offer.",
-					new InputError("/variantCode", "no_price"));
-		}
-		Instant now = this.clock.instant();
-		OfferVersionEntity.PayBookRef payBook = this.payRules.activeAt(this.properties.payBookKey(), now)
-			.map(version -> new OfferVersionEntity.PayBookRef(version.ref().key(), version.ref().number(),
-					version.contentHash()))
-			.orElse(null);
-		List<ScopeItem> inclusions = new ArrayList<>();
-		List<ScopeItem> exclusions = new ArrayList<>();
-		List<ScopeItemView> scope = new ArrayList<>(service.scope());
-		scope.addAll(variant.scope());
-		for (ScopeItemView item : scope) {
-			(item.kind() == ScopeItemKind.INCLUDED ? inclusions : exclusions)
-				.add(new ScopeItem(item.code(), item.names()));
-		}
-		String policyKey = AgreementCreation.policyKey(request.getServiceCode(), draft.variantCode());
+		return new Checked(service, variant, location.timeZone(), answered, conditions,
+				new PriceRequest(draft.variantCode(), answered, conditions));
+	}
+
+	private List<PolicyRef> policiesInForce(String serviceCode, String variantCode, Instant at) {
+		String policyKey = AgreementCreation.policyKey(serviceCode, variantCode);
 		List<PolicyRef> policyRefs = new ArrayList<>();
 		for (PolicyKind kind : PolicyKind.values()) {
-			this.policies.activeAt(kind, policyKey, now)
+			this.policies.activeAt(kind, policyKey, at)
 				.ifPresent(version -> policyRefs.add(new PolicyRef(kind, version.ref().key(), version.ref().number(),
 						version.contentHash())));
 		}
-		return new OfferVersionEntity.Terms(draft.agreementKind(), draft.variantCode(), draft.schedule(),
-				location.timeZone(), formNumber, answered.formVersionId(), (ObjectNode) answered.answers(),
-				conditions, snapshot.id(), payBook, inclusions, exclusions, policyRefs, draft.providerArrangement(),
-				draft.messageToCustomer());
+		return policyRefs;
+	}
+
+	private static InvalidBookingInputException noPrice() {
+		return new InvalidBookingInputException("No price can be calculated for this offer.",
+				new InputError("/variantCode", "no_price"));
 	}
 
 	/** The choices of a version, to build a revision from (without the PUBLIC_HOLIDAY the backend set). */
@@ -210,16 +256,6 @@ class OfferTerms {
 			case RECURRING_PLAN -> ServiceModel.RECURRING_PLAN;
 			case PLACEMENT -> ServiceModel.PLACEMENT;
 		};
-	}
-
-	/** Whether the version's choices still fit the date: used when it is sent. */
-	boolean scheduleStillAhead(OfferVersionEntity version) {
-		LocalDate today = LocalDate.ofInstant(this.clock.instant(), version.getTimeZone());
-		if (version.getSchedule() instanceof ScheduleRule.OneTime oneTime) {
-			return oneTime.date().atTime(oneTime.startTime()).atZone(version.getTimeZone()).toInstant()
-				.isAfter(this.clock.instant());
-		}
-		return !version.getSchedule().startsOn().isBefore(today);
 	}
 
 }

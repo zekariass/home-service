@@ -7,7 +7,7 @@ import java.util.UUID;
  * Who receives the service, if not the payer (Design §6.1 "book for someone else", §6.9).
  * Personal data: never logged; {@link #toString} leaves the values out.
  * <p>
- * OPEN-QUESTION (P1.A0-C, Q14): the agreement needs a recipient customer ID, and a contact has no
+ * OPEN-QUESTION (P1.A0-C, Q14, https://github.com/zekariass/home-service/issues/72): the agreement needs a recipient customer ID, and a contact has no
  * account. Placeholder: the agreement's recipient is the payer, and a contact stays on the request
  * for the visit notifications.
  */

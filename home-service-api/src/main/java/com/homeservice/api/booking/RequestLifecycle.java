@@ -41,8 +41,8 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * a draft they started on the customer's behalf (two events, so each (state, event) pair has one
  * row).
  * <p>
- * OPEN-QUESTION (P1.A0-C, Q2): the design lists the states but not these transitions; they are the
- * contract's proposal, which the owner confirms. OPEN-QUESTION (P1.A0-C, Q7): whether the quote SLA
+ * OPEN-QUESTION (P1.A0-C, Q2, https://github.com/zekariass/home-service/issues/72): the design lists the states but not these transitions; they are the
+ * contract's proposal, which the owner confirms. OPEN-QUESTION (P1.A0-C, Q7, https://github.com/zekariass/home-service/issues/72): whether the quote SLA
  * pauses while the request awaits clarification is not settled. Placeholder: the quote SLA is due
  * at {@code offerExpectedBy}, worked out once at submission, and stops (no SLA) while the customer
  * clarifies or an offer is out; the queue shows the same due time again when review resumes.

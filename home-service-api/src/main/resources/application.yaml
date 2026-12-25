@@ -288,11 +288,16 @@ home-service:
     reminder-offsets: 48h, 24h
   # Booking: requests and offers (booking module, Design §6.2, §8.3). Every value here is required, for
   # every market that takes requests.
-  # OPEN-QUESTION (P1.A0-C, Q6 and Q7): Admin configures the payment window and the SLA targets
-  # (Design §6.2, §8.3 give only examples), but no configuration screen exists yet. Every value is
-  # ILLUSTRATIVE: the examples of Design §8.3. The SLAs run in business time (the market's calendar).
-  # OPEN-QUESTION (P1.A1, Q-A1-3): which pay book an offer is priced against (Design §5.6 asks the offer
-  # to keep the pay-rule version) is not settled. ILLUSTRATIVE: one pay-book key for every service.
+  # OPEN-QUESTION (P1.A0-C, Q6 and Q7, https://github.com/zekariass/home-service/issues/72): Admin
+  # configures the payment window and the SLA targets (Design §6.2, §8.3 give only examples), but no
+  # configuration screen exists yet. Every value is ILLUSTRATIVE: the examples of Design §8.3. The SLAs
+  # run in business time (the market's calendar).
+  # OPEN-QUESTION (P1.A1, Q-A1-3, https://github.com/zekariass/home-service/issues/72): which pay book an
+  # offer is priced against (Design §5.6 asks the offer to keep the pay-rule version) is not settled.
+  # ILLUSTRATIVE: one pay-book key for every service.
+  # OPEN-QUESTION (P1.A1, Q-A1-5, https://github.com/zekariass/home-service/issues/72): whether an offer
+  # must expire some time before its first visit is not settled. ILLUSTRATIVE: 0 (it expires at the
+  # latest when the first visit starts).
   booking:
     pay-book-key: standard
     markets:
@@ -303,10 +308,13 @@ home-service:
         first-response-sla: 30m
         # The offer due on a request, from its submission, in business time (Design §8.3: 2 business hours).
         quote-sla: 2h
+        # A sent offer expires at the latest this long before its first visit starts.
+        minimum-lead-time: 0m
       UG:
         payment-window: 24h
         first-response-sla: 30m
         quote-sla: 2h
+        minimum-lead-time: 0m
   # Payments (billing module, Design §10.1, §10.2, §10.5). Every value here is required.
   # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): intent-lifetime and
   # max-attempts-per-intent are ILLUSTRATIVE; the design gives an intent an expiry (§10.1) and lets a

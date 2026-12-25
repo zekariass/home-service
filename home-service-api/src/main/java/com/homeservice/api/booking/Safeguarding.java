@@ -27,7 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
  * questions named in {@code withheldQuestions}, and the price lines of a version priced from such
  * an answer are withheld too, since a line can reveal it (contract AdminAnsweredForm).
  * <p>
- * OPEN-QUESTION (P1.A0-C, Q21): the pricing module does not say which line comes from which
+ * OPEN-QUESTION (P1.A0-C, Q21, https://github.com/zekariass/home-service/issues/72): the pricing module does not say which line comes from which
  * dimension. Placeholder: every line of such a version is withheld; the total is shown.
  * <p>
  * Staff who may see them and are shown them leave an audit entry (Design §15.5, §14.4).

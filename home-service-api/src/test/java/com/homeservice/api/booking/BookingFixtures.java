@@ -89,12 +89,23 @@ final class BookingFixtures {
 			+ "\"has_pets\": false, \"duration\": \"hours\", \"hours\": 4, \"extras\": [\"laundry\"], "
 			+ "\"materials\": \"provider\"}";
 
+	/** {@link #ANSWERS} with a household of 3, the answer the safeguarded form protects. */
+	static final String ANSWERS_WITH_HOUSEHOLD = ANSWERS.replace("\"bathrooms\": 2, ",
+			"\"bathrooms\": 2, \"household_size\": 3, ");
+
+	/** The protected question of the safeguarded form. */
+	static final String PROTECTED_QUESTION = "household_size";
+
 	final String serviceCode = "test-booking-" + Long.toString(System.nanoTime(), 36);
 
 	/** A fake customer account. */
 	final UUID customerId = UuidV7.next();
 
+	/** Staff without {@code booking.view-safeguarding-details}. */
 	final StaffAccess staff = new StaffAccess(UuidV7.next(), false);
+
+	/** Staff with {@code booking.view-safeguarding-details}. */
+	final StaffAccess safeguardingStaff = new StaffAccess(UuidV7.next(), true);
 
 	private final CatalogueAdministration catalogue;
 
@@ -123,17 +134,30 @@ final class BookingFixtures {
 
 	/** Creates the service, its variants, form and price book, available in Bole. */
 	BookingFixtures publishService() {
+		return publishService(seedForm(), PRICE_BOOK);
+	}
+
+	/**
+	 * As {@link #publishService()}, with the form's {@code household_size} question marked
+	 * {@code child_or_elderly}. The price book does not read it: pricing refuses a price book that
+	 * reads a dimension such a question sets (PriceBookFormCheck).
+	 */
+	BookingFixtures publishSafeguardedService() {
+		return publishService(safeguardedForm(), PRICE_BOOK);
+	}
+
+	private BookingFixtures publishService(JsonNode form, String priceBook) {
 		inEthiopia(() -> this.catalogue.createService(new NewService(this.serviceCode, "cleaning", "standard",
 				Set.of(ServiceModel.ONE_TIME_VISIT), 99, true, TEXTS), MAKER.actor()));
 		inEthiopia(() -> this.catalogue.addVariant(this.serviceCode, new NewVariant("regular", 1, TEXTS)));
 		inEthiopia(() -> this.catalogue.addVariant(this.serviceCode, new NewVariant("deep", 2, TEXTS)));
 		inEthiopia(() -> this.catalogue.setAvailableZones(this.serviceCode, Set.of(BOLE_ZONE)));
 		inEthiopia(() -> {
-			ServiceFormView draft = this.forms.createDraft(this.serviceCode, seedForm(), "Test form", MAKER);
+			ServiceFormView draft = this.forms.createDraft(this.serviceCode, form, "Test form", MAKER);
 			return this.forms.publish(this.serviceCode, draft.versionId(), null, MAKER);
 		});
 		inEthiopia(() -> {
-			PriceBookVersionView draft = this.pricing.createDraft(this.serviceCode, json(PRICE_BOOK), "Illustrative",
+			PriceBookVersionView draft = this.pricing.createDraft(this.serviceCode, json(priceBook), "Illustrative",
 					MAKER);
 			this.pricing.submitForApproval(this.serviceCode, draft.versionId(), null, MAKER);
 			PriceTestRun reviewed = this.pricing.runTestCases(this.serviceCode, draft.versionId());
@@ -163,14 +187,24 @@ final class BookingFixtures {
 
 	/** A complete request details for the customer. */
 	RequestDetails details() {
-		return new RequestDetails(null, ServiceModel.ONE_TIME_VISIT, new AnswersInput(1, (ObjectNode) json(ANSWERS)),
+		return details(ANSWERS);
+	}
+
+	/** A complete request details for the customer, with these answers. */
+	RequestDetails details(String answers) {
+		return new RequestDetails(null, ServiceModel.ONE_TIME_VISIT, new AnswersInput(1, (ObjectNode) json(answers)),
 				address(), visit(), null, null);
 	}
 
 	/** A request the customer submitted and staff started to review. */
 	RequestView requestUnderReview() {
+		return requestUnderReview(ANSWERS);
+	}
+
+	/** A request with these answers, submitted by the customer and under review. */
+	RequestView requestUnderReview(String answers) {
 		return inEthiopia(() -> {
-			RequestView draft = this.requests.create(this.customerId, this.serviceCode, details());
+			RequestView draft = this.requests.create(this.customerId, this.serviceCode, details(answers));
 			RequestView submitted = this.requests.submit(this.customerId, draft.id(), draft.lockVersion());
 			return this.requests.startReview(this.staff, submitted.id(), submitted.lockVersion());
 		});
@@ -258,6 +292,17 @@ final class BookingFixtures {
 
 	static JsonNode json(String text) {
 		return ConfigContent.parse(text).tree();
+	}
+
+	/** The seed form with {@code household_size} marked {@code child_or_elderly}. */
+	static JsonNode safeguardedForm() {
+		JsonNode form = seedForm();
+		for (JsonNode question : form.get("questions")) {
+			if (PROTECTED_QUESTION.equals(question.get("id").asString())) {
+				((ObjectNode) question).put("sensitivity", "child_or_elderly");
+			}
+		}
+		return form;
 	}
 
 	static JsonNode seedForm() {

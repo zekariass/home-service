@@ -114,6 +114,10 @@ public class RequestEntity extends MarketScopedEntity {
 	@Column(name = "sla_due_at")
 	private @Nullable Instant slaDueAt;
 
+	/** The customer's own reason for withdrawing it, kept here (not in the history) so it can be erased. */
+	@Column(name = "withdrawal_reason", length = 500)
+	private @Nullable String withdrawalReason;
+
 	/** For JPA. */
 	protected RequestEntity() {
 		this.reference = "";
@@ -196,6 +200,15 @@ public class RequestEntity extends MarketScopedEntity {
 	}
 
 	/** A new time the customer can expect an offer by, when the review starts again. */
+	/** Keeps the customer's own reason for withdrawing it, if they gave one. */
+	public void withdrawnBecause(@Nullable String reason) {
+		this.withdrawalReason = reason;
+	}
+
+	public @Nullable String getWithdrawalReason() {
+		return this.withdrawalReason;
+	}
+
 	public void expectOfferBy(Instant offerExpectedBy) {
 		this.offerExpectedBy = Objects.requireNonNull(offerExpectedBy, "offerExpectedBy");
 	}

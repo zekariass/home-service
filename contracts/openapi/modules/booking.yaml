@@ -540,9 +540,21 @@ paths:
         request to ACCEPTED. An open draft revision is discarded (SUPERSEDED). The customer then
         pays the invoice by `paymentDueBy` (payments, not this contract). Repeating the acceptance
         of the same version answers 200 with the same agreement and invoice, so a retry on a poor
-        connection never creates a second agreement. The acceptance is a version transition, so it
-        bumps the offer's `lockVersion`; a staff change racing it gets 409 `concurrent-change`.
-        Customers only: staff can never accept for a customer (Design §6.2).
+        connection never creates a second agreement. Acceptance is naturally idempotent on
+        (`offerId`, `offerVersion`): a version is accepted at most once, and every later call for it
+        returns that acceptance, so no `Idempotency-Key` is needed. Concurrent calls run one after
+        the other (the request's row lock): one answers 201, the others 200 with the same agreement
+        and invoice. The acceptance is a version transition, so it bumps the offer's `lockVersion`;
+        a staff change racing it gets 409 `concurrent-change`. 409 `booking-state-conflict` answers
+        an acceptance that is refused, and nothing is created: the version is superseded, expired
+        (including one past its `expiresAt` whose expiry timer has not run yet), withdrawn or
+        rejected, or the request is no longer OFFERED; the request's service location can no
+        longer be agreed (its city, sub-city or zone changed); the one-time visit has started; the
+        policies in force differ from those the version showed (Q-A1-2: staff send a revision); or
+        billing cannot invoice the agreement. 503 `booking-unavailable`: the market is not ready to
+        take acceptances (no invoice number series configured); nothing was created, and the same
+        call can be repeated later. Customers only: staff can never accept for a customer (Design
+        §6.2).
         OPEN-QUESTION (P1.A0-C, Q13): whether acceptance must record the version of the terms
         (legal documents, markets module) the customer accepted is not settled. Placeholder: not
         recorded by this contract.
@@ -594,6 +606,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/BookingConflict'
+        '503':
+          $ref: '#/components/responses/BookingUnavailable'
   /api/v1/offers/{offerId}/rejection:
     parameters:
       - $ref: '#/components/parameters/OfferId'
@@ -1417,8 +1431,16 @@ paths:
         request must be UNDER_REVIEW, OFFERED or EXPIRED: an offer is not sent while the request
         awaits clarification (409 `booking-state-conflict`, Q2). The SENT version before it, if any,
         becomes SUPERSEDED and can no longer be accepted; the request becomes (or stays) OFFERED.
-        The backend sets `expiresAt` from the configured payment window and starts the expiry timer
-        of this version. A provider arrangement that is no longer valid when the version is sent
+        The backend sets `expiresAt` from the configured payment window, but at the latest at the
+        start of the first visit, less the market's minimum lead time (a visit that has started can
+        no longer be accepted), and starts the expiry timer of this version; if that leaves no time,
+        422 `too_soon` at `/schedule/startTime`. The draft's choices are checked again (address,
+        date, answers and price book), and nothing new is stored: the version keeps the price
+        snapshot it was priced with. If the policy versions in force for the variant are no longer
+        those the draft was priced with, 409 `booking-state-conflict`: update the draft
+        (`updateOfferDraft`), which takes the new ones, then send it. OPEN-QUESTION (P1.A1, Q-A1-2,
+        Q-A1-5, https://github.com/zekariass/home-service/issues/72): the policy check and the minimum lead time
+        (ILLUSTRATIVE 0) are placeholders. A provider arrangement that is no longer valid when the version is sent
         (ProviderArrangementInput) is answered with 422. With a PROVISIONALLY_ALLOCATED provider the hold is placed now (ProviderArrangementInput;
         409 `provider-hold-conflict` if the provider's time is no longer free). In the same
         transaction the hold of the SENT version being superseded, if any, is released first and
@@ -2387,6 +2409,10 @@ components:
         OPEN-QUESTION (P1.A0-C, Q17): which eligibility checks apply to a provisional allocation,
         and whether the hold is placed at draft or at send, are not settled (Design §8.1, §8.6).
         Placeholder: the assignment module's eligibility check, and the hold at send.
+        OPEN-QUESTION (P1.A1, Q-A1-4, https://github.com/zekariass/home-service/issues/72): provider
+        holds do not exist yet (assignment, P1.C1). Until they do, PROVISIONALLY_ALLOCATED is
+        answered with 422 `arrangement_not_supported` at `/providerArrangement/kind`, on
+        `createOffer`, `updateOfferDraft` and `sendOffer`.
       required: [kind]
       additionalProperties: false
       properties:
@@ -3000,8 +3026,10 @@ components:
         and to one whose payment is still pending at the gateway then (a pending mobile-money
         payment must not show as failed until the gateway confirms, Design §10.5), is not designed;
         P1.A1 and billing decide it with the owner. Which deadline wins when billing's invoice
-        `dueAt` and `paymentDueBy` differ is part of it. Placeholder: the first invoice's `dueAt` is
-        `paymentDueBy`, and an accepted offer whose `paymentDueBy` has passed can no longer be paid.
+        `dueAt` and `paymentDueBy` differ is part of it (https://github.com/zekariass/home-service/issues/72): whether
+        billing's first-invoice due time should follow the offer's deadline. Placeholder:
+        `paymentDueBy` is the earlier of the version's `expiresAt` and the first invoice's `dueAt`,
+        so the customer is never shown a later deadline than billing holds them to.
       required: [offerId, offerVersion, acceptedAt, agreement, invoice, paymentDueBy]
       additionalProperties: false
       properties:
@@ -3021,7 +3049,9 @@ components:
         paymentDueBy:
           type: string
           format: date-time
-          description: The accepted version's `expiresAt`. What happens when it passes unpaid is Q11.
+          description: >-
+            The earlier of the accepted version's `expiresAt` and the first invoice's `dueAt`
+            (placeholder, Q11). What happens when it passes unpaid is Q11.
     InputError:
       type: object
       required: [pointer, code]
@@ -3067,6 +3097,21 @@ components:
               $ref: '#/components/examples/StateConflictProblem'
             concurrentChange:
               $ref: '#/components/examples/ConcurrentChangeProblem'
+    BookingUnavailable:
+      description: >-
+        503, problem type `urn:home-service:problem:booking-unavailable`: the market is not ready
+        for this yet (for an acceptance: billing has no invoice number series for the market).
+        Nothing was changed; the same call can be repeated once the market is configured.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            unavailable:
+              $ref: '#/components/examples/BookingUnavailableProblem'
     OfferConflict:
       description: >-
         409, as the BookingConflict response, or `urn:home-service:problem:provider-hold-conflict`: the
@@ -3115,6 +3160,14 @@ components:
         title: Not allowed in the current state
         status: 409
         detail: This offer version can no longer be accepted.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    BookingUnavailableProblem:
+      summary: The market is not ready to take acceptances yet; nothing was created
+      value:
+        type: urn:home-service:problem:booking-unavailable
+        title: Not available in this market yet
+        status: 503
+        detail: Offers cannot be accepted in this market yet.
         correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     ConcurrentChangeProblem:
       summary: A stale lockVersion or a concurrent change; reload and retry (shared ConcurrentChange)

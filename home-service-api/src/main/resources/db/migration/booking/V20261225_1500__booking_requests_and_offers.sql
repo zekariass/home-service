@@ -51,6 +51,9 @@ CREATE TABLE service_requests (
     offer_expected_by          timestamptz,
     sla_kind                   varchar(20)   CHECK (sla_kind IN ('FIRST_RESPONSE', 'QUOTE')),
     sla_due_at                 timestamptz,
+    -- The customer's own reason for withdrawing it. Personal data that can be erased; the status
+    -- history (append-only) records only that a reason was given.
+    withdrawal_reason          varchar(500),
     version                    bigint        NOT NULL,
     created_at                 timestamptz   NOT NULL,
     updated_at                 timestamptz   NOT NULL,
@@ -67,8 +70,8 @@ CREATE INDEX service_requests_market_customer ON service_requests (market_id, cu
 -- The staff queue, by status and SLA.
 CREATE INDEX service_requests_market_status_sla ON service_requests (market_id, status, sla_due_at);
 
--- An offer for a request. OPEN-QUESTION (P1.A0-C, Q15): one offer per request; every change is a
--- version of it (the UNIQUE request_id).
+-- An offer for a request. OPEN-QUESTION (P1.A0-C, Q15, https://github.com/zekariass/home-service/issues/72):
+-- one offer per request; every change is a version of it (the UNIQUE request_id).
 CREATE TABLE offers (
     id                  uuid        PRIMARY KEY,
     market_id           uuid        NOT NULL REFERENCES markets (id),
