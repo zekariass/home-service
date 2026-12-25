@@ -29,6 +29,10 @@ export const icons = {
   chat: { src: "/icons/chat-20.svg", inset: "12.5%", outset: "-6.67%" },
   "file-text": { src: "/icons/file-text.svg", inset: "8.33% 16.67%", outset: "-6% -7.5%" },
   "refresh-small": { src: "/icons/refresh-14.svg", inset: "12.5%", outset: "-9.52%" },
+  // P1.W1c and P1.D3: paying (Figma "Checkout" 38:1012, "Approve on phone" 41:132, payment-link header 41:2).
+  lock: { src: "/icons/lock-20.svg", inset: "8.33% 12.5%", outset: "-6% -6.67%" },
+  "lock-small": { src: "/icons/lock-14.svg", inset: "8.33% 12.5%", outset: "-8.57% -9.52%" },
+  "phone-large": { src: "/icons/phone-28.svg", inset: "8.33% 8.33% 8.63% 8.8%", outset: "-4.3% -4.31%" },
   // The timeline's current step: a filled circle whose centre dot is cut out (drawn in the text colour).
   "timeline-current": { src: "/icons/timeline-current.svg", inset: "0", outset: "0" },
 } as const satisfies Record<string, { src: string; inset: string; outset: string }>;

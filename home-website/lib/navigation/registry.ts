@@ -17,4 +17,5 @@ export const navigationRegistry: readonly NavigationEntry[] = [
   navigationEntry({ id: "account-settings", area: "account", href: "/account/settings", order: 100, namespace: "websiteAccount", labelKey: "nav.settings", icon: "user" }),
   navigationEntry({ id: "account-orders", area: "account", href: "/account/orders", order: 20, namespace: "websiteOrders", labelKey: "nav.orders", icon: "calendar" }),
   navigationEntry({ id: "account-requests", area: "account", href: "/account/requests", order: 50, namespace: "websiteRequests", labelKey: "nav.requests", icon: "chat" }),
+  navigationEntry({ id: "account-invoices", area: "account", href: "/account/invoices", order: 40, namespace: "websitePayments", labelKey: "nav.invoices", icon: "file-text" }),
 ];

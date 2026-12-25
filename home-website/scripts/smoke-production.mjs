@@ -13,6 +13,10 @@
 //      included, and runs no action; the same post from the website's origin does run it;
 //    - the visit page shows the check-in code to the signed-in customer only, and is sent with
 //      Cache-Control private, no-store (P1.W1b);
+//    - paying an invoice (P1.W1c): the checkout is sent with no-store, the billing calls carry the
+//      website's service key and the customer's address, the pay form works without JavaScript
+//      (a plain post starts the attempt with the page's Idempotency-Key and the number in E.164),
+//      the waiting page refreshes itself without JavaScript, and no phone number reaches the log;
 //    - languages, fonts and the security headers (HSTS included).
 // B. The development key configured as the key, with the development flag on: sign-in is not set
 //    up, and a cookie sealed with that key does not open the account (A proves the same check
@@ -43,6 +47,10 @@ const FAKE_NAME = "Fakename";
 const FAKE_PHONE = "+251900000001";
 const FAKE_VISIT_ID = "01942a10-0000-7a00-8000-000000000701";
 const FAKE_CHECK_IN_CODE = "4829";
+const FAKE_INVOICE_ID = "01942a10-0000-7a00-8000-000000000601";
+const FAKE_ATTEMPT_ID = "01942a10-0000-7a00-8000-000000000801";
+const FAKE_SERVICE_KEY = "test-website-service-key-not-a-secret-00001";
+const FAKE_CLIENT_IP = "192.0.2.10";
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -109,11 +117,31 @@ async function startFakeApi() {
   const calls = [];
   const market = { code: "ET", name: "Ethiopia", timeZone: "Africa/Addis_Ababa", defaultCurrency: { code: "ETB" }, languages: [{ code: "am", name: "Amharic" }, { code: "en", name: "English" }] };
   const profile = { id: "01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f", marketCode: "ET", firstName: FAKE_NAME, lastName: "Testperson", email: null, phoneNumber: FAKE_PHONE, language: "en", calendarDisplay: "GREGORIAN", showLocalTime: false, lockVersion: 1, createdAt: "2026-12-01T00:00:00Z" };
+  const money = (amount) => ({ amount, currency: "ETB" });
+  const wallet = { code: "fake-wallet", group: "MOBILE_MONEY", names: [{ language: "en", name: "Example wallet (fake)" }], customerAction: "APPROVE_ON_PHONE", requiresPhoneNumber: true };
+  const attempt = { id: FAKE_ATTEMPT_ID, status: "AWAITING_CUSTOMER_ACTION", method: "fake-wallet", customerAction: "APPROVE_ON_PHONE", amount: money("8370.00"), phoneNumberMasked: "+**********19", customerActionExpiresAt: "2099-01-01T00:00:00Z", createdAt: "2027-01-05T07:00:00Z" };
+  const checkout = {
+    marketCode: "ET",
+    invoice: { id: FAKE_INVOICE_ID, number: "INV-EXAMPLE-0001", kind: "PERIOD", status: "DUE", total: money("8370.00"), balance: money("8370.00"), lines: [] },
+    state: "PAYABLE",
+    amountToPay: money("8370.00"),
+    attempts: [],
+    methods: [wallet],
+  };
   const server = createHttpServer((request, response) => {
-    request.resume();
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
       const path = new URL(request.url, "http://fake").pathname;
-      calls.push({ method: request.method, path, authorization: request.headers.authorization ?? null });
+      calls.push({
+        method: request.method,
+        path,
+        authorization: request.headers.authorization ?? null,
+        serviceKey: request.headers["x-service-key"] ?? null,
+        clientIp: request.headers["x-client-ip"] ?? null,
+        idempotencyKey: request.headers["idempotency-key"] ?? null,
+        body: Buffer.concat(chunks).toString("utf8"),
+      });
       const send = (status, body) => {
         response.writeHead(status, { "content-type": status >= 400 ? "application/problem+json" : "application/json", "x-correlation-id": "fake-correlation" });
         response.end(body === undefined ? "" : JSON.stringify(body));
@@ -127,6 +155,11 @@ async function startFakeApi() {
       // P1.W1b: one visit on the way, with its check-in code (fake values).
       if (path === `/api/v1/visits/${FAKE_VISIT_ID}`) return send(200, { occurrenceId: FAKE_VISIT_ID, occurrenceStatus: "EN_ROUTE", startsAt: "2027-01-12T05:00:00Z", endsAt: "2027-01-12T09:00:00Z", timeZone: "Africa/Addis_Ababa", providers: [{ firstName: "Example", role: "LEAD" }], completionPhotoConsent: { granted: false }, rating: { rated: false, canRate: false } });
       if (path === `/api/v1/visits/${FAKE_VISIT_ID}/check-in-code`) return send(200, { code: FAKE_CHECK_IN_CODE, qrValue: "Zm9yLWV4YW1wbGVzLW9ubHktZmFrZQ", validFrom: "2027-01-12T04:30:00Z", validUntil: "2027-01-12T09:30:00Z" });
+      // P1.W1c: one invoice to pay, and the attempt its payment starts (fake values).
+      if (path === `/api/v1/invoices/${FAKE_INVOICE_ID}/checkout`) return send(200, checkout);
+      if (path === `/api/v1/invoices/${FAKE_INVOICE_ID}/payment-attempts` && request.method === "POST") return send(201, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
+      if (path === `/api/v1/payment-attempts/${FAKE_ATTEMPT_ID}`) return send(200, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
+      if (path === "/api/v1/markets/ET/payment-methods") return send(200, { items: [wallet] });
       if (path === "/api/v1/auth/sessions/current" && request.method === "DELETE") return (response.writeHead(204), response.end());
       send(404, { status: 404 });
     });
@@ -184,6 +217,17 @@ async function actionForm(actionField, values) {
   return { body: Buffer.from(await encoded.arrayBuffer()), contentType: encoded.headers.get("content-type") };
 }
 
+const unescapeHtml = (value) => value.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/** The hidden fields of the form whose HTML contains `marker`, as a browser without JavaScript posts them. */
+function hiddenFieldsOf(html, marker) {
+  for (const form of html.match(/<form[\s\S]*?<\/form>/g) ?? []) {
+    if (!form.includes(marker)) continue;
+    return [...form.matchAll(/<input type="hidden" name="([^"]+)"(?: value="([^"]*)")?/g)].map(([, name, value]) => [unescapeHtml(name), unescapeHtml(value ?? "")]);
+  }
+  return null;
+}
+
 /** The `$ACTION_ID_…` field of the form whose HTML contains `marker`. */
 function actionFieldOf(html, marker) {
   for (const form of html.match(/<form[\s\S]*?<\/form>/g) ?? []) {
@@ -206,7 +250,13 @@ const common = { HOME_WEBSITE_DEFAULT_MARKET: "ET", HOME_SERVICE_API_BASE_URL: a
 
 try {
   // ---------- A. Configured.
-  const a = await startWebsite((origin) => ({ ...common, HOME_WEBSITE_SESSION_KEYS: Buffer.from(sessionKey).toString("base64url"), HOME_WEBSITE_ORIGIN: origin }));
+  const a = await startWebsite((origin) => ({
+    ...common,
+    HOME_WEBSITE_SESSION_KEYS: Buffer.from(sessionKey).toString("base64url"),
+    HOME_WEBSITE_ORIGIN: origin,
+    HOME_WEBSITE_SERVICE_KEY: FAKE_SERVICE_KEY,
+    HOME_WEBSITE_CLIENT_IP_HEADER: "x-real-ip",
+  }));
   try {
     await waitUntilReady(a);
     const { origin } = a;
@@ -252,6 +302,41 @@ try {
     check(/\bno-store\b/.test(visitCache) && /\bprivate\b/.test(visitCache), `the visit page with the check-in code is sent with Cache-Control private, no-store (${visitCache})`);
     const visitSignedOut = await (await fetch(`${origin}${visitPath}`, { redirect: "manual" })).text();
     check(!visitSignedOut.includes(FAKE_CHECK_IN_CODE.split("").join(" ")) && visitSignedOut.includes("/en/sign-in?next="), "the visit page without a session sends to sign-in and shows no code");
+    // P1.W1c: paying an invoice from the account, without JavaScript.
+    const payPath = `/en/account/invoices/${FAKE_INVOICE_ID}/pay`;
+    const payPage = await fetch(`${origin}${payPath}`, { headers: { Cookie: cookie, "x-real-ip": FAKE_CLIENT_IP } });
+    const payHtml = await payPage.text();
+    const payCache = payPage.headers.get("cache-control") ?? "";
+    check(payPage.status === 200 && payHtml.includes('name="expectedAmount" value="8370.00"'), `GET ${payPath} with a session shows the pay form with the API's amount (${payPage.status})`);
+    check(/\bno-store\b/.test(payCache) && /\bprivate\b/.test(payCache) && payPage.headers.get("referrer-policy") === "no-referrer", `the checkout is sent with Cache-Control private, no-store and no referrer (${payCache})`);
+    const checkoutCall = api.calls.findLast((call) => call.path === `/api/v1/invoices/${FAKE_INVOICE_ID}/checkout`);
+    check(checkoutCall?.serviceKey === FAKE_SERVICE_KEY && checkoutCall?.clientIp === FAKE_CLIENT_IP, "the checkout call carries the website's service key and the customer's address");
+    const payFields = hiddenFieldsOf(payHtml, 'name="expectedAmount"');
+    const payKey = payFields?.find(([name]) => name === "idempotencyKey")?.[1];
+    check(payFields !== null && /^[0-9a-f-]{36}$/.test(payKey ?? ""), "the pay form carries one Idempotency-Key for the page");
+    const payForm = new FormData();
+    for (const [name, value] of payFields ?? []) payForm.append(name, value);
+    payForm.append("method", "fake-wallet");
+    payForm.append("phone", "0900 000 019");
+    const payBody = new Response(payForm);
+    const payBytes = Buffer.from(await payBody.arrayBuffer());
+    const paid = await rawRequest(origin, {
+      method: "POST",
+      path: payPath,
+      headers: { Origin: origin, Cookie: cookie, "Content-Type": payBody.headers.get("content-type"), "Content-Length": payBytes.length },
+      body: payBytes,
+    });
+    const attemptPath = `/en/account/invoices/${FAKE_INVOICE_ID}/payments/${FAKE_ATTEMPT_ID}`;
+    check(paid.status === 303 && paid.headers.location === attemptPath, `the pay form posted without JavaScript starts the payment and shows the waiting screen (${paid.status} ${paid.headers.location})`);
+    const startCall = api.calls.findLast((call) => call.method === "POST" && call.path === `/api/v1/invoices/${FAKE_INVOICE_ID}/payment-attempts`);
+    const startBody = startCall === undefined ? {} : JSON.parse(startCall.body || "{}");
+    check(startCall?.idempotencyKey === payKey && startBody.phoneNumber === "+251900000019" && startBody.expectedAmount?.amount === "8370.00" && startBody.acknowledgeEarlierAttemptAwaiting === false, "it sends the page's key, the shown amount and the number in E.164");
+    const waiting = await fetch(`${origin}${attemptPath}`, { headers: { Cookie: cookie } });
+    const waitingHtml = await waiting.text();
+    check(waiting.status === 200 && waitingHtml.includes('<noscript><meta http-equiv="refresh" content="5"></noscript>') && waitingHtml.includes('role="timer"'), `the waiting screen counts down and refreshes itself without JavaScript (${waiting.status})`);
+    check(/\bno-store\b/.test(waiting.headers.get("cache-control") ?? ""), "the waiting screen is sent with no-store");
+    check(!a.output.join("").includes("900000019") && !a.output.join("").includes(FAKE_SERVICE_KEY), "the website's log has no phone number and no service key");
+
     const signIn = await (await fetch(`${origin}/en/sign-in`)).text();
     check(signIn.includes('type="tel"') && !signIn.includes("Sign-in is not set up on this website yet."), "sign-in offers the phone form on a configured server");
     const developmentSealed = await (await fetch(`${origin}/en/account`, { redirect: "manual", headers: { Cookie: `${SESSION_COOKIE}=${await sealedSession(developmentKey)}` } })).text();

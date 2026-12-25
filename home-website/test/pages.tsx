@@ -1,4 +1,5 @@
 import type { Locale } from "@home-service/i18n";
+import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -28,7 +29,14 @@ import { RequestView } from "@/features/requests/RequestView";
 import { catalogueNames } from "@/lib/catalogue/server";
 import { DEFAULT_DISPLAY } from "@/lib/format/when";
 
+import { AttemptView, type AttemptLinks } from "@/features/payments/AttemptView";
+import { InvoiceCheckoutView } from "@/features/payments/InvoiceCheckoutView";
+import { InvoiceListView, InvoiceView } from "@/features/payments/InvoicesView";
+import { IDLE_PAY_FORM, methodNameOf, type PayFormState } from "@/features/payments/model";
+import { ReceiptListView, ReceiptView } from "@/features/payments/ReceiptsView";
+
 import * as booking from "./booking-fixtures";
+import * as pay from "./payment-fixtures";
 import { NOW } from "./fixtures";
 import { addressSchema, cities, ethiopia, subCities } from "./market-fixtures";
 
@@ -81,28 +89,33 @@ export const dataRequest: DataRequest = {
   lockVersion: 0,
 };
 
+/** The App Router's context, which client components that refresh the page (StatusPoller) read. */
+const router = { back: () => {}, forward: () => {}, refresh: () => {}, push: () => {}, replace: () => {}, prefetch: () => {} } as unknown as AppRouterInstance;
+
 function shell(locale: Locale, path: string, signedIn: boolean, content: ReactNode): string {
   return `<!DOCTYPE html>${renderToStaticMarkup(
-    <html lang={locale}>
-      {/* A whole document, as the root layout renders it (Next.js writes the real head). */}
-      {/* eslint-disable-next-line @next/next/no-head-element */}
-      <head>
-        <title>home-service</title>
-      </head>
-      <body>
-        <SkipLink locale={locale} />
-        <SiteHeader
-          locale={locale}
-          market={<MarketChip locale={locale} context={{ code: "ET", fixedBySession: signedIn, markets: [ethiopia] }} />}
-          languageSwitch={<LanguageLinks locale={locale} pathname={path} />}
-          account={<AccountLink locale={locale} signedIn={signedIn} />}
-        />
-        <main id="main-content" tabIndex={-1}>
-          {content}
-        </main>
-        <SiteFooter locale={locale} />
-      </body>
-    </html>,
+    <AppRouterContext.Provider value={router}>
+      <html lang={locale}>
+        {/* A whole document, as the root layout renders it (Next.js writes the real head). */}
+        {/* eslint-disable-next-line @next/next/no-head-element */}
+        <head>
+          <title>home-service</title>
+        </head>
+        <body>
+          <SkipLink locale={locale} />
+          <SiteHeader
+            locale={locale}
+            market={<MarketChip locale={locale} context={{ code: "ET", fixedBySession: signedIn, markets: [ethiopia] }} />}
+            languageSwitch={<LanguageLinks locale={locale} pathname={path} />}
+            account={<AccountLink locale={locale} signedIn={signedIn} />}
+          />
+          <main id="main-content" tabIndex={-1}>
+            {content}
+          </main>
+          <SiteFooter locale={locale} />
+        </body>
+      </html>
+    </AppRouterContext.Provider>,
   )}`;
 }
 
@@ -121,6 +134,34 @@ function account(locale: Locale, path: string, content: ReactNode): string {
 const model = (locale: Locale) => addressFormModel(locale, addressSchema, cities, subCities);
 const names = (locale: Locale) => catalogueNames(locale, [booking.houseCleaning], [booking.houseCleaningDetail]);
 const ETHIOPIAN = { calendar: "ETHIOPIAN", showLocalTime: true } as const;
+const DATES = { display: DEFAULT_DISPLAY, timeZone: "Africa/Addis_Ababa" } as const;
+const PAY_KEY = "0195c0de-0000-7000-8000-00000000abce";
+
+function checkoutPage(locale: Locale, checkout: typeof pay.checkout, initialState?: PayFormState) {
+  const path = `/${locale}/account/invoices/${pay.PAY_IDS.invoice}/pay`;
+  return account(
+    locale,
+    path,
+    <InvoiceCheckoutView locale={locale} invoiceId={pay.PAY_IDS.invoice} checkout={checkout} notice={null} method={null} phone="+251 900 000 001" initialKey={PAY_KEY} dates={DATES} initialState={initialState} />,
+  );
+}
+
+function attemptPage(locale: Locale, progress: ReturnType<typeof pay.progress>, auto = true) {
+  const path = `/${locale}/account/invoices/${pay.PAY_IDS.invoice}/payments/${progress.attempt.id}`;
+  const links: AttemptLinks = {
+    self: path,
+    autoOff: `${path}?auto=off`,
+    autoOn: path,
+    resend: `/${locale}/account/invoices/${pay.PAY_IDS.invoice}/pay?method=${progress.attempt.method}`,
+    checkout: `/${locale}/account/invoices/${pay.PAY_IDS.invoice}/pay`,
+    done: { href: `/${locale}/account/receipts`, label: "See your receipts" },
+  };
+  return account(
+    locale,
+    path,
+    <AttemptView locale={locale} progress={progress} methodName={methodNameOf(locale, progress.attempt.method, pay.methods)} now={NOW} auto={auto} links={links} when={progress.attempt.confirmedAt === undefined ? null : "Tue, Jan 5 · 9:58 AM"} />,
+  );
+}
 
 /** Each main page, by name, in one language. */
 export const mainPages: Record<string, (locale: Locale) => string> = {
@@ -293,4 +334,37 @@ export const mainPages: Record<string, (locale: Locale) => string> = {
         }
       />,
     ),
+  invoices: (locale) =>
+    account(locale, `/${locale}/account/invoices`, <InvoiceListView locale={locale} filter="all" invoices={[pay.invoiceSummary, pay.paidInvoiceSummary]} nextCursor="example-cursor" dates={DATES} />),
+  "invoices empty": (locale) => account(locale, `/${locale}/account/invoices`, <InvoiceListView locale={locale} filter="toPay" invoices={[]} nextCursor={null} dates={DATES} />),
+  invoice: (locale) => account(locale, `/${locale}/account/invoices/${pay.PAY_IDS.invoice}`, <InvoiceView locale={locale} invoice={pay.invoice} methods={pay.methods} dates={DATES} />),
+  receipts: (locale) => account(locale, `/${locale}/account/receipts`, <ReceiptListView locale={locale} receipts={[pay.receipt]} nextCursor={null} methods={pay.methods} dates={DATES} />),
+  "receipt confirmation": (locale) => account(locale, `/${locale}/account/receipts/${pay.PAY_IDS.receipt}`, <ReceiptView locale={locale} receipt={pay.receipt} methods={pay.methods} dates={DATES} />),
+  "checkout payable": (locale) => checkoutPage(locale, pay.checkout),
+  "checkout in progress": (locale) => checkoutPage(locale, pay.checkoutInProgress),
+  "checkout paid": (locale) => checkoutPage(locale, { ...pay.checkout, state: "PAID", attempts: [], methods: [] }),
+  "checkout not payable": (locale) => checkoutPage(locale, { ...pay.checkout, state: "NOT_PAYABLE", notPayableReason: "ATTEMPTS_EXHAUSTED", attempts: [], methods: [] }),
+  "checkout field errors": (locale) =>
+    checkoutPage(locale, pay.checkout, { ...IDLE_PAY_FORM, error: "invalid", fieldErrors: { phone: "phoneInvalid" }, inputs: { method: "fake-wallet", phone: "12" }, idempotencyKey: PAY_KEY, attempt: 1 }),
+  "checkout unknown outcome": (locale) =>
+    checkoutPage(locale, pay.checkout, { ...IDLE_PAY_FORM, error: "unknownOutcome", inputs: { method: "fake-wallet", phone: "0900000001" }, idempotencyKey: PAY_KEY, locked: true, reference: "0b7c2d3e-example-correlation", attempt: 1 }),
+  "checkout earlier payment awaiting": (locale) =>
+    checkoutPage(locale, pay.checkoutInProgress, {
+      ...IDLE_PAY_FORM,
+      error: "earlierAwaiting",
+      inputs: { method: "fake-card", phone: "" },
+      idempotencyKey: PAY_KEY,
+      locked: true,
+      acknowledged: true,
+      earlierAttempts: [{ method: "fake-wallet", channel: "SIGNED_IN" }],
+      attempt: 1,
+    }),
+  "payment approve on phone": (locale) => attemptPage(locale, pay.progress({})),
+  "payment taking longer": (locale) => attemptPage(locale, pay.progress({ customerActionExpiresAt: new Date(NOW - 1000).toISOString() })),
+  "payment redirect": (locale) => attemptPage(locale, pay.progress({ method: "fake-card", customerAction: "REDIRECT", checkoutUrl: "https://checkout.example.test/pay/example-session" })),
+  "payment confirming": (locale) => attemptPage(locale, pay.progress({ status: "VERIFICATION_PENDING" }), false),
+  "payment paid": (locale) => attemptPage(locale, pay.progress({ status: "SUCCEEDED", confirmedAt: "2027-01-05T06:58:30Z" })),
+  "payment failed": (locale) => attemptPage(locale, pay.progress({ status: "FAILED", failureReason: "INSUFFICIENT_FUNDS" })),
+  "payment expired": (locale) => attemptPage(locale, pay.progress({ status: "EXPIRED" })),
+  "payment duplicate": (locale) => attemptPage(locale, pay.progress({ status: "DUPLICATE" }, { checkoutState: "PAID" })),
 };

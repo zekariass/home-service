@@ -33,6 +33,18 @@ export interface ApiProblem {
    * A caller that must not repeat a request that took effect (a refresh-token rotation) checks it.
    */
   readonly mayHaveTakenEffect?: boolean;
+  /**
+   * The earlier attempts a 409 `earlier-payment-awaiting` names (billing.yaml
+   * EarlierPaymentAwaitingProblem): each one's method code and channel only, checked against the
+   * contract's patterns. Absent for any other problem. Nothing else of a problem's body is kept.
+   */
+  readonly earlierAttempts?: readonly EarlierAttempt[];
+}
+
+/** One earlier payment attempt that still awaits the customer: its method and channel, nothing else. */
+export interface EarlierAttempt {
+  readonly method: string;
+  readonly channel: "SIGNED_IN" | "PAYMENT_LINK";
 }
 
 export type ApiResult<T> =
@@ -72,11 +84,24 @@ export interface ApiRequest {
   readonly accessToken?: string;
   readonly body?: unknown;
   readonly idempotencyKey?: string;
+  /**
+   * The website server's own credential (billing.yaml `websiteServer`, X-Service-Key) and the
+   * customer's IP address it received (X-Client-IP), for the API's per-client rate limits. Sent
+   * only from this server, never logged; lib/api/website-server.ts decides when they are sent.
+   */
+  readonly websiteServer?: { readonly serviceKey: string; readonly clientIp: string | null };
 }
 
 const MARKET_CODE = /^[A-Z]{2}$/;
 /** shared.yaml CorrelationId: 1 to 64 letters, digits or hyphens. Anything else is dropped. */
 const CORRELATION_ID = /^[0-9A-Za-z-]{1,64}$/;
+/** billing.yaml PaymentMethodCode. */
+const PAYMENT_METHOD_CODE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const EARLIER_PAYMENT_AWAITING = "urn:home-service:problem:earlier-payment-awaiting";
+/** billing.yaml ClientIp: at most 45 characters; the caller checks the address itself. */
+const CLIENT_IP = /^[0-9A-Fa-f:.]{2,45}$/;
+/** An X-Service-Key value: visible ASCII only, so it can never break a header. */
+const SERVICE_KEY = /^[\x21-\x7e]{16,256}$/;
 /** fulfilment.yaml IdempotencyKey. */
 export const IDEMPOTENCY_KEY = /^[A-Za-z0-9-]{16,64}$/;
 
@@ -101,6 +126,18 @@ function inputErrorsOf(body: unknown): InputError[] {
     if (typeof error !== "object" || error === null) return [];
     const { pointer, code } = error as { pointer?: unknown; code?: unknown };
     return typeof pointer === "string" && typeof code === "string" ? [{ pointer, code }] : [];
+  });
+}
+
+function earlierAttemptsOf(body: unknown): EarlierAttempt[] {
+  if (typeof body !== "object" || body === null) return [];
+  const attempts = (body as { earlierAttempts?: unknown }).earlierAttempts;
+  if (!Array.isArray(attempts)) return [];
+  return attempts.slice(0, 20).flatMap((attempt: unknown) => {
+    if (typeof attempt !== "object" || attempt === null) return [];
+    const { method, channel } = attempt as { method?: unknown; channel?: unknown };
+    if (typeof method !== "string" || !PAYMENT_METHOD_CODE.test(method)) return [];
+    return channel === "SIGNED_IN" || channel === "PAYMENT_LINK" ? [{ method, channel }] : [];
   });
 }
 
@@ -134,6 +171,12 @@ export async function callApi<T>(connection: ApiConnection, request: ApiRequest)
   if (request.market !== null) headers["X-Market"] = request.market;
   if (request.accessToken !== undefined) headers.Authorization = `Bearer ${request.accessToken}`;
   if (request.idempotencyKey !== undefined) headers["Idempotency-Key"] = request.idempotencyKey;
+  // A key that is not visible ASCII is not sent (lib/api/website-server.ts refuses it already).
+  if (request.websiteServer !== undefined && SERVICE_KEY.test(request.websiteServer.serviceKey)) {
+    headers["X-Service-Key"] = request.websiteServer.serviceKey;
+    const clientIp = request.websiteServer.clientIp;
+    if (clientIp !== null && CLIENT_IP.test(clientIp)) headers["X-Client-IP"] = clientIp;
+  }
   if (request.body !== undefined) headers["Content-Type"] = "application/json";
 
   const fetchImpl = connection.fetch ?? fetch;
@@ -168,14 +211,17 @@ export async function callApi<T>(connection: ApiConnection, request: ApiRequest)
     if (response.status >= 500) {
       console.warn(`[api] ${request.operation}: ${response.status} (correlation ${correlationId ?? "none"})`);
     }
+    const type = problemTypeOf(body);
+    const earlierAttempts = response.status === 409 && type === EARLIER_PAYMENT_AWAITING ? earlierAttemptsOf(body) : [];
     return {
       ok: false,
       problem: {
         status: response.status,
-        type: problemTypeOf(body),
+        type,
         correlationId,
         retryAfterSeconds: retryAfterFrom(response.headers),
         errors: response.status === 422 ? inputErrorsOf(body) : [],
+        ...(earlierAttempts.length > 0 ? { earlierAttempts } : {}),
       },
     };
   }

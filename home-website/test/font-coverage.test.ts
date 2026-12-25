@@ -14,7 +14,7 @@ const fontsSource = readFileSync(new URL("../app/fonts.ts", import.meta.url), "u
 const [figtreeFile, menbereEthiopicFile, menbereLatinFile] = Array.from(fontsSource.matchAll(/src: "\.\/fonts\/([^"]+\.woff2)"/g), (match) => match[1]!);
 
 /** The website's message namespaces (packages/i18n/<lang>/<namespace>.json). */
-const NAMESPACES = ["websiteShell", "websiteSignIn", "websiteAccount", "calendar", "websiteRequests", "websiteOrders"] as const;
+const NAMESPACES = ["websiteShell", "websiteSignIn", "websiteAccount", "calendar", "websiteRequests", "websiteOrders", "websitePayments"] as const;
 
 function messagesOf(language: "en" | "am"): Record<string, string> {
   return Object.assign(
