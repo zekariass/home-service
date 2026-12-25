@@ -23,6 +23,7 @@ import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.scheduling.persistence.AgreementEntity;
 import com.homeservice.api.scheduling.persistence.AgreementRepository;
+import com.homeservice.api.scheduling.persistence.JobDetailsSnapshot;
 import com.homeservice.api.scheduling.persistence.OccurrenceEntity;
 import com.homeservice.api.scheduling.persistence.OccurrenceRepository;
 import com.homeservice.api.scheduling.persistence.ScheduleEntity;
@@ -53,6 +54,12 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
  * ({@link NewServiceLocation}), and other modules read it with {@link #serviceLocation} and
  * {@link #serviceLocations}, never from {@link AgreementView}, so the address reaches only the
  * code that asks for it (Plan P1.SL).
+ * <p>
+ * <b>Job details.</b> The agreement also keeps what the job is, as booking passed it
+ * ({@link NewJobDetails}) with the service's risk tier from the catalogue: the service, variant and
+ * risk-tier codes, read with {@link #agreedService} and {@link #agreedServices}, and the
+ * recipient's first name and the customer's notes, personal data read apart with {@link #jobCard}
+ * and {@link #jobCards} (Plan P1.SL2).
  * <p>
  * <b>Changes</b> to schedules and occurrences go through change requests
  * ({@link ChangeRequestService}). The agreement's own lifecycle goes through {@link #transition},
@@ -91,13 +98,15 @@ public class AgreementService {
 
 	private final ServiceLocations serviceLocations;
 
+	private final JobDetails jobDetails;
+
 	private final Clock clock;
 
 	AgreementService(AgreementRepository agreements, ScheduleRepository schedules, OccurrenceRepository occurrences,
 			OccurrenceGenerator generator, OccurrenceTransitions occurrenceTransitions, PolicyService policies,
 			CurrencyDefinitions currencies, ReferenceCodeGenerator references, StatusHistory history,
 			ApplicationEventPublisher events, SchedulingProperties properties, ServiceLocations serviceLocations,
-			Clock clock) {
+			JobDetails jobDetails, Clock clock) {
 		this.agreements = agreements;
 		this.schedules = schedules;
 		this.occurrences = occurrences;
@@ -110,6 +119,7 @@ public class AgreementService {
 		this.events = events;
 		this.properties = properties;
 		this.serviceLocations = serviceLocations;
+		this.jobDetails = jobDetails;
 		this.clock = clock;
 	}
 
@@ -135,6 +145,8 @@ public class AgreementService {
 	 * @throws InvalidServiceLocationException if the service location does not fit the market's
 	 * address schema, has no map pin, its zone does not cover the pin or is in another city than
 	 * the address, or the agreement's time zone is not that city's
+	 * @throws InvalidJobDetailsException if the job details name a service the market's catalogue
+	 * has no active one of, or a variant the service has no active one of
 	 * @throws NotAgreementPartyException if a customer other than the payer accepted it
 	 * @throws OfferAlreadyAgreedException if the offer already has an agreement with other terms
 	 * (two concurrent first calls for one offer fail one of them on the unique offer key instead)
@@ -161,6 +173,8 @@ public class AgreementService {
 		}
 		ServiceLocationSnapshot serviceLocation = (agreement.serviceLocation() != null)
 				? this.serviceLocations.take(agreement.serviceLocation(), agreement.serviceTimeZone(), now) : null;
+		JobDetailsSnapshot jobDetails = (agreement.jobDetails() != null)
+				? this.jobDetails.take(agreement.jobDetails(), now) : null;
 		HolidayRule holidayRule = (agreement.holidayRule() != null) ? agreement.holidayRule()
 				: this.properties.defaultHolidayRule();
 		String reference = this.references
@@ -170,7 +184,7 @@ public class AgreementService {
 				agreement.offerId(), agreement.offerVersion(), agreement.payerCustomerId(),
 				agreement.recipientCustomerId(), agreement.businessAccountId(), agreement.policyKey(),
 				agreement.serviceTimeZone(), holidayRule, agreement.agreedPrice(),
-				this.currencies.require(agreement.agreedPrice().currency()), inForce, serviceLocation));
+				this.currencies.require(agreement.agreedPrice().currency()), inForce, serviceLocation, jobDetails));
 		UUID marketId = MarketScope.require();
 		this.history.recordTransition(StatusChange.created(SchedulingRecords.AGREEMENT, entity.id(), marketId,
 				entity.getStatus(), "CREATE", acceptedBy, source, null, now));
@@ -214,6 +228,9 @@ public class AgreementService {
 		}
 		else if (!ServiceLocations.same(existing.serviceLocation().orElse(null), asked.serviceLocation())) {
 			difference = "service location";
+		}
+		else if (!JobDetails.same(existing.jobDetails().orElse(null), asked.jobDetails())) {
+			difference = "job details";
 		}
 		if (difference != null) {
 			throw new OfferAlreadyAgreedException(asked.offerId(), existing.id(), difference);
@@ -260,6 +277,72 @@ public class AgreementService {
 			agreement.serviceLocation()
 				.ifPresent(snapshot -> found.put(agreement.id(),
 						ServiceLocations.view(agreement.id(), agreement.getTimeZone(), snapshot)));
+		}
+		return Map.copyOf(found);
+	}
+
+	/**
+	 * What service an agreement is for (Plan P1.SL2): the service, variant and risk-tier codes it
+	 * was made with. Not personal data; see {@link AgreedServiceView}.
+	 * @return the snapshot, or empty if the agreement's job details are unknown (an agreement made
+	 * before the snapshot existed, or without one)
+	 * @throws AgreementNotFoundException if the current market has no agreement with this ID
+	 */
+	@Transactional(readOnly = true)
+	public Optional<AgreedServiceView> agreedService(UUID agreementId) {
+		MarketScope.require();
+		AgreementEntity agreement = this.agreements.findById(agreementId)
+			.orElseThrow(() -> new AgreementNotFoundException(agreementId));
+		return agreement.jobDetails().map(snapshot -> JobDetails.agreedService(agreement.id(), snapshot));
+	}
+
+	/**
+	 * What service each of several agreements is for, for lists such as assignment's queue. An
+	 * agreement of another market, one that does not exist and one whose job details are unknown
+	 * are all simply absent from the result.
+	 * @return the snapshots by agreement ID
+	 */
+	@Transactional(readOnly = true)
+	public Map<UUID, AgreedServiceView> agreedServices(Collection<UUID> agreementIds) {
+		MarketScope.require();
+		Map<UUID, AgreedServiceView> found = new HashMap<>();
+		for (AgreementEntity agreement : this.agreements.findAllById(Set.copyOf(agreementIds))) {
+			agreement.jobDetails()
+				.ifPresent(snapshot -> found.put(agreement.id(), JobDetails.agreedService(agreement.id(), snapshot)));
+		}
+		return Map.copyOf(found);
+	}
+
+	/**
+	 * An agreement's job card (Plan P1.SL2): the recipient's first name and the customer's notes it
+	 * was made with. <b>Personal data</b>: read it only to show an assigned provider their job
+	 * details inside the window assignment.yaml allows, never for an offer; see
+	 * {@link JobCardView}.
+	 * @return the job card, or empty if the agreement's job details are unknown; a job card whose
+	 * first name and notes are both absent if booking passed neither
+	 * @throws AgreementNotFoundException if the current market has no agreement with this ID
+	 */
+	@Transactional(readOnly = true)
+	public Optional<JobCardView> jobCard(UUID agreementId) {
+		MarketScope.require();
+		AgreementEntity agreement = this.agreements.findById(agreementId)
+			.orElseThrow(() -> new AgreementNotFoundException(agreementId));
+		return agreement.jobDetails().map(snapshot -> JobDetails.jobCard(agreement.id(), snapshot));
+	}
+
+	/**
+	 * The job cards of several agreements at once, for a provider's list of jobs whose details are
+	 * released. Personal data, as {@link #jobCard}. An agreement of another market, one that does
+	 * not exist and one whose job details are unknown are all simply absent from the result.
+	 * @return the job cards by agreement ID
+	 */
+	@Transactional(readOnly = true)
+	public Map<UUID, JobCardView> jobCards(Collection<UUID> agreementIds) {
+		MarketScope.require();
+		Map<UUID, JobCardView> found = new HashMap<>();
+		for (AgreementEntity agreement : this.agreements.findAllById(Set.copyOf(agreementIds))) {
+			agreement.jobDetails()
+				.ifPresent(snapshot -> found.put(agreement.id(), JobDetails.jobCard(agreement.id(), snapshot)));
 		}
 		return Map.copyOf(found);
 	}

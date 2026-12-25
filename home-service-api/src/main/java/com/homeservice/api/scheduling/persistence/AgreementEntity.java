@@ -88,6 +88,10 @@ public class AgreementEntity extends MarketScopedEntity {
 	@Embedded
 	private @Nullable ServiceLocationSnapshot serviceLocation;
 
+	/** What the job is; null for an agreement made without one (before Plan P1.SL2). */
+	@Embedded
+	private @Nullable JobDetailsSnapshot jobDetails;
+
 	@Column(name = "generated_until")
 	private @Nullable Instant generatedUntil;
 
@@ -122,11 +126,13 @@ public class AgreementEntity extends MarketScopedEntity {
 	 * @param agreedPrice aligned to {@code currency}, which must be its currency
 	 * @param policies the policy version of each kind in force now
 	 * @param serviceLocation where the service is, taken now; never changes afterwards
+	 * @param jobDetails what the job is, taken now; never changes afterwards
 	 */
 	public AgreementEntity(String reference, AgreementKind kind, UUID offerId, int offerVersion, UUID payerCustomerId,
 			UUID recipientCustomerId, @Nullable UUID businessAccountId, String policyKey, ZoneId timeZone,
 			HolidayRule holidayRule, Money agreedPrice, CurrencyDefinition currency,
-			Map<PolicyKind, PolicyVersion> policies, @Nullable ServiceLocationSnapshot serviceLocation) {
+			Map<PolicyKind, PolicyVersion> policies, @Nullable ServiceLocationSnapshot serviceLocation,
+			@Nullable JobDetailsSnapshot jobDetails) {
 		this.reference = Objects.requireNonNull(reference, "reference");
 		this.kind = Objects.requireNonNull(kind, "kind");
 		this.status = AgreementStatus.AWAITING_PAYMENT;
@@ -141,6 +147,7 @@ public class AgreementEntity extends MarketScopedEntity {
 		this.agreedPrice = agreedPrice.requireAligned(currency);
 		policies.forEach((policyKind, version) -> this.policies.put(policyKind, new StoredPolicyVersion(version)));
 		this.serviceLocation = serviceLocation;
+		this.jobDetails = jobDetails;
 	}
 
 	public UUID id() {
@@ -198,6 +205,11 @@ public class AgreementEntity extends MarketScopedEntity {
 	/** Where the service is, as taken when the agreement was made; empty if it was made without one. */
 	public Optional<ServiceLocationSnapshot> serviceLocation() {
 		return Optional.ofNullable(this.serviceLocation);
+	}
+
+	/** What the job is, as taken when the agreement was made; empty if it was made without one. */
+	public Optional<JobDetailsSnapshot> jobDetails() {
+		return Optional.ofNullable(this.jobDetails);
 	}
 
 	public @Nullable Instant getGeneratedUntil() {

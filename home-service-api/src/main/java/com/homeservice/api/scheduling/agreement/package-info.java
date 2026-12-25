@@ -16,7 +16,13 @@
  * ({@link com.homeservice.api.scheduling.agreement.NewServiceLocation}), immutable, read with
  * {@code AgreementService.serviceLocation} as a
  * {@link com.homeservice.api.scheduling.agreement.ServiceLocationView}. It is personal data, kept
- * out of {@code AgreementView}, events and logs.</li>
+ * out of {@code AgreementView}, events and logs. Next to it, its <b>job-details snapshot</b>
+ * (Plan P1.SL2), as immutable: the service and variant codes booking passes
+ * ({@link com.homeservice.api.scheduling.agreement.NewJobDetails}) with the service's risk tier
+ * from the catalogue, read with {@code AgreementService.agreedService} as an
+ * {@link com.homeservice.api.scheduling.agreement.AgreedServiceView}; and the recipient's first
+ * name and the customer's notes, personal data read apart with {@code AgreementService.jobCard} as
+ * a {@link com.homeservice.api.scheduling.agreement.JobCardView}.</li>
  * <li>A <b>schedule</b> is a small explicit rule ({@link com.homeservice.api.scheduling.agreement.ScheduleRule}):
  * one visit, or the same weekdays at the same local time every N weeks, with an elapsed
  * duration. Schedules are versioned: a scope change proposes the next version, and applying it
