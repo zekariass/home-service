@@ -15,7 +15,8 @@ import com.homeservice.api.shared.market.MarketScope;
 
 /**
  * The per-staff-user log of candidate searches ({@code candidate_searches}), for the rate limit
- * (Q12): who and when only. Every statement binds {@code :marketId}.
+ * (Q12): who and when only. Every statement binds {@code :marketId}. The caller {@link #lock}s
+ * before it counts and records.
  */
 @Component
 public class CandidateSearchLog {
@@ -24,6 +25,18 @@ public class CandidateSearchLog {
 
 	CandidateSearchLog(JdbcClient jdbc) {
 		this.jdbc = jdbc;
+	}
+
+	/**
+	 * Takes the staff user's rate-limit lock in this market until the transaction ends, so the count
+	 * and the record of one search are not interleaved with another's (a transaction-scoped
+	 * advisory lock; its key names the module, the market and the user).
+	 */
+	public void lock(UUID staffUserId) {
+		this.jdbc.sql("select pg_advisory_xact_lock(hashtextextended(:key, 0))")
+			.param("key", "assignment.candidate-search-rate:" + MarketScope.require() + ":" + staffUserId)
+			.query((row, number) -> 1)
+			.list();
 	}
 
 	/** The times of the staff user's searches after {@code since}, oldest first. */

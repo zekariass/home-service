@@ -23,11 +23,13 @@ import com.homeservice.api.administration.versioning.ConfigVersions;
  * example {@code assignment.ranking/default/1}.
  * <p>
  * OPEN-QUESTION (P1.C0-C, Q4; https://github.com/zekariass/home-service/pull/50): the weights, the
- * component formulas and the recommended count are business rules the design leaves to
- * configuration. Placeholder: the contract's ILLUSTRATIVE values, published as version 1 at start-up
- * by {@link RankingSeed}, and changed only through the configuration versions (an Admin screen for
- * them is a follow-up), never in code. The neutral values of RATING (no published rating) and
- * LANGUAGE (no language requested) are part of the same content, ILLUSTRATIVE 0.5.
+ * component formulas and the recommended count are business rules the design leaves open. This
+ * content holds the weights, the recommended count and the neutral values of RATING (no published
+ * rating) and LANGUAGE (no language requested): placeholder, the contract's ILLUSTRATIVE values,
+ * published as version 1 at start-up by {@link RankingSeed} and changed only through the
+ * configuration versions (an Admin screen for them is a follow-up). The component formulas are not
+ * configuration: they are code in {@link CandidateSearch}, each marked there with the same open
+ * question, and changing one is a code change.
  * <p>
  * Publishing needs no maker-checker approval: Design §9.2 does not list ranking changes.
  */

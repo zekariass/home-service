@@ -7,12 +7,16 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.AuditRecord;
@@ -26,7 +30,8 @@ import com.homeservice.api.shared.statemachine.Actor;
 
 /**
  * Providers' obfuscated search points (assignment.yaml CANDIDATE SEARCH, "DISTANCES COME FROM AN
- * OBFUSCATED SEARCH POINT, NEVER FROM THE HOME LOCATION"; Q12, Q20), in the caller's transaction.
+ * OBFUSCATED SEARCH POINT, NEVER FROM THE HOME LOCATION"; Q12, Q20). Reads run in the caller's
+ * transaction; draws, redraws and the cap each commit in their own (in the caller's market scope).
  * <p>
  * A point is drawn when assignment first needs it, for a provider with a home location: a uniformly
  * random bearing and a distance drawn uniformly over the area of the annulus between the market's
@@ -61,14 +66,18 @@ class SearchPoints {
 
 	private final Clock clock;
 
+	private final TransactionTemplate own;
+
 	private final SecureRandom random = new SecureRandom();
 
 	SearchPoints(SearchPointQueries points, ProviderDirectory providers, AuditLog audit,
-			ApplicationEventPublisher events, Clock clock) {
+			ApplicationEventPublisher events, PlatformTransactionManager transactionManager, Clock clock) {
 		this.points = points;
 		this.providers = providers;
 		this.audit = audit;
 		this.events = events;
+		this.own = new TransactionTemplate(transactionManager);
+		this.own.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 		this.clock = clock;
 	}
 
@@ -94,12 +103,14 @@ class SearchPoints {
 	 * per provider without a point, so only the first search of a provider pays for it.
 	 */
 	void ensure(Collection<UUID> providerIds, AssignmentProperties.Market settings) {
-		Map<UUID, PointState> existing = this.points.find(providerIds);
-		for (UUID providerId : providerIds) {
-			if (!existing.containsKey(providerId)) {
-				this.providers.homeLocation(providerId).ifPresent(home -> draw(providerId, home, settings));
+		this.own.executeWithoutResult(status -> {
+			Map<UUID, PointState> existing = this.points.find(providerIds);
+			for (UUID providerId : providerIds) {
+				if (!existing.containsKey(providerId)) {
+					this.providers.homeLocation(providerId).ifPresent(home -> draw(providerId, home, settings));
+				}
 			}
-		}
+		});
 	}
 
 	/**
@@ -114,16 +125,25 @@ class SearchPoints {
 		}
 		GeoPoint at = home.get();
 		Map<UUID, PointState> found = this.points.find(Set.of(providerId));
-		if (!found.containsKey(providerId)) {
+		if (found.containsKey(providerId)) {
+			if (found.get(providerId).reviewRequired()) {
+				return Usability.NOT_AVAILABLE;
+			}
+			if (this.points.homeWithinAnnulus(providerId, at.latitude(), at.longitude(),
+					settings.providerSearchPointMinOffsetMeters(), settings.providerSearchPointMaxOffsetMeters())) {
+				return Usability.USABLE;
+			}
+		}
+		// A draw, a redraw or the cap: committed on their own, so they stand even if the caller's
+		// transaction fails later, and the AuditLog entry of the cap never holds the market's audit
+		// chain for the rest of a search (whose eligibility checks append to it on other connections).
+		return Objects.requireNonNull(this.own.execute(status -> change(providerId, at, settings)));
+	}
+
+	private Usability change(UUID providerId, GeoPoint at, AssignmentProperties.Market settings) {
+		if (!this.points.find(Set.of(providerId)).containsKey(providerId)) {
 			draw(providerId, at, settings);
 			return Usability.CHANGED;
-		}
-		if (found.get(providerId).reviewRequired()) {
-			return Usability.NOT_AVAILABLE;
-		}
-		if (this.points.homeWithinAnnulus(providerId, at.latitude(), at.longitude(),
-				settings.providerSearchPointMinOffsetMeters(), settings.providerSearchPointMaxOffsetMeters())) {
-			return Usability.USABLE;
 		}
 		// The home left the annulus: a redraw, under the point's lock. Another search redrawing it at
 		// the same moment holds the lock; this one leaves the provider out rather than wait.

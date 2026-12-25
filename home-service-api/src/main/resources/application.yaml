@@ -39,6 +39,10 @@ spring:
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     hikari:
+      # Set explicitly (Hikari's default is 10): candidate searches use up to
+      # 2 x home-service.assignment.max-concurrent-searches + 4 connections (assignment's
+      # ProviderChecks), and start-up checks that this leaves at least half the pool free.
+      maximum-pool-size: 20
       data-source-properties:
         # Personal data must never reach the logs (AGENTS.md section 7). Without this, the
         # PostgreSQL driver copies the server's error detail into every SQLException message: a
@@ -321,8 +325,15 @@ home-service:
   # the owner sets them. The ranking weights (Q4) are versioned configuration instead (assignment.ranking),
   # published at start-up while illustrative-ranking-seed is true.
   assignment:
-    # The risk tier whose visits need a recorded meet-and-greet (Design §3.2, §12.4; Q5).
-    enhanced-risk-tier-code: enhanced-safeguarding
+    # The risk tiers whose visits need no recorded meet-and-greet (Design §3.2, §12.4; Q5). Every
+    # other tier, including enhanced-safeguarding and any tier added later, needs one (fail-closed).
+    meet-and-greet-exempt-risk-tier-codes: [standard]
+    # Candidate searches running at once per instance, and how long one more waits before a 503.
+    # Engineering values: each search uses up to 2 connections and the 4 shared eligibility-check
+    # threads one each, so 3 searches use at most 10 of the pool's 20 (spring.datasource.hikari),
+    # leaving half for everything else. Start-up refuses a pool too small for this.
+    max-concurrent-searches: 3
+    search-admission-wait: 2s
     illustrative-ranking-seed: true
     markets:
       ET:

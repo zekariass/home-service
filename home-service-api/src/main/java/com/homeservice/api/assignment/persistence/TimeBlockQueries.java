@@ -21,7 +21,7 @@ import com.homeservice.api.shared.market.MarketScope;
 
 /**
  * The JDBC statements on provider time: the per-provider work locks and the time blocks (holds and
- * commitments) of {@code provider_time_blocks} (V20261225_2100). JDBC is not market-scoped, so every
+ * commitments) of {@code provider_time_blocks} (V20261225_2300). JDBC is not market-scoped, so every
  * statement binds {@code :marketId} from {@link MarketScope#require()}. Rows carry IDs, codes and
  * instants only.
  * <p>
@@ -36,6 +36,9 @@ public class TimeBlockQueries {
 
 	/** PostgreSQL's SQLSTATE for an exclusion-constraint violation. */
 	private static final String EXCLUSION_VIOLATION = "23P01";
+
+	/** The exclusion constraint that keeps a provider's active blocks apart (the migration). */
+	static final String NO_OVERLAP = "provider_time_blocks_no_overlap";
 
 	private static final String COLUMNS = """
 			id, provider_id, kind, owner_type, owner_id, offer_version, starts_at, ends_at, buffer_minutes, blocked_until,
@@ -141,14 +144,37 @@ public class TimeBlockQueries {
 		return find(id).orElseThrow();
 	}
 
-	/** Whether the exception, or one of its causes, is PostgreSQL's exclusion-constraint violation. */
+	/**
+	 * Whether the exception, or one of its causes, is PostgreSQL's violation of the blocks' exclusion
+	 * constraint ({@value #NO_OVERLAP}); any other exclusion constraint is not an overlap.
+	 */
 	public static boolean isExclusionViolation(Throwable failure) {
 		for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-			if (cause instanceof SQLException sql && EXCLUSION_VIOLATION.equals(sql.getSQLState())) {
+			if (cause instanceof SQLException sql && EXCLUSION_VIOLATION.equals(sql.getSQLState())
+					&& NO_OVERLAP.equals(constraintOf(sql))) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * {@code PSQLException.getServerErrorMessage().getConstraint()}, the name PostgreSQL reports in its
+	 * own field. Called reflectively because the driver is a runtime-only dependency (as
+	 * {@code shared.web.ConcurrentChanges} does); any other driver gives null.
+	 */
+	private static @Nullable String constraintOf(SQLException violation) {
+		try {
+			Object serverError = violation.getClass().getMethod("getServerErrorMessage").invoke(violation);
+			if (serverError == null) {
+				return null;
+			}
+			return (serverError.getClass().getMethod("getConstraint").invoke(serverError) instanceof String name)
+					? name : null;
+		}
+		catch (ReflectiveOperationException ex) {
+			return null;
+		}
 	}
 
 	public Optional<BlockRow> find(UUID id) {

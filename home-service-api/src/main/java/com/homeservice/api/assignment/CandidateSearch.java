@@ -27,7 +27,9 @@ import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.AuditRecord;
@@ -75,8 +77,6 @@ import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.scheduling.agreement.ServiceLocationView;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
-
-import jakarta.persistence.EntityManager;
 
 /**
  * The staff candidate search (Design §8.1, §8.2; assignment.yaml CANDIDATE SEARCH, BLOCKERS, FLAGS,
@@ -157,7 +157,13 @@ public class CandidateSearch {
 
 	private final ProviderChecks checks;
 
-	private final EntityManager entityManager;
+	private final SearchAdmission admission;
+
+	private final TransactionTemplate transaction;
+
+	private final TransactionTemplate ownTransaction;
+
+	private final TransactionTemplate ownReadOnlyTransaction;
 
 	private final Clock clock;
 
@@ -166,8 +172,8 @@ public class CandidateSearch {
 			ProviderAvailabilityQuery availability, TimeBlockQueries blocks, SearchPoints points,
 			SearchPointQueries pointQueries, CandidateTargetQueries targets, CandidateSearchLog log, AuditLog audit,
 			ObjectProvider<ProviderRatingSource> ratings, ObjectProvider<HouseholdBlockSource> householdBlocks,
-			ObjectProvider<PreferredProviderSource> preferences, ProviderChecks checks, EntityManager entityManager,
-			Clock clock) {
+			ObjectProvider<PreferredProviderSource> preferences, ProviderChecks checks, SearchAdmission admission,
+			PlatformTransactionManager transactionManager, Clock clock) {
 		this.markets = markets;
 		this.versions = versions;
 		this.agreements = agreements;
@@ -185,7 +191,13 @@ public class CandidateSearch {
 		this.householdBlocks = householdBlocks;
 		this.preferences = preferences;
 		this.checks = checks;
-		this.entityManager = entityManager;
+		this.admission = admission;
+		this.transaction = new TransactionTemplate(transactionManager);
+		this.ownTransaction = new TransactionTemplate(transactionManager);
+		this.ownTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		this.ownReadOnlyTransaction = new TransactionTemplate(transactionManager);
+		this.ownReadOnlyTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		this.ownReadOnlyTransaction.setReadOnly(true);
 		this.clock = clock;
 	}
 
@@ -206,26 +218,42 @@ public class CandidateSearch {
 	 * AuditLog with the target, the radius and the provider IDs of both lists. For a REQUEST
 	 * target, it also counts the search on booking's recorded target (so a later pin move is
 	 * audited, {@link CandidateTargets#record}).
+	 * <p>
+	 * Transactions: the rate limit's count and record commit first, on their own, under the staff
+	 * user's lock; the provider module's bulk reads run in their own read-only transaction, so their
+	 * entities never enter the caller's persistence context; search-point draws and redraws commit on
+	 * their own ({@link SearchPoints}); the per-provider checks run on other connections
+	 * ({@link ProviderChecks}). The rest, with the AuditLog entry, runs in the caller's transaction,
+	 * or a new one. A caller in a transaction must not have appended to this market's AuditLog in it
+	 * yet: the checks of a caller with {@code provider.view-vetting-details} append to that chain on
+	 * other connections and would wait for the caller's commit.
+	 * @throws CandidateSearchBusyException when {@code max-concurrent-searches} are running and none
+	 * ends within {@code search-admission-wait}
 	 * @throws CandidateSearchRateLimitedException above {@code candidateSearchesPerStaffPerHour}
 	 * @throws com.homeservice.api.scheduling.agreement.OccurrenceNotFoundException for an
 	 * occurrence not in the market
 	 * @throws SlotNotFoundException for a slot that is not the occurrence's
 	 * @throws InvalidAssignmentInputException for a target or filter the records cannot answer
 	 */
-	@Transactional
 	public CandidateSearchView search(CandidateQuery query, Caller caller) {
-		Instant now = this.clock.instant();
-		MarketSettings.Current market = this.markets.current();
-		AssignmentProperties.Market settings = market.settings();
-		limitRate(caller.staffUserId(), now, settings);
+		MarketScope.require();
+		try (SearchAdmission.Turn turn = this.admission.enter()) {
+			Instant now = this.clock.instant();
+			MarketSettings.Current market = this.markets.current();
+			this.ownTransaction.executeWithoutResult(status -> limitRate(caller.staffUserId(), now, market.settings()));
+			return Objects.requireNonNull(this.transaction.execute(status -> run(query, caller, now, market)));
+		}
+	}
 
+	private CandidateSearchView run(CandidateQuery query, Caller caller, Instant now, MarketSettings.Current market) {
+		AssignmentProperties.Market settings = market.settings();
 		int requestedRadius = (query.radiusMeters() != null) ? query.radiusMeters()
 				: settings.candidateSearchDefaultRadiusMeters();
 		if (requestedRadius > settings.candidateSearchMaxRadiusMeters()) {
 			throw new InvalidAssignmentInputException("The radius is above the market's maximum.", "/radiusMeters",
 					"out_of_range");
 		}
-		Resolved target = resolve(query.target(), market, now);
+		Resolved target = resolve(query.target(), market);
 		int radius = settings.roundUp(requestedRadius);
 		int defaultRadius = settings.roundUp(settings.candidateSearchDefaultRadiusMeters());
 		RankingConfig.Active ranking = RankingConfig.activeAt(this.versions, now);
@@ -233,18 +261,17 @@ public class CandidateSearch {
 		List<SkillDefinition> skills = relevantSkills(target);
 		@Nullable Integer minimumLevel = minimumLevel(query.minimumCertificationLevel(), skills);
 
+		// The provider module's bulk read loads thousands of its entities; in their own read-only
+		// transaction they stay out of the caller's persistence context and are gone when it ends.
+		List<ProviderCandidateView> active = Objects.requireNonNull(this.ownReadOnlyTransaction
+			.execute(status -> this.directory.findActiveInCategory(target.service().categoryCode())));
 		Map<UUID, ProviderCandidateView> providers = new HashMap<>();
-		for (ProviderCandidateView provider : this.directory.findActiveInCategory(target.service().categoryCode())) {
+		for (ProviderCandidateView provider : active) {
 			if (minimumLevel == null || certification(provider, skills).index() >= minimumLevel) {
 				providers.put(provider.id(), provider);
 			}
 		}
 		this.points.ensure(providers.keySet(), settings);
-		// The provider module's reads above leave thousands of its entities in this transaction's
-		// persistence context, and every later JPA query (the eligibility checks) would flush and
-		// dirty-check them all. Nothing here changes an entity, so they are detached now.
-		this.entityManager.flush();
-		this.entityManager.clear();
 		Map<UUID, Integer> distances = new LinkedHashMap<>();
 		for (RoundedDistance found : this.pointQueries.within(target.pin().latitude(), target.pin().longitude(), radius,
 				settings.candidateDistanceRoundingMeters())) {
@@ -269,11 +296,20 @@ public class CandidateSearch {
 		CandidateSearchView view = new CandidateSearchView(target.summary(), radius, ranking.ref(), now, candidates,
 				notAssignable,
 				caller.viewVettingDetails() ? List.of() : List.of(AssignmentWithheldSection.VETTING_DETAILS));
+		// Every provider check has ended: only now does this transaction append to the AuditLog.
+		if (target.requestTargetId() != null) {
+			this.targets.countSearch(target.requestTargetId(), now);
+		}
 		record(view, caller, target);
 		return view;
 	}
 
+	/**
+	 * Counts and records the search under the staff user's lock (in its own transaction, which the
+	 * caller starts), so concurrent searches of one user cannot all pass the last free slot.
+	 */
 	private void limitRate(UUID staffUserId, Instant now, AssignmentProperties.Market settings) {
+		this.log.lock(staffUserId);
 		Instant since = now.minus(RATE_PERIOD);
 		List<Instant> recent = this.log.searchesSince(staffUserId, since);
 		if (recent.size() >= settings.candidateSearchesPerStaffPerHour()) {
@@ -286,7 +322,7 @@ public class CandidateSearch {
 
 	/** The target, the service and the address the search is for. */
 	private record Resolved(TargetSummary summary, ServiceView service, GeoPoint pin, @Nullable UUID customerId,
-			List<String> recordedLanguages) {
+			List<String> recordedLanguages, @Nullable UUID requestTargetId) {
 
 		Instant startsAt() {
 			return this.summary.startsAt();
@@ -298,10 +334,10 @@ public class CandidateSearch {
 
 	}
 
-	private Resolved resolve(CandidateQuery.Target target, MarketSettings.Current market, Instant now) {
+	private Resolved resolve(CandidateQuery.Target target, MarketSettings.Current market) {
 		return switch (target) {
 			case OccurrenceTarget occurrence -> resolveOccurrence(occurrence);
-			case RequestTarget request -> resolveRequest(request, market, now);
+			case RequestTarget request -> resolveRequest(request, market);
 		};
 	}
 
@@ -327,10 +363,10 @@ public class CandidateSearch {
 		TargetSummary summary = new TargetSummary(TargetType.OCCURRENCE, occurrence.id(), null, null,
 				AssignmentRole.LEAD, null, service.code(), agreed.get().riskTierCode(), occurrence.startsAt(),
 				occurrence.endsAt(), occurrence.timeZone(), location.get().coverageZoneId());
-		return new Resolved(summary, service, location.get().pin(), customerId, List.of());
+		return new Resolved(summary, service, location.get().pin(), customerId, List.of(), null);
 	}
 
-	private Resolved resolveRequest(RequestTarget target, MarketSettings.Current market, Instant now) {
+	private Resolved resolveRequest(RequestTarget target, MarketSettings.Current market) {
 		if (!target.startsAt().isBefore(target.endsAt())) {
 			throw new InvalidAssignmentInputException("The end is not after the start.", "/target/endsAt",
 					"not_after_start");
@@ -339,7 +375,7 @@ public class CandidateSearch {
 			throw new InvalidAssignmentInputException("The time is longer than a search can answer for.",
 					"/target/endsAt", "out_of_range");
 		}
-		TargetRow recorded = this.targets.findForUpdate(target.requestId())
+		TargetRow recorded = this.targets.find(target.requestId())
 			.orElseThrow(() -> new InvalidAssignmentInputException(
 					"Booking has not recorded this request for candidate searches.", "/target/requestId",
 					"request_target_unknown"));
@@ -352,13 +388,12 @@ public class CandidateSearch {
 			throw new InvalidAssignmentInputException("The skill is not one of the service's category.",
 					"/target/skillCode", "unknown_skill");
 		}
-		this.targets.countSearch(recorded.id(), now);
 		TargetSummary summary = new TargetSummary(TargetType.REQUEST, null, null, target.requestId(),
 				AssignmentRole.LEAD, target.skillCode(), service.code(), recorded.riskTierCode(), target.startsAt(),
 				target.endsAt(), market.timeZone(), recorded.coverageZoneId());
 		GeoPoint pin = new GeoPoint(Objects.requireNonNull(recorded.pinLatitude()),
 				Objects.requireNonNull(recorded.pinLongitude()));
-		return new Resolved(summary, service, pin, recorded.customerId(), recorded.languageCodes());
+		return new Resolved(summary, service, pin, recorded.customerId(), recorded.languageCodes(), recorded.id());
 	}
 
 	private ServiceView activeService(String code, String pointer) {
@@ -491,7 +526,10 @@ public class CandidateSearch {
 			this.householdBlocks.orderedStream().forEach(source -> blocked.addAll(source.blockedProviders(customerId, ids)));
 			this.preferences.orderedStream().forEach(source -> preferred.addAll(source.preferredProviders(customerId, ids)));
 		}
-		boolean enhanced = target.summary().riskTierCode().equals(this.markets.enhancedRiskTierCode());
+		// Fail-closed: the recorded tier (booking's, or the agreement's snapshot) and the catalogue's
+		// current tier for the service must both be exempt, or the visit needs a meet-and-greet.
+		boolean enhanced = this.markets.needsMeetAndGreet(target.summary().riskTierCode(),
+				target.service().riskTier().code());
 		List<String> languages = query.languageCodes().isEmpty() ? target.recordedLanguages() : query.languageCodes();
 
 		List<Assessed> assessed = new ArrayList<>();
@@ -563,18 +601,31 @@ public class CandidateSearch {
 				.map(CandidateSearch::span)
 				.toList();
 
+			// OPEN-QUESTION (P1.C0-C, Q4; https://github.com/zekariass/home-service/pull/50): the
+			// component formulas below are placeholders the design leaves open (RankingConfig holds
+			// only the weights and the neutral values). Each value is from 0 to 1.
 			Map<RankingFactor, BigDecimal> values = new EnumMap<>(RankingFactor.class);
+			// DISTANCE: linear, 1 at the search point, 0 at the (rounded) radius, as the contract says.
 			values.put(RankingFactor.DISTANCE, BigDecimal.ONE
 				.subtract(BigDecimal.valueOf(distance).divide(BigDecimal.valueOf(radius), 4, RoundingMode.HALF_UP))
 				.max(BigDecimal.ZERO));
+			// CONTINUITY (Q4 placeholder): 1 for the customer's preferred provider, else 0; previous
+			// visits count once P1.C1b records assignments.
 			values.put(RankingFactor.CONTINUITY, isPreferred ? BigDecimal.ONE : BigDecimal.ZERO);
+			// RATING (Q4 placeholder): the published average on a 1 to 5 scale mapped linearly to 0 to 1,
+			// (average - 1) / 4; the configured neutral value without a published rating.
 			values.put(RankingFactor.RATING, (summary != null)
 					? summary.average().subtract(BigDecimal.ONE).divide(FOUR, 4, RoundingMode.HALF_UP)
 					: ranking.neutralRating());
+			// WORKLOAD (Q4 placeholder): linear in the week's held and committed minutes, 1 with none,
+			// 0 at the weekly limit or above.
 			int maxWeek = settings.maxAssignedMinutesPerWeek();
 			values.put(RankingFactor.WORKLOAD, BigDecimal.ONE.subtract(
 					BigDecimal.valueOf(Math.min(weekMinutes, maxWeek)).divide(BigDecimal.valueOf(maxWeek), 4,
 							RoundingMode.HALF_UP)));
+			// CERTIFICATION (Q4 placeholder): the provider's highest level in the relevant skills as its
+			// position among the skill's levels, lowest 0 and highest 1 (1 for a one-level skill, 0
+			// without a level).
 			values.put(RankingFactor.CERTIFICATION, certification(provider, skills).value());
 			values.put(RankingFactor.LANGUAGE, switch (languageMatch) {
 				case MATCH -> BigDecimal.ONE;

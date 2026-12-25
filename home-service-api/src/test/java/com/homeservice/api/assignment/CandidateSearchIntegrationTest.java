@@ -26,15 +26,23 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.assignment.CandidateSearchView.Candidate;
 import com.homeservice.api.assignment.CandidateSearchView.NotAssignable;
+import com.homeservice.api.provider.EligibilityReason;
 import com.homeservice.api.provider.EligibilityReasonCode;
 import com.homeservice.api.provider.PipelineStage;
 import com.homeservice.api.scheduling.agreement.OccurrenceNotFoundException;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.money.CurrencyDefinition;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
+import com.homeservice.api.shared.money.Money;
+import com.homeservice.api.shared.persistence.PricedTestItem;
+import com.homeservice.api.shared.persistence.PricedTestItemRepository;
 import com.homeservice.api.shared.time.TestClock;
 
 /**
@@ -68,6 +76,17 @@ class CandidateSearchIntegrationTest {
 	@Autowired
 	TestClock clock;
 
+	@Autowired
+	PricedTestItemRepository items;
+
+	@Autowired
+	CurrencyDefinitions currencies;
+
+	@Autowired
+	PlatformTransactionManager transactionManager;
+
+	TransactionTemplate transactions;
+
 	AssignmentTestData data;
 
 	final UUID staffUser = UuidV7.next();
@@ -76,6 +95,7 @@ class CandidateSearchIntegrationTest {
 	void setUp() {
 		this.clock.fixAt(NOW);
 		this.data = new AssignmentTestData(this.context);
+		this.transactions = new TransactionTemplate(this.transactionManager);
 	}
 
 	@AfterEach
@@ -233,17 +253,146 @@ class CandidateSearchIntegrationTest {
 	}
 
 	@Test
-	void anEnhancedTierVisitHasNoAssignableProviderUntilMeetAndGreetsAreRecorded() {
+	void aVisitOfAnEnhancedServiceHasNoAssignableProviderUntilMeetAndGreetsAreRecorded() {
+		String care = this.data.enhancedService(NOW);
 		UUID near = this.data.provider(cleaner("Near", BOLE_PIN), NOW);
-		UUID requestId = this.data.requestTarget(BOLE_PIN, BOLE, "enhanced-safeguarding", UuidV7.next());
+		this.data.passEnhancedChecks(List.of(near), NOW);
+		UUID requestId = this.data.requestTarget(care, BOLE_PIN, BOLE, "enhanced-safeguarding", UuidV7.next());
+
+		assertMeetAndGreetBlocks(search(query(requestId).build(), true), near);
+	}
+
+	@Test
+	void aRecordedStandardTierDoesNotLiftTheMeetAndGreetOfAServiceTheCatalogueHasEnhanced() {
+		String care = this.data.enhancedService(NOW);
+		UUID near = this.data.provider(cleaner("Near", BOLE_PIN), NOW);
+		this.data.passEnhancedChecks(List.of(near), NOW);
+		UUID requestId = this.data.requestTarget(care, BOLE_PIN, BOLE, "standard", UuidV7.next());
+
+		assertMeetAndGreetBlocks(search(query(requestId).build(), true), near);
+	}
+
+	@Test
+	void aRecordedEnhancedTierKeepsTheMeetAndGreetForAServiceTheCatalogueHasStandard() {
+		UUID near = this.data.provider(cleaner("Near", BOLE_PIN), NOW);
+		UUID enhanced = this.data.requestTarget(BOLE_PIN, BOLE, "enhanced-safeguarding", UuidV7.next());
+		UUID standard = this.data.requestTarget(BOLE_PIN, BOLE, "standard", UuidV7.next());
+
+		assertMeetAndGreetBlocks(search(query(enhanced).build(), true), near);
+		assertThat(ids(search(query(standard).build(), true))).as("both tiers standard: no meet-and-greet")
+			.contains(near);
+	}
+
+	@Test
+	void distancesAreRoundedUpToTheStep() {
+		UUID near = this.data.provider(cleaner("Near", BOLE_PIN), NOW);
+		UUID requestId = this.data.requestTarget(BOLE_PIN, BOLE, "standard", null);
+		search(query(requestId).build(), false);
+		// About 1,230 m from the pin, and still within the annulus around the home (at the pin).
+		this.data.pointAt(near, offset(BOLE_PIN, 1_234, 0));
+
+		assertThat(mine(search(query(requestId).build(), false), near).approximateDistanceMeters())
+			.as("rounded up to a multiple of 500, not down or to the nearest")
+			.isEqualTo(1_500);
+	}
+
+	@Test
+	void vettingStagesAreWithheldWithoutThePermission() {
+		String care = this.data.enhancedService(NOW);
+		UUID unvetted = this.data.provider(cleaner("Unvetted", BOLE_PIN), NOW);
+		UUID requestId = this.data.requestTarget(care, BOLE_PIN, BOLE, "enhanced-safeguarding", UuidV7.next());
+
+		CandidateSearchView without = search(query(requestId).build(), false);
+		CandidateSearchView with = search(query(requestId).build(), true);
+
+		assertThat(without.withheld()).containsExactly(AssignmentWithheldSection.VETTING_DETAILS);
+		assertThat(eligibilityStages(without, unvetted)).as("vetting stages withheld").containsOnlyNulls().hasSize(2);
+		assertThat(with.withheld()).isEmpty();
+		assertThat(eligibilityStages(with, unvetted)).containsExactlyInAnyOrder(PipelineStage.POLICE_CLEARANCE,
+				PipelineStage.HEALTH_CHECK);
+	}
+
+	@Test
+	void aSuspendedProviderIsInNeitherList() {
+		UUID suspended = this.data.provider(cleaner("Suspended", BOLE_PIN), NOW);
+		UUID active = this.data.provider(cleaner("Active", offset(BOLE_PIN, 200, 0)), NOW);
+		UUID requestId = this.data.requestTarget(BOLE_PIN, BOLE, "standard", null);
+		this.data.status(suspended, "SUSPENDED");
 
 		CandidateSearchView result = search(query(requestId).build(), true);
 
-		assertThat(ids(result)).doesNotContain(near);
-		assertThat(result.notAssignable()).filteredOn(provider -> provider.providerId().equals(near))
-			.singleElement()
-			.satisfies(provider -> assertThat(provider.blockers()).extracting(CandidateSearchView.Blocker::code)
-				.contains(CandidateBlockerCode.MEET_AND_GREET_NOT_RECORDED));
+		assertThat(ids(result)).contains(active).doesNotContain(suspended);
+		assertThat(result.notAssignable()).extracting(NotAssignable::providerId).doesNotContain(suspended);
+	}
+
+	@Test
+	void theDailyLimitCountsLocalDaysInTheMarketsZoneAcrossMidnight() {
+		// Tuesday 23:00 to Wednesday 01:00 in Addis Ababa (UTC+3), all on Tuesday in UTC.
+		Instant lateStart = Instant.parse("2033-05-03T20:00:00Z");
+		Instant lateEnd = Instant.parse("2033-05-03T22:00:00Z");
+		// 9.5 hours on Wednesday 02:00 to 11:30 local: with this visit's hour after midnight, 630 minutes.
+		UUID overWednesday = this.data.provider(cleaner("Wednesday", BOLE_PIN), NOW);
+		hold(overWednesday, Instant.parse("2033-05-03T23:00:00Z"), Instant.parse("2033-05-04T08:30:00Z"));
+		// 9 hours on Tuesday 14:00 to 23:00 local: over 600 only if the visit were all counted on Tuesday.
+		UUID fullTuesday = this.data.provider(cleaner("Tuesday", offset(BOLE_PIN, 200, 0)), NOW);
+		hold(fullTuesday, Instant.parse("2033-05-03T11:00:00Z"), Instant.parse("2033-05-03T20:00:00Z"));
+		UUID requestId = this.data.requestTarget(BOLE_PIN, BOLE, "standard", null);
+
+		CandidateSearchView midnight = search(query(requestId).at(lateStart, lateEnd).build(), true);
+		CandidateSearchView halfPast = search(query(requestId)
+			.at(lateStart.plus(Duration.ofMinutes(30)), lateEnd.plus(Duration.ofMinutes(30)))
+			.build(), true);
+
+		assertThat(blockers(midnight, overWednesday)).containsExactly(CandidateBlockerCode.WORK_LIMIT);
+		assertThat(ids(halfPast)).as("570 minutes on Tuesday and 90 on Wednesday, local").contains(fullTuesday);
+	}
+
+	@Test
+	void theWeeklyLimitCountsTheIsoWeekInTheMarketsZone() {
+		UUID fullWeek = this.data.provider(cleaner("Week", BOLE_PIN), NOW);
+		UUID rested = this.data.provider(cleaner("Rested", offset(BOLE_PIN, 200, 0)), NOW);
+		// 9 h 36 min on each of Tuesday to Saturday, 08:00 local: 2,880 minutes, the weekly limit.
+		for (int day = 3; day <= 7; day++) {
+			Instant start = Instant.parse("2033-05-0" + day + "T05:00:00Z");
+			hold(fullWeek, start, start.plus(Duration.ofMinutes(576)));
+		}
+		UUID requestId = this.data.requestTarget(BOLE_PIN, BOLE, "standard", null);
+		// Sunday 10:00 to 11:00 local, the same ISO week: 60 minutes that day, 2,940 in the week.
+		CandidateSearchView sunday = search(query(requestId)
+			.at(Instant.parse("2033-05-08T07:00:00Z"), Instant.parse("2033-05-08T08:00:00Z"))
+			.build(), true);
+		// The next Monday is another week.
+		CandidateSearchView monday = search(query(requestId)
+			.at(Instant.parse("2033-05-09T07:00:00Z"), Instant.parse("2033-05-09T08:00:00Z"))
+			.build(), true);
+
+		assertThat(blockers(sunday, fullWeek)).containsExactly(CandidateBlockerCode.WORK_LIMIT);
+		assertThat(ids(sunday)).contains(rested);
+		assertThat(ids(monday)).contains(fullWeek);
+	}
+
+	@Test
+	void aSearchInsideTheCallersTransactionLeavesItsPersistenceContextAlone() {
+		UUID requestId = this.data.requestTarget(BOLE_PIN, BOLE, "standard", null);
+		this.data.provider(cleaner("Near", BOLE_PIN), NOW);
+		CurrencyDefinition birr = this.currencies.require("ETB");
+		UUID itemId = MarketScope.call(ETHIOPIA, () -> this.items
+			.save(new PricedTestItem("TS-C1A0-0001", "Caller's item", Money.of("100.00", "ETB"), birr))
+			.getId());
+		try {
+			MarketScope.run(ETHIOPIA, () -> this.transactions.executeWithoutResult(status -> {
+				PricedTestItem item = this.items.findById(itemId).orElseThrow();
+				this.search.search(query(requestId).build(), new CandidateSearch.Caller(this.staffUser, false));
+				item.reprice(Money.of("250.00", "ETB"), birr);
+			}));
+
+			assertThat(MarketScope.call(ETHIOPIA, () -> this.items.findById(itemId).orElseThrow().getPrice()))
+				.as("the caller's entity is still managed after the search, so its change is saved")
+				.isEqualTo(Money.of("250.00", "ETB"));
+		}
+		finally {
+			MarketScope.run(ETHIOPIA, () -> this.items.deleteById(itemId));
+		}
 	}
 
 	@Test
@@ -341,6 +490,38 @@ class CandidateSearchIntegrationTest {
 		assertThat(search(query(requestId).build(), true).radiusMeters()).isEqualTo(10_000);
 	}
 
+	private static void assertMeetAndGreetBlocks(CandidateSearchView result, UUID providerId) {
+		assertThat(ids(result)).doesNotContain(providerId);
+		assertThat(result.notAssignable()).filteredOn(provider -> provider.providerId().equals(providerId))
+			.singleElement()
+			.satisfies(provider -> assertThat(provider.blockers()).extracting(CandidateSearchView.Blocker::code)
+				.contains(CandidateBlockerCode.MEET_AND_GREET_NOT_RECORDED));
+	}
+
+	private static List<CandidateBlockerCode> blockers(CandidateSearchView result, UUID providerId) {
+		return result.notAssignable()
+			.stream()
+			.filter(provider -> provider.providerId().equals(providerId))
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("not in notAssignable: " + providerId))
+			.blockers()
+			.stream()
+			.map(CandidateSearchView.Blocker::code)
+			.toList();
+	}
+
+	private static List<PipelineStage> eligibilityStages(CandidateSearchView result, UUID providerId) {
+		return result.notAssignable()
+			.stream()
+			.filter(provider -> provider.providerId().equals(providerId))
+			.flatMap(provider -> provider.blockers().stream())
+			.filter(blocker -> blocker.code() == CandidateBlockerCode.PROVIDER_NOT_ELIGIBLE)
+			.flatMap(blocker -> blocker.eligibilityReasons().stream())
+			.filter(reason -> reason.code() == EligibilityReasonCode.CHECK_NOT_SATISFIED)
+			.map(EligibilityReason::stage)
+			.collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+	}
+
 	private void assertInvalid(CandidateQuery query, String pointer, String code) {
 		assertThatThrownBy(() -> search(query, true)).isInstanceOfSatisfying(InvalidAssignmentInputException.class,
 				ex -> assertThat(ex.errors()).containsExactly(new InvalidAssignmentInputException.InputError(pointer, code)));
@@ -403,6 +584,10 @@ class CandidateSearchIntegrationTest {
 
 		private CandidateSort sort = CandidateSort.SCORE;
 
+		private Instant startsAt = STARTS;
+
+		private Instant endsAt = ENDS;
+
 		QueryBuilder(UUID requestId) {
 			this.requestId = requestId;
 		}
@@ -437,8 +622,15 @@ class CandidateSearchIntegrationTest {
 			return this;
 		}
 
+		QueryBuilder at(Instant startsAt, Instant endsAt) {
+			this.startsAt = startsAt;
+			this.endsAt = endsAt;
+			return this;
+		}
+
 		CandidateQuery build() {
-			return new CandidateQuery(new CandidateQuery.RequestTarget(this.requestId, STARTS, ENDS, null), this.radius,
+			return new CandidateQuery(new CandidateQuery.RequestTarget(this.requestId, this.startsAt, this.endsAt, null),
+					this.radius,
 					this.languages, this.minimumLevel, this.onlyUnflagged, this.includeNotAssignable, this.sort,
 					CandidateQuery.MAX_LIMIT);
 		}

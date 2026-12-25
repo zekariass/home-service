@@ -3,6 +3,9 @@ package com.homeservice.api.assignment;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Collection;
+import java.util.List;
+import java.util.TreeSet;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -58,13 +61,25 @@ class ProviderTime {
 	 * Takes the provider's work lock and lazily expires their ACTIVE holds whose {@code expiresAt}
 	 * has passed (STATUS DOMAINS "Hold"), so a late timer never blocks anyone. Lazy expiry only
 	 * deactivates those holds and their blocks: it cancels no timer and changes no assignment.
-	 * Callers locking several providers lock them in ascending ID order.
+	 * Callers locking several providers use {@link #lockAll}.
 	 */
 	void lock(UUID providerId) {
+		lockAll(List.of(providerId));
+	}
+
+	/**
+	 * Takes the work locks of these providers in ascending ID order, every lock before any lazy
+	 * expiry (the CONCURRENCY order: provider locks, then blocks, then history), then lazily
+	 * expires each one's stale holds as {@link #lock} does.
+	 */
+	void lockAll(Collection<UUID> providerIds) {
 		Instant now = now();
-		this.blocks.lockProvider(providerId, now);
-		for (BlockRow stale : this.blocks.findStaleHolds(providerId, now)) {
-			end(stale, HoldEvent.EXPIRE, null, "lazy-expiry");
+		List<UUID> ordered = new TreeSet<>(providerIds).stream().toList();
+		ordered.forEach(providerId -> this.blocks.lockProvider(providerId, now));
+		for (UUID providerId : ordered) {
+			for (BlockRow stale : this.blocks.findStaleHolds(providerId, now)) {
+				end(stale, HoldEvent.EXPIRE, null, "lazy-expiry");
+			}
 		}
 	}
 

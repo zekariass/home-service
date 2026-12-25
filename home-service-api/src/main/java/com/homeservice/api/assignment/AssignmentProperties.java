@@ -3,6 +3,7 @@ package com.homeservice.api.assignment;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -17,17 +18,31 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * offsets and redraw cap, the request-target retention and the work limits are business or privacy
  * rules the design leaves open. Placeholder: the contract's ILLUSTRATIVE values, per market.
  *
- * @param enhancedRiskTierCode the catalogue risk tier whose services are enhanced-safeguarding (Design
- * §3.2, §12.4): an enhanced-tier visit needs a recorded meet-and-greet (Q5)
+ * @param meetAndGreetExemptRiskTierCodes the catalogue risk tiers whose visits need no recorded
+ * meet-and-greet (Design §3.2, §12.4; Q5). Fail-closed: every other tier code (enhanced-safeguarding,
+ * any tier added later, any code the backend does not know) needs one, and a visit needs one when
+ * either its recorded tier or the catalogue's current tier for the service needs one
+ * @param maxConcurrentSearches candidate searches that may run at once in this instance; each uses
+ * its own connection plus, briefly, a second one, and they share the {@link ProviderChecks} pool's
+ * connections, so this times two plus {@link ProviderChecks#THREADS} must leave room in the
+ * connection pool ({@code spring.datasource.hikari.maximum-pool-size}), which start-up checks
+ * @param searchAdmissionWait how long a search beyond {@code maxConcurrentSearches} waits for a turn
+ * before it is answered with 503
  * @param illustrativeRankingSeed whether start-up publishes the contract's ILLUSTRATIVE ranking
  * weights as version 1 for every active market that has no ranking version yet
  * @param markets the settings of each market, by market code
  */
 @ConfigurationProperties("home-service.assignment")
-record AssignmentProperties(String enhancedRiskTierCode, boolean illustrativeRankingSeed, Map<String, Market> markets) {
+record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int maxConcurrentSearches,
+		Duration searchAdmissionWait, boolean illustrativeRankingSeed, Map<String, Market> markets) {
 
 	AssignmentProperties {
-		Objects.requireNonNull(enhancedRiskTierCode, "home-service.assignment.enhanced-risk-tier-code");
+		meetAndGreetExemptRiskTierCodes = Set.copyOf(Objects.requireNonNull(meetAndGreetExemptRiskTierCodes,
+				"home-service.assignment.meet-and-greet-exempt-risk-tier-codes"));
+		if (maxConcurrentSearches < 1) {
+			throw new IllegalArgumentException("home-service.assignment.max-concurrent-searches is at least 1");
+		}
+		Objects.requireNonNull(searchAdmissionWait, "home-service.assignment.search-admission-wait");
 		markets = Map.copyOf(Objects.requireNonNull(markets, "home-service.assignment.markets"));
 	}
 

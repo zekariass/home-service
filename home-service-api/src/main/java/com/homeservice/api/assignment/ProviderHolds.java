@@ -84,15 +84,9 @@ public class ProviderHolds {
 		if (offerVersion < 1 || !startsAt.isBefore(endsAt)) {
 			throw new IllegalArgumentException("A hold needs a version from 1 and a start before its end");
 		}
-		Optional<BlockRow> placed = this.blocks.findOfferVersionHold(offerId, offerVersion);
-		if (placed.isPresent()) {
-			BlockRow hold = placed.get();
-			if (!hold.providerId().equals(providerId) || !hold.startsAt().equals(startsAt)
-					|| !hold.endsAt().equals(endsAt) || !Objects.equals(hold.expiresAt(), expiresAt)) {
-				throw new IllegalArgumentException(
-						"Offer " + offerId + " version " + offerVersion + " already has a hold with other values");
-			}
-			return ProviderTime.view(hold);
+		Optional<ProviderHoldView> again = placedAlready(offerId, offerVersion, providerId, startsAt, endsAt, expiresAt);
+		if (again.isPresent()) {
+			return again.get();
 		}
 		if (!expiresAt.isAfter(this.time.now())) {
 			throw new IllegalArgumentException("A hold expires in the future");
@@ -107,7 +101,12 @@ public class ProviderHolds {
 		TreeSet<UUID> locked = new TreeSet<>(Comparator.naturalOrder());
 		locked.add(providerId);
 		superseded.forEach(hold -> locked.add(hold.providerId()));
-		locked.forEach(this.time::lock);
+		this.time.lockAll(locked);
+		// Again under the locks: a concurrent placement of the same version may have placed it.
+		again = placedAlready(offerId, offerVersion, providerId, startsAt, endsAt, expiresAt);
+		if (again.isPresent()) {
+			return again.get();
+		}
 		for (BlockRow hold : superseded) {
 			// Re-read: the lock's lazy expiry may have ended it.
 			BlockRow current = this.blocks.find(hold.id()).orElseThrow();
@@ -122,6 +121,22 @@ public class ProviderHolds {
 		this.timers.schedule(TimerRequest.of(TimerTarget.of(HoldLifecycle.RECORD_TYPE, hold.id()), EXPIRE_ACTION, expiresAt)
 			.withIdempotencyKey("assignment.hold-expiry:" + hold.id()));
 		return ProviderTime.view(hold);
+	}
+
+	/** The version's hold if it was placed already, with the same values (else refused). */
+	private Optional<ProviderHoldView> placedAlready(UUID offerId, int offerVersion, UUID providerId, Instant startsAt,
+			Instant endsAt, Instant expiresAt) {
+		Optional<BlockRow> placed = this.blocks.findOfferVersionHold(offerId, offerVersion);
+		if (placed.isEmpty()) {
+			return Optional.empty();
+		}
+		BlockRow hold = placed.get();
+		if (!hold.providerId().equals(providerId) || !hold.startsAt().equals(startsAt) || !hold.endsAt().equals(endsAt)
+				|| !Objects.equals(hold.expiresAt(), expiresAt)) {
+			throw new IllegalArgumentException(
+					"Offer " + offerId + " version " + offerVersion + " already has a hold with other values");
+		}
+		return Optional.of(ProviderTime.view(hold));
 	}
 
 	/**

@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -74,6 +75,9 @@ class ProviderHoldsIntegrationTest {
 	@Autowired
 	TestClock clock;
 
+	@Autowired
+	ProviderTime time;
+
 	AssignmentTestData data;
 
 	UUID provider;
@@ -113,6 +117,45 @@ class ProviderHoldsIntegrationTest {
 			assertThat(activeBlocks()).isEqualTo(1);
 		}
 		finally {
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * The provider's work lock, not only the constraint, orders two holds of one provider: while
+	 * another transaction holds the lock, placing a hold waits, and goes on when it ends.
+	 */
+	@Test
+	void placingAHoldWaitsForTheProvidersWorkLock() throws Exception {
+		CountDownLatch locked = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		try {
+			Future<?> holder = pool.submit(() -> MarketScope.run(ETHIOPIA,
+					() -> this.transactions.executeWithoutResult(status -> {
+						this.time.lock(this.provider);
+						locked.countDown();
+						try {
+							release.await(60, TimeUnit.SECONDS);
+						}
+						catch (InterruptedException ex) {
+							Thread.currentThread().interrupt();
+						}
+					})));
+			assertThat(locked.await(30, TimeUnit.SECONDS)).isTrue();
+			UUID offer = this.data.offer();
+			Future<ProviderHoldView> hold = pool.submit(() -> MarketScope.call(ETHIOPIA,
+					() -> this.holds.placeForOffer(offer, 1, this.provider, STARTS, ENDS, EXPIRES)));
+
+			Thread.sleep(2_000);
+			assertThat(hold.isDone()).as("the hold waits while another transaction holds the lock").isFalse();
+
+			release.countDown();
+			holder.get(30, TimeUnit.SECONDS);
+			assertThat(hold.get(30, TimeUnit.SECONDS).status()).isEqualTo(ProviderHoldStatus.ACTIVE);
+		}
+		finally {
+			release.countDown();
 			pool.shutdownNow();
 		}
 	}

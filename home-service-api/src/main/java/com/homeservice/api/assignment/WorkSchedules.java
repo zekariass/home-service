@@ -27,7 +27,7 @@ public class WorkSchedules {
 	/** The default range: today and the next {@value} days. */
 	public static final int DEFAULT_DAYS = 7;
 
-	/** The most days {@code to} may be after {@code from}. */
+	/** The most days a range may have, {@code from} and {@code to} included (the contract's "at most 31 days"). */
 	public static final int MAX_DAYS = 31;
 
 	private final ProviderAvailabilityService calendars;
@@ -50,8 +50,8 @@ public class WorkSchedules {
 	 * inclusive; by default today to today plus {@value #DEFAULT_DAYS} days. A hold whose expiry has
 	 * passed holds no time and is left out, as everywhere.
 	 * @throws com.homeservice.api.provider.ProviderNotFoundException for a provider not in the market
-	 * @throws InvalidDateRangeException when {@code to} is before {@code from} or more than
-	 * {@value #MAX_DAYS} days after it
+	 * @throws InvalidDateRangeException when {@code to} is before {@code from} or the range has more
+	 * than {@value #MAX_DAYS} days
 	 */
 	@Transactional(readOnly = true)
 	public WorkScheduleView schedule(UUID providerId, @Nullable LocalDate from, @Nullable LocalDate to) {
@@ -62,8 +62,8 @@ public class WorkSchedules {
 		if (last.isBefore(first)) {
 			throw new InvalidDateRangeException("to is before from");
 		}
-		if (ChronoUnit.DAYS.between(first, last) > MAX_DAYS) {
-			throw new InvalidDateRangeException("to is more than " + MAX_DAYS + " days after from");
+		if (ChronoUnit.DAYS.between(first, last) + 1 > MAX_DAYS) {
+			throw new InvalidDateRangeException("the range has more than " + MAX_DAYS + " days");
 		}
 		int maxPerDay = this.markets.current().settings().maxAssignedMinutesPerDay();
 		List<BlockRow> rows = this.blocks.findActive(List.of(providerId), first.atStartOfDay(zone).toInstant(),

@@ -43,8 +43,18 @@ final class AssignmentTestData {
 
 	static final Actor STAFF = Actor.staff("01a2b000-0000-7000-8000-00000000c1a5");
 
+	/** The Uganda market of the seed (configured, not active): a second market for scoping tests. */
+	static final UUID UGANDA = UUID.fromString("01a2a257-e901-71c7-8714-5553c9e209db");
+
+	private static final UUID CLEANING_CATEGORY = UUID.fromString("01a2a96c-a780-7003-8427-5be7586ae88c");
+
+	private static final UUID ENHANCED_TIER = UUID.fromString("01a2a96c-a780-7002-bcd7-f8f6ddae6aca");
+
 	private static final List<String> STANDARD_CHECKS = List.of("INTERVIEW_AND_SKILLS_ASSESSMENT",
 			"IDENTITY_AND_DOCUMENT_VERIFICATION", "REFERENCE_CHECKS", "TRAINING");
+
+	/** The two checks the enhanced-safeguarding tier needs beyond the standard ones (both vetting). */
+	static final List<String> ENHANCED_CHECKS = List.of("POLICE_CLEARANCE", "HEALTH_CHECK");
 
 	private static final AtomicInteger SEQUENCE = new AtomicInteger(ThreadLocalRandom.current().nextInt(1_000_000));
 
@@ -57,6 +67,8 @@ final class AssignmentTestData {
 	private final List<UUID> requests = new ArrayList<>();
 
 	private final List<UUID> offers = new ArrayList<>();
+
+	private final List<UUID> services = new ArrayList<>();
 
 	/**
 	 * A random middle block for this instance's provider references, which have the contract's
@@ -311,11 +323,84 @@ final class AssignmentTestData {
 	/** Records a REQUEST target for the house-cleaning service at the pin, as booking would. */
 	UUID requestTarget(@Nullable GeoPoint pin, @Nullable UUID zone, String riskTierCode, @Nullable UUID customerId,
 			String... languages) {
+		return requestTarget(SERVICE, pin, zone, riskTierCode, customerId, languages);
+	}
+
+	/** Records a REQUEST target for this service at the pin, with the tier booking recorded. */
+	UUID requestTarget(String serviceCode, @Nullable GeoPoint pin, @Nullable UUID zone, String riskTierCode,
+			@Nullable UUID customerId, String... languages) {
 		UUID requestId = UuidV7.next();
 		this.requests.add(requestId);
-		MarketScope.run(ETHIOPIA, () -> this.targets.record(new NewCandidateTarget(requestId, SERVICE, "regular",
+		MarketScope.run(ETHIOPIA, () -> this.targets.record(new NewCandidateTarget(requestId, serviceCode, "regular",
 				riskTierCode, pin, zone, List.of(languages), customerId), STAFF));
 		return requestId;
+	}
+
+	/**
+	 * An active service of the cleaning category in the catalogue's enhanced-safeguarding tier (the
+	 * seed has none), with fake texts; deleted by {@link #deleteAll}. Returns its code.
+	 */
+	String enhancedService(Instant now) {
+		UUID id = UuidV7.next();
+		String code = "test-care-" + this.batch.toLowerCase(java.util.Locale.ROOT);
+		this.jdbc.sql("""
+				insert into services (id, market_id, category_id, risk_tier_id, code, sort_order, illustrative, active,
+				    version, created_at, updated_at)
+				values (:id, :market, :category, :tier, :code, 99, true, true, 0, :now, :now)""")
+			.param("id", id)
+			.param("market", ETHIOPIA)
+			.param("category", CLEANING_CATEGORY)
+			.param("tier", ENHANCED_TIER)
+			.param("code", code)
+			.param("now", Timestamp.from(now))
+			.update();
+		this.jdbc.sql("""
+				insert into service_texts (service_id, language_code, name, description, needs_review)
+				values (:id, 'en', 'Test care', 'A made-up test service.', false),
+				    (:id, 'am', 'Test care', 'A made-up test service.', true)""")
+			.param("id", id)
+			.update();
+		this.services.add(id);
+		return code;
+	}
+
+	/** Records the enhanced tier's two extra checks as passed for these providers. */
+	void passEnhancedChecks(List<UUID> providerIds, Instant now) {
+		for (int start = 0; start < providerIds.size(); start += 1_000) {
+			this.jdbc.sql("""
+					insert into provider_stage_records (id, market_id, provider_id, stage, outcome, recorded_by_type,
+					    recorded_at, version, created_at, updated_at)
+					select gen_random_uuid(), :market, provider, stage, 'PASSED', 'SYSTEM', :now, 0, :now, :now
+					from unnest(cast(:providers as uuid[])) as provider, unnest(cast(:stages as varchar(40)[])) as stage""")
+				.param("market", ETHIOPIA)
+				.param("providers", "{" + String.join(",", providerIds.subList(start, Math.min(start + 1_000,
+						providerIds.size())).stream().map(UUID::toString).toList()) + "}")
+				.param("stages", "{" + String.join(",", ENHANCED_CHECKS) + "}")
+				.param("now", Timestamp.from(now))
+				.update();
+		}
+	}
+
+	/** Sets a provider's status directly (for example SUSPENDED), as the provider module would. */
+	void status(UUID providerId, String status) {
+		this.jdbc.sql("update providers set status = :status where id = :id")
+			.param("status", status)
+			.param("id", providerId)
+			.update();
+	}
+
+	/**
+	 * Places the provider's search point exactly {@code northMeters} north and {@code eastMeters}
+	 * east of the pin (a test of rounding needs an exact distance; drawn points are random).
+	 */
+	void pointAt(UUID providerId, GeoPoint at) {
+		this.jdbc.sql("""
+				update provider_search_points set point = ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326)::geography
+				where provider_id = :id""")
+			.param("longitude", at.longitude())
+			.param("latitude", at.latitude())
+			.param("id", providerId)
+			.update();
 	}
 
 	/** An offer ID whose holds {@link #deleteAll} removes. */
@@ -363,6 +448,10 @@ final class AssignmentTestData {
 			this.jdbc.sql("delete from providers where id in (:ids)").param("ids", ids).update();
 		}
 		this.jdbc.sql("delete from candidate_searches").update();
+		if (!this.services.isEmpty()) {
+			this.jdbc.sql("delete from services where id in (:ids)").param("ids", this.services).update();
+		}
+		this.services.clear();
 		this.providers.clear();
 		this.requests.clear();
 		this.offers.clear();

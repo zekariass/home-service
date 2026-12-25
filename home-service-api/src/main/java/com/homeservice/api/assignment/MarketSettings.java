@@ -1,6 +1,7 @@
 package com.homeservice.api.assignment;
 
 import java.time.ZoneId;
+import java.util.Set;
 
 import org.springframework.stereotype.Component;
 
@@ -26,8 +27,14 @@ class MarketSettings {
 		return new Current(market.code(), market.timeZone(), this.properties.market(market.code()));
 	}
 
-	String enhancedRiskTierCode() {
-		return this.properties.enhancedRiskTierCode();
+	/**
+	 * Whether a visit of this recorded tier, for a service whose current catalogue tier is
+	 * {@code currentTierCode}, needs a recorded meet-and-greet: unless both are exempt (fail-closed,
+	 * {@link AssignmentProperties#meetAndGreetExemptRiskTierCodes}).
+	 */
+	boolean needsMeetAndGreet(String recordedTierCode, String currentTierCode) {
+		Set<String> exempt = this.properties.meetAndGreetExemptRiskTierCodes();
+		return !exempt.contains(recordedTierCode) || !exempt.contains(currentTierCode);
 	}
 
 	record Current(String code, ZoneId timeZone, AssignmentProperties.Market settings) {

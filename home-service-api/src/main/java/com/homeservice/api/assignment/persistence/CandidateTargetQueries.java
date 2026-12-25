@@ -74,6 +74,16 @@ public class CandidateTargetQueries {
 	}
 
 	/** The target of a request, locked for the rest of the transaction. */
+	/** The request's target, read without a lock (a search only reads it). */
+	public Optional<TargetRow> find(UUID requestId) {
+		return this.jdbc.sql("select " + COLUMNS
+				+ " from candidate_request_targets where market_id = :marketId and request_id = :requestId")
+			.param("marketId", MarketScope.require())
+			.param("requestId", requestId)
+			.query(CandidateTargetQueries::row)
+			.optional();
+	}
+
 	public Optional<TargetRow> findForUpdate(UUID requestId) {
 		return this.jdbc.sql("select " + COLUMNS
 				+ " from candidate_request_targets where market_id = :marketId and request_id = :requestId for update")

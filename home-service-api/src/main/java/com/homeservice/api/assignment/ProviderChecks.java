@@ -1,6 +1,5 @@
 package com.homeservice.api.assignment;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -120,32 +119,37 @@ class ProviderChecks implements DisposableBean {
 				}
 			}));
 		}
+		// One deadline for the whole batch; the first failure cancels the checks still waiting.
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
 		Map<UUID, Outcome> outcomes = new LinkedHashMap<>();
-		List<Throwable> failures = new ArrayList<>();
-		for (Map.Entry<UUID, Future<Outcome>> entry : futures.entrySet()) {
-			try {
-				outcomes.put(entry.getKey(), Objects.requireNonNull(entry.getValue().get(TIMEOUT_SECONDS, TimeUnit.SECONDS)));
-			}
-			catch (ExecutionException ex) {
-				failures.add(ex.getCause());
-			}
-			catch (TimeoutException ex) {
-				entry.getValue().cancel(true);
-				failures.add(ex);
-			}
-			catch (InterruptedException ex) {
-				Thread.currentThread().interrupt();
-				failures.add(ex);
+		try {
+			for (Map.Entry<UUID, Future<Outcome>> entry : futures.entrySet()) {
+				long left = Math.max(0, deadline - System.nanoTime());
+				outcomes.put(entry.getKey(), Objects.requireNonNull(entry.getValue().get(left, TimeUnit.NANOSECONDS)));
 			}
 		}
-		if (!failures.isEmpty()) {
-			Throwable first = failures.get(0);
-			if (first instanceof RuntimeException runtime) {
+		catch (ExecutionException ex) {
+			cancel(futures);
+			if (ex.getCause() instanceof RuntimeException runtime) {
 				throw runtime;
 			}
-			throw new IllegalStateException("A provider check of the candidate search failed", first);
+			throw new IllegalStateException("A provider check of the candidate search failed", ex.getCause());
+		}
+		catch (TimeoutException ex) {
+			cancel(futures);
+			throw new IllegalStateException("The provider checks of the candidate search took longer than "
+					+ TIMEOUT_SECONDS + " s", ex);
+		}
+		catch (InterruptedException ex) {
+			cancel(futures);
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted while waiting for the provider checks", ex);
 		}
 		return outcomes;
+	}
+
+	private static void cancel(Map<UUID, Future<Outcome>> futures) {
+		futures.values().forEach(future -> future.cancel(true));
 	}
 
 	private Outcome checkOne(UUID providerId, String serviceCode, ProviderAccess access, @Nullable Actor viewer,
