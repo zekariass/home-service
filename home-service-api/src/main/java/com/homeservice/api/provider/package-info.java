@@ -1,15 +1,34 @@
 /**
- * <b>Provider</b> module.
+ * <b>Provider</b> module (Design §7, §15.2): provider records, a simplified recruitment pipeline
+ * with every stage recorded with who and when, documents with expiry, skills and certification
+ * levels, category activations, coverage zones and the home location (P1.B1). Availability, leave
+ * and the provider app's own operations follow (P1.B1b).
  * <p>
- * The provider recruitment pipeline, profile, documents, verification, skills, certification,
- * coverage, availability and leave (Design §15.2).
+ * <b>Published API</b>, the only types other modules may use: the services
+ * {@link com.homeservice.api.provider.ProviderService} (records, lists, search, home location,
+ * status changes), {@link com.homeservice.api.provider.ProviderPipelineService} (stage outcomes,
+ * skills, category activations), {@link com.homeservice.api.provider.ProviderDocumentService}
+ * (documents and their files), {@link com.homeservice.api.provider.ProviderEligibilityService}
+ * (eligibility for a service, the market's requirements) and
+ * {@link com.homeservice.api.provider.ProviderDirectory} (backend reads for assignment), their view
+ * and input records, enums, exceptions, the transition tables
+ * ({@link com.homeservice.api.provider.ProviderLifecycle},
+ * {@link com.homeservice.api.provider.StageOutcomeLifecycle},
+ * {@link com.homeservice.api.provider.DocumentLifecycle}) and the events
+ * {@link com.homeservice.api.provider.ProviderStatusChanged},
+ * {@link com.homeservice.api.provider.ProviderEligibilityChanged},
+ * {@link com.homeservice.api.provider.ProviderCategoryDeactivated},
+ * {@link com.homeservice.api.provider.ProviderDocumentExpiryWarningDue} and
+ * {@link com.homeservice.api.provider.ProviderDocumentRejected}, which carry IDs and codes only.
  * <p>
- * Other modules use only the types in this package (and any sub-package marked as a
- * {@link org.springframework.modulith.NamedInterface named interface}). Everything in other
- * sub-packages is internal, and the boundary test ({@code ModularityTests}) fails the build when
- * another module uses it.
+ * <b>Internal</b>: {@code provider.persistence} (entities, repositories, JDBC queries) and
+ * {@code provider.web} (staff REST controllers). Records hold personal data (names, phone numbers,
+ * coordinates, document numbers): it is never logged, never put in events, and withheld from
+ * callers without the permission for it (provider.yaml, "Personal and sensitive data").
  */
 @ApplicationModule(displayName = "Provider")
+@NullMarked
 package com.homeservice.api.provider;
 
+import org.jspecify.annotations.NullMarked;
 import org.springframework.modulith.ApplicationModule;
