@@ -12,7 +12,6 @@ import { addressSummary } from '@/account/address-summary';
 import { useAddresses, type SavedAddress } from '@/account/customer-account';
 import { useLocale, useT } from '@/i18n/locale';
 import { useAddressSchema, useCities, useSubCities } from '@/markets/reference-data';
-import { useServices } from '@/services/app-services';
 import { LoadError, OfflineNotice } from '@/shell/states';
 import { AppText } from '@/ui/app-text';
 import { BackAppBar, Button, EmptyState, Skeleton } from '@/ui/components';
@@ -63,7 +62,6 @@ export default function AddressesScreen() {
   const t = useT('mobileAccount');
   const shell = useT('mobileShell');
   const router = useRouter();
-  const { newId } = useServices();
   const { setDraft } = useAddressDraft();
   const { state, reload } = useAddresses();
 
@@ -79,11 +77,11 @@ export default function AddressesScreen() {
 
   const add = () => {
     // The details form starts it in the app's city.
-    setDraft(newDraft(newId()));
+    setDraft(newDraft());
     router.push('/account/address-pin');
   };
   const edit = (address: SavedAddress) => {
-    setDraft(draftOf(address, newId()));
+    setDraft(draftOf(address));
     router.push('/account/address-form');
   };
   const addButton = <Button kind="secondary" icon="plus" label={t('addresses.add')} onPress={add} fullWidth testID="address-add" />;

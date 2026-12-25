@@ -30,6 +30,8 @@ export class Installation {
       /** Secure-storage keys an earlier install may have left behind. */
       readonly secureKeys: readonly string[];
       readonly newId: () => string;
+      /** After the fresh-install wipe: forget what was read from the deleted keys (the device ID). */
+      readonly onWiped?: () => void;
     },
   ) {}
 
@@ -51,6 +53,7 @@ export class Installation {
       }
       // Fresh install: nothing of an earlier one may be read. Every key must go first.
       await Promise.all(secureKeys.map((key) => secureStore.delete(key)));
+      this.options.onWiped?.();
       const id = newId();
       await preferences.set(INSTALLATION_ID_KEY, id);
       this.id = id;

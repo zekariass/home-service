@@ -11,6 +11,7 @@ import { AppState, type AppStateStatus, type NativeEventSubscription } from 'rea
 import type { NetworkStatus } from '@/network/network-status';
 import { DEVICE_ID_KEY } from '@/session/device-id';
 import { SESSION_KEY, type CustomerSession } from '@/session/session-store';
+import { WIPE_PENDING_KEY } from '@/session/session-wipe';
 import { FAKE_ACCOUNT_ID, FAKE_CODE, FakeBackend } from '@/test/fake-backend';
 import { createTestServices, testCities, type TestServices } from '@/test/test-services';
 
@@ -135,6 +136,42 @@ describe('phone sign-in', () => {
 
     expect(await screen.findByTestId('resend-countdown')).toHaveTextContent('You can ask for a new code in 60 seconds.');
     expect(screen.queryByTestId('resend-code')).toBeNull();
+  });
+});
+
+describe('sign-in and the pending wipes (S1 of the PR #71 review)', () => {
+  it('runs the fresh-install wipe before reading the device ID, so the session is bound to the ID that stays', async () => {
+    backend = new FakeBackend(() => NOW);
+    mockServices = createTestServices({ fetch: backend.fetch, now: () => NOW, isDevelopment: false, installed: false });
+    await mockServices.preferenceStore.set('welcome-done', 'true');
+    await mockServices.preferenceStore.set('city-id', testCities.items[0].id);
+    await mockServices.preferenceStore.set('locale', 'en');
+    await mockServices.secureStore.set(DEVICE_ID_KEY, 'old-install-device'); // left in the iOS Keychain
+    // The start-up wipe of the earlier install fails once (the Keychain is busy): no session yet.
+    jest.spyOn(mockServices.secureStore, 'delete').mockRejectedValueOnce(new Error('keychain busy'));
+    await renderRouter('./src/app', { initialUrl: '/profile' });
+    await fireEvent.press(await screen.findByTestId('profile-sign-in'));
+
+    await enterPhone();
+    await enterCode(FAKE_CODE);
+
+    expect(await screen.findByTestId('profile-phone')).toBeOnTheScreen();
+    const verification = backend.requests.find((request) => request.path === '/api/v1/auth/otp/verifications');
+    const sent = (verification?.body as { deviceId: string }).deviceId;
+    expect(sent).not.toBe('old-install-device');
+    expect(mockServices.secureStore.values.get(DEVICE_ID_KEY)).toBe(sent); // what the next start sends
+  });
+
+  it('spends no code while the last sign-out wipe cannot finish', async () => {
+    await mockServices.preferenceStore.set(WIPE_PENDING_KEY, 'true');
+    jest.spyOn(mockServices.secureStore, 'delete').mockRejectedValue(new Error('keystore unavailable'));
+    await renderRouter('./src/app', { initialUrl: '/sign-in' });
+    await enterPhone();
+
+    await enterCode(FAKE_CODE);
+
+    expect(await screen.findByText('We could not sign you in')).toBeOnTheScreen();
+    expect(backend.requests.some((request) => request.path === '/api/v1/auth/otp/verifications')).toBe(false);
   });
 });
 

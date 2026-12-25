@@ -60,9 +60,10 @@ export function StepUpPanel({ onVerified, onCancel }: { readonly onVerified: () 
     }
     setBusy(true);
     setFailure(undefined);
+    const generation = accessTokens.generationNow;
     try {
       const answer = await verifyStepUpCode(authorizedApi, { challengeId: challenge.challengeId, code });
-      accessTokens.replaceAccess(answer);
+      accessTokens.replaceAccess(answer, generation);
       onVerified();
     } catch (error) {
       report(verificationProblem(error));

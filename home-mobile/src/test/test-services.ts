@@ -190,6 +190,7 @@ export function createTestServices(
       secureStore,
       secureKeys: SECURE_STORE_KEYS,
       newId: () => '0b7c2d3e-0000-4000-8000-000000000002',
+      onWiped: () => device.forget(),
     }),
     device,
     accessTokens,

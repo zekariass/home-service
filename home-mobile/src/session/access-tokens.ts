@@ -12,8 +12,12 @@
 //   lost would present the used token. It gets a longer timeout instead, for slow 3G.
 // - A refused refresh (401, or 400 for a token the server cannot use) ends the session: the
 //   listeners run the sign-out wipe (session-context.tsx, the same `SessionWipe.run()`), and the
-//   app shows the signed-out state. A network failure or timeout does not: the session stays,
-//   and the request fails like any offline request.
+//   app shows the signed-out state. A network failure or timeout does not end it at once: the
+//   request fails like any offline request, and the session is kept UNTIL THE NEXT REFRESH. If
+//   the server had rotated the token before its answer was lost, that next refresh presents the
+//   used token, is refused, and the customer is signed out and signs in again (fail closed).
+//   FOLLOW-UP (P1.M1, identity): a short grace window for re-presenting the token just used
+//   would keep such sessions; the website (P1.W1) has the same trade-off.
 // - Every change of session (`begin`, `end`) starts a new generation. A refresh that answers for
 //   an earlier generation is discarded, and its tokens are neither kept nor saved.
 import type { Schema } from '@home-service/api-client';
@@ -29,9 +33,10 @@ export type AccessTokenAnswer = Schema<'AccessToken'>;
 export const ACCESS_TOKEN_MARGIN_MS = 30_000;
 
 /**
- * One attempt of a refresh may take this long. Longer than the 15 s of other requests: a refresh
- * that times out after the server rotated the token loses the new one, and the next refresh then
- * presents a used token. An engineering default, not a product rule.
+ * One attempt of a refresh may take this long. Longer than the 15 s of other requests, because a
+ * refresh that times out after the server rotated the token loses the new one: the next refresh
+ * then presents a used token, is refused, and signs the customer out. An engineering default,
+ * not a product rule.
  */
 export const REFRESH_TIMEOUT_MS = 30_000;
 
@@ -135,7 +140,8 @@ export class AccessTokens {
    * A valid access token: the one held, or a new one from a refresh (single-flight). Rejects
    * with `NotSignedInError` without a customer session or when it ends meanwhile,
    * `SessionRefusedError` when the server refused the session, `DeviceUnavailableError`, or the
-   * refresh's `ApiError` (network or timeout) while the session stays.
+   * refresh's `ApiError` (network or timeout) while the session stays, until the next refresh
+   * (see the file comment).
    */
   async accessToken(): Promise<string> {
     const current = this.current;
@@ -156,10 +162,21 @@ export class AccessTokens {
     }
   }
 
-  /** Holds the access token of a step-up verification (identity.yaml, `verifyStepUpChallenge`). */
-  replaceAccess(answer: AccessTokenAnswer): void {
+  /**
+   * The current session generation: it changes on every sign-in, sign-out and refusal. Read it
+   * before a step-up starts and pass it to `replaceAccess`.
+   */
+  get generationNow(): number {
+    return this.generation;
+  }
+
+  /**
+   * Holds the access token of a step-up verification (identity.yaml, `verifyStepUpChallenge`),
+   * only for the session the step-up was started in.
+   */
+  replaceAccess(answer: AccessTokenAnswer, generation: number): void {
     const current = this.current;
-    if (current !== null) {
+    if (current !== null && generation === this.generation) {
       this.current = { session: current.session, access: this.held(answer.accessToken, answer.expiresIn) };
     }
   }

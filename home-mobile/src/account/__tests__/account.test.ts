@@ -1,8 +1,11 @@
 import { saveProblemOf } from '@/account/account-errors';
 import { addressSummary } from '@/account/address-summary';
+import { addressesResource, ME, profileResource } from '@/account/customer-account';
 import { ApiError } from '@/api/client';
+import { MemoryCacheStore } from '@/cache/memory-store';
+import { OfflineCache, type CachedResource } from '@/cache/offline-cache';
 import { testAddressSchema, testSubCities } from '@/test/fake-backend';
-import { testCities } from '@/test/test-services';
+import { TestCipher, testCities } from '@/test/test-services';
 import type { AddressSchema } from '@/markets/reference-data';
 
 const problem = (status: number, body: Record<string, unknown>, retryAfterSeconds?: number) =>
@@ -49,5 +52,63 @@ describe('addressSummary', () => {
       },
     );
     expect(summary).toBe('ቦሌ | Example gate');
+  });
+});
+
+// P14 and P15 of the PR #71 review: the customer's profile and addresses on the device.
+describe('the profile and addresses in the offline cache', () => {
+  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000; // written out: the test pins the period itself
+  const profile = {
+    id: '01900000-0000-7000-8000-0000000000c1',
+    phoneNumber: '+251900000012',
+    language: 'am',
+    calendarDisplay: 'gregorian',
+    showLocalTime: false,
+    lockVersion: 1,
+  };
+  const addresses = {
+    items: [
+      {
+        id: '01900000-0000-7000-8000-0000000000a1',
+        label: 'Home',
+        values: { landmark: 'Example gate' },
+        coverage: { status: 'covered' },
+        isDefault: true,
+        lockVersion: 1,
+      },
+    ],
+  };
+  const cases: readonly [string, CachedResource<unknown>, unknown][] = [
+    ['profile', profileResource as CachedResource<unknown>, profile],
+    ['addresses', addressesResource as CachedResource<unknown>, addresses],
+  ];
+
+  function cacheAt(start: number) {
+    let now = start;
+    const cache = new OfflineCache({ store: new MemoryCacheStore(), cipher: new TestCipher(), now: () => new Date(now) });
+    return { cache, later: (ms: number) => (now = start + ms) };
+  }
+
+  it.each(cases)('the %s are sealed to the account: unreadable as another account', async (_name, resource, value) => {
+    const { cache } = cacheAt(0);
+    cache.setAccount('account-a');
+    expect(await cache.write(resource, ME, value)).toBe(true);
+    expect((await cache.read(resource, ME))?.value).toEqual(value);
+
+    cache.setAccount('account-b');
+    expect(await cache.read(resource, ME)).toBeNull();
+    cache.setAccount(null);
+    expect(await cache.read(resource, ME)).toBeNull();
+  });
+
+  it.each(cases)('the %s are not shown once they are older than 7 days', async (_name, resource, value) => {
+    const { cache, later } = cacheAt(1_000_000);
+    cache.setAccount('account-a');
+    await cache.write(resource, ME, value);
+
+    later(SEVEN_DAYS_MS);
+    expect((await cache.read(resource, ME))?.value).toEqual(value);
+    later(SEVEN_DAYS_MS + 1);
+    expect(await cache.read(resource, ME)).toBeNull();
   });
 });

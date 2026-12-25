@@ -1,7 +1,9 @@
 // The address being added or edited, shared by the pin and details screens of the account stack.
 // In memory only: address values are personal data, never put in a route parameter or stored
 // apart from the saved address itself.
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+
+import type { KeyedAttempt } from '@/api/idempotency';
 
 import type { AddressValues, SavedAddress } from './customer-account';
 
@@ -12,15 +14,16 @@ export interface AddressDraft {
   readonly values: AddressValues;
   readonly isDefault: boolean;
   /**
-   * Made once per new address and sent with every try of its save, so a retry on a poor
-   * connection never saves it twice (customer.yaml, `createMyAddress`).
+   * The key and body of the last save of a NEW address whose outcome is unknown (customer.yaml,
+   * `createMyAddress`; src/api/idempotency.ts). Saving the same values again reuses the key, so
+   * the address is saved once; changed values, or a final answer, get a new key.
    */
-  readonly idempotencyKey: string;
+  readonly lastAttempt?: KeyedAttempt;
 }
 
 interface AddressDraftValue {
   readonly draft: AddressDraft | null;
-  readonly setDraft: (draft: AddressDraft | null) => void;
+  readonly setDraft: Dispatch<SetStateAction<AddressDraft | null>>;
 }
 
 const AddressDraftContext = createContext<AddressDraftValue | null>(null);
@@ -39,10 +42,10 @@ export function useAddressDraft(): AddressDraftValue {
   return value;
 }
 
-export function newDraft(idempotencyKey: string): AddressDraft {
-  return { editing: undefined, label: '', values: {}, isDefault: false, idempotencyKey };
+export function newDraft(): AddressDraft {
+  return { editing: undefined, label: '', values: {}, isDefault: false };
 }
 
-export function draftOf(address: SavedAddress, idempotencyKey: string): AddressDraft {
-  return { editing: address, label: address.label, values: address.values, isDefault: address.isDefault, idempotencyKey };
+export function draftOf(address: SavedAddress): AddressDraft {
+  return { editing: address, label: address.label, values: address.values, isDefault: address.isDefault };
 }

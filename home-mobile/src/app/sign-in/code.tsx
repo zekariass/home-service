@@ -13,7 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { syncLanguageAfterSignIn } from '@/account/profile-language';
 import { useLocale, useT } from '@/i18n/locale';
 import { useServices } from '@/services/app-services';
-import { useSession } from '@/session/session-context';
+import { sessionsAllowed, useSession } from '@/session/session-context';
 import { maskPhone } from '@/sign-in/phone';
 import { codeRequestProblem, requestSignInCode, verificationProblem, verifySignInCode } from '@/sign-in/sign-in-api';
 import { useCloseSignIn, useProblemText, useSignInFlow } from '@/sign-in/sign-in-flow';
@@ -74,6 +74,13 @@ export default function CodeScreen() {
     }
     setBusy(true);
     try {
+      // First the install check and any pending sign-out wipe (they may delete the stored device
+      // ID), so the session is bound to the ID that stays, and no code is spent while a wipe
+      // cannot finish.
+      if (!(await sessionsAllowed(services))) {
+        setFailure({ title: t('errors.wipePendingTitle'), body: t('errors.wipePendingBody') });
+        return;
+      }
       const deviceId = await device.get();
       if (deviceId === null) {
         setFailure({ title: t('errors.unavailable') });

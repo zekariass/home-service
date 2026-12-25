@@ -3,9 +3,15 @@
 // home-service-api's identity module and SessionTokensIntegrationTest), the customer account
 // (customer.yaml, planned operations) and the reference data (markets.yaml).
 //
-// The network can be made slow (`latencyMs`), and answers can be LOST: the server handles the
-// request, then the answer never arrives (`loseNextAnswers`), which is what a timeout on 3G
-// looks like. Every name, number and address here is fake.
+// The network can be made slow (`latencyMs`); a request can fail before it reaches the server
+// (`failNextRequest`); and answers can be LOST: the server handles the request, then the answer
+// never arrives (`loseNextAnswer`), which is what a timeout on 3G looks like. An answer can also
+// be held back until the test releases it (`holdNextAnswer`). Like the real backend
+// (SessionTokensIntegrationTest), signing in again on the same device replaces the previous
+// session, and a refresh keeps the session's step-up. Idempotency-Keys follow the contract
+// (fulfilment.yaml `IdempotencyKey`): the same key and body get the first final answer again,
+// 4xx included; the same key with another body is 422 `idempotency-key-reused`; 5xx, 429 and
+// 409 `concurrent-change` are not kept. Every name, number and address here is fake.
 import { jsonResponse, testCategories, testCities, testMarket } from './test-services';
 
 export const FAKE_CODE = '424242';
@@ -42,6 +48,8 @@ interface SessionRecord {
   /** Every token of the session's family that was used up. */
   readonly used: Set<string>;
   revoked: boolean;
+  /** Verified with a step-up code: kept by later refreshes (identity.yaml `verifyStepUpChallenge`). */
+  steppedUp: boolean;
 }
 
 interface Address {
@@ -57,14 +65,24 @@ export interface FakeRequest {
   readonly path: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: unknown;
+  /** False when the request failed before it reached the server (`failNextRequest`). */
+  readonly reached: boolean;
 }
+
+type Matcher = { readonly method: string; readonly path: string };
 
 export class FakeBackend {
   /** Every request the server received (lost answers included), in order. */
   readonly requests: FakeRequest[] = [];
   latencyMs = 0;
   /** Answers to lose, by method and path: the server handles the request, the answer never reaches the app. */
-  private readonly toLose: { method: string; path: string }[] = [];
+  private readonly toLose: Matcher[] = [];
+  /** Requests to fail before they reach the server. */
+  private readonly toFail: Matcher[] = [];
+  /** Answers to hold back until released. */
+  private readonly toHold: (Matcher & { readonly gate: Promise<void>; readonly arrived: () => void })[] = [];
+  /** Changes the next refresh answer (a server or proxy answering for another session). */
+  tamperNextRefresh: ((answer: Record<string, unknown>) => Record<string, unknown>) | undefined;
   /** Wrong codes per phone before it is locked (the real limits are configuration). */
   lockAfterWrongCodes = 3;
   lockSeconds = 900;
@@ -79,7 +97,8 @@ export class FakeBackend {
   private readonly sessions = new Map<string, SessionRecord>();
   /** Access token -> session ID and whether it carries a fresh step-up. */
   private readonly accessTokens = new Map<string, { readonly sessionId: string; readonly steppedUp: boolean }>();
-  private readonly idempotency = new Map<string, { readonly status: number; readonly body: unknown }>();
+  /** Idempotency-Key -> the request it was first used for, and the final answer kept for it. */
+  private readonly idempotency = new Map<string, { readonly fingerprint: string; readonly status: number; readonly body: unknown }>();
   private counter = 0;
   profile: Record<string, unknown> | null = null;
   readonly addresses: Address[] = [];
@@ -94,9 +113,27 @@ export class FakeBackend {
     this.toLose.push({ method, path });
   }
 
+  /** Fails the next such request before it reaches the server (no connection). */
+  failNextRequest(method: string, path: string): void {
+    this.toFail.push({ method, path });
+  }
+
+  /**
+   * Handles the next such request at once but holds its answer back. `handled` resolves when the
+   * server has handled it; `release` lets the answer go.
+   */
+  holdNextAnswer(method: string, path: string): { readonly handled: Promise<void>; readonly release: () => void } {
+    let release: () => void = () => undefined;
+    let arrived: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const handled = new Promise<void>((resolve) => (arrived = resolve));
+    this.toHold.push({ method, path, gate, arrived });
+    return { handled, release: () => release() };
+  }
+
   /** A session signed in earlier on `deviceId`, whose next refresh token is `refreshToken`. */
   seedSession(sessionId: string, refreshToken: string, deviceId: string): void {
-    this.sessions.set(sessionId, { id: sessionId, deviceId, current: refreshToken, used: new Set(), revoked: false });
+    this.sessions.set(sessionId, { id: sessionId, deviceId, current: refreshToken, used: new Set(), revoked: false, steppedUp: false });
     this.issuedRefreshTokens.push(refreshToken);
   }
 
@@ -108,18 +145,31 @@ export class FakeBackend {
   readonly fetch = jest.fn(async (url: string, init: RequestInit = {}) => {
     const parsed = new URL(url);
     const headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>).map(([name, value]) => [name.toLowerCase(), value]));
+    const method = init.method ?? 'GET';
+    const take = (list: Matcher[]) => {
+      const index = list.findIndex((item) => item.method === method && item.path === parsed.pathname);
+      return index < 0 ? undefined : list.splice(index, 1)[0];
+    };
+    const fail = take(this.toFail) !== undefined;
     const request: FakeRequest = {
-      method: init.method ?? 'GET',
+      method,
       path: parsed.pathname,
       headers,
       body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
+      reached: !fail,
     };
     this.requests.push(request);
     await this.wait(init.signal ?? undefined);
+    if (fail) {
+      throw new TypeError('Network request failed');
+    }
     const response = this.handle(request, parsed.searchParams);
-    const lose = this.toLose.findIndex((item) => item.method === request.method && item.path === request.path);
-    if (lose >= 0) {
-      this.toLose.splice(lose, 1);
+    const hold = take(this.toHold) as (typeof this.toHold)[number] | undefined;
+    if (hold !== undefined) {
+      hold.arrived();
+      await hold.gate;
+    }
+    if (take(this.toLose) !== undefined) {
       // Handled, but the answer is lost: the app's timeout ends the attempt.
       return new Promise<Response>((_resolve, reject) => {
         init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
@@ -168,7 +218,7 @@ export class FakeBackend {
 
   private tokens(session: SessionRecord) {
     const accessToken = this.next('access');
-    this.accessTokens.set(accessToken, { sessionId: session.id, steppedUp: false });
+    this.accessTokens.set(accessToken, { sessionId: session.id, steppedUp: session.steppedUp });
     return {
       tokenType: 'Bearer',
       accessToken,
@@ -222,7 +272,20 @@ export class FakeBackend {
         return wrong >= this.lockAfterWrongCodes ? this.problem(429, {}, { 'Retry-After': String(this.lockSeconds) }) : this.problem(401);
       }
       challenge.used = true;
-      const session: SessionRecord = { id: this.uuid(), deviceId: String(input.deviceId), current: this.next('refresh'), used: new Set(), revoked: false };
+      // Signing in again on the same device replaces the session there.
+      for (const earlier of this.sessions.values()) {
+        if (earlier.deviceId === input.deviceId) {
+          earlier.revoked = true;
+        }
+      }
+      const session: SessionRecord = {
+        id: this.uuid(),
+        deviceId: String(input.deviceId),
+        current: this.next('refresh'),
+        used: new Set(),
+        revoked: false,
+        steppedUp: false,
+      };
       this.issuedRefreshTokens.push(session.current);
       this.sessions.set(session.id, session);
       return jsonResponse(200, this.tokens(session));
@@ -239,7 +302,10 @@ export class FakeBackend {
       session.used.add(token);
       session.current = this.next('refresh');
       this.issuedRefreshTokens.push(session.current);
-      return jsonResponse(200, this.tokens(session));
+      const answer = this.tokens(session) as Record<string, unknown>;
+      const tamper = this.tamperNextRefresh;
+      this.tamperNextRefresh = undefined;
+      return jsonResponse(200, tamper === undefined ? answer : tamper(answer));
     }
     if (method === 'DELETE' && path === '/api/v1/auth/sessions/current') {
       const current = this.session(headers);
@@ -256,6 +322,7 @@ export class FakeBackend {
       const challenge = this.challenges.get(String(input.challengeId));
       if (current === undefined || challenge === undefined || challenge.used || input.code !== FAKE_CODE) return this.problem(401);
       challenge.used = true;
+      current.session.steppedUp = true;
       const accessToken = this.next('access');
       this.accessTokens.set(accessToken, { sessionId: current.session.id, steppedUp: true });
       return jsonResponse(200, { tokenType: 'Bearer', accessToken, expiresIn: this.accessSeconds });
@@ -313,20 +380,33 @@ export class FakeBackend {
         return jsonResponse(200, { items: [...this.addresses].sort((a, b) => Number(b.isDefault) - Number(a.isDefault)).map((item) => this.address(item)) });
       }
       const key = headers['idempotency-key'];
-      if (key !== undefined && this.idempotency.has(key)) {
-        const stored = this.idempotency.get(key)!;
-        return jsonResponse(stored.status, stored.body);
+      const fingerprint = `${method} ${path} ${JSON.stringify(request.body)}`;
+      const kept = key === undefined ? undefined : this.idempotency.get(key);
+      if (kept !== undefined) {
+        return kept.fingerprint === fingerprint
+          ? jsonResponse(kept.status, kept.body)
+          : this.problem(422, { type: 'urn:home-service:problem:idempotency-key-reused' });
       }
+      const keep = (status: number, body: unknown) => {
+        if (key !== undefined) this.idempotency.set(key, { fingerprint, status, body });
+        return jsonResponse(status, body);
+      };
       const values = (input.values ?? {}) as Record<string, string>;
-      const errors = testAddressSchema.fields.filter((field) => field.required && (values[field.key] ?? '') === '').map((field) => ({ pointer: `/values/${field.key}`, code: 'required' }));
-      if (errors.length > 0) return this.problem(422, { errors });
+      const errors = testAddressSchema.fields
+        .filter((field) => field.required && (values[field.key] ?? '') === '')
+        .map((field) => ({ pointer: `/values/${field.key}`, code: 'required' }));
+      // A server-side rule the app does not check itself: a woreda is a number.
+      if (values.woreda !== undefined && !/^[0-9]+$/.test(values.woreda)) {
+        errors.push({ pointer: '/values/woreda', code: 'not_a_woreda' });
+      }
+      if (errors.length > 0) {
+        return keep(422, { title: 'Unprocessable Content', status: 422, correlationId: 'fake-correlation-id', errors });
+      }
       const isDefault = this.addresses.length === 0 || input.isDefault === true;
       if (isDefault) this.addresses.forEach((item) => ((item.isDefault = false), (item.lockVersion += 1)));
       const address: Address = { id: this.uuid(), label: String(input.label), values, isDefault, lockVersion: 0 };
       this.addresses.push(address);
-      const answer = { status: 201, body: this.address(address) };
-      if (key !== undefined) this.idempotency.set(key, answer);
-      return jsonResponse(answer.status, answer.body);
+      return keep(201, this.address(address));
     }
     const match = path.match(/^\/api\/v1\/customer\/addresses\/([^/]+)$/);
     const address = match === null ? undefined : this.addresses.find((item) => item.id === decodeURIComponent(match[1]));

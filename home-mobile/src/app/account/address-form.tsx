@@ -4,8 +4,10 @@
 // plus the customer's own label and the default flag. There is never a postcode. The server
 // validates against the same schema and answers 422 with a pointer per field, shown next to it.
 //
-// A new address is saved with an Idempotency-Key made once for it (address-draft.tsx), so the
-// retries of a poor connection never save it twice.
+// A new address is saved with an Idempotency-Key bound to the exact body sent with it
+// (src/api/idempotency.ts): the client's own retries and a "Save" again with the same values
+// after an unknown outcome reuse it, so a poor connection never saves the address twice; changed
+// values, or a final answer such as a 422, get a new key.
 import { color, space } from '@home-service/design-tokens';
 import { Redirect, useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -13,6 +15,7 @@ import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { saveProblemOf } from '@/account/account-errors';
+import { attemptFor, outcomeUnknown, type KeyedAttempt } from '@/api/idempotency';
 import { useAddressDraft } from '@/account/address-draft';
 import { createAddress, deleteAddress, updateAddress, type AddressValues } from '@/account/customer-account';
 import { useLocale, useT } from '@/i18n/locale';
@@ -45,7 +48,7 @@ export default function AddressFormScreen() {
   const { locale } = useLocale();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { authorizedApi } = useServices();
+  const { authorizedApi, newId } = useServices();
   const { draft, setDraft } = useAddressDraft();
   const schema = useAddressSchema();
   const cities = useCities().state;
@@ -113,11 +116,16 @@ export default function AddressFormScreen() {
       return;
     }
     setBusy(true);
+    let attempt: KeyedAttempt | undefined;
     try {
       const cleaned = cleanValues(values);
       const label = draft.label.trim();
       if (editing === undefined) {
-        await createAddress(authorizedApi, { label, values: cleaned, ...(draft.isDefault ? { isDefault: true } : {}) }, draft.idempotencyKey);
+        const input = { label, values: cleaned, ...(draft.isDefault ? { isDefault: true } : {}) };
+        // The key belongs to this exact body: the same values sent again after an unknown
+        // outcome reuse it; anything else gets a new one (src/api/idempotency.ts).
+        attempt = attemptFor(draft.lastAttempt, input, newId);
+        await createAddress(authorizedApi, input, attempt.key);
       } else {
         await updateAddress(authorizedApi, editing.id, {
           lockVersion: editing.lockVersion,
@@ -129,6 +137,10 @@ export default function AddressFormScreen() {
       setDraft(null);
       router.dismissTo('/account/addresses');
     } catch (error) {
+      if (attempt !== undefined) {
+        const kept = outcomeUnknown(error) ? attempt : undefined;
+        setDraft((current) => (current === null ? null : { ...current, lastAttempt: kept }));
+      }
       const problem = saveProblemOf(error);
       setErrors(Object.fromEntries(Object.entries(problem.fields).map(([key, messageKey]) => [key, t(messageKey)])));
       setMessage(problem.message === undefined ? undefined : t(problem.message.key, { minutes: problem.message.minutes }));

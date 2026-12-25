@@ -126,6 +126,83 @@ describe('on a throttled network', () => {
   }, 60_000);
 });
 
+// M1 of the PR #71 review: an Idempotency-Key belongs to one body (src/api/idempotency.ts).
+describe('saving a new address: the Idempotency-Key', () => {
+  async function fillNewAddress(woreda: string) {
+    await fireEvent.press(screen.getByTestId('profile-addresses'));
+    await fireEvent.press(await screen.findByTestId('address-add'));
+    await fireEvent.changeText(await screen.findByTestId('pin-latitude'), '9.01');
+    await fireEvent.changeText(screen.getByTestId('pin-longitude'), '38.76');
+    await fireEvent.press(screen.getByTestId('pin-confirm'));
+    await fireEvent.changeText(await screen.findByTestId('form-label'), 'Home');
+    await fireEvent.press(screen.getByTestId('form-sub_city'));
+    await fireEvent.press(await screen.findByTestId(`form-sub_city-${SUB_CITY_ID}`));
+    await fireEvent.changeText(screen.getByTestId('form-woreda'), woreda);
+    await fireEvent.changeText(screen.getByTestId('form-landmark'), 'Example gate');
+  }
+  const creates = () => backend.requests.filter((request) => request.method === 'POST' && request.path === '/api/v1/customer/addresses');
+  const keys = () => creates().map((request) => request.headers['idempotency-key']);
+
+  it('(a) after a 422 the customer edits and saves again: a new key, and it is saved', async () => {
+    setup();
+    await returning();
+    await signIn();
+    await fillNewAddress('three');
+
+    await fireEvent.press(screen.getByTestId('address-save'));
+    expect(await screen.findByText('This value is not accepted.')).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByTestId('form-woreda'), '03');
+    await fireEvent.press(screen.getByTestId('address-save'));
+
+    expect(await screen.findByText('Home')).toBeOnTheScreen();
+    expect(screen).toHavePathname('/account/addresses');
+    expect(keys()).toHaveLength(2);
+    expect(keys()[1]).not.toBe(keys()[0]);
+    expect(backend.addresses).toHaveLength(1);
+  });
+
+  it('(b) after the answers were lost, saving the same values again reuses the key: saved once', async () => {
+    setup({ timeoutMs: 300 });
+    await returning();
+    await signIn();
+    await fillNewAddress('03');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      backend.loseNextAnswer('POST', '/api/v1/customer/addresses'); // saved, but the app never hears
+    }
+
+    await fireEvent.press(screen.getByTestId('address-save'));
+    expect(await screen.findByTestId('address-message', {}, { timeout: 5_000 })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId('address-save'));
+
+    expect(await screen.findByText('Home', {}, { timeout: 5_000 })).toBeOnTheScreen();
+    expect(keys()).toHaveLength(4);
+    expect(new Set(keys()).size).toBe(1);
+    expect(backend.addresses).toHaveLength(1);
+  });
+
+  it('(c) after a failed connection the customer edits: the changed values get a new key', async () => {
+    setup({ timeoutMs: 300 });
+    await returning();
+    await signIn();
+    await fillNewAddress('03');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      backend.failNextRequest('POST', '/api/v1/customer/addresses');
+    }
+
+    await fireEvent.press(screen.getByTestId('address-save'));
+    expect(await screen.findByText('You are offline. Connect to the internet to save this.', {}, { timeout: 5_000 })).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByTestId('form-landmark'), 'Example gate, blue door');
+    await fireEvent.press(screen.getByTestId('address-save'));
+
+    expect(await screen.findByText('Home', {}, { timeout: 5_000 })).toBeOnTheScreen();
+    expect(keys()).toHaveLength(4);
+    expect(new Set(keys().slice(0, 3)).size).toBe(1);
+    expect(keys()[3]).not.toBe(keys()[0]);
+    expect(backend.addresses).toHaveLength(1);
+    expect(backend.addresses[0].values.landmark).toBe('Example gate, blue door');
+  });
+});
+
 describe('personal details', () => {
   it('changing the email asks for a step-up code, then saves the same change', async () => {
     setup();

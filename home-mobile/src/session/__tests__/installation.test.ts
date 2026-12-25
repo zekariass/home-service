@@ -1,3 +1,4 @@
+import { DEVICE_ID_KEY } from '@/session/device-id';
 import { CACHE_KEY_NAME } from '@/session/secure-keys';
 import { INSTALLATION_ID_KEY } from '@/session/installation';
 import { SESSION_KEY } from '@/session/session-store';
@@ -54,5 +55,18 @@ describe('Installation (first-run marker)', () => {
     expect(await services.installation.ensure()).toBeNull();
     expect(services.preferenceStore.values.has(INSTALLATION_ID_KEY)).toBe(false);
     expect(await loadSessionAtStart(services)).toEqual({ status: 'unavailable' });
+  });
+
+  // S1 of the PR #71 review: a device ID read before the fresh-install wipe must not outlive it.
+  it('the fresh-install wipe makes the device ID held in memory go too', async () => {
+    const services = createTestServices({ installed: false });
+    await services.secureStore.set(DEVICE_ID_KEY, 'old-install-device');
+    expect(await services.device.get()).toBe('old-install-device'); // read too early
+
+    await services.installation.ensure();
+
+    const id = await services.device.get();
+    expect(id).not.toBe('old-install-device');
+    expect(services.secureStore.values.get(DEVICE_ID_KEY)).toBe(id);
   });
 });

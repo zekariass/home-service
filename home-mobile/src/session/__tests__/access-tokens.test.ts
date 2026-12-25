@@ -5,8 +5,10 @@
 // - "a stolen refresh token is refused after rotation": the thief's reuse revokes the session,
 //   and the app's next refresh is refused, which signs the app out;
 // - concurrent callers share one refresh (single-flight);
-// - a refresh is sent once, and a lost answer does not end the session;
-// - a refresh that answers after sign-out is discarded and never saved.
+// - a refresh is sent once; a lost answer does not end the session at once, but the next
+//   refresh presents the used token and is refused (no reuse grace window, follow-up);
+// - a refresh that answers after sign-out is discarded: neither held nor written to storage;
+// - an answer for another session or account is refused.
 import { createApiClient } from '@/api/client';
 import { AccessTokens, NotSignedInError, SessionRefusedError } from '@/session/access-tokens';
 import { DEVICE_ID_KEY, DeviceIdentity } from '@/session/device-id';
@@ -108,7 +110,7 @@ describe('AccessTokens', () => {
     expect(refused).not.toHaveBeenCalled();
   });
 
-  it('a refresh is sent once: a lost answer fails the request but keeps the session', async () => {
+  it('a refresh is sent once: a lost answer keeps the session only until the next refresh, which is refused', async () => {
     const backend = new FakeBackend(() => NOW);
     const secureStore = new MemorySecureStore();
     const api = createApiClient({
@@ -140,6 +142,10 @@ describe('AccessTokens', () => {
     expect(backend.requests.filter((request) => request.path === '/api/v1/auth/tokens/refresh')).toHaveLength(1);
     expect(refused).not.toHaveBeenCalled();
     expect(tokens.session).not.toBeNull();
+    // The server rotated before the answer was lost: the next refresh presents the used token.
+    await expect(tokens.accessToken()).rejects.toBeInstanceOf(SessionRefusedError);
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(tokens.session).toBeNull();
   });
 
   it('a refresh that answers after sign-out is discarded: its token is neither held nor saved', async () => {
@@ -155,6 +161,81 @@ describe('AccessTokens', () => {
     expect(stored()).toBeNull();
     expect(tokens.session).toBeNull();
     expect(refused).not.toHaveBeenCalled();
+  });
+
+  // P12: the answer arrives after sign-out. Nothing of it may be held or stored.
+  it('a successful refresh answer held until after sign-out is neither held nor written', async () => {
+    const { signIn, tokens, backend, secureStore, refused } = setup();
+    await signIn();
+    const writes = jest.spyOn(secureStore, 'set');
+    const held = backend.holdNextAnswer('POST', '/api/v1/auth/tokens/refresh');
+
+    const pending = tokens.accessToken().catch((error: unknown) => error);
+    await held.handled; // the server rotated; its answer is on the way
+    tokens.end(); // sign-out
+    held.release();
+
+    expect(await pending).toBeInstanceOf(NotSignedInError);
+    expect(tokens.session).toBeNull();
+    const rotated = backend.issuedRefreshTokens.at(-1)!;
+    expect(writes.mock.calls.some(([, value]) => value.includes(rotated))).toBe(false);
+    expect(refused).not.toHaveBeenCalled();
+  });
+
+  // P3: the refresh passed its own check, then waits in the store's queue while sign-out happens.
+  it('a rotated token waiting to be saved when sign-out happens is never written', async () => {
+    const { signIn, tokens, backend, secureStore, sessions } = setup();
+    const { answer } = await signIn();
+    const writes = jest.spyOn(secureStore, 'set');
+    let openGate: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (openGate = resolve));
+    const original = MemorySecureStore.prototype.set;
+    writes.mockImplementationOnce(async function (this: MemorySecureStore, key: string, value: string) {
+      await gate; // an earlier write still running holds the queue
+      return original.call(secureStore, key, value);
+    });
+    const saves = jest.spyOn(sessions, 'saveTokens');
+    const earlier = sessions.saveTokens(answer);
+
+    const pending = tokens.accessToken().catch((error: unknown) => error);
+    while (saves.mock.calls.length < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 0)); // until the rotated token is queued
+    }
+    tokens.end(); // sign-out while it waits
+    openGate();
+    await earlier;
+
+    expect(await pending).toBeInstanceOf(NotSignedInError);
+    const rotated = backend.issuedRefreshTokens.at(-1)!;
+    expect(writes.mock.calls.some(([, value]) => value.includes(rotated))).toBe(false);
+  });
+
+  // P13
+  it.each([
+    ['another session', { sessionId: '0195c0de-0000-7000-8000-00000000ffff' }],
+    ['another account', { accountId: '0195c0de-0000-7000-8000-00000000eeee' }],
+  ])('refuses a refresh answer for %s, and keeps none of it', async (_name, change) => {
+    const { signIn, tokens, backend, stored, refused } = setup();
+    const { session } = await signIn();
+    backend.tamperNextRefresh = (answer) => ({ ...answer, ...change });
+
+    await expect(tokens.accessToken()).rejects.toBeInstanceOf(SessionRefusedError);
+
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(tokens.session).toBeNull();
+    expect(stored()?.refreshToken).toBe(session.refreshToken);
+  });
+
+  it('a step-up token is held only for the session the step-up started in', async () => {
+    const { signIn, tokens } = setup();
+    const { session } = await signIn();
+    const generation = tokens.generationNow;
+    tokens.end();
+    tokens.begin(session);
+
+    tokens.replaceAccess({ tokenType: 'Bearer', accessToken: 'stepped-up-access', expiresIn: 600 }, generation);
+
+    expect(await tokens.accessToken()).not.toBe('stepped-up-access');
   });
 
   it('end() hands the server sign-out the access token held, and drops it', async () => {
