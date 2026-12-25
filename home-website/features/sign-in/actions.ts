@@ -11,6 +11,7 @@ import { sessionFromTokens, type SignInState } from "@/lib/session/cookies";
 import { apiConnection, clearSignInState, getSignInState, saveSession, saveSignInState, sessionsConfigured } from "@/lib/session/server";
 
 import { challengeFailure, IDLE, normalizeCode, returnPath, verificationFailure, type SignInFormState } from "./outcome";
+import { sameOriginAction } from "@/lib/security/server-action";
 
 /*
  * Phone sign-in (identity.yaml, P0.12): send a code, verify it, start the session. The tokens stay
@@ -41,7 +42,7 @@ function stateFrom(challenge: { challengeId: string; codeLength: number; expires
 }
 
 /** Step 1: send a code to the phone number, in the visitor's market. */
-export async function requestCode(_previous: SignInFormState, formData: FormData): Promise<SignInFormState> {
+export const requestCode = sameOriginAction(async function requestCode(_previous: SignInFormState, formData: FormData): Promise<SignInFormState> {
   const locale = localeOf(formData);
   const phone = text(formData, "phone").slice(0, 40);
   const next = returnPath(formData.get("next"), locale);
@@ -56,10 +57,10 @@ export async function requestCode(_previous: SignInFormState, formData: FormData
   if (!result.ok) return challengeFailure(result.problem, phone);
   if (!(await saveSignInState(stateFrom(result.data, phoneNumber, market, next)))) return { ...IDLE, phone, error: "notConfigured" };
   redirect(`/${locale}/sign-in/code`);
-}
+});
 
 /** Step 2: verify the code; on success the session starts and the customer goes where they were going. */
-export async function verifyCode(_previous: SignInFormState, formData: FormData): Promise<SignInFormState> {
+export const verifyCode = sameOriginAction(async function verifyCode(_previous: SignInFormState, formData: FormData): Promise<SignInFormState> {
   const locale = localeOf(formData);
   const state = await getSignInState();
   const connection = apiConnection();
@@ -83,10 +84,10 @@ export async function verifyCode(_previous: SignInFormState, formData: FormData)
   if (session === null || !(await saveSession(session))) return { ...IDLE, error: "generic", reference: result.correlationId };
   await clearSignInState();
   redirect(state.next);
-}
+});
 
 /** Sends a new code to the same number; earlier codes stop working. */
-export async function resendCode(_previous: SignInFormState, formData: FormData): Promise<SignInFormState> {
+export const resendCode = sameOriginAction(async function resendCode(_previous: SignInFormState, formData: FormData): Promise<SignInFormState> {
   const locale = localeOf(formData);
   const state = await getSignInState();
   const connection = apiConnection();
@@ -100,4 +101,4 @@ export async function resendCode(_previous: SignInFormState, formData: FormData)
   }
   await saveSignInState(stateFrom(result.data, state.phoneNumber, state.market, state.next));
   redirect(`/${locale}/sign-in/code?resent=1`);
-}
+});

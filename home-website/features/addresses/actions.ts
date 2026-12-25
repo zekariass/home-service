@@ -10,6 +10,7 @@ import { DEFAULT_LOCALE } from "@/lib/i18n/locale";
 
 import { addressWriteFailure, IDLE_ADDRESS_FORM, parseAddressForm, type AddressFormState } from "./form";
 import { addressReference } from "./reference";
+import { sameOriginAction } from "@/lib/security/server-action";
 
 /*
  * Saved addresses (customer.yaml, `x-implementation: planned`: built against the contract and its
@@ -46,7 +47,7 @@ function lockVersionOf(formData: FormData): number | null {
 }
 
 /** Adds an address (no `addressId`) or changes one. */
-export async function saveAddress(_previous: AddressFormState, formData: FormData): Promise<AddressFormState> {
+export const saveAddress = sameOriginAction(async function saveAddress(_previous: AddressFormState, formData: FormData): Promise<AddressFormState> {
   const locale = localeOf(formData);
   const listPath = `/${locale}/account/addresses`;
   const addressId = formData.get("addressId");
@@ -79,7 +80,7 @@ export async function saveAddress(_previous: AddressFormState, formData: FormDat
   }
   if (!result.ok) return addressWriteFailure(result.problem, reference.schema.fields, inputs, newKey);
   redirect(`${listPath}?status=saved`);
-}
+});
 
 /** The list's buttons answer with a status in the URL, shown as a notice. */
 function listStatus(locale: Locale, status: string): never {
@@ -95,7 +96,7 @@ function failureStatus(problem: { status: number | null; type: string | null; er
   return "error";
 }
 
-export async function makeDefaultAddress(formData: FormData): Promise<void> {
+export const makeDefaultAddress = sameOriginAction(async function makeDefaultAddress(formData: FormData): Promise<void> {
   const locale = localeOf(formData);
   const access = await actionAccess(locale, `/${locale}/account/addresses`);
   const addressId = formData.get("addressId");
@@ -103,9 +104,9 @@ export async function makeDefaultAddress(formData: FormData): Promise<void> {
   if (access.kind === "not-configured" || typeof addressId !== "string" || !UUID.test(addressId) || lockVersion === null) listStatus(locale, "error");
   const result = await updateMyAddress(access.caller, addressId, { lockVersion, isDefault: true });
   listStatus(locale, result.ok ? "default-changed" : failureStatus(result.problem));
-}
+});
 
-export async function deleteAddress(formData: FormData): Promise<void> {
+export const deleteAddress = sameOriginAction(async function deleteAddress(formData: FormData): Promise<void> {
   const locale = localeOf(formData);
   const access = await actionAccess(locale, `/${locale}/account/addresses`);
   const addressId = formData.get("addressId");
@@ -113,4 +114,4 @@ export async function deleteAddress(formData: FormData): Promise<void> {
   if (access.kind === "not-configured" || typeof addressId !== "string" || !UUID.test(addressId) || lockVersion === null) listStatus(locale, "error");
   const result = await deleteMyAddress(access.caller, addressId, lockVersion);
   listStatus(locale, result.ok ? "deleted" : failureStatus(result.problem));
-}
+});

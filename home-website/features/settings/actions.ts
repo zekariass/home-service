@@ -10,6 +10,7 @@ import { DEFAULT_LOCALE } from "@/lib/i18n/locale";
 
 import { IDLE_SETTINGS, profileChanges, settingsWriteFailure, type SettingsFormState } from "./outcome";
 import { withStepUp } from "./step-up";
+import { sameOriginAction } from "@/lib/security/server-action";
 
 /*
  * Profile, preferences and data-protection requests (customer.yaml, `x-implementation: planned`:
@@ -29,7 +30,7 @@ function text(formData: FormData, name: string, max = 300): string {
 
 const settingsPath = (locale: Locale) => `/${locale}/account/settings`;
 
-export async function saveProfile(_previous: SettingsFormState, formData: FormData): Promise<SettingsFormState> {
+export const saveProfile = sameOriginAction(async function saveProfile(_previous: SettingsFormState, formData: FormData): Promise<SettingsFormState> {
   const locale = localeOf(formData);
   const inputs = { firstName: text(formData, "firstName"), lastName: text(formData, "lastName"), email: text(formData, "email") };
   const access = await actionAccess(locale, settingsPath(locale));
@@ -48,11 +49,11 @@ export async function saveProfile(_previous: SettingsFormState, formData: FormDa
   if (outcome.kind === "form") return outcome.state;
   if (!outcome.result.ok) return settingsWriteFailure(outcome.result.problem, inputs);
   redirect(`${settingsPath(locale)}?status=profile-saved`);
-}
+});
 
 const CALENDARS = new Set(["GREGORIAN", "ETHIOPIAN"]);
 
-export async function savePreferences(_previous: SettingsFormState, formData: FormData): Promise<SettingsFormState> {
+export const savePreferences = sameOriginAction(async function savePreferences(_previous: SettingsFormState, formData: FormData): Promise<SettingsFormState> {
   const locale = localeOf(formData);
   const language = text(formData, "language", 3);
   const calendarDisplay = text(formData, "calendarDisplay", 20);
@@ -74,11 +75,11 @@ export async function savePreferences(_previous: SettingsFormState, formData: Fo
   // The website follows the account's language when the website has it.
   const next = isLocale(result.data.language) ? result.data.language : locale;
   redirect(`${settingsPath(next)}?status=preferences-saved`);
-}
+});
 
 const KINDS = new Set<DataRequestKind>(["DATA_COPY", "ACCOUNT_DELETION"]);
 
-export async function createDataRequest(_previous: SettingsFormState, formData: FormData): Promise<SettingsFormState> {
+export const createDataRequest = sameOriginAction(async function createDataRequest(_previous: SettingsFormState, formData: FormData): Promise<SettingsFormState> {
   const locale = localeOf(formData);
   const kind = text(formData, "kind", 30) as DataRequestKind;
   const inputs = { kind };
@@ -94,11 +95,11 @@ export async function createDataRequest(_previous: SettingsFormState, formData: 
     return failure.error === "tooManyChanges" ? { ...failure, error: "tooManyRequests" } : failure;
   }
   redirect(`${settingsPath(locale)}?status=request-created&reference=${encodeURIComponent(outcome.result.data.reference)}`);
-}
+});
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function cancelDataRequest(formData: FormData): Promise<void> {
+export const cancelDataRequest = sameOriginAction(async function cancelDataRequest(formData: FormData): Promise<void> {
   const locale = localeOf(formData);
   const access = await actionAccess(locale, settingsPath(locale));
   const id = text(formData, "dataRequestId", 36);
@@ -109,4 +110,4 @@ export async function cancelDataRequest(formData: FormData): Promise<void> {
   const status =
     result.problem.status === 401 ? "session-ended" : result.problem.status === 409 ? "cannot-cancel" : result.problem.status === 404 ? "not-found" : "error";
   redirect(`${settingsPath(locale)}?status=${status}`);
-}
+});

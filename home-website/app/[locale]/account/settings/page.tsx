@@ -6,7 +6,7 @@ import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
-import { settingsStatus, SettingsView } from "@/features/settings/SettingsView";
+import { settingsReference, settingsStatus, SettingsView } from "@/features/settings/SettingsView";
 import { LoadingState, NotConfiguredState } from "@/features/shell/States";
 import { getMyCustomerProfile, listMyDataRequests } from "@/lib/api/customer";
 import { activeMarkets } from "@/lib/market/server";
@@ -48,7 +48,7 @@ async function Settings({ locale, searchParams }: { locale: Locale; searchParams
       timeZone={market?.timeZone ?? "UTC"}
       dataRequests={dataRequests.ok ? dataRequests.data.items : null}
       status={settingsStatus(query.status)}
-      reference={typeof query.reference === "string" ? query.reference : null}
+      reference={settingsReference(query.reference)}
       // One key per page shown: a repeated submit makes the request once.
       idempotencyKey={crypto.randomUUID()}
     />

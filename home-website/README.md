@@ -18,7 +18,8 @@ npm run web:test       # unit, component, accessibility and font-coverage tests 
 npm run web:lint
 npm run web:typecheck
 npm run web:build
-node home-website/scripts/smoke-production.mjs   # after web:build: checks the production build over HTTP
+node home-website/scripts/check-prerendered-routes.mjs   # after web:build: no account page is prerendered as a redirect
+node home-website/scripts/smoke-production.mjs           # after web:build: checks the production build over HTTP
 ```
 
 The customer-module operations (profile, addresses, data requests) are `x-implementation: planned`
@@ -49,16 +50,25 @@ switch that lets `next dev` use the development session key.
 server keeps both, with the session and device IDs, in one cookie sealed with AES-256-GCM
 (`__Host-hs-session`: httpOnly, Secure, SameSite=Lax). `proxy.ts` refreshes the tokens shortly
 before the access token expires; identity rotates the refresh token on every use, and concurrent
-refreshes of one token share a single call (`lib/session/refresh.ts`). Sign-out revokes the
-session at identity and deletes the cookies. Keys come from `HOME_WEBSITE_SESSION_KEYS`; without
+refreshes of one token share a single call (`lib/session/refresh.ts`). A rotation is remembered
+for the new access token's lifetime, so a browser that missed the new cookie still gets it, and a
+refresh whose answer was lost (timeout, broken connection, unusable tokens) signs the customer out
+instead of resending the old token, which identity would treat as reuse. Sign-out revokes the
+session at identity and deletes the cookies, with the attributes they were set with: a browser
+ignores a deletion of a `__Host-` cookie without Secure. Every helper that reads the session
+reads the request first, so a build without keys never prerenders "signed out" for everyone
+(`scripts/check-prerendered-routes.mjs` checks the build). Keys come from `HOME_WEBSITE_SESSION_KEYS`; without
 them nothing is read and sign-in says it is not set up. The development key works only in a
 `next dev` build with the `.env.development` switch, and a production build refuses it even when
 it is configured (unit tests and the smoke test check this).
 
-**CSRF.** Mutations are server actions. Next.js refuses an action whose Origin names another
-host, but lets one without an Origin through; `proxy.ts` therefore refuses every non-GET request
-whose Origin is missing, `null` or another site's (or `HOME_WEBSITE_ORIGIN`, when set), on top of
-SameSite=Lax.
+**CSRF.** Mutations are server actions, and an action runs on whatever path it is posted to, a
+static file's included. Next.js refuses an action whose Origin names another host, but lets one
+without an Origin through. So `proxy.ts` runs on every path and refuses every non-GET request
+whose Origin is not exactly `HOME_WEBSITE_ORIGIN` (scheme, host and port), on top of SameSite=Lax,
+and every action repeats the check itself (`sameOriginAction`, `lib/security/`). A production
+server without `HOME_WEBSITE_ORIGIN` refuses to start (`instrumentation.ts`). Production
+responses carry Strict-Transport-Security.
 
 **Forms work without JavaScript.** Every form posts to a server action (`useActionState` keeps the
 values and errors); JavaScript adds the resend countdown and "Use my location".

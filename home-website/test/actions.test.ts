@@ -15,7 +15,11 @@ const store = vi.hoisted(() => ({
   signIn: null as SignInState | null,
   saved: [] as CustomerSession[],
   fetch: vi.fn<typeof fetch>(),
+  // The request's headers, as server actions read them (lib/security/server-action.ts).
+  headers: new Headers(),
 }));
+
+vi.mock("next/headers", () => ({ headers: async () => store.headers }));
 
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
@@ -48,6 +52,9 @@ vi.mock("@/lib/session/server", () => ({
 const { requestCode, verifyCode } = await import("@/features/sign-in/actions");
 const { withStepUp } = await import("@/features/settings/step-up");
 const { IDLE } = await import("@/features/sign-in/outcome");
+const { CrossOriginActionError } = await import("@/lib/security/server-action");
+
+const ORIGIN = "https://www.shop.test";
 
 function form(values: Record<string, string>): FormData {
   const data = new FormData();
@@ -72,9 +79,26 @@ beforeEach(() => {
   store.signIn = null;
   store.saved = [];
   store.fetch.mockReset();
+  store.headers = new Headers({ origin: ORIGIN, host: "www.shop.test" });
+  vi.stubEnv("HOME_WEBSITE_ORIGIN", ORIGIN);
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+describe("same-origin check in every action", () => {
+  it.each([
+    ["another origin", { origin: "https://evil.test", host: "www.shop.test" }],
+    ["no Origin", { host: "www.shop.test" }],
+  ])("refuses a sign-in action from %s before calling identity", async (_name, values) => {
+    store.headers = new Headers(values);
+    await expect(requestCode(IDLE, form({ locale: "en", phone: "0900 000 001" }))).rejects.toBeInstanceOf(CrossOriginActionError);
+    expect(store.fetch).not.toHaveBeenCalled();
+    expect(store.signIn).toBeNull();
+  });
+});
 
 describe("sign-in actions", () => {
   it("sends the code to the number in E.164 in the visitor's market and language, then asks for the code", async () => {

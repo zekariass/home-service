@@ -45,3 +45,17 @@ export function json(status: number, body: unknown, headers: Record<string, stri
       headers: { "content-type": status >= 400 ? "application/problem+json" : "application/json", "x-correlation-id": "0b7c2d3e-example-correlation", ...headers },
     });
 }
+
+/** A fetch failure before anything was sent: the API refused the connection. */
+export function connectionRefused(): () => Response {
+  return () => {
+    throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+  };
+}
+
+/** A fetch failure after the request was sent: the connection was reset before the answer. */
+export function connectionReset(): () => Response {
+  return () => {
+    throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) });
+  };
+}

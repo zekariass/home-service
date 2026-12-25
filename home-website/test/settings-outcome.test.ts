@@ -46,3 +46,13 @@ describe("step-up", () => {
     expect(settingsWriteFailure(problem(401), {}).error).toBe("sessionEnded");
   });
 });
+
+describe("the reference in the settings page's address", () => {
+  it("is shown only when it is a reference (booking.yaml Reference)", async () => {
+    const { settingsReference } = await import("@/features/settings/SettingsView");
+    expect(settingsReference("DR-7K3M-9QXC")).toBe("DR-7K3M-9QXC");
+    for (const value of ["dr-7k3m-9qxc", "DR-7K3M-9QXC-1", "DR-7K3M", "<script>", "DR-7K3M-9QX", "", ["DR-7K3M-9QXC"], undefined]) {
+      expect(settingsReference(value)).toBeNull();
+    }
+  });
+});

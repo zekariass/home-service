@@ -27,6 +27,13 @@ export const cookieDefaults = {
   path: "/",
 } as const;
 
+/**
+ * Deletes a cookie: an empty value that expires now, with the same attributes it was set with.
+ * Without Secure, a browser ignores a Set-Cookie for a `__Host-` name (RFC 6265bis), so a plain
+ * `cookies.delete(name)` would leave the session in place.
+ */
+export const expiredCookieOptions = { ...cookieDefaults, maxAge: 0 } as const;
+
 /** A signed-in customer's session, as the website's server holds it. Never sent to the browser. */
 export interface CustomerSession {
   readonly sessionId: string;
@@ -62,8 +69,18 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MARKET = /^[A-Z]{2}$/;
 const DEVICE_ID = /^[A-Za-z0-9._:-]{8,128}$/;
 const E164 = /^\+[1-9][0-9]{7,14}$/;
+/** Token characters (a JWT, identity's opaque refresh token): nothing JSON has to escape. */
+const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
 
-const isString = (value: unknown, max = 4000): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
+/**
+ * The longest tokens a session holds. With every other field at its longest too, the sealed
+ * session stays within MAX_SEALED_LENGTH (lib/session/seal.ts), one browser cookie; test/session-seal
+ * checks it. identity's refresh token is at most 256 characters (identity.yaml).
+ */
+export const REFRESH_TOKEN_MAX_LENGTH = 256;
+export const ACCESS_TOKEN_MAX_LENGTH = 2000;
+
+const isString = (value: unknown, max = 128): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
 const isTime = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 export function parseCustomerSession(raw: unknown): CustomerSession | null {
@@ -78,9 +95,11 @@ export function parseCustomerSession(raw: unknown): CustomerSession | null {
     !MARKET.test(value.market) ||
     !isString(value.deviceId) ||
     !DEVICE_ID.test(value.deviceId) ||
-    !isString(value.refreshToken, 256) ||
+    !isString(value.refreshToken, REFRESH_TOKEN_MAX_LENGTH) ||
+    !TOKEN.test(value.refreshToken) ||
     !isTime(value.refreshTokenExpiresAt) ||
-    !isString(value.accessToken, 3000) ||
+    !isString(value.accessToken, ACCESS_TOKEN_MAX_LENGTH) ||
+    !TOKEN.test(value.accessToken) ||
     !isTime(value.accessTokenExpiresAt)
   ) {
     return null;

@@ -26,7 +26,13 @@ export function settingsStatus(value: unknown): SettingsStatus | null {
   return STATUSES.find((status) => status === value) ?? null;
 }
 
-const REFERENCE = /^[A-Z0-9-]{1,16}$/;
+/** booking.yaml Reference, the pattern of a data request's reference (for example DR-7K3M-9QXC). */
+const REFERENCE = /^[A-Z]{2,4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/;
+
+/** The `reference` query parameter, or null when it is missing or not a reference: it is never shown as given. */
+export function settingsReference(value: unknown): string | null {
+  return typeof value === "string" && REFERENCE.test(value) ? value : null;
+}
 
 function StatusNotice({ locale, status, reference }: { locale: Locale; status: SettingsStatus; reference: string | null }) {
   const t = createTranslator(locale, "websiteAccount");
@@ -39,7 +45,7 @@ function StatusNotice({ locale, status, reference }: { locale: Locale; status: S
     case "request-created":
       return (
         <Notice tone="success" role="status">
-          {t("dataRequests.created", { reference: reference !== null && REFERENCE.test(reference) ? reference : "" })}
+          {t("dataRequests.created", { reference: settingsReference(reference) ?? "" })}
         </Notice>
       );
     case "request-cancelled":

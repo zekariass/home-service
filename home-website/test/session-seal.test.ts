@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { developmentKeyMaterial, sessionKeyMaterial } from "@/lib/session/keys";
-import { importSealKeys, seal, unseal } from "@/lib/session/seal";
-import { openSession, sealSession } from "@/lib/session/cookies";
+import { ACCESS_TOKEN_MAX_LENGTH, openSession, REFRESH_TOKEN_MAX_LENGTH, sealSession } from "@/lib/session/cookies";
+import { importSealKeys, MAX_SEALED_LENGTH, seal, SealedValueTooLongError, unseal } from "@/lib/session/seal";
 
 import { NOW, session } from "./fixtures";
 
@@ -77,5 +77,54 @@ describe("sealed cookies", () => {
     const sealed = await sealSession(development, session);
     const production = await importSealKeys((await sessionKeyMaterial({ HOME_WEBSITE_SESSION_KEYS: key(3) }, false))!);
     expect(await openSession(production, sealed, NOW)).toBeNull();
+  });
+
+  it("writes format 2: the version byte, then the sealing key's ID", async () => {
+    const keys = await importSealKeys([Buffer.alloc(32, 7)]);
+    const bytes = Buffer.from(await seal(keys, "session", { a: 1 }), "base64url");
+    expect(bytes[0]).toBe(2);
+    expect(bytes[1]).toBe(keys.keys[0]!.id);
+  });
+
+  it("opens with the key the ID names, and refuses a value whose key ID was changed", async () => {
+    const rotated = await importSealKeys([Buffer.alloc(32, 2), Buffer.alloc(32, 1)]);
+    expect(rotated.keys[0]!.id).not.toBe(rotated.keys[1]!.id);
+    const sealed = await seal(await importSealKeys([Buffer.alloc(32, 1)]), "session", { a: 1 });
+    expect(await unseal(rotated, "session", sealed)).toEqual({ a: 1 });
+    const bytes = Buffer.from(sealed, "base64url");
+    bytes[1] = rotated.keys[0]!.id;
+    expect(await unseal(rotated, "session", bytes.toString("base64url"))).toBeNull();
+  });
+
+  it("still opens a format 1 value (sealed before the key ID was added)", async () => {
+    const material = Buffer.alloc(32, 1);
+    const key = await crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, ["encrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode("session") }, key, new TextEncoder().encode(JSON.stringify({ a: 1 })));
+    const v1 = Buffer.concat([Buffer.from([1]), Buffer.from(iv), Buffer.from(ciphertext)]).toString("base64url");
+    const rotated = await importSealKeys([Buffer.alloc(32, 2), material]);
+    expect(await unseal(rotated, "session", v1)).toEqual({ a: 1 });
+    expect(await unseal(rotated, "sign-in", v1)).toBeNull();
+  });
+
+  it("fits the longest session it accepts in one cookie", async () => {
+    const keys = await importSealKeys([Buffer.alloc(32, 7)]);
+    const longest = {
+      ...session,
+      deviceId: "d".repeat(128),
+      refreshToken: "r".repeat(REFRESH_TOKEN_MAX_LENGTH),
+      accessToken: "a".repeat(ACCESS_TOKEN_MAX_LENGTH),
+      refreshTokenExpiresAt: Number.MAX_SAFE_INTEGER,
+      accessTokenExpiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    const sealed = await sealSession(keys, longest);
+    expect(sealed.length).toBeLessThanOrEqual(MAX_SEALED_LENGTH);
+    expect(await openSession(keys, sealed, NOW)).toEqual(longest);
+  });
+
+  it("refuses to seal a value too long for a cookie, and to open one", async () => {
+    const keys = await importSealKeys([Buffer.alloc(32, 7)]);
+    await expect(seal(keys, "session", { a: "x".repeat(MAX_SEALED_LENGTH) })).rejects.toBeInstanceOf(SealedValueTooLongError);
+    expect(await unseal(keys, "session", "A".repeat(MAX_SEALED_LENGTH + 1))).toBeNull();
   });
 });

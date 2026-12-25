@@ -26,6 +26,13 @@ export interface ApiProblem {
   readonly retryAfterSeconds: number | null;
   /** The input errors of a 422, or an empty list. */
   readonly errors: readonly InputError[];
+  /**
+   * True when the API may have carried the request out although no usable answer came back: the
+   * call timed out or the connection broke after the request was sent, or a success came back with
+   * a body that could not be read. Absent (false) when the API answered, or was never reached.
+   * A caller that must not repeat a request that took effect (a refresh-token rotation) checks it.
+   */
+  readonly mayHaveTakenEffect?: boolean;
 }
 
 export type ApiResult<T> =
@@ -40,9 +47,18 @@ export const PROBLEM_TYPES = {
   idempotencyKeyReused: "urn:home-service:problem:idempotency-key-reused",
 } as const;
 
+/**
+ * How long one API call may take, sending to the end of the body, before it is abandoned. A page
+ * waits for its calls, so a hanging API must not hang the website. A refresh that times out may
+ * still have rotated the refresh token (lib/session/refresh.ts).
+ */
+export const API_REQUEST_TIMEOUT_MS = 10_000;
+
 export interface ApiConnection {
   readonly baseUrl: string;
   readonly fetch?: typeof fetch;
+  /** API_REQUEST_TIMEOUT_MS unless set (tests). */
+  readonly timeoutMs?: number;
 }
 
 export interface ApiRequest {
@@ -96,6 +112,16 @@ function problemTypeOf(body: unknown): string | null {
 
 const unreachable: ApiProblem = { status: null, type: null, correlationId: null, retryAfterSeconds: null, errors: [] };
 
+/** Connection errors that happen before a request is sent (nothing reached the API). */
+const NOT_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+
+/** Whether a failed fetch may have delivered the request: anything but a known connect failure. */
+export function mayHaveBeenSent(error: unknown): boolean {
+  const cause = typeof error === "object" && error !== null ? (error as { cause?: unknown }).cause : undefined;
+  const code = typeof cause === "object" && cause !== null ? (cause as { code?: unknown }).code : undefined;
+  return !(typeof code === "string" && NOT_SENT.has(code));
+}
+
 /** Calls one API operation. Never throws for an HTTP or network failure: it returns the problem. */
 export async function callApi<T>(connection: ApiConnection, request: ApiRequest): Promise<ApiResult<T>> {
   if (request.market !== null && !MARKET_CODE.test(request.market)) {
@@ -111,6 +137,8 @@ export async function callApi<T>(connection: ApiConnection, request: ApiRequest)
   if (request.body !== undefined) headers["Content-Type"] = "application/json";
 
   const fetchImpl = connection.fetch ?? fetch;
+  // One deadline for the whole call: the answer's headers and its body.
+  const signal = AbortSignal.timeout(connection.timeoutMs ?? API_REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetchImpl(`${connection.baseUrl}${request.path}`, {
@@ -119,10 +147,12 @@ export async function callApi<T>(connection: ApiConnection, request: ApiRequest)
       body: request.body === undefined ? undefined : JSON.stringify(request.body),
       cache: "no-store",
       redirect: "error",
+      signal,
     });
-  } catch {
-    console.warn(`[api] ${request.operation}: the API could not be reached`);
-    return { ok: false, problem: unreachable };
+  } catch (error) {
+    const sent = mayHaveBeenSent(error);
+    console.warn(`[api] ${request.operation}: ${sent ? "no answer (timed out or the connection broke)" : "the API could not be reached"}`);
+    return { ok: false, problem: sent ? { ...unreachable, mayHaveTakenEffect: true } : unreachable };
   }
   const correlationId = correlationIdFrom(response.headers);
   const text = await response.text().catch(() => "");
@@ -151,7 +181,7 @@ export async function callApi<T>(connection: ApiConnection, request: ApiRequest)
   }
   if (response.status !== 204 && body === undefined) {
     console.warn(`[api] ${request.operation}: ${response.status} with an unreadable body (correlation ${correlationId ?? "none"})`);
-    return { ok: false, problem: { ...unreachable, correlationId } };
+    return { ok: false, problem: { ...unreachable, correlationId, mayHaveTakenEffect: true } };
   }
   return { ok: true, status: response.status, data: body as T, correlationId };
 }

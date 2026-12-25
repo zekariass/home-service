@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { cookieDefaults, isLocalPath, parseCustomerSession, parseSignInState, SESSION_COOKIE, sessionFromTokens, SIGN_IN_COOKIE } from "@/lib/session/cookies";
+import {
+  cookieDefaults,
+  expiredCookieOptions,
+  isLocalPath,
+  openSignInState,
+  parseCustomerSession,
+  parseSignInState,
+  sealSignInState,
+  SESSION_COOKIE,
+  sessionFromTokens,
+  SIGN_IN_COOKIE,
+} from "@/lib/session/cookies";
+import { importSealKeys } from "@/lib/session/seal";
 
 import { NOW, session, tokens } from "./fixtures";
 
@@ -11,12 +23,19 @@ describe("session cookie", () => {
     expect(SIGN_IN_COOKIE).toBe("__Host-hs-sign-in");
   });
 
+  it("is deleted with the attributes it was set with (a __Host- cookie needs Secure and Path=/)", () => {
+    expect(expiredCookieOptions).toEqual({ ...cookieDefaults, maxAge: 0 });
+    expect(expiredCookieOptions).toMatchObject({ secure: true, path: "/" });
+  });
+
   it("parses only well-formed sessions", () => {
     expect(parseCustomerSession(session)).toEqual(session);
     expect(parseCustomerSession({ ...session, market: "et" })).toBeNull();
     expect(parseCustomerSession({ ...session, sessionId: "x" })).toBeNull();
     expect(parseCustomerSession({ ...session, accessTokenExpiresAt: "soon" })).toBeNull();
     expect(parseCustomerSession(null)).toBeNull();
+    expect(parseCustomerSession({ ...session, accessToken: 'eyJ.with"quote' })).toBeNull();
+    expect(parseCustomerSession({ ...session, refreshToken: "r".repeat(257) })).toBeNull();
   });
 
   it("builds the session from identity's tokens", () => {
@@ -45,6 +64,24 @@ describe("session cookie", () => {
     expect(parseSignInState({ ...state, next: "https://example.com/" })).toBeNull();
     expect(parseSignInState({ ...state, phoneNumber: "0900000001" })).toBeNull();
     expect(parseSignInState({ ...state, codeLength: 3 })).toBeNull();
+  });
+
+  it("opens the sign-in state only until it expires", async () => {
+    const keys = await importSealKeys([Buffer.alloc(32, 7)]);
+    const state = {
+      challengeId: "01941f6c-7c00-7a3e-9b1d-5f2c8e4a6b10",
+      phoneNumber: "+251900000001",
+      market: "ET",
+      codeLength: 6,
+      expiresAt: NOW + 300_000,
+      resendAvailableAt: NOW + 60_000,
+      next: "/en/account",
+    };
+    const sealed = await sealSignInState(keys, state);
+    expect(await openSignInState(keys, sealed, NOW)).toEqual(state);
+    expect(await openSignInState(keys, sealed, state.expiresAt - 1)).toEqual(state);
+    expect(await openSignInState(keys, sealed, state.expiresAt)).toBeNull();
+    expect(await openSignInState(keys, sealed, state.expiresAt + 60_000)).toBeNull();
   });
 });
 

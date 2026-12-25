@@ -9,6 +9,7 @@ import { MARKET_COOKIE } from "@/lib/market/market";
 import { activeMarkets } from "@/lib/market/server";
 import { cookieDefaults, isLocalPath } from "@/lib/session/cookies";
 import { apiConnection, clearSession, clearSignInState, getSession, signInPath } from "@/lib/session/server";
+import { sameOriginAction } from "@/lib/security/server-action";
 
 const ONE_YEAR = 60 * 60 * 24 * 365;
 
@@ -21,7 +22,7 @@ function localeOf(formData: FormData) {
  * The market switcher, for visitors: remembers an active market. A signed-in customer acts in their
  * account's market, which this never changes.
  */
-export async function selectMarket(formData: FormData): Promise<void> {
+export const selectMarket = sameOriginAction(async function selectMarket(formData: FormData): Promise<void> {
   const locale = localeOf(formData);
   if ((await getSession()) === null) {
     const code = formData.get("market");
@@ -31,10 +32,10 @@ export async function selectMarket(formData: FormData): Promise<void> {
     }
   }
   redirect(`/${locale}`);
-}
+});
 
 /** Signs out: identity revokes the session (its refresh and access tokens), then the cookies go. */
-export async function signOut(formData: FormData): Promise<void> {
+export const signOut = sameOriginAction(async function signOut(formData: FormData): Promise<void> {
   const locale = localeOf(formData);
   const session = await getSession();
   const connection = apiConnection();
@@ -46,15 +47,15 @@ export async function signOut(formData: FormData): Promise<void> {
   await clearSession();
   await clearSignInState();
   redirect(`/${locale}`);
-}
+});
 
 /**
  * After the API refused the session (401: revoked, or signed out elsewhere): drops the cookies and
  * opens sign-in, which returns to the page the customer was on.
  */
-export async function signInAgain(formData: FormData): Promise<void> {
+export const signInAgain = sameOriginAction(async function signInAgain(formData: FormData): Promise<void> {
   const locale = localeOf(formData);
   const returnTo = formData.get("returnTo");
   await clearSession();
   redirect(signInPath(locale, typeof returnTo === "string" && isLocalPath(returnTo) ? returnTo : `/${locale}/account`));
-}
+});

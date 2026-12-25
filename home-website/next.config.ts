@@ -18,6 +18,12 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" },
 ];
 
+/*
+ * HTTPS only, for two years, subdomains included (no preload: that is a separate decision for the
+ * domain owner). Not in `next dev`, which serves plain http on localhost.
+ */
+const strictTransportSecurity = { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" };
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   experimental: {
@@ -26,7 +32,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    const production = process.env.NODE_ENV !== "development";
+    return [{ source: "/:path*", headers: production ? [...securityHeaders, strictTransportSecurity] : securityHeaders }];
   },
 };
 

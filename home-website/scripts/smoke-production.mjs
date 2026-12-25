@@ -1,16 +1,27 @@
 #!/usr/bin/env node
 // CI smoke test (website job, after the build): starts the production build with `next start` and
-// checks over HTTP what unit tests cannot, because only the build decides it:
-// - the development session key stays shut: the server is started with the development flag on and
-//   with the development key itself configured as its key, and must refuse both (sign-in says it
-//   is not set up, and a cookie sealed with that key is not read);
-// - a form post from another site, or without an Origin, is refused (403);
-// - a path without a language is redirected to one, and pages carry their language;
-// - the fonts are the website's own files, never Google's; the security headers are sent.
+// checks over HTTP what unit tests cannot, because only the build decides it. A fake home-service
+// API (obviously fake data only) answers the website's calls. Three servers are started in turn:
+//
+// A. Configured: a random session key (not the development key), HOME_WEBSITE_ORIGIN, the fake API.
+//    - a session sealed with that key opens the account (200, the customer's own page), the header
+//      shows the account, and sign-in offers the phone form: the build did not store "signed out"
+//      or "not set up" for every visitor;
+//    - sign-out revokes the session at identity and deletes the cookie as a browser applies it
+//      (Secure, Path=/, the __Host- name);
+//    - CSRF: a post from another origin, or with none, is refused (403) on every path, static files
+//      included, and runs no action; the same post from the website's origin does run it;
+//    - languages, fonts and the security headers (HSTS included).
+// B. The development key configured as the key, with the development flag on: sign-in is not set
+//    up, and a cookie sealed with that key does not open the account (A proves the same check
+//    passes for a usable key).
+// C. No HOME_WEBSITE_ORIGIN: the server refuses to start.
+//
 // Usage, after `next build`: node home-website/scripts/smoke-production.mjs
-// Exit status 0 when every check passes, 1 otherwise. The server is always stopped.
+// Exit status 0 when every check passes, 1 otherwise. Every server is always stopped.
 import { spawn, spawnSync } from "node:child_process";
 import { webcrypto as crypto } from "node:crypto";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -19,10 +30,15 @@ const appDirectory = fileURLToPath(new URL("..", import.meta.url));
 const require = createRequire(new URL("../package.json", import.meta.url));
 const nextBin = require.resolve("next/dist/bin/next");
 
-// lib/session/keys.ts and lib/session/cookies.ts: the public seed of the development key, and the
-// production cookie name.
+// lib/session/keys.ts, lib/session/seal.ts and lib/session/cookies.ts: the public seed of the
+// development key, the seal format (2) and the production cookie names.
 const DEVELOPMENT_KEY_SEED = "home-website development-only session key: never valid in a production build";
 const SESSION_COOKIE = "__Host-hs-session";
+const SIGN_IN_COOKIE = "__Host-hs-sign-in";
+const encoder = new TextEncoder();
+
+const FAKE_NAME = "Fakename";
+const FAKE_PHONE = "+251900000001";
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -48,24 +64,79 @@ function stop(child) {
   }
 }
 
-async function waitUntilReady(origin, child, output) {
+const children = new Set();
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => (children.forEach(stop), process.exit(1)));
+
+/** Starts `next start` on a free port with the environment `env(origin)` gives. */
+async function startWebsite(env) {
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const output = [];
+  const child = spawn(process.execPath, [nextBin, "start", "--hostname", "127.0.0.1", "--port", String(port)], {
+    cwd: appDirectory,
+    env: { ...process.env, HOME_WEBSITE_SESSION_KEYS: "", HOME_WEBSITE_ORIGIN: "", HOME_WEBSITE_DEVELOPMENT_SESSION_KEY: "", ...env(origin) },
+    detached: process.platform !== "win32",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.add(child);
+  child.stdout.on("data", (chunk) => output.push(String(chunk)));
+  child.stderr.on("data", (chunk) => output.push(String(chunk)));
+  const exited = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+  return { origin, child, output, exited, stop: () => stop(child) };
+}
+
+async function waitUntilReady(website) {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`next start exited with ${child.exitCode}:\n${output.join("")}`);
+    if (website.child.exitCode !== null) throw new Error(`next start exited with ${website.child.exitCode}:\n${website.output.join("")}`);
     try {
-      await fetch(`${origin}/en`, { redirect: "manual" });
+      await fetch(`${website.origin}/en`, { redirect: "manual" });
       return;
     } catch {
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
   }
-  throw new Error(`next start did not answer within 60 s:\n${output.join("")}`);
+  throw new Error(`next start did not answer within 60 s:\n${website.output.join("")}`);
 }
 
-/** A session cookie as lib/session/seal.ts writes it, sealed with the development key. */
-async function sealedWithDevelopmentKey() {
-  const material = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(DEVELOPMENT_KEY_SEED)));
+/** The fake API: just enough for the account, the header and sign-out. Records what was called. */
+async function startFakeApi() {
+  const port = await freePort();
+  const calls = [];
+  const market = { code: "ET", name: "Ethiopia", timeZone: "Africa/Addis_Ababa", defaultCurrency: { code: "ETB" }, languages: [{ code: "am", name: "Amharic" }, { code: "en", name: "English" }] };
+  const profile = { id: "01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f", marketCode: "ET", firstName: FAKE_NAME, lastName: "Testperson", email: null, phoneNumber: FAKE_PHONE, language: "en", calendarDisplay: "GREGORIAN", showLocalTime: false, lockVersion: 1, createdAt: "2026-12-01T00:00:00Z" };
+  const server = createHttpServer((request, response) => {
+    request.resume();
+    request.on("end", () => {
+      const path = new URL(request.url, "http://fake").pathname;
+      calls.push({ method: request.method, path, authorization: request.headers.authorization ?? null });
+      const send = (status, body) => {
+        response.writeHead(status, { "content-type": status >= 400 ? "application/problem+json" : "application/json", "x-correlation-id": "fake-correlation" });
+        response.end(body === undefined ? "" : JSON.stringify(body));
+      };
+      if (path === "/api/v1/markets") return send(200, { items: [market] });
+      if (path.endsWith("/cities")) return send(200, { items: [] });
+      if (path.endsWith("/address-schema")) return send(200, { fields: [] });
+      if (path === "/api/v1/customer/profile") return send(200, profile);
+      if (path === "/api/v1/customer/addresses") return send(200, { items: [] });
+      if (path === "/api/v1/customer/data-requests") return send(200, { items: [] });
+      if (path === "/api/v1/auth/sessions/current" && request.method === "DELETE") return (response.writeHead(204), response.end());
+      send(404, { status: 404 });
+    });
+  });
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return { baseUrl: `http://127.0.0.1:${port}`, calls, close: () => new Promise((resolve) => server.close(resolve)) };
+}
+
+async function keyId(material) {
+  const label = encoder.encode("home-website seal key id\0");
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", Buffer.concat([Buffer.from(label), Buffer.from(material)])))[0];
+}
+
+/** A session cookie as lib/session/seal.ts writes it (format 2), sealed with the given key. */
+async function sealedSession(material) {
   const key = await crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, ["encrypt"]);
+  const header = Buffer.from([2, await keyId(material)]);
   const now = Date.now();
   const payload = {
     sessionId: "01941f6c-8a00-7b2c-8d3e-1a2b3c4d5e6f",
@@ -74,14 +145,45 @@ async function sealedWithDevelopmentKey() {
     deviceId: "smoke-test-device",
     refreshToken: "hsrt_smoke-test",
     refreshTokenExpiresAt: now + 86_400_000,
-    accessToken: "eyJ.smoke-test",
+    accessToken: "eyJ.smoke-test-access",
     accessTokenExpiresAt: now + 600_000,
   };
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = new Uint8Array(
-    await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode("session") }, key, new TextEncoder().encode(JSON.stringify(payload))),
-  );
-  return { material, value: Buffer.concat([Buffer.from([1]), Buffer.from(iv), Buffer.from(ciphertext)]).toString("base64url") };
+  const additionalData = Buffer.concat([Buffer.from(encoder.encode("session")), header]);
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, key, encoder.encode(JSON.stringify(payload))));
+  return Buffer.concat([header, Buffer.from(iv), Buffer.from(ciphertext)]).toString("base64url");
+}
+
+/** A raw HTTP request: the path is sent exactly as given (fetch would resolve "/am/../icons/x"). */
+function rawRequest(origin, { method = "GET", path, headers = {}, body }) {
+  const url = new URL(origin);
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: url.hostname, port: url.port, method, path, headers }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    request.on("error", reject);
+    request.end(body);
+  });
+}
+
+/** A form post's body and content type, as a browser without JavaScript sends a server action. */
+async function actionForm(actionField, values) {
+  const form = new FormData();
+  form.append(actionField, "");
+  for (const [name, value] of Object.entries(values)) form.append(name, value);
+  const encoded = new Response(form);
+  return { body: Buffer.from(await encoded.arrayBuffer()), contentType: encoded.headers.get("content-type") };
+}
+
+/** The `$ACTION_ID_…` field of the form whose HTML contains `marker`. */
+function actionFieldOf(html, marker) {
+  for (const form of html.match(/<form[\s\S]*?<\/form>/g) ?? []) {
+    const field = form.match(/name="(\$ACTION_ID_[0-9a-f]+)"/)?.[1];
+    if (field && form.includes(marker)) return field;
+  }
+  return null;
 }
 
 const failures = [];
@@ -90,67 +192,135 @@ function check(condition, description) {
   if (!condition) failures.push(description);
 }
 
-const developmentCookie = await sealedWithDevelopmentKey();
-const port = await freePort();
-const origin = `http://127.0.0.1:${port}`;
-const output = [];
-const child = spawn(process.execPath, [nextBin, "start", "--hostname", "127.0.0.1", "--port", String(port)], {
-  cwd: appDirectory,
-  env: {
-    ...process.env,
-    HOME_WEBSITE_DEVELOPMENT_SESSION_KEY: "enabled",
-    HOME_WEBSITE_SESSION_KEYS: Buffer.from(developmentCookie.material).toString("base64"),
-    HOME_WEBSITE_DEFAULT_MARKET: "ET",
-    // Nothing listens there: the website must answer without the API.
-    HOME_SERVICE_API_BASE_URL: "http://127.0.0.1:9",
-  },
-  detached: process.platform !== "win32",
-  stdio: ["ignore", "pipe", "pipe"],
-});
-child.stdout.on("data", (chunk) => output.push(String(chunk)));
-child.stderr.on("data", (chunk) => output.push(String(chunk)));
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => (stop(child), process.exit(1)));
+const api = await startFakeApi();
+const sessionKey = crypto.getRandomValues(new Uint8Array(32));
+const developmentKey = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(DEVELOPMENT_KEY_SEED)));
+const common = { HOME_WEBSITE_DEFAULT_MARKET: "ET", HOME_SERVICE_API_BASE_URL: api.baseUrl };
 
 try {
-  await waitUntilReady(origin, child, output);
+  // ---------- A. Configured.
+  const a = await startWebsite((origin) => ({ ...common, HOME_WEBSITE_SESSION_KEYS: Buffer.from(sessionKey).toString("base64url"), HOME_WEBSITE_ORIGIN: origin }));
+  try {
+    await waitUntilReady(a);
+    const { origin } = a;
+    const cookie = `${SESSION_COOKIE}=${await sealedSession(sessionKey)}`;
 
-  // 1. Language in the path.
-  const root = await fetch(`${origin}/`, { redirect: "manual", headers: { "Accept-Language": "am-ET,am;q=0.9" } });
-  check(root.status === 307 && root.headers.get("location")?.endsWith("/am"), `GET / redirects to /am for an Amharic browser (${root.status} ${root.headers.get("location")})`);
-  const english = await fetch(`${origin}/en`, { redirect: "manual" });
-  const englishHtml = await english.text();
-  check(english.status === 200 && englishHtml.includes('<html lang="en"'), `GET /en answers 200 with lang="en" (${english.status})`);
-  const amharic = await (await fetch(`${origin}/am`)).text();
-  check(amharic.includes('<html lang="am"') && /[\u1200-\u137f]/u.test(amharic), 'GET /am has lang="am" and Ethiopic text');
+    // 1. Language in the path.
+    const root = await fetch(`${origin}/`, { redirect: "manual", headers: { "Accept-Language": "am-ET,am;q=0.9" } });
+    check(root.status === 307 && root.headers.get("location")?.endsWith("/am"), `GET / redirects to /am for an Amharic browser (${root.status} ${root.headers.get("location")})`);
+    const english = await fetch(`${origin}/en`, { redirect: "manual" });
+    const englishHtml = await english.text();
+    check(english.status === 200 && englishHtml.includes('<html lang="en"'), `GET /en answers 200 with lang="en" (${english.status})`);
+    const amharic = await (await fetch(`${origin}/am`)).text();
+    check(amharic.includes('<html lang="am"') && /[\u1200-\u137f]/u.test(amharic), 'GET /am has lang="am" and Ethiopic text');
 
-  // 2. Headers and fonts.
-  const csp = english.headers.get("content-security-policy") ?? "";
-  for (const directive of ["frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"]) check(csp.includes(directive), `Content-Security-Policy has ${directive}`);
-  check(english.headers.get("x-frame-options") === "DENY", "X-Frame-Options is DENY");
-  check(english.headers.get("x-content-type-options") === "nosniff", "X-Content-Type-Options is nosniff");
-  check(english.headers.get("referrer-policy") === "no-referrer", "Referrer-Policy is no-referrer");
-  check(!english.headers.has("x-powered-by"), "no X-Powered-By header");
-  check(/\/_next\/static\/media\/[^"]+\.woff2/.test(englishHtml), "the page preloads a font from the website's own files");
-  check(!/fonts\.(googleapis|gstatic)\.com/.test(englishHtml + amharic), "no page refers to Google Fonts");
+    // 2. Headers and fonts.
+    const csp = english.headers.get("content-security-policy") ?? "";
+    for (const directive of ["frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"]) check(csp.includes(directive), `Content-Security-Policy has ${directive}`);
+    check(english.headers.get("x-frame-options") === "DENY", "X-Frame-Options is DENY");
+    check(english.headers.get("x-content-type-options") === "nosniff", "X-Content-Type-Options is nosniff");
+    check(english.headers.get("referrer-policy") === "no-referrer", "Referrer-Policy is no-referrer");
+    check(/^max-age=\d{8,}; includeSubDomains$/.test(english.headers.get("strict-transport-security") ?? ""), `Strict-Transport-Security is sent (${english.headers.get("strict-transport-security")})`);
+    check(!english.headers.has("x-powered-by"), "no X-Powered-By header");
+    check(/\/_next\/static\/media\/[^"]+\.woff2/.test(englishHtml), "the page preloads a font from the website's own files");
+    check(!/fonts\.(googleapis|gstatic)\.com/.test(englishHtml + amharic), "no page refers to Google Fonts");
 
-  // 3. The development key is refused, even when configured as the key.
-  const signIn = await (await fetch(`${origin}/en/sign-in`)).text();
-  check(signIn.includes("Sign-in is not set up on this website yet."), "sign-in is not set up: the development key and flag are refused");
-  check(!signIn.includes('type="tel"'), "sign-in shows no phone form");
-  const account = await fetch(`${origin}/en/account`, { redirect: "manual", headers: { Cookie: `${SESSION_COOKIE}=${developmentCookie.value}` } });
-  const accountHtml = await account.text();
-  check(!accountHtml.includes("Signed in with") && accountHtml.includes("/en/sign-in?next="), "a cookie sealed with the development key is not read: the account sends to sign-in");
+    // 3. A signed-in customer gets their own pages: nothing visitor-dependent was fixed at build time.
+    for (const locale of ["en", "am"]) {
+      const account = await fetch(`${origin}/${locale}/account`, { redirect: "manual", headers: { Cookie: cookie } });
+      const html = await account.text();
+      check(account.status === 200 && html.includes(FAKE_NAME) && !html.includes(`/${locale}/sign-in?next=`), `GET /${locale}/account with a session answers 200 with the customer's own page (${account.status})`);
+      check(!html.includes("hsrt_smoke-test") && !html.includes("eyJ.smoke-test-access"), `GET /${locale}/account shows no token`);
+    }
+    const signedInHome = await (await fetch(`${origin}/en`, { headers: { Cookie: cookie } })).text();
+    check(signedInHome.includes("My account") && !englishHtml.includes("My account"), "the header shows the account to a signed-in customer only");
+    const signedOut = await (await fetch(`${origin}/en/account`, { redirect: "manual" })).text();
+    check(!signedOut.includes(FAKE_NAME) && signedOut.includes("/en/sign-in?next="), "the account without a session sends to sign-in");
+    const signIn = await (await fetch(`${origin}/en/sign-in`)).text();
+    check(signIn.includes('type="tel"') && !signIn.includes("Sign-in is not set up on this website yet."), "sign-in offers the phone form on a configured server");
+    const developmentSealed = await (await fetch(`${origin}/en/account`, { redirect: "manual", headers: { Cookie: `${SESSION_COOKIE}=${await sealedSession(developmentKey)}` } })).text();
+    check(!developmentSealed.includes(FAKE_NAME) && developmentSealed.includes("/en/sign-in?next="), "a cookie sealed with another key does not open the account");
 
-  // 4. CSRF: a post from another site, or with no Origin, is refused before any action runs.
-  const crossSite = await fetch(`${origin}/en/account/settings`, { method: "POST", redirect: "manual", headers: { Origin: "https://evil.example", "Next-Action": "x" }, body: "x" });
-  check(crossSite.status === 403, `a post from another origin is refused (${crossSite.status})`);
-  const noOrigin = await fetch(`${origin}/en/account/settings`, { method: "POST", redirect: "manual", headers: { "Next-Action": "x" }, body: "x" });
-  check(noOrigin.status === 403, `a post without an Origin is refused (${noOrigin.status})`);
+    // 4. CSRF on every path. The market switcher's action (a visitor's) sets hs-market when it runs.
+    const marketAction = actionFieldOf(englishHtml, 'name="market"');
+    check(marketAction !== null, "the home page has the market switcher's form");
+    const marketForm = await actionForm(marketAction ?? "$ACTION_ID_0", { locale: "en", market: "ET" });
+    const post = (path, headers = {}) =>
+      rawRequest(origin, { method: "POST", path, headers: { "Content-Type": marketForm.contentType, "Content-Length": marketForm.body.length, ...headers }, body: marketForm.body });
+    const ran = (response) => String(response.headers["set-cookie"] ?? "").includes("hs-market=");
+    const control = await post("/en", { Origin: origin });
+    check(control.status === 303 && ran(control), `control: the same post from the website's origin runs the action (${control.status})`);
+    const crossSite = await post("/en", { Origin: "https://evil.example" });
+    check(crossSite.status === 403 && !ran(crossSite), `a post from another origin is refused and runs nothing (${crossSite.status})`);
+    for (const path of ["/en", "/en/account/settings", "/icons/x", "/_next/x", "/_next/static/x", "/favicon.ico", "/favicon.icox", "/robots.txt", "/am/../icons/x"]) {
+      const response = await post(path);
+      check(response.status === 403 && !ran(response), `a post without an Origin to ${path} is refused and runs nothing (${response.status})`);
+    }
+
+    // 5. Sign-out: identity revokes the session, and the browser is told to delete the cookie.
+    const settings = await (await fetch(`${origin}/en/account/settings`, { headers: { Cookie: cookie } })).text();
+    const signOutAction = actionFieldOf(settings, "Sign out");
+    check(signOutAction !== null, "the settings page has the sign-out form");
+    const signOutForm = await actionForm(signOutAction ?? "$ACTION_ID_0", { locale: "en" });
+    const before = api.calls.length;
+    const refused = await rawRequest(origin, {
+      method: "POST",
+      path: "/icons/x",
+      headers: { Cookie: `${cookie}; ${SIGN_IN_COOKIE}=x`, "Content-Type": signOutForm.contentType, "Content-Length": signOutForm.body.length },
+      body: signOutForm.body,
+    });
+    check(refused.status === 403 && api.calls.slice(before).every((call) => call.method !== "DELETE"), `sign-out posted to a static path without an Origin is refused, with nothing revoked (${refused.status})`);
+    const signOut = await rawRequest(origin, {
+      method: "POST",
+      path: "/en/account/settings",
+      headers: { Origin: origin, Cookie: `${cookie}; ${SIGN_IN_COOKIE}=x`, "Content-Type": signOutForm.contentType, "Content-Length": signOutForm.body.length },
+      body: signOutForm.body,
+    });
+    const deletions = [].concat(signOut.headers["set-cookie"] ?? []);
+    const deleted = (name) => deletions.some((line) => line.startsWith(`${name}=;`) && /;\s*Max-Age=0/i.test(line) && /;\s*Secure/i.test(line) && /;\s*Path=\//i.test(line));
+    check(signOut.status === 303, `sign-out redirects (${signOut.status})`);
+    check(deleted(SESSION_COOKIE) && deleted(SIGN_IN_COOKIE), "sign-out deletes both __Host- cookies with Secure and Path=/, as a browser requires");
+    check(
+      api.calls.some((call) => call.method === "DELETE" && call.path === "/api/v1/auth/sessions/current" && call.authorization === "Bearer eyJ.smoke-test-access"),
+      "sign-out revokes the session at identity",
+    );
+  } finally {
+    a.stop();
+  }
+
+  // ---------- B. The development key and flag on a production build.
+  const b = await startWebsite((origin) => ({
+    ...common,
+    HOME_WEBSITE_DEVELOPMENT_SESSION_KEY: "enabled",
+    HOME_WEBSITE_SESSION_KEYS: Buffer.from(developmentKey).toString("base64"),
+    HOME_WEBSITE_ORIGIN: origin,
+  }));
+  try {
+    await waitUntilReady(b);
+    const signIn = await (await fetch(`${b.origin}/en/sign-in`)).text();
+    check(signIn.includes("Sign-in is not set up on this website yet.") && !signIn.includes('type="tel"'), "development key configured: sign-in is not set up");
+    const account = await fetch(`${b.origin}/en/account`, { redirect: "manual", headers: { Cookie: `${SESSION_COOKIE}=${await sealedSession(developmentKey)}` } });
+    const html = await account.text();
+    check(!html.includes(FAKE_NAME) && html.includes("/en/sign-in?next="), "development key configured: a cookie sealed with it does not open the account");
+  } finally {
+    b.stop();
+  }
+
+  // ---------- C. No HOME_WEBSITE_ORIGIN.
+  const c = await startWebsite(() => ({ ...common, HOME_WEBSITE_SESSION_KEYS: Buffer.from(sessionKey).toString("base64url") }));
+  try {
+    const code = await Promise.race([c.exited, new Promise((resolve) => setTimeout(() => resolve("still running"), 30_000))]);
+    check(code !== "still running" && code !== 0, `without HOME_WEBSITE_ORIGIN the server refuses to start (exit ${code})`);
+    check(c.output.join("").includes("HOME_WEBSITE_ORIGIN is required"), "and says why");
+  } finally {
+    c.stop();
+  }
 } catch (error) {
   failures.push(String(error?.stack ?? error));
   console.error(error);
 } finally {
-  stop(child);
+  children.forEach(stop);
+  await api.close();
 }
 
 if (failures.length > 0) {

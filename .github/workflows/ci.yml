@@ -89,11 +89,15 @@ jobs:
         id: build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build -w home-website
-      - name: Production smoke test
-        # next start on a free port: the development session key is refused, cross-site posts get
-        # 403, pages carry their language, fonts are self-hosted, and the security headers are sent.
+      - name: No account page prerendered as a redirect
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 3
+        run: node home-website/scripts/check-prerendered-routes.mjs
+      - name: Production smoke test
+        # next start against a fake API: a sealed session opens the account, sign-out deletes the
+        # __Host- cookies, posts without the website's origin get 403 on every path, the development
+        # key is refused, a server without HOME_WEBSITE_ORIGIN does not start, and the headers are sent.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 4
         run: node home-website/scripts/smoke-production.mjs
       - name: Navigation registry is append-only
         if: ${{ !cancelled() }}
