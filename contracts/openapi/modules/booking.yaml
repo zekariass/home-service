@@ -1,8 +1,10 @@
 # Contract of the booking module: requests, offers and their versions, acceptance (Design §6.2,
 # §5.3, §8.5, §15.7; Plan P1.A0-C). Owned by the booking module. P1.A1 implements the customer
-# operations and staff review and the offer builder; the staff on-behalf operations
-# (createRequestOnBehalf, searchAdminRequests, updateAdminRequest, submitRequestOnBehalf,
-# withdrawRequestOnBehalf) stay `x-implementation: planned` until P1.A1b implements them.
+# operations and staff review and the offer builder; P1.A1b the staff on-behalf operations
+# updateAdminRequest, submitRequestOnBehalf and withdrawRequestOnBehalf. createRequestOnBehalf and
+# searchAdminRequests stay `x-implementation: planned`: they need a published way to check that a
+# customer account exists in the market, and to find one by phone number, which no module offers
+# yet (identity follow-up).
 #
 # Two audiences, separated by path and by schema:
 # - /api/v1/requests and /api/v1/offers: the signed-in CUSTOMER (website, app, payment-link web
@@ -846,7 +848,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     patch:
       operationId: updateAdminRequest
-      x-implementation: planned
       tags: [booking]
       summary: Change a request's details (staff)
       description: >-
@@ -858,16 +859,32 @@ paths:
         refusal). Allowed while the request is DRAFT,
         SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED (409 otherwise). Once the request is
         submitted, `reason` is required (400 without it) and kept in the request's history.
+        A change is not a status transition, so its history is the AuditLog: every change records
+        an entry `booking.request.changed-on-behalf` with the staff user, the request's status, the
+        names of the fields and questions changed (never their values) and the `reason`.
+        A submitted request stays complete: the parts a change touches (answers, address, preferred
+        schedule, and the schedule's fit to a new model) are checked again as at submission (422),
+        and a new address has its coverage zone resolved again. A `reason` or `customerNotes` with a
+        NUL character (U+0000) is refused with 422 `invalid` at `/reason` or `/customerNotes`.
         Changing a request never changes a sent offer version: price, scope or schedule changes
         reach the customer as a revised offer. Safeguarding answers in the response follow
         AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400
         without the header).
+        OPEN-QUESTION (P1.A1b, Q-A1b-3, https://github.com/zekariass/home-service/issues/72): a `RecipientCustomer` must name a customer account of the
+        market, and no module publishes a way to check that one exists. Placeholder: it is refused
+        with 422 `not_supported` at `/recipient/type`; a `RecipientContact` is accepted.
+        OPEN-QUESTION (P1.A1b, Q-A1b-1, Q-A1b-2, https://github.com/zekariass/home-service/issues/72): how staff confirm that a caller is the customer,
+        and whether the customer is told that staff changed their request, are not designed.
+        Placeholder: no verification step (the staff user is the recorded actor), and no
+        notification.
         OPEN-QUESTION (P1.A0-C, Q18): what an operator without `booking.view-safeguarding-details`
         may do with safeguarding answers is not settled (Design §12.2). (a) Recording a
         safeguarding answer the customer gives on the phone, without seeing the current one.
         Placeholder: no (403). (b) A change that would hide a `child_or_elderly` question through
         its `showIf` condition (changing the answer it depends on), which would leave its answer
-        invalid or dropped. Placeholder: 403, as for naming it. (c) Whether Admin may show that a
+        invalid or dropped. Placeholder: 403, as for naming it; P1.A1b (https://github.com/zekariass/home-service/issues/72) refuses every change of a
+        question such a question's `showIf` depends on, directly or through another condition, even
+        one that would keep it shown, because telling the two apart needs the answers. (c) Whether Admin may show that a
         safeguarding answer exists without showing it. Placeholder: no; `withheldQuestions` lists
         every such question of the form version, answered or not, so the list, the 403s and the
         422 pointers reveal nothing about the answers. The cost is that an operator cannot tell an
@@ -916,15 +933,16 @@ paths:
       - $ref: '#/components/parameters/RequestId'
     post:
       operationId: submitRequestOnBehalf
-      x-implementation: planned
       tags: [booking]
       summary: Submit a request started on behalf of a customer (staff)
       description: >-
         DRAFT to SUBMITTED for a request staff started (`createRequestOnBehalf`), with the same
         completeness checks as the customer's submission (422). A customer's own draft is submitted
-        only by the customer (409, Q2). Safeguarding answers in the response follow AdminAnsweredForm.
-        Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the
-        header).
+        only by the customer (409, Q2, whatever the draft holds). The submission is recorded in the
+        request's history with the staff user as actor, and in the AuditLog
+        (`booking.request.submitted-on-behalf`). Safeguarding answers in the response follow
+        AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400
+        without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1116,14 +1134,16 @@ paths:
       - $ref: '#/components/parameters/RequestId'
     post:
       operationId: withdrawRequestOnBehalf
-      x-implementation: planned
       tags: [booking]
       summary: Withdraw a request at the customer's wish (staff)
       description: >-
         The customer asked by phone to withdraw: the same transition as `withdrawMyRequest`,
-        recorded with the staff user as actor and the internal reason. Safeguarding answers in the
-        response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by
-        `X-Market` (400 without the header).
+        recorded with the staff user as actor and the internal reason, and in the AuditLog
+        (`booking.request.withdrawn-on-behalf`). A reason with a NUL character (U+0000) is refused
+        with 400. Safeguarding answers in the response follow AdminAnsweredForm. Staff:
+        `booking.manage-requests` in the market named by `X-Market` (400 without the header).
+        OPEN-QUESTION (P1.A1b, Q-A1b-1, https://github.com/zekariass/home-service/issues/72): how staff confirm that the caller is the customer is not
+        designed; see `updateAdminRequest`.
       security:
         - bearerAuth: []
       parameters:
