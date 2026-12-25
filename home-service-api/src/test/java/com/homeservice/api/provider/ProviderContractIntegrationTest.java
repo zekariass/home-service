@@ -67,6 +67,14 @@ class ProviderContractIntegrationTest {
 
 	static final String DOCUMENT = DOCUMENTS + "/{documentId}";
 
+	static final String AVAILABILITY = PROVIDER + "/availability";
+
+	static final String LEAVE_QUEUE = "/api/v1/admin/provider-leave-requests";
+
+	static final String LEAVE_DECISION = LEAVE_QUEUE + "/{leaveRequestId}";
+
+	static final String MY = "/api/v1/provider";
+
 	static final ZoneId ADDIS_ABABA = ZoneId.of("Africa/Addis_Ababa");
 
 	static final String[] ALL_PERMISSIONS = { "provider.view-providers", "provider.manage-providers",
@@ -242,6 +250,8 @@ class ProviderContractIntegrationTest {
 
 		call(HttpMethod.PATCH, PROVIDER, path, Map.of("lockVersion", version(id), "firstName", "Delta"), this.admin,
 				200);
+		// A field left out is unchanged: the home location is still there.
+		call(HttpMethod.GET, PROVIDER + "/home-location", path + "/home-location", null, this.admin, 200);
 		call(HttpMethod.PATCH, PROVIDER, path, Map.of("lockVersion", 0, "firstName", "Echo"), this.admin, 409);
 		call(HttpMethod.PATCH, PROVIDER, path, Map.of("firstName", "Echo"), this.admin, 400);
 		call(HttpMethod.PATCH, PROVIDER, path,
@@ -383,11 +393,260 @@ class ProviderContractIntegrationTest {
 				409);
 	}
 
+	@Test
+	void availabilityMatchesTheContract() {
+		UUID id = this.fixtures.active().id();
+		String path = PROVIDERS + "/" + id + "/availability";
+		String unknown = PROVIDERS + "/" + UuidV7.next() + "/availability";
+		LocalDate monday = nextMonday();
+
+		Map<String, Object> none = call(HttpMethod.GET, AVAILABILITY, path, null, this.viewer, 200).json();
+		assertThat(none.get("lockVersion")).isEqualTo(0);
+		assertThat(none).doesNotContainKey("updatedBy");
+		call(HttpMethod.GET, AVAILABILITY, path, null, this.other, 403);
+		call(HttpMethod.GET, AVAILABILITY, unknown, null, this.admin, 404);
+
+		String weekly = AVAILABILITY + "/weekly-pattern";
+		Map<String, Object> pattern = Map.of("lockVersion", 0, "slots",
+				List.of(slot("MONDAY", "08:00", "12:00"), slot("MONDAY", "13:00", "17:00")));
+		call(HttpMethod.PUT, weekly, path + "/weekly-pattern", pattern, this.viewer, 403);
+		Map<String, Object> replaced = call(HttpMethod.PUT, weekly, path + "/weekly-pattern", pattern, this.admin, 200)
+			.json();
+		assertThat(replaced.get("lockVersion")).isEqualTo(1);
+		assertThat(replaced.get("updatedBy")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.MAP)
+			.containsEntry("type", "STAFF")
+			.containsKey("staffId");
+		call(HttpMethod.PUT, weekly, path + "/weekly-pattern", pattern, this.admin, 409);
+		call(HttpMethod.PUT, weekly, path + "/weekly-pattern",
+				Map.of("lockVersion", 1, "slots", List.of(slot("MONDAY", "08:00", "12:00"), slot("MONDAY", "11:00", "13:00"))),
+				this.admin, 422);
+		call(HttpMethod.PUT, weekly, path + "/weekly-pattern",
+				Map.of("lockVersion", 1, "slots", List.of(slot("MONDAY", "12:00", "08:00"))), this.admin, 400);
+		call(HttpMethod.PUT, weekly, path + "/weekly-pattern",
+				Map.of("lockVersion", 1, "slots", List.of(slot("MONDAY", "24:00", "25:00"))), this.admin, 400);
+		call(HttpMethod.PUT, weekly, unknown + "/weekly-pattern", pattern, this.admin, 404);
+
+		String exceptions = AVAILABILITY + "/exceptions";
+		call(HttpMethod.POST, exceptions, path + "/exceptions",
+				Map.of("lockVersion", 1, "date", monday.toString(), "kind", "CHANGED_HOURS"), this.admin, 400);
+		call(HttpMethod.POST, exceptions, path + "/exceptions", Map.of("lockVersion", 1, "date", monday.toString(),
+				"kind", "DAY_OFF", "slots", List.of(Map.of("startTime", "08:00", "endTime", "09:00"))), this.admin, 400);
+		call(HttpMethod.POST, exceptions, path + "/exceptions",
+				Map.of("lockVersion", 1, "date", today().minusDays(1).toString(), "kind", "DAY_OFF"), this.admin, 422);
+		Map<String, Object> changed = call(HttpMethod.POST, exceptions, path + "/exceptions",
+				Map.of("lockVersion", 1, "date", monday.toString(), "kind", "CHANGED_HOURS", "slots",
+						List.of(Map.of("startTime", "14:00", "endTime", "16:00"))),
+				this.admin, 201)
+			.json();
+		call(HttpMethod.POST, exceptions, path + "/exceptions",
+				Map.of("lockVersion", 2, "date", monday.toString(), "kind", "DAY_OFF"), this.admin, 422);
+		@SuppressWarnings("unchecked")
+		String exceptionId = (String) ((List<Map<String, Object>>) changed.get("exceptions")).getFirst().get("id");
+
+		String calendar = AVAILABILITY + "/calendar";
+		Map<String, Object> week = call(HttpMethod.GET, calendar,
+				path + "/calendar?from=" + monday + "&to=" + monday.plusDays(6), null, this.viewer, 200)
+			.json();
+		assertThat((List<?>) week.get("days")).hasSize(7);
+		call(HttpMethod.GET, calendar, path + "/calendar?from=" + monday + "&to=" + monday.plusDays(34), null, this.admin,
+				200);
+		call(HttpMethod.GET, calendar, path + "/calendar?from=" + monday + "&to=" + monday.plusDays(35), null, this.admin,
+				400);
+		call(HttpMethod.GET, calendar, path + "/calendar?from=" + monday + "&to=" + monday.minusDays(1), null, this.admin,
+				400);
+		call(HttpMethod.GET, calendar, path + "/calendar?from=" + monday, null, this.admin, 400);
+		call(HttpMethod.GET, calendar, unknown + "/calendar?from=" + monday + "&to=" + monday, null, this.admin, 404);
+
+		String exception = exceptions + "/{exceptionId}";
+		call(HttpMethod.DELETE, exception, path + "/exceptions/" + exceptionId + "?lockVersion=1", null, this.admin, 409);
+		call(HttpMethod.DELETE, exception, path + "/exceptions/" + exceptionId, null, this.admin, 400);
+		call(HttpMethod.DELETE, exception, path + "/exceptions/" + UuidV7.next() + "?lockVersion=2", null, this.admin, 404);
+		call(HttpMethod.DELETE, exception, path + "/exceptions/" + exceptionId + "?lockVersion=2", null, this.viewer, 403);
+		Map<String, Object> removed = call(HttpMethod.DELETE, exception,
+				path + "/exceptions/" + exceptionId + "?lockVersion=2", null, this.admin, 200)
+			.json();
+		assertThat((List<?>) removed.get("exceptions")).isEmpty();
+	}
+
+	@Test
+	void leaveMatchesTheContract() {
+		UUID id = this.fixtures.active().id();
+		String leave = PROVIDER + "/leave-requests";
+		String path = PROVIDERS + "/" + id + "/leave-requests";
+		LocalDate monday = nextMonday();
+		Map<String, Object> input = Map.of("startsOn", monday.toString(), "endsOn", monday.plusDays(2).toString(),
+				"note", "Test note");
+
+		call(HttpMethod.POST, leave, path, input, this.viewer, 403);
+		call(HttpMethod.POST, leave, path, Map.of("startsOn", monday.toString()), this.admin, 400);
+		call(HttpMethod.POST, leave, PROVIDERS + "/" + UuidV7.next() + "/leave-requests", input, this.admin, 404);
+		Map<String, Object> requested = call(HttpMethod.POST, leave, path, input, this.admin, 201).json();
+		assertThat(requested.get("status")).isEqualTo("REQUESTED");
+		call(HttpMethod.POST, leave, path, input, this.admin, 422);
+		String applicant = PROVIDERS + "/" + this.fixtures.applicant().id() + "/leave-requests";
+		call(HttpMethod.POST, leave, applicant, input, this.admin, 409);
+
+		call(HttpMethod.GET, leave, path, null, this.viewer, 200);
+		call(HttpMethod.GET, leave, path + "?status=REQUESTED&status=APPROVED&limit=1", null, this.viewer, 200);
+		call(HttpMethod.GET, leave, path + "?cursor=not-a-cursor", null, this.viewer, 400);
+		call(HttpMethod.GET, LEAVE_QUEUE, LEAVE_QUEUE, null, this.viewer, 200);
+		call(HttpMethod.GET, LEAVE_QUEUE, LEAVE_QUEUE + "?status=NOT_A_STATUS", null, this.viewer, 400);
+		call(HttpMethod.GET, LEAVE_QUEUE, LEAVE_QUEUE, null, this.other, 403);
+
+		String requestId = (String) requested.get("id");
+		String decision = LEAVE_QUEUE + "/" + requestId;
+		call(HttpMethod.POST, LEAVE_DECISION + "/decline", decision + "/decline", Map.of("lockVersion", 0), this.admin,
+				400);
+		call(HttpMethod.POST, LEAVE_DECISION + "/approval", decision + "/approval", Map.of("lockVersion", 0),
+				this.viewer, 403);
+		call(HttpMethod.POST, LEAVE_DECISION + "/approval", LEAVE_QUEUE + "/" + UuidV7.next() + "/approval",
+				Map.of("lockVersion", 0), this.admin, 404);
+		Map<String, Object> approved = call(HttpMethod.POST, LEAVE_DECISION + "/approval", decision + "/approval",
+				Map.of("lockVersion", 0, "note", "Test note", "messageToProvider", "Test message"), this.admin, 200)
+			.json();
+		assertThat(approved.get("status")).isEqualTo("APPROVED");
+		call(HttpMethod.POST, LEAVE_DECISION + "/approval", decision + "/approval", Map.of("lockVersion", 0), this.admin,
+				409);
+		call(HttpMethod.POST, LEAVE_DECISION + "/decline", decision + "/decline",
+				Map.of("lockVersion", approved.get("lockVersion"), "messageToProvider", "Test message"), this.admin, 409);
+		Map<String, Object> cancelled = call(HttpMethod.POST, LEAVE_DECISION + "/cancellation",
+				decision + "/cancellation", Map.of("lockVersion", approved.get("lockVersion")), this.admin, 200)
+			.json();
+		assertThat(cancelled.get("status")).isEqualTo("CANCELLED");
+
+		Map<String, Object> second = call(HttpMethod.POST, leave, path, input, this.admin, 201).json();
+		Map<String, Object> declined = call(HttpMethod.POST, LEAVE_DECISION + "/decline",
+				LEAVE_QUEUE + "/" + second.get("id") + "/decline",
+				Map.of("lockVersion", 0, "messageToProvider", "Test message"), this.admin, 200)
+			.json();
+		assertThat(declined.get("status")).isEqualTo("DECLINED");
+	}
+
+	@Test
+	void theProviderAppMatchesTheContract() throws Exception {
+		UUID record = this.fixtures.active().id();
+		String phone = ProviderFixtures.fakePhoneNumber();
+		String provider = accountToken(phone, "PROVIDER");
+		String customer = accountToken(ProviderFixtures.fakePhoneNumber(), "CUSTOMER");
+
+		// Before the account is linked to a record, there is none to show.
+		call(HttpMethod.GET, MY + "/profile", MY + "/profile", null, provider, 404);
+		call(HttpMethod.GET, MY + "/profile", MY + "/profile", null, customer, 403);
+		call(HttpMethod.GET, MY + "/profile", MY + "/profile", null, this.admin, 403);
+		call(HttpMethod.GET, MY + "/profile", MY + "/profile", null, null, 401);
+		this.fixtures.jdbc.sql("update providers set account_id = :account where id = :id")
+			.param("account", UUID.fromString((String) this.api.me(provider).json().get("id")))
+			.param("id", record)
+			.update();
+
+		IdentityApi.Answer profile = call(HttpMethod.GET, MY + "/profile", MY + "/profile", null, provider, 200);
+		assertThat(profile.headers().getCacheControl()).isEqualTo("no-store");
+		assertThat(profile.json().get("id")).isEqualTo(record.toString());
+		assertThat(profile.json()).doesNotContainKeys("homeLocation", "statusReason", "stages");
+		call(HttpMethod.GET, MY + "/profile", MY + "/profile", null, "UG", provider, 403);
+		long version = ((Number) profile.json().get("lockVersion")).longValue();
+		call(HttpMethod.PATCH, MY + "/profile", MY + "/profile", Map.of("lockVersion", version, "firstName", "Golf"),
+				provider, 409);
+		call(HttpMethod.PATCH, MY + "/profile", MY + "/profile",
+				Map.of("lockVersion", version, "preferredZoneIds", List.of(UuidV7.next().toString())), provider, 422);
+		call(HttpMethod.PATCH, MY + "/profile", MY + "/profile", Map.of("languages", List.of("en")), provider, 400);
+		Map<String, Object> changed = call(HttpMethod.PATCH, MY + "/profile", MY + "/profile",
+				Map.of("lockVersion", version, "languages", List.of("am", "en")), provider, 200)
+			.json();
+		assertThat(changed.get("languages")).isEqualTo(List.of("am", "en"));
+		call(HttpMethod.PATCH, MY + "/profile", MY + "/profile", Map.of("lockVersion", version, "languages",
+				List.of("am")), provider, 409);
+
+		// Documents
+		String documents = MY + "/documents";
+		call(HttpMethod.POST, documents, documents, Map.of("kind", "IDENTITY_DOCUMENT"), provider, 400);
+		call(HttpMethod.POST, documents, documents, Map.of("kind", "IDENTITY_DOCUMENT", "idTypeCode", "NOT_A_TYPE"),
+				provider, 422);
+		Map<String, Object> created = call(HttpMethod.POST, documents, documents,
+				Map.of("kind", "IDENTITY_DOCUMENT", "idTypeCode", "FAYDA", "documentNumber", "TEST-0002"), provider, 201)
+			.json();
+		assertThat(created).doesNotContainKeys("documentNumber", "createdBy", "reviewNote");
+		String documentId = (String) created.get("id");
+		String document = documents + "/{documentId}";
+		ensureBucket();
+		IdentityApi.Answer slot = call(HttpMethod.POST, document + "/files", documents + "/" + documentId + "/files",
+				Map.of("contentType", "application/pdf", "sizeBytes", 1024, "sha256", "0".repeat(64)), provider, 201);
+		assertThat(slot.headers().getCacheControl()).isEqualTo("no-store");
+		call(HttpMethod.POST, document + "/files", documents + "/" + documentId + "/files",
+				Map.of("contentType", "text/html", "sizeBytes", 10, "sha256", "0".repeat(64)), provider, 400);
+		call(HttpMethod.POST, document + "/files/{fileId}/completion",
+				documents + "/" + documentId + "/files/" + UuidV7.next() + "/completion", null, provider, 404);
+		call(HttpMethod.POST, document + "/submission", documents + "/" + documentId + "/submission",
+				Map.of("lockVersion", created.get("lockVersion")), provider, 422);
+		call(HttpMethod.GET, documents, documents, null, provider, 200);
+		Map<String, Object> withdrawn = call(HttpMethod.POST, document + "/withdrawal",
+				documents + "/" + documentId + "/withdrawal", Map.of("lockVersion", created.get("lockVersion")), provider,
+				200)
+			.json();
+		assertThat(withdrawn.get("status")).isEqualTo("WITHDRAWN");
+		// Another provider's document is not found.
+		UUID theirs = this.fixtures.document(ProviderDocumentKind.HEALTH_CERTIFICATE, this.fixtures.applicant().id(), null)
+			.id();
+		call(HttpMethod.POST, document + "/withdrawal", documents + "/" + theirs + "/withdrawal",
+				Map.of("lockVersion", 0), provider, 404);
+
+		// Availability
+		String availability = MY + "/availability";
+		call(HttpMethod.GET, availability, availability, null, provider, 200);
+		call(HttpMethod.GET, availability, availability, null, customer, 403);
+		Map<String, Object> pattern = call(HttpMethod.PUT, availability + "/weekly-pattern",
+				availability + "/weekly-pattern",
+				Map.of("lockVersion", 0, "slots", List.of(slot("TUESDAY", "08:00", "12:00"))), provider, 200)
+			.json();
+		assertThat(pattern).doesNotContainKeys("providerId", "updatedBy");
+		call(HttpMethod.PUT, availability + "/weekly-pattern", availability + "/weekly-pattern",
+				Map.of("lockVersion", 0, "slots", List.of()), provider, 409);
+		LocalDate monday = nextMonday();
+		Map<String, Object> withException = call(HttpMethod.POST, availability + "/exceptions",
+				availability + "/exceptions", Map.of("lockVersion", 1, "date", monday.toString(), "kind", "DAY_OFF"),
+				provider, 201)
+			.json();
+		call(HttpMethod.POST, availability + "/exceptions", availability + "/exceptions",
+				Map.of("lockVersion", 2, "date", monday.toString(), "kind", "DAY_OFF"), provider, 422);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> exception = ((List<Map<String, Object>>) withException.get("exceptions")).getFirst();
+		assertThat(exception).doesNotContainKeys("createdBy", "createdAt");
+		String myException = availability + "/exceptions/{exceptionId}";
+		call(HttpMethod.DELETE, myException, availability + "/exceptions/" + exception.get("id") + "?lockVersion=1",
+				null, provider, 409);
+		call(HttpMethod.DELETE, myException, availability + "/exceptions/" + UuidV7.next() + "?lockVersion=2", null,
+				provider, 404);
+		call(HttpMethod.DELETE, myException, availability + "/exceptions/" + exception.get("id") + "?lockVersion=2",
+				null, provider, 200);
+
+		// Leave
+		String leave = MY + "/leave-requests";
+		Map<String, Object> input = Map.of("startsOn", monday.toString(), "endsOn", monday.plusDays(1).toString());
+		call(HttpMethod.POST, leave, leave, Map.of("startsOn", monday.toString()), provider, 400);
+		Map<String, Object> mine = call(HttpMethod.POST, leave, leave, input, provider, 201).json();
+		assertThat(mine).doesNotContainKeys("providerId", "requestedBy", "decisionNote");
+		call(HttpMethod.POST, leave, leave, input, provider, 422);
+		call(HttpMethod.GET, leave, leave, null, provider, 200);
+		call(HttpMethod.GET, leave, leave + "?limit=101", null, provider, 400);
+		String cancellation = leave + "/{leaveRequestId}/cancellation";
+		LeaveRequestView theirLeave = this.fixtures.leaveRequest(this.fixtures.active().id(), monday, monday);
+		call(HttpMethod.POST, cancellation, leave + "/" + theirLeave.id() + "/cancellation", Map.of("lockVersion", 0),
+				provider, 404);
+		call(HttpMethod.POST, cancellation, leave + "/" + mine.get("id") + "/cancellation", Map.of("lockVersion", 1),
+				provider, 409);
+		Map<String, Object> cancelled = call(HttpMethod.POST, cancellation, leave + "/" + mine.get("id") + "/cancellation",
+				Map.of("lockVersion", 0), provider, 200)
+			.json();
+		assertThat(cancelled.get("status")).isEqualTo("CANCELLED");
+		call(HttpMethod.POST, cancellation, leave + "/" + mine.get("id") + "/cancellation",
+				Map.of("lockVersion", cancelled.get("lockVersion")), provider, 409);
+	}
+
 	@TestFactory
 	Stream<DynamicTest> documentedExamplesMatchTheirSchemas() {
 		List<DynamicTest> tests = new ArrayList<>();
 		this.contract.pathItems().forEach((path, item) -> {
-			if (!path.startsWith("/api/v1/admin/provider")) {
+			if (!path.startsWith("/api/v1/admin/provider") && !path.startsWith(MY + "/")) {
 				return;
 			}
 			for (String method : item.node().keySet()) {
@@ -429,6 +688,24 @@ class ProviderContractIntegrationTest {
 	}
 
 	// --- Helpers ---
+
+	private static Map<String, Object> slot(String day, String startTime, String endTime) {
+		return Map.of("day", day, "startTime", startTime, "endTime", endTime);
+	}
+
+	/** The first Monday after today in Addis Ababa: always in the future, whenever the tests run. */
+	private LocalDate nextMonday() {
+		return today().with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY));
+	}
+
+	/** Signs a customer or provider in with a phone OTP, as the apps do. */
+	private String accountToken(String phone, String accountType) {
+		IdentityApi.Answer challenge = this.api.requestCode(phone, accountType);
+		String code = this.identity.sms().codeFor(UUID.fromString(challenge.string("challengeId"))).orElseThrow();
+		IdentityApi.Answer signedIn = this.api.verifyCode(challenge.string("challengeId"), code, "test-device-provider");
+		assertThat(signedIn.status()).as(signedIn.body()).isEqualTo(200);
+		return signedIn.string("accessToken");
+	}
 
 	private IdentityApi.Answer createApplicant() {
 		IdentityApi.Answer created = call(HttpMethod.POST, PROVIDERS, PROVIDERS,

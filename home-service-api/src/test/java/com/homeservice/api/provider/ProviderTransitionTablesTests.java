@@ -18,7 +18,7 @@ import com.homeservice.api.shared.statemachine.TransitionRejectedException;
 import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
 
 /**
- * The provider module's three transition tables on their own (no database).
+ * The provider module's four transition tables on their own (no database).
  * {@code ProviderTransitionTablesIntegrationTest} runs the same generated tests through the
  * module's services.
  */
@@ -117,6 +117,37 @@ class ProviderTransitionTablesTests {
 	};
 
 	/** Staff actors carry a staff ID, as the services require. */
+	static final TransitionTableTestFactory.Fixtures<LeaveRequestStatus, LeaveLifecycle.Event, LeaveLifecycle.Context> LEAVE_FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+
+		@Override
+		public LeaveLifecycle.Context passingContext(
+				Transition<LeaveRequestStatus, LeaveLifecycle.Event, LeaveLifecycle.Context> row) {
+			return LeaveLifecycle.Context.READY;
+		}
+
+		@Override
+		public Optional<LeaveLifecycle.Context> failingContext(
+				Transition<LeaveRequestStatus, LeaveLifecycle.Event, LeaveLifecycle.Context> row) {
+			return switch (row.guard().name()) {
+				case "leave-start-not-passed" -> Optional.of(new LeaveLifecycle.Context(false, false, true));
+				case "leave-not-started" -> Optional.of(new LeaveLifecycle.Context(true, false, true));
+				case "leave-not-ended" -> Optional.of(new LeaveLifecycle.Context(false, false, false));
+				default -> Optional.empty();
+			};
+		}
+
+		@Override
+		public LeaveLifecycle.Context anyContext(LeaveRequestStatus state, LeaveLifecycle.Event event) {
+			return LeaveLifecycle.Context.READY;
+		}
+
+		@Override
+		public Actor actor(ActorType type) {
+			return staffAsFixtureStaff(type);
+		}
+
+	};
+
 	static Actor staffAsFixtureStaff(ActorType type) {
 		return (type == ActorType.STAFF) ? ProviderFixtures.STAFF : new Actor(type, "test-" + type.name().toLowerCase(java.util.Locale.ROOT));
 	}
@@ -136,6 +167,11 @@ class ProviderTransitionTablesTests {
 		return TransitionTableTestFactory.forTable(DocumentLifecycle.TABLE, DOCUMENT_FIXTURES).tests();
 	}
 
+	@TestFactory
+	Stream<DynamicNode> theLeaveTable() {
+		return TransitionTableTestFactory.forTable(LeaveLifecycle.TABLE, LEAVE_FIXTURES).tests();
+	}
+
 	@Test
 	void offboardedAndClosedRecordsAreFinal() {
 		assertThat(ProviderLifecycle.TABLE.terminalStates()).containsExactlyInAnyOrder(ProviderStatus.OFFBOARDED,
@@ -143,11 +179,11 @@ class ProviderTransitionTablesTests {
 	}
 
 	@Test
-	void endingARecordEndsItsDocuments() {
+	void endingARecordEndsItsDocumentsAndCancelsItsOpenLeave() {
 		assertThat(ProviderLifecycle.TABLE.transitions()).filteredOn(row -> !row.to().isOpen())
 			.isNotEmpty()
 			.allSatisfy(row -> assertThat(row.sideEffects()).containsExactly(ProviderLifecycle.END_RECORD,
-					ProviderLifecycle.PUBLISH_STATUS_CHANGED));
+					ProviderLifecycle.CANCEL_OPEN_LEAVE, ProviderLifecycle.PUBLISH_STATUS_CHANGED));
 	}
 
 	@Test
@@ -222,6 +258,31 @@ class ProviderTransitionTablesTests {
 			.filteredOn(row -> row.to() == ProviderDocumentStatus.VERIFIED)
 			.singleElement()
 			.satisfies(row -> assertThat(row.sideEffects()).containsExactly(DocumentLifecycle.SCHEDULE_EXPIRY_TIMERS));
+	}
+
+	@Test
+	void onlyStaffDecideLeaveAndApprovedLeaveIsCancelledBeforeItStartsUnlessStaffCancelIt() {
+		assertThat(LeaveLifecycle.TABLE.transitions())
+			.filteredOn(row -> row.event() == LeaveLifecycle.Event.APPROVE || row.event() == LeaveLifecycle.Event.DECLINE
+					|| row.event() == LeaveLifecycle.Event.CANCEL_STARTED)
+			.hasSize(3)
+			.allSatisfy(row -> assertThat(row.allowedActors()).containsExactly(ActorType.STAFF));
+		assertThat(LeaveLifecycle.TABLE.find(LeaveRequestStatus.REQUESTED, LeaveLifecycle.Event.APPROVE))
+			.hasValueSatisfying(row -> assertThat(row.guard().name()).isEqualTo("leave-start-not-passed"));
+		assertThat(LeaveLifecycle.TABLE.find(LeaveRequestStatus.APPROVED, LeaveLifecycle.Event.CANCEL))
+			.hasValueSatisfying(row -> assertThat(row.guard().name()).isEqualTo("leave-not-started"));
+		assertThat(LeaveLifecycle.TABLE.find(LeaveRequestStatus.APPROVED, LeaveLifecycle.Event.CANCEL_STARTED))
+			.hasValueSatisfying(row -> assertThat(row.guard().name()).isEqualTo("leave-not-ended"));
+		assertThat(LeaveLifecycle.TABLE.terminalStates()).containsExactlyInAnyOrder(LeaveRequestStatus.DECLINED,
+				LeaveRequestStatus.CANCELLED);
+	}
+
+	@Test
+	void approvedLeaveAppearingOrDisappearingChangesAvailability() {
+		assertThat(LeaveLifecycle.TABLE.transitions())
+			.filteredOn(row -> row.from() == LeaveRequestStatus.APPROVED || row.to() == LeaveRequestStatus.APPROVED)
+			.hasSize(3)
+			.allSatisfy(row -> assertThat(row.sideEffects()).contains(LeaveLifecycle.PUBLISH_AVAILABILITY_CHANGED));
 	}
 
 }

@@ -16,6 +16,14 @@ public record ProviderAccess(boolean viewProviders, boolean manageProviders, boo
 	/** Backend callers (assignment's eligibility checks): nothing withheld, nothing audited as an access. */
 	public static final ProviderAccess BACKEND = new ProviderAccess(true, true, true, true, true, true, true);
 
+	/**
+	 * The signed-in provider acting on their own record, which the caller has checked: they handle
+	 * their own documents of every kind (vetting kinds still need the Q27 switch) and see their own
+	 * checks, but never document numbers or home coordinates (provider.yaml MyProviderDocument, Q11,
+	 * Q12). Only {@link ProviderSelfService} uses it.
+	 */
+	static final ProviderAccess OWNER = new ProviderAccess(true, false, true, false, true, true, false);
+
 	/** May handle a document of this kind (create, upload, submit, withdraw). */
 	public boolean mayHandle(ProviderDocumentKind kind) {
 		return kind.isVetting() ? (this.manageVetting && this.viewVettingDetails) : this.managePipeline;

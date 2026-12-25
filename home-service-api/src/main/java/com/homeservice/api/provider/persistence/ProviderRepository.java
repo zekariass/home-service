@@ -1,5 +1,6 @@
 package com.homeservice.api.provider.persistence;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,6 +15,9 @@ import org.springframework.data.repository.query.Param;
 public interface ProviderRepository extends JpaRepository<ProviderEntity, UUID> {
 
 	boolean existsByReference(String reference);
+
+	/** The records linked to an identity account, newest first. */
+	List<ProviderEntity> findByAccountIdOrderByIdDesc(UUID accountId);
 
 	/** The record, locked for the transaction ({@code SELECT ... FOR UPDATE}). */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)

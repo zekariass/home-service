@@ -24,6 +24,7 @@ import org.springframework.test.context.event.RecordApplicationEvents;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.provider.persistence.LeaveRequestRepository;
 import com.homeservice.api.provider.persistence.ProviderDocumentRepository;
 import com.homeservice.api.provider.persistence.ProviderRepository;
 import com.homeservice.api.shared.statemachine.SideEffect;
@@ -35,12 +36,12 @@ import com.homeservice.api.shared.timers.Timer;
 import com.homeservice.api.shared.timers.TimerStatus;
 
 /**
- * The provider module's three transition tables, every row, guard, disallowed actor and missing
+ * The provider module's four transition tables, every row, guard, disallowed actor and missing
  * (state, event) pair, run against the database through the module's transition code
- * ({@link ProviderTransitions}, {@link DocumentTransitions}) with the guard context of the
+ * ({@link ProviderTransitions}, {@link DocumentTransitions}, {@link LeaveTransitions}) with the guard context of the
  * fixtures (the services check the guards first and answer 409 or 422). The result is read back
  * from the stored status and its history, and its side effects from what they did: documents
- * withdrawn, the ACTIVATION stage passed, timers scheduled or cancelled, files released and events
+ * withdrawn, leave cancelled, the ACTIVATION stage passed, timers scheduled or cancelled, files released and events
  * published.
  */
 @IntegrationTest
@@ -54,6 +55,8 @@ class ProviderTransitionTablesIntegrationTest {
 
 	static final LocalDate EXPIRES_ON = LocalDate.parse("2028-01-31");
 
+	static final LocalDate LEAVE_STARTS_ON = LocalDate.parse("2027-02-01");
+
 	@Autowired
 	ApplicationContext context;
 
@@ -62,6 +65,12 @@ class ProviderTransitionTablesIntegrationTest {
 
 	@Autowired
 	ProviderTransitions providerTransitions;
+
+	@Autowired
+	LeaveTransitions leaveTransitions;
+
+	@Autowired
+	LeaveRequestRepository leaveRepository;
 
 	@Autowired
 	DocumentExpiryTimers expiryTimers;
@@ -102,8 +111,11 @@ class ProviderTransitionTablesIntegrationTest {
 		return TransitionTableTestFactory.forTable(ProviderLifecycle.TABLE, ProviderTransitionTablesTests.PROVIDER_FIXTURES)
 			.executor((from, event, actor, context) -> {
 				UUID id = this.fixtures.applicant().id();
-				// An open document shows whether the record's documents were ended.
+				// An open document shows whether the record's documents were ended, and open leave
+				// (requested while the record was ACTIVE) whether it was cancelled.
 				UUID document = this.fixtures.document(ProviderDocumentKind.HEALTH_CERTIFICATE, id, null).id();
+				this.fixtures.forceStatus(id, ProviderStatus.ACTIVE);
+				UUID leave = this.fixtures.leaveRequest(id, LEAVE_STARTS_ON, LEAVE_STARTS_ON.plusDays(2)).id();
 				this.fixtures.forceStatus(id, from);
 				int entries = timeline(ProviderLifecycle.RECORD_TYPE, id).size();
 				this.events.clear();
@@ -125,6 +137,9 @@ class ProviderTransitionTablesIntegrationTest {
 				List<SideEffect> observed = new ArrayList<>();
 				if (this.fixtures.statusOf(document).equals("WITHDRAWN")) {
 					observed.add(ProviderLifecycle.END_RECORD);
+				}
+				if (this.fixtures.leaveStatusOf(leave).equals("CANCELLED")) {
+					observed.add(ProviderLifecycle.CANCEL_OPEN_LEAVE);
 				}
 				if (stageOutcome(id, PipelineStage.ACTIVATION).equals("PASSED")) {
 					observed.add(ProviderLifecycle.PASS_ACTIVATION_STAGE);
@@ -237,6 +252,40 @@ class ProviderTransitionTablesIntegrationTest {
 				}
 				return new TransitionResult<>(result.table(), result.from(), result.event(), result.to(),
 						result.actor(), observed);
+			})
+			.tests();
+	}
+
+	// --- Leave request ---
+
+	@TestFactory
+	Stream<DynamicNode> theLeaveTable() {
+		return TransitionTableTestFactory.forTable(LeaveLifecycle.TABLE, ProviderTransitionTablesTests.LEAVE_FIXTURES)
+			.executor((from, event, actor, context) -> {
+				UUID providerId = this.fixtures.active().id();
+				UUID id = this.fixtures.leaveRequest(providerId, LEAVE_STARTS_ON, LEAVE_STARTS_ON.plusDays(2)).id();
+				this.fixtures.forceLeaveStatus(id, from);
+				this.events.clear();
+
+				TransitionResult<LeaveRequestStatus, LeaveLifecycle.Event> result = unwrapRejection(
+						() -> this.fixtures.inTransaction(() -> this.leaveTransitions.apply(
+								this.leaveRepository.findById(id).orElseThrow(), event, actor, context, null, null)));
+
+				assertThat(this.fixtures.leaveStatusOf(id)).isEqualTo(result.to().name());
+				StatusHistoryEntry entry = timeline(LeaveLifecycle.RECORD_TYPE, id).getLast();
+				assertThat(entry.previousStatus()).isEqualTo(from.name());
+				assertThat(entry.newStatus()).isEqualTo(result.to().name());
+				List<SideEffect> observed = new ArrayList<>();
+				if (this.events.stream(ProviderAvailabilityChanged.class)
+					.anyMatch(published -> published.providerId().equals(providerId))) {
+					observed.add(LeaveLifecycle.PUBLISH_AVAILABILITY_CHANGED);
+				}
+				if (this.events.stream(ProviderLeaveRequestDecided.class)
+					.anyMatch(published -> published.leaveRequestId().equals(id) && published.status() == result.to())) {
+					observed.add(LeaveLifecycle.PUBLISH_DECIDED);
+				}
+				return new TransitionResult<>(result.table(), result.from(), result.event(), result.to(),
+						entry.actor(), observed);
 			})
 			.tests();
 	}

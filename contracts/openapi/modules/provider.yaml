@@ -1,10 +1,13 @@
 # Contract of the provider module: provider records, the recruitment pipeline, documents, skills
 # and certification levels, coverage zones and home location, and the availability calendar
 # (weekly pattern, exceptions, leave) (Design §7.2, §7.3, §8.1, §8.6, §12, §13.1, §13.2, §15.5;
-# Plan P1.B0-C). Owned by the provider module. Not implemented yet: every operation is
-# `x-implementation: planned` until P1.B1 implements it and removes the marker. P1.B2 (Admin) and
-# P1.K1 (provider app) build against the mock server meanwhile; P1.C0-C (assignment) reads
-# eligibility, coverage and availability from here.
+# Plan P1.B0-C). Owned by the provider module. P1.B1 implemented the staff records, pipeline and
+# documents, and P1.B1b the availability calendar, leave and the provider app's profile,
+# documents, availability and leave. Still `x-implementation: planned`: the provider app's own
+# application, account linking and link codes (they need an identity API for the account's
+# verified phone number), profile photos (no P0.16 file purpose yet) and document download URLs
+# (the access policy is open). P1.C0-C (assignment) reads eligibility, coverage and availability
+# from the provider module's published services.
 #
 # Two audiences, separated by path and by schema:
 # - /api/v1/provider/...: the signed-in PROVIDER, in the provider app (Design §7.1), with the My*
@@ -451,7 +454,6 @@ paths:
   /api/v1/provider/profile:
     get:
       operationId: getMyProviderProfile
-      x-implementation: planned
       tags: [provider]
       summary: "Get the signed-in provider's own record"
       description: >-
@@ -489,7 +491,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     patch:
       operationId: updateMyProviderProfile
-      x-implementation: planned
       tags: [provider]
       summary: "Change the signed-in provider's own profile"
       description: >-
@@ -643,7 +644,6 @@ paths:
   /api/v1/provider/documents:
     get:
       operationId: listMyProviderDocuments
-      x-implementation: planned
       tags: [provider]
       summary: "List the signed-in provider's documents"
       description: >-
@@ -679,7 +679,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createMyProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Start submitting a document
       description: >-
@@ -734,7 +733,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     post:
       operationId: requestMyProviderDocumentFileUpload
-      x-implementation: planned
       tags: [provider]
       summary: Start uploading a file of a document
       description: >-
@@ -789,7 +787,6 @@ paths:
       - $ref: '#/components/parameters/FileId'
     post:
       operationId: completeMyProviderDocumentFileUpload
-      x-implementation: planned
       tags: [provider]
       summary: Finish uploading a file of a document
       description: >-
@@ -836,7 +833,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     post:
       operationId: submitMyProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Submit a document for review
       description: >-
@@ -890,7 +886,6 @@ paths:
       - $ref: '#/components/parameters/DocumentId'
     post:
       operationId: withdrawMyProviderDocument
-      x-implementation: planned
       tags: [provider]
       summary: Withdraw a document not yet submitted
       description: >-
@@ -938,7 +933,6 @@ paths:
   /api/v1/provider/availability:
     get:
       operationId: getMyProviderAvailability
-      x-implementation: planned
       tags: [provider]
       summary: "Get the signed-in provider's availability"
       description: >-
@@ -975,7 +969,6 @@ paths:
   /api/v1/provider/availability/weekly-pattern:
     put:
       operationId: replaceMyWeeklyAvailability
-      x-implementation: planned
       tags: [provider]
       summary: Replace the weekly availability pattern
       description: >-
@@ -1025,7 +1018,6 @@ paths:
   /api/v1/provider/availability/exceptions:
     post:
       operationId: createMyAvailabilityException
-      x-implementation: planned
       tags: [provider]
       summary: Add a day off or a day with changed hours
       description: >-
@@ -1075,7 +1067,6 @@ paths:
       - $ref: '#/components/parameters/AvailabilityExceptionId'
     delete:
       operationId: deleteMyAvailabilityException
-      x-implementation: planned
       tags: [provider]
       summary: Remove a day off or a day with changed hours
       description: >-
@@ -1114,7 +1105,6 @@ paths:
   /api/v1/provider/leave-requests:
     get:
       operationId: listMyLeaveRequests
-      x-implementation: planned
       tags: [provider]
       summary: "List the signed-in provider's leave requests"
       description: >-
@@ -1150,7 +1140,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createMyLeaveRequest
-      x-implementation: planned
       tags: [provider]
       summary: Request leave
       description: >-
@@ -1202,7 +1191,6 @@ paths:
       - $ref: '#/components/parameters/LeaveRequestId'
     post:
       operationId: cancelMyLeaveRequest
-      x-implementation: planned
       tags: [provider]
       summary: Cancel a leave request
       description: >-
@@ -2814,7 +2802,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     get:
       operationId: getProviderAvailability
-      x-implementation: planned
       tags: [provider]
       summary: "Get a provider's availability (staff)"
       description: >-
@@ -2852,7 +2839,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     put:
       operationId: replaceProviderWeeklyAvailability
-      x-implementation: planned
       tags: [provider]
       summary: "Replace a provider's weekly pattern (staff)"
       description: >-
@@ -2903,7 +2889,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     post:
       operationId: createProviderAvailabilityException
-      x-implementation: planned
       tags: [provider]
       summary: Add a day off or a day with changed hours (staff)
       description: >-
@@ -2954,7 +2939,6 @@ paths:
       - $ref: '#/components/parameters/AvailabilityExceptionId'
     delete:
       operationId: deleteProviderAvailabilityException
-      x-implementation: planned
       tags: [provider]
       summary: Remove a day off or a day with changed hours (staff)
       description: >-
@@ -2994,7 +2978,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     get:
       operationId: getProviderAvailabilityCalendar
-      x-implementation: planned
       tags: [provider]
       summary: "A provider's availability, day by day (staff)"
       description: >-
@@ -3035,7 +3018,6 @@ paths:
       - $ref: '#/components/parameters/ProviderId'
     get:
       operationId: listProviderLeaveRequests
-      x-implementation: planned
       tags: [provider]
       summary: "List a provider's leave requests (staff)"
       description: >-
@@ -3072,7 +3054,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createProviderLeaveRequest
-      x-implementation: planned
       tags: [provider]
       summary: Record a leave request for a provider (staff)
       description: >-
@@ -3121,7 +3102,6 @@ paths:
   /api/v1/admin/provider-leave-requests:
     get:
       operationId: listAdminLeaveRequests
-      x-implementation: planned
       tags: [provider]
       summary: The leave request queue (staff)
       description: >-
@@ -3159,7 +3139,6 @@ paths:
       - $ref: '#/components/parameters/LeaveRequestId'
     post:
       operationId: approveLeaveRequest
-      x-implementation: planned
       tags: [provider]
       summary: Approve a leave request (staff)
       description: >-
@@ -3210,7 +3189,6 @@ paths:
       - $ref: '#/components/parameters/LeaveRequestId'
     post:
       operationId: declineLeaveRequest
-      x-implementation: planned
       tags: [provider]
       summary: Decline a leave request (staff)
       description: >-
@@ -3260,7 +3238,6 @@ paths:
       - $ref: '#/components/parameters/LeaveRequestId'
     post:
       operationId: cancelProviderLeaveRequest
-      x-implementation: planned
       tags: [provider]
       summary: Cancel a leave request (staff)
       description: >-

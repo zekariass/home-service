@@ -54,6 +54,12 @@ final class ProviderFixtures {
 
 	final ProviderEligibilityService eligibility;
 
+	final ProviderAvailabilityService availability;
+
+	final ProviderLeaveService leave;
+
+	final ProviderAvailabilityQuery availabilityQuery;
+
 	final StatusHistory history;
 
 	final Timers timers;
@@ -73,6 +79,9 @@ final class ProviderFixtures {
 		this.pipeline = context.getBean(ProviderPipelineService.class);
 		this.documents = context.getBean(ProviderDocumentService.class);
 		this.eligibility = context.getBean(ProviderEligibilityService.class);
+		this.availability = context.getBean(ProviderAvailabilityService.class);
+		this.leave = context.getBean(ProviderLeaveService.class);
+		this.availabilityQuery = context.getBean(ProviderAvailabilityQuery.class);
 		this.history = context.getBean(StatusHistory.class);
 		this.timers = context.getBean(Timers.class);
 		this.jdbc = context.getBean(JdbcClient.class);
@@ -94,6 +103,27 @@ final class ProviderFixtures {
 
 	ProviderView applicant() {
 		return inEthiopia(() -> this.providers.create(newProvider(fakePhoneNumber()), STAFF, ALL));
+	}
+
+	/** An ACTIVE record, put there directly (its pipeline is not the availability tests' concern). */
+	ProviderView active() {
+		UUID id = applicant().id();
+		forceStatus(id, ProviderStatus.ACTIVE);
+		return inEthiopia(() -> this.providers.get(id, ALL, STAFF));
+	}
+
+	LeaveRequestView leaveRequest(UUID providerId, LocalDate startsOn, LocalDate endsOn) {
+		return inEthiopia(() -> this.leave.create(providerId, startsOn, endsOn, null, STAFF));
+	}
+
+	LeaveRequestView approvedLeave(UUID providerId, LocalDate startsOn, LocalDate endsOn) {
+		LeaveRequestView requested = leaveRequest(providerId, startsOn, endsOn);
+		return inEthiopia(() -> this.leave.approve(requested.id(), requested.lockVersion(), null, null, STAFF));
+	}
+
+	ProviderAvailabilityView weeklyPattern(UUID providerId, List<ProviderAvailabilityView.WeeklySlot> slots) {
+		return inEthiopia(() -> this.availability.replaceWeeklyPattern(providerId,
+				this.availability.get(providerId).lockVersion(), slots, STAFF));
 	}
 
 	long lockVersion(UUID providerId) {
@@ -178,6 +208,17 @@ final class ProviderFixtures {
 		force("provider_documents", DocumentLifecycle.RECORD_TYPE, documentId, to.name());
 	}
 
+	void forceLeaveStatus(UUID leaveRequestId, LeaveRequestStatus to) {
+		force("provider_leave_requests", LeaveLifecycle.RECORD_TYPE, leaveRequestId, to.name());
+	}
+
+	String leaveStatusOf(UUID leaveRequestId) {
+		return this.jdbc.sql("select status from provider_leave_requests where id = :id")
+			.param("id", leaveRequestId)
+			.query(String.class)
+			.single();
+	}
+
 	/**
 	 * Puts a record into a status without going through its transitions, with a history entry so
 	 * the next real transition continues the history, as an earlier transition would leave it.
@@ -237,7 +278,9 @@ final class ProviderFixtures {
 		this.jdbc.sql("delete from shared_timer where target_type = :type")
 			.param("type", DocumentExpiryTimers.TARGET_TYPE)
 			.update();
-		for (String table : List.of("provider_document_files", "provider_stage_records", "provider_documents",
+		for (String table : List.of("provider_exception_slots", "provider_availability_exceptions",
+				"provider_weekly_slots", "provider_availabilities", "provider_leave_requests", "provider_document_files",
+				"provider_stage_records", "provider_documents",
 				"provider_skills", "provider_category_activations", "provider_zones", "providers")) {
 			this.jdbc.sql("delete from " + table).update();
 		}

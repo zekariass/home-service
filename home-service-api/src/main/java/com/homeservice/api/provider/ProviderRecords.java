@@ -72,6 +72,9 @@ class ProviderRecords {
 	/** The status-history source of the module's own reactions (timers, side effects). */
 	static final String SYSTEM_SOURCE = "provider-module";
 
+	/** The status-history source of the provider's own actions in the provider app. */
+	static final String PROVIDER_SOURCE = "provider-app";
+
 	static final String SYSTEM_NAME = "provider";
 
 	private final ProviderRepository providers;
@@ -121,6 +124,15 @@ class ProviderRecords {
 		this.events = events;
 		this.entityManager = entityManager;
 		this.clock = clock;
+	}
+
+	/** The status-history source of an actor's action: the provider app, the admin console or the module. */
+	static String sourceOf(Actor actor) {
+		return switch (actor.type()) {
+			case PROVIDER -> PROVIDER_SOURCE;
+			case STAFF -> STAFF_SOURCE;
+			default -> SYSTEM_SOURCE;
+		};
 	}
 
 	// Loading and locking
@@ -272,17 +284,26 @@ class ProviderRecords {
 			provider.moveToStage(null);
 			return;
 		}
+		SortedSet<PipelineStage> needed = neededStages(provider);
+		Map<PipelineStage, StageRecordEntity> recorded = stagesOf(provider.id());
+		provider.moveToStage(needed.stream()
+			.filter(stage -> recorded.get(stage) == null || recorded.get(stage).getOutcome() != StageOutcome.PASSED)
+			.findFirst()
+			.orElse(null));
+	}
+
+	/**
+	 * The stages an applicant needs, in pipeline order (Q3): APPLICATION, SCREENING_CALL, the checks
+	 * of their applied and active categories, and ACTIVATION.
+	 */
+	SortedSet<PipelineStage> neededStages(ProviderEntity provider) {
 		Set<String> categories = new LinkedHashSet<>(provider.getAppliedCategoryCodes());
 		categories.addAll(activeCategoryCodes(provider.id()));
 		SortedSet<PipelineStage> needed = new TreeSet<>(requiredChecks(categories));
 		needed.add(PipelineStage.APPLICATION);
 		needed.add(PipelineStage.SCREENING_CALL);
 		needed.add(PipelineStage.ACTIVATION);
-		Map<PipelineStage, StageRecordEntity> recorded = stagesOf(provider.id());
-		provider.moveToStage(needed.stream()
-			.filter(stage -> recorded.get(stage) == null || recorded.get(stage).getOutcome() != StageOutcome.PASSED)
-			.findFirst()
-			.orElse(null));
+		return needed;
 	}
 
 	// Views
