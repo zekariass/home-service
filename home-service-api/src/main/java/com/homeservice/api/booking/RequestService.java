@@ -132,6 +132,7 @@ public class RequestService {
 			checkDraft(service, details.variantCode(), details.model(),
 					(details.form() != null) ? details.form().formVersion() : null, "/form/formVersion", errors);
 		}
+		checkNotes(details.customerNotes(), errors);
 		throwIfAny(errors);
 		String reference = this.references
 			.next(REFERENCE_FORMAT, code -> this.requests.existsByReference(code.value()))
@@ -338,6 +339,9 @@ public class RequestService {
 			checkDraft(service, changes.variantCode(), changes.model(),
 					(changes.form() != null) ? changes.form().formVersion() : null, "/form/formVersion", errors);
 		}
+		if (changes.customerNotes() != null) {
+			checkNotes(changes.customerNotes().value(), errors);
+		}
 		throwIfAny(errors);
 		if (changes.variantCode() != null) {
 			request.chooseVariant(changes.variantCode());
@@ -363,6 +367,17 @@ public class RequestService {
 		}
 		if (changes.customerNotes() != null) {
 			request.note(changes.customerNotes().value());
+		}
+	}
+
+	/**
+	 * The customer's notes may not hold a NUL character: PostgreSQL cannot store one in text, and
+	 * the notes are copied to the agreement's job details at acceptance (P1.SL2), where it would
+	 * fail the acceptance with a server error. Refused here, where the customer can correct it.
+	 */
+	static void checkNotes(@Nullable String notes, List<InputError> errors) {
+		if (notes != null && notes.indexOf('\u0000') >= 0) {
+			errors.add(new InputError("/customerNotes", "invalid"));
 		}
 	}
 

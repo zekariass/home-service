@@ -38,9 +38,11 @@ import com.homeservice.api.billing.InvoiceStatus;
 import com.homeservice.api.catalogue.CatalogueAdministration;
 import com.homeservice.api.catalogue.ServiceForms;
 import com.homeservice.api.pricing.PricingAdministration;
+import com.homeservice.api.scheduling.agreement.AgreedServiceView;
 import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementStatus;
+import com.homeservice.api.scheduling.agreement.JobCardView;
 import com.homeservice.api.scheduling.agreement.ScheduleRule;
 import com.homeservice.api.scheduling.policy.PolicyKind;
 import com.homeservice.api.shared.id.UuidV7;
@@ -585,6 +587,66 @@ class BookingFlowIntegrationTest {
 		assertThatThrownBy(() -> inEthiopia(() -> this.offers.create(this.fixtures.staff, request.id(), held)))
 			.isInstanceOfSatisfying(InvalidBookingInputException.class, ex -> assertThat(ex.errors())
 				.contains(new InputError("/providerArrangement/kind", OfferTerms.ARRANGEMENT_NOT_SUPPORTED)));
+	}
+
+	@Test
+	void theAgreementKeepsTheJobDetailsOfTheAcceptedOffer() {
+		RequestView request = inEthiopia(() -> {
+			RequestDetails details = this.fixtures.details();
+			RequestView draft = this.requests.create(this.fixtures.customerId, this.fixtures.serviceCode,
+					new RequestDetails(details.variantCode(), details.model(), details.form(), details.serviceAddress(),
+							details.preferredSchedule(), null, "Fake note: ring twice"));
+			RequestView submitted = this.requests.submit(this.fixtures.customerId, draft.id(), draft.lockVersion());
+			return this.requests.startReview(this.fixtures.staff, submitted.id(), submitted.lockVersion());
+		});
+		OfferView offer = inEthiopia(() -> {
+			OfferView drafted = this.offers.create(this.fixtures.staff, request.id(), this.fixtures.draft());
+			return this.offers.send(this.fixtures.staff, drafted.id(), drafted.lockVersion(), 1);
+		});
+
+		UUID agreementId = accept(offer, 1).agreement().id();
+
+		AgreedServiceView service = inEthiopia(() -> this.agreements.agreedService(agreementId)).orElseThrow();
+		assertThat(service.serviceCode()).isEqualTo(this.fixtures.serviceCode);
+		assertThat(service.variantCode()).isEqualTo("regular");
+		JobCardView card = inEthiopia(() -> this.agreements.jobCard(agreementId)).orElseThrow();
+		assertThat(card.customerNotes()).isEqualTo("Fake note: ring twice");
+		// Booking holds no separate first name, and never derives one (P1.SL2 Q3).
+		assertThat(card.recipientFirstName()).isNull();
+	}
+
+	@Test
+	void anOfferForAVariantNoLongerOfferedIsNotAccepted() {
+		OfferView offer = this.fixtures.sentOffer();
+		// The catalogue has no published operation to deactivate a variant yet: as an administrator would.
+		this.jdbc.sql("""
+				UPDATE service_variants SET active = false
+				WHERE code = 'regular' AND service_id = (SELECT id FROM services WHERE code = :service)
+				""").param("service", this.fixtures.serviceCode).update();
+
+		assertThatThrownBy(() -> accept(offer, 1)).isInstanceOfSatisfying(BookingStateConflictException.class,
+				ex -> assertThat(ex.reason()).isEqualTo(AgreementCreation.SERVICE_NOT_OFFERED + " VARIANT_NOT_ACTIVE"));
+		assertThat(this.fixtures.agreementsOf(offer.id())).isZero();
+		assertThat(this.fixtures.invoicesOf(offer.id())).isZero();
+		assertThat(request(offer).status()).isEqualTo(RequestStatus.OFFERED);
+	}
+
+	@Test
+	void customerNotesWithANulCharacterAreRefused() {
+		RequestDetails details = this.fixtures.details();
+		RequestDetails withNul = new RequestDetails(details.variantCode(), details.model(), details.form(),
+				details.serviceAddress(), details.preferredSchedule(), null, "Fake note\u0000");
+
+		assertThatThrownBy(() -> inEthiopia(
+				() -> this.requests.create(this.fixtures.customerId, this.fixtures.serviceCode, withNul)))
+			.isInstanceOfSatisfying(InvalidBookingInputException.class,
+					ex -> assertThat(ex.errors()).containsExactly(new InputError("/customerNotes", "invalid")));
+		RequestView draft = inEthiopia(() -> this.requests.create(this.fixtures.customerId, this.fixtures.serviceCode,
+				RequestDetails.NONE));
+		RequestChanges notes = new RequestChanges(draft.lockVersion(), null, null, null, null, null, null,
+				new RequestChanges.Replacement<>("Fake\u0000note"));
+		assertThatThrownBy(() -> inEthiopia(() -> this.requests.update(this.fixtures.customerId, draft.id(), notes)))
+			.isInstanceOf(InvalidBookingInputException.class);
 	}
 
 	private OfferView sendWithVisit(LocalDate date, LocalTime start) {

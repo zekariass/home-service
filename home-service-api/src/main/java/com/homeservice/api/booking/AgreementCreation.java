@@ -22,8 +22,10 @@ import com.homeservice.api.booking.persistence.RequestEntity;
 import com.homeservice.api.pricing.PricingService;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementView;
+import com.homeservice.api.scheduling.agreement.InvalidJobDetailsException;
 import com.homeservice.api.scheduling.agreement.InvalidServiceLocationException;
 import com.homeservice.api.scheduling.agreement.NewAgreement;
+import com.homeservice.api.scheduling.agreement.NewJobDetails;
 import com.homeservice.api.scheduling.agreement.NewServiceLocation;
 import com.homeservice.api.scheduling.agreement.ScheduleRule;
 import com.homeservice.api.scheduling.policy.PolicyKind;
@@ -40,9 +42,9 @@ import com.homeservice.api.shared.statemachine.Actor;
  * this once per acceptance, behind the request's row lock (see {@code OfferService.accept}).
  * <p>
  * The terms passed are the version's: its agreement kind, schedule, time zone (the city's) and the
- * total of its price snapshot, and the request's address with its coverage zone (P1.SL). P1.SL2
- * adds the service, variant and risk-tier codes, the recipient's first name and the customer's
- * notes to the agreement's snapshot; this is the one place they are passed from.
+ * total of its price snapshot, the request's address with its coverage zone (P1.SL), and the job
+ * details (P1.SL2): the service and variant codes and the customer's notes (scheduling adds the
+ * risk tier). This is the one place they are passed from.
  */
 @Component
 class AgreementCreation {
@@ -65,6 +67,9 @@ class AgreementCreation {
 		this.pricing = pricing;
 		this.clock = clock;
 	}
+
+	/** The conflict reason when the catalogue no longer offers the service or variant (P1.SL2). */
+	static final String SERVICE_NOT_OFFERED = "service-not-offered";
 
 	/** The agreement and the first invoice created for an accepted version. */
 	record Created(AgreementView agreement, InvoiceView invoice) {
@@ -111,10 +116,16 @@ class AgreementCreation {
 		// is not settled. Placeholder: the payer.
 		// OPEN-QUESTION (P1.A0-C, Q9, https://github.com/zekariass/home-service/issues/72): the agreed price of a recurring plan or placement (per
 		// visit, per cycle or per month) is not settled. Placeholder: the snapshot's total.
+		// OPEN-QUESTION (P1.SL2, Q3, https://github.com/zekariass/home-service/issues/72): booking
+		// holds no first name of the recipient as a field of its own (a contact has a full name,
+		// Q14, and the customer's profile is the customer module's), and never derives one.
+		// Placeholder: none; the job card shows no first name.
+		NewJobDetails job = new NewJobDetails(version.getServiceCode(), version.getVariantCode(), null,
+				request.getCustomerNotes());
 		NewAgreement terms = new NewAgreement(version.getOfferId(), version.getNumber(), version.getAgreementKind(),
 				request.getCustomerId(), request.getCustomerId(), null,
 				policyKey(version.getServiceCode(), version.getVariantCode()), version.getTimeZone(),
-				version.getSchedule(), price, null, new NewServiceLocation(address, zoneId));
+				version.getSchedule(), price, null, new NewServiceLocation(address, zoneId), job);
 		AgreementView agreement = agreed(() -> this.agreements.createFromAcceptedOffer(terms, acceptedBy, source),
 				version.getSchedule(), version.getTimeZone(), this.clock);
 		requireOfferedPolicies(agreement, version.getPolicies());
@@ -152,8 +163,9 @@ class AgreementCreation {
 
 	/**
 	 * Creates the agreement, with scheduling's refusals as booking's problems: a location that no
-	 * longer fits, and a one-time visit that started meanwhile (scheduling checks it again with its
-	 * own reading of the clock), are 409 conflicts, never a 500.
+	 * longer fits, a service or variant that is no longer offered, and a one-time visit that
+	 * started meanwhile (scheduling checks it again with its own reading of the clock), are 409
+	 * conflicts, never a 500.
 	 */
 	static AgreementView agreed(Supplier<AgreementView> creation, ScheduleRule schedule, ZoneId zone, Clock clock) {
 		try {
@@ -162,6 +174,12 @@ class AgreementCreation {
 		catch (InvalidServiceLocationException ex) {
 			throw new BookingStateConflictException("The service address can no longer be agreed.",
 					"service-location " + ex.reason());
+		}
+		catch (InvalidJobDetailsException ex) {
+			// OPEN-QUESTION (P1.SL2, Q2, https://github.com/zekariass/home-service/issues/72): an
+			// offer for a service or variant deactivated after it was sent is refused.
+			throw new BookingStateConflictException("The service or variant is no longer offered.",
+					SERVICE_NOT_OFFERED + " " + ex.reason());
 		}
 		catch (IllegalArgumentException ex) {
 			if (schedule instanceof ScheduleRule.OneTime oneTime && !startsAfter(oneTime, zone, clock.instant())) {

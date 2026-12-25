@@ -549,7 +549,9 @@ paths:
         an acceptance that is refused, and nothing is created: the version is superseded, expired
         (including one past its `expiresAt` whose expiry timer has not run yet), withdrawn or
         rejected, or the request is no longer OFFERED; the request's service location can no
-        longer be agreed (its city, sub-city or zone changed); the one-time visit has started; the
+        longer be agreed (its city, sub-city or zone changed); the service or variant is no longer
+        offered (deactivated in the catalogue after the offer was sent, P1.SL2 Q2); the one-time
+        visit has started; the
         policies in force differ from those the version showed (Q-A1-2: staff send a revision); or
         billing cannot invoice the agreement. 503 `booking-unavailable`: the market is not ready to
         take acceptances (no invoice number series configured); nothing was created, and the same
@@ -1948,7 +1950,9 @@ components:
         customerNotes:
           type: string
           maxLength: 1000
-          description: Anything else the customer wants operations to know.
+          description: >-
+            Anything else the customer wants operations to know. A NUL character (U+0000) is
+            refused with 422 `invalid` at `/customerNotes`.
     RequestChanges:
       type: object
       description: >-
