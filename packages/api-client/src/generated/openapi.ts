@@ -3833,7 +3833,7 @@ export interface paths {
         };
         /**
          * Get the assignment settings in effect, with the effective mode of every service (staff)
-         * @description The market's assignment settings (Design §8.2, §9.1; file header, AUTOMATIC ASSIGNMENT): the version in effect and its content (market default and service settings), the EFFECTIVE mode and limits of every active service variant of the market with the reason (`effective`: MARKET_DEFAULT, SERVICE_SETTING, VARIANT_SETTING, NEW_SERVICE, or MANUAL_ENHANCED_TIER for a service whose risk tier is not in the market's `automaticAssignmentRiskTierCodes`, which is manual whatever is configured), the open draft and any published version not yet in effect, and the bounds a version must keep (`limitBounds`). Codes only: Admin shows the service and variant names from the catalogue (`getAdminCatalogueService`). A market without any published version has no `inEffect` and every service is NEW_SERVICE (MANUAL). All values are ILLUSTRATIVE until the owner sets them (P1.C3-C Q1). Sent with `Cache-Control: no-store`. Staff: `assignment.view-settings` in the market named by `X-Market` (400 without the header).
+         * @description The market's assignment settings (Design §8.2, §9.1; file header, AUTOMATIC ASSIGNMENT): the version in effect and its content (market default and service settings), the EFFECTIVE mode and limits of every active service variant of the market with the reason (`effective`: MARKET_DEFAULT, SERVICE_SETTING, VARIANT_SETTING, NEW_SERVICE, or MANUAL_ENHANCED_TIER for a service whose risk tier is not in the market's `automaticAssignmentRiskTierCodes`, which is manual whatever is configured), the open draft and any published version not yet in effect, and the bounds a version must keep (`limitBounds`). Codes only: Admin shows the service and variant names from the catalogue (`getAdminCatalogueService`). A market without any published version has no `inEffect` and every service is NEW_SERVICE (MANUAL). The seeded version holds the launch defaults the owner decided (P1.C3-C Q1). Sent with `Cache-Control: no-store`. Staff: `assignment.view-settings` in the market named by `X-Market` (400 without the header).
          */
         get: operations["getAdminAssignmentSettings"];
         put?: never;
@@ -4030,7 +4030,7 @@ export interface paths {
         put?: never;
         /**
          * Resume a paused automatic run (staff)
-         * @description PAUSED to RUNNING, with the run's `lockVersion` (P1.C3-C Q7: Design §8.2 names pause and take-over; resume is the placeholder way back from a pause). The resume schedules the run's next step, with a timer key of its own (`automatic-run-step:<runId>:resume:<lockVersion>`) due at the resume's stored time, and never offers inline: the step handler offers the job to the next candidate if the current slot has no open offer. A resume that finds `handOverAt` passed, or the effective mode of the service no longer AUTOMATIC (a newer settings version, or a tier no longer allowed), applies the system's hand-over instead in the same transaction (HAND_OVER_TIME_REACHED, MODE_NOT_AUTOMATIC or MANUAL_ENHANCED_TIER; the history entry has actor SYSTEM, the AuditLog records the staff request) and is answered with 200 and the HANDED_OVER run, which staff then assign. A run that is not PAUSED is answered with 409 `assignment-state-conflict`, and a stale `lockVersion` with 409 `concurrent-change`. Recorded in the run's status history (actor STAFF) and the AuditLog. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         * @description PAUSED to RUNNING, with the run's `lockVersion` (Design §8.2 names pause and take-over; the owner decided that a paused run can be resumed, P1.C3-C Q7). The resume schedules the run's next step, with a timer key of its own (`automatic-run-step:<runId>:resume:<lockVersion>`) due at the resume's stored time, and never offers inline: the step handler offers the job to the next candidate if the current slot has no open offer. A resume that finds `handOverAt` passed, or the effective mode of the service no longer AUTOMATIC (a newer settings version, or a tier no longer allowed), applies the system's hand-over instead in the same transaction (HAND_OVER_TIME_REACHED, MODE_NOT_AUTOMATIC or MANUAL_ENHANCED_TIER; the history entry has actor SYSTEM, the AuditLog records the staff request) and is answered with 200 and the HANDED_OVER run, which staff then assign. A run that is not PAUSED is answered with 409 `assignment-state-conflict`, and a stale `lockVersion` with 409 `concurrent-change`. Recorded in the run's status history (actor STAFF for a resume; SYSTEM for the hand-over a late resume applies) and the AuditLog. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
          */
         post: operations["resumeAdminAutomaticRun"];
         delete?: never;
@@ -8345,7 +8345,7 @@ export interface components {
          * @enum {string}
          */
         AutomaticRunEndReason: "ALL_SLOTS_FILLED" | "CANDIDATE_LIMIT_REACHED" | "HAND_OVER_TIME_REACHED" | "NO_RECOMMENDED_CANDIDATE" | "MODE_NOT_AUTOMATIC" | "MANUAL_ENHANCED_TIER" | "TAKEN_OVER_BY_STAFF" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_NOT_ACTIVE";
-        /** @description How many candidates an automatic run offers a slot to before it hands the job to staff (Design §8.2). Within `limitBounds` (422 `out_of_range`). ILLUSTRATIVE (P1.C3-C Q1, Q4). */
+        /** @description How many candidates an automatic run offers a slot to before it hands the job to staff (Design §8.2). Within `limitBounds` (422 `out_of_range`). Launch default 3, decided by the owner (P1.C3-C Q1, Q4). */
         CandidatesBeforeHandOver: number;
         /** @description An occurrence's automatic run in brief, for the queue and the staffing record. */
         AdminAutomaticRunSummary: {
@@ -9225,9 +9225,9 @@ export interface components {
          * @enum {string}
          */
         AssignmentModeSetting: "MANUAL" | "AUTOMATIC";
-        /** @description How many hours before the visit's start an automatic run hands the job to staff if no provider has accepted (Design §8.2 "the hand-over time before the visit"). Within `limitBounds`. ILLUSTRATIVE (P1.C3-C Q1, Q5). */
+        /** @description How many hours before the visit's start an automatic run hands the job to staff if no provider has accepted (Design §8.2 "the hand-over time before the visit"). Within `limitBounds`. Launch default 12, decided by the owner (P1.C3-C Q1, Q5). */
         HandOverHoursBeforeVisit: number;
-        /** @description How long a provider has to answer an offer, staff or automatic (Design §7.2, §8.2, §8.3; `respondBy`, JOB OFFERS). Within `limitBounds`. ILLUSTRATIVE (Q6, P1.C3-C Q1). */
+        /** @description How long a provider has to answer an offer, staff or automatic (Design §7.2, §8.2, §8.3; `respondBy`, JOB OFFERS). Within `limitBounds`. Launch default 30, decided by the owner (P1.C3-C Q1). */
         OfferResponseWindowMinutes: number;
         /** @description The market default, the mode and limits of every service without a setting of its own that sets them. */
         AssignmentMarketDefault: {
@@ -9252,7 +9252,7 @@ export interface components {
         };
         /** @description The content of one version of the assignment settings (config type `assignment.settings`, key `default`). A variant it does not name is NEW_SERVICE (MANUAL), even when its service is named, so a version names every variant it decides (P1.C3 seeds every launch service and variant). */
         AssignmentSettingsContent: {
-            /** @description Whether the values are ILLUSTRATIVE placeholders (Design §5.2, P1.C3-C Q1), as in the seeded version, rather than values the owner has set. Admin shows it. Only holders of `assignment.manage-settings` change it, in a draft; the publication's AuditLog entry records the content hash, so clearing it is audited. */
+            /** @description Whether the values are illustrative placeholders (Design §5.2) rather than values the owner has set. The seeded version holds the owner-decided launch defaults (P1.C3-C Q1), so it is false there. Admin shows it. Only holders of `assignment.manage-settings` change it, in a draft; the publication's AuditLog entry records the content hash, so a change is audited. */
             illustrative: boolean;
             marketDefault: components["schemas"]["AssignmentMarketDefault"];
             services: components["schemas"]["AssignmentServiceSetting"][];
@@ -9285,7 +9285,7 @@ export interface components {
             minimum: number;
             maximum: number;
         };
-        /** @description The values a settings version may use, per market (422 `out_of_range` outside them), for Admin's controls. ILLUSTRATIVE until the owner sets them (P1.C3-C Q1). */
+        /** @description The values a settings version may use, per market (422 `out_of_range` outside them), for Admin's controls. Launch bounds decided by the owner (P1.C3-C Q1): candidates 1 to 10, hours 1 to 72, minutes 5 to 240; `illustrative` is false for them. */
         AssignmentLimitBounds: {
             candidatesBeforeHandOver: components["schemas"]["AssignmentLimitBound"];
             handOverHoursBeforeVisit: components["schemas"]["AssignmentLimitBound"];

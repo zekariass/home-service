@@ -141,6 +141,11 @@
 #   The automatic runs are read with `assignment.view-assignments`; the candidate facts of their
 #   steps (rank, score, distance, continuity) also need `assignment.search-candidates` (withheld as
 #   CANDIDATE_DETAILS without it, P1.C3-C Q10).
+#   Decided (owner, 2026-12-25, P1.C3-C roles, Design §9.2's recommendation) for the permissions
+#   P1.C3-C added: the market manager holds `assignment.view-settings`,
+#   `assignment.manage-settings` and `assignment.publish-settings`; operations agents and
+#   dispatchers hold `assignment.view-assignments` and `assignment.manage-automatic-runs`. The
+#   roles of the older permissions above stay open (P1.C0-C Q1).
 #   A candidate search for a REQUEST target also needs `booking.view-requests` (403 without it),
 #   since it measures distances from the request's map pin.
 #   Withheld sections, as provider.yaml: VETTING_DETAILS without `provider.view-vetting-details`
@@ -909,8 +914,10 @@
 #
 # AUTOMATIC ASSIGNMENT (Design §8.2: "Who assigns the provider is configuration, not code"; §8.3
 # "Automatic assignment handed over to staff"; §9.1; §17: at the launch, owner decision of
-# 2026-12-24, PR #66; Plan P1.C3-C, P1.C3, P1.C4). OPEN-QUESTIONs of this section are numbered
-# "P1.C3-C, Qn" (https://github.com/zekariass/home-service/pull/74).
+# 2026-12-24, PR #66; Plan P1.C3-C, P1.C3, P1.C4). The questions of this section, numbered
+# "P1.C3-C, Qn", were decided by the owner on 2026-12-25 with the recommended answers
+# (https://github.com/zekariass/home-service/pull/74#issuecomment-8060408440); only Plan D12
+# stays open.
 # - ASSIGNMENT SETTINGS are versioned configuration (P0.20, Design §5.6): config type
 #   `assignment.settings`, one key (`default`) per market, so one version holds the whole market:
 #   the MARKET DEFAULT (mode MANUAL or AUTOMATIC, and the three limits: `candidatesBeforeHandOver`,
@@ -918,23 +925,22 @@
 #   a service and optionally one of its variants, with a mode (MARKET_DEFAULT, MANUAL or AUTOMATIC)
 #   and any of the three limits it overrides. A version is a DRAFT while holders of
 #   `assignment.manage-settings` edit it, including its `illustrative` flag (which only they may
-#   clear, in a draft; the publication's AuditLog entry records the content hash, so the change is
-#   audited), and is PUBLISHED, in effect from a set time, by a holder of
-#   `assignment.publish-settings`; published versions never change and stay readable
+#   change, in a draft; the publication's AuditLog entry records the content hash, so the change is
+#   audited; the seeded launch defaults are owner-decided, so it is false there), and is
+#   PUBLISHED, in effect from a set time, by a holder of `assignment.publish-settings`; published
+#   versions never change and stay readable
 #   (`listAdminAssignmentSettingsVersions`). Publication is recorded in the status history and the
 #   AuditLog (`config.version.published`). Like a service's form, the settings have at most one
 #   open version, a draft (another is answered with 409 `config-version-conflict`). Admin compares
 #   two versions by reading both (`getAdminAssignmentSettingsVersion`).
-#   OPEN-QUESTION (P1.C3-C, Q11): Design §8.2 says a market manager changes the settings and the
-#   audit log records it; it neither requires nor rules out maker-checker approval (§9.2 lists
-#   pricing changes, not these), as catalogue's P0.29b Q6 found for forms. Switching a service to
-#   automatic changes who decides on providers for it. Placeholder: direct publication, audited.
-#   Approval can be added later without a breaking change: P0.20 and AdminConfigVersionStatus
-#   already have PENDING_APPROVAL, and submission and decision would be new operations, as in
-#   pricing.yaml.
+#   Decided (owner, 2026-12-25, P1.C3-C Q11):
+#   publishing a settings version is direct and audited, with no maker-checker step (Design §8.2:
+#   "changed by a market manager and recorded in the audit log"). An approval step could still be
+#   added later without a breaking change: P0.20 and AdminConfigVersionStatus already have
+#   PENDING_APPROVAL, and submission and decision would be new operations, as in pricing.yaml.
 # - AUTOMATIC-ALLOWED RISK TIERS (fail-closed; Design §8.2, §19 item 18; Plan D12). Only services
 #   whose risk tier code is in the per-market value `automaticAssignmentRiskTierCodes`
-#   (CONFIGURATION; ILLUSTRATIVE `[standard]`) can ever be automatic. Every other tier code, the
+#   (CONFIGURATION; `[standard]`, P1.C3-C Q3) can ever be automatic. Every other tier code, the
 #   enhanced-safeguarding tier (childcare, elderly assistance), any tier added later and any code
 #   the backend does not know, gives MANUAL_ENHANCED_TIER, whatever is configured. A service
 #   setting that names such a service, or one of its variants, must have mode MANUAL: MARKET_DEFAULT
@@ -967,32 +973,33 @@
 #   the same limits, of which only the response window matters. The effective
 #   `offerResponseWindowMinutes` is used by every offer of that variant, staff or automatic (JOB
 #   OFFERS).
-#   OPEN-QUESTION (P1.C3-C, Q1): the design leaves every value open ("Sample values are
-#   illustrative", §8.2). Placeholders, all ILLUSTRATIVE and seeded by P1.C3 as version 1 of
-#   each market: market default MANUAL, `candidatesBeforeHandOver` 3,
-#   `handOverHoursBeforeVisit` 12 (§8.3's 12-hour escalation example), `offerResponseWindowMinutes`
-#   30 (§8.3's example); every launch service and variant named, those of allowed tiers with
-#   MARKET_DEFAULT and the others with MANUAL. The bounds a version must keep (`limitBounds`, 422
-#   `out_of_range` outside them) are ILLUSTRATIVE per-market values too:
+#   Decided (owner, 2026-12-25, P1.C3-C Q1):
+#   the launch defaults, seeded by P1.C3 as version 1 of each market, are market default MANUAL,
+#   `candidatesBeforeHandOver` 3, `handOverHoursBeforeVisit` 12 and `offerResponseWindowMinutes`
+#   30, with every launch service and variant named, those of allowed tiers with MARKET_DEFAULT
+#   and the others with MANUAL. They are owner-decided defaults, not illustrative values; a market
+#   manager can change them in a published version. The bounds a version must keep
+#   (`limitBounds`, 422 `out_of_range` outside them) are per-market values decided the same way:
 #   `candidatesBeforeHandOver` 1 to 10, `handOverHoursBeforeVisit` 1 to 72,
 #   `offerResponseWindowMinutes` 5 to 240. A hand-over time shorter than
 #   `offerResponseCutoffMinutesBeforeStart`, or longer before the visit than
 #   `unstaffedEscalationHoursBefore` allows, is allowed: the run's deadline is the earliest of the
 #   three (AUTOMATIC RUNS, Deadline).
-#   OPEN-QUESTION (P1.C3-C, Q2): Design §8.2 says "each service can override it", but the approved
-#   Admin design lists a row per variant (house cleaning: deep clean and regular cleaning), and
-#   Plan P1.C4 switches "deep cleaning" to automatic, which the catalogue holds as a variant.
-#   Placeholder: a setting names a service and optionally a variant; the variant's setting wins,
-#   and its MARKET_DEFAULT falls through to the service's setting first; a variant the version in
-#   effect does not name is NEW_SERVICE (MANUAL), even if its service is named.
-#   OPEN-QUESTION (P1.C3-C, Q3, Plan D12): whether enhanced-tier services may ever be automatic is
-#   the owner's decision D12; which other tiers may (`automaticAssignmentRiskTierCodes`) is open
-#   too. Placeholder: only `standard`, fail-closed, as above. The task that implements D12 decides
-#   how a market manager then switches such a service, and with which extra checks.
-#   OPEN-QUESTION (P1.C3-C, Q12): a run's offer that is open when its service leaves the allowed
-#   tiers (a catalogue change) stays open; the run hands over with MANUAL_ENHANCED_TIER before its
-#   next offer, and staff see the open offer and can cancel it. Whether such an offer should be
-#   withdrawn at once is for the owner.
+#   Decided (owner, 2026-12-25, P1.C3-C Q2):
+#   settings are per service with an optional variant setting, which wins (the approved Admin
+#   design lists a row per variant, and Plan P1.C4 switches the "deep cleaning" variant); a
+#   variant's MARKET_DEFAULT falls through to its service's setting first; a variant the version
+#   in effect does not name is NEW_SERVICE (MANUAL), even if its service is named.
+#   Decided (owner, 2026-12-25, P1.C3-C Q3):
+#   only the `standard` tier may be automatic, and the check fails closed, as above; deciding D12
+#   makes nothing automatic by itself. Plan D12 itself (whether enhanced-tier services may ever be
+#   automatic) stays open: until it is decided, only `standard` may be automatic, and the task
+#   that implements D12 decides how a market manager then switches such a service, and with which
+#   extra checks.
+#   Decided (owner, 2026-12-25, P1.C3-C Q12):
+#   a run's offer that is open when its service leaves the allowed tiers (a catalogue change)
+#   stays open; the run hands over with MANUAL_ENHANCED_TIER before its next offer, and staff see
+#   the open offer and can cancel it.
 # - HOLD CONVERSION IS NOT A RUN DECISION. A booking hold names the provider staff chose when they
 #   built the offer (HOLDS); converting it after payment makes that offer, which staff chose, in
 #   every mode, so it also happens for MANUAL and enhanced-tier services, and an enhanced-tier job
@@ -1015,10 +1022,10 @@
 #     after an answer), so the run completes or hands over at once if nothing else is left for it.
 #     When a provider of a covered slot the run filled withdraws or is offboarded, the slot stays
 #     covered and a step is scheduled, so the run offers it again (LEAD first).
-#     OPEN-QUESTION (P1.C3-C, Q13): which slots a run covers, and what happens when one reopens,
-#     is not in the design. Placeholders as above: the slots open at the start (and a converted
-#     LEAD); later slots are not covered; a staff release takes the slot out of the run and
-#     schedules a step; a provider's withdrawal or offboarding keeps it in and schedules a step.
+#     Decided (owner, 2026-12-25, P1.C3-C Q13):
+#     a run covers the slots that are OPEN when it starts, plus a converted LEAD; slots added
+#     later are not covered; a staff release takes the slot out of the run and schedules a step;
+#     a provider's withdrawal or offboarding keeps the slot covered and schedules a step.
 #   - Choosing and offering. For the slot, the run runs the candidate search (CANDIDATE SEARCH)
 #     with the market's default radius and offers the job (mode OFFER, with the same holds, pay
 #     shown, quiet hours, response window, cut-off and agreement gate as a staff offer) to the
@@ -1067,9 +1074,11 @@
 #       resume.
 #     The step handler re-reads the run and its slots under the locks, so the order in which
 #     several step timers fire does not matter, and a step that finds nothing to do does nothing.
-#     It completes the run when every covered slot is FILLED, or offers the next candidate for the
-#     first OPEN covered slot (the same slot after a decline, the next slot after an acceptance),
-#     or hands over.
+#     A run has at most one open offer at a time, lead first: while any covered slot has an open
+#     run offer, the handler makes no new offer and does nothing, and that offer's end schedules
+#     the next step. Otherwise it completes the run when every covered slot is FILLED, or offers
+#     the next candidate for the first OPEN covered slot (the same slot after a decline, the next
+#     slot after an acceptance), or hands over.
 #   - Hand-over (Design §8.2: "If it reaches the configured number of candidates, or the hand-over
 #     time before the visit, it hands the job to the assignment queue with an alert for staff"):
 #     the run is HANDED_OVER when a slot has had `candidatesBeforeHandOver` offers from the run
@@ -1089,15 +1098,19 @@
 #     THE QUEUE). Every end of a run at or after the escalation's due time (COMPLETED, HANDED_OVER,
 #     TAKEN_OVER or CANCELLED) runs the escalation check again in that transaction: the record is
 #     ESCALATED if a slot still needs staff, and `OccurrenceStaffingEscalated` is published only
-#     if the run did not end HANDED_OVER, so a hand-over is the only alert. Because `handOverAt`
-#     is never later than the escalation's due time (Deadline), a run normally ends by then; the
-#     escalation timer, when it fires later, never publishes for a record that is already
+#     if the run did not end HANDED_OVER, so a hand-over is the only alert at that moment. Because
+#     `handOverAt` is never later than the escalation's due time (Deadline), a run normally ends by
+#     then. When a run hands over earlier than the escalation's due time, the escalation timer
+#     still fires at its due time, and if the visit is still not staffed it ESCALATES the record
+#     and publishes `OccurrenceStaffingEscalated`: that is a separate, service-level alert (Design
+#     §8.3: "Visits today without a confirmed provider: escalate 12 hours before the visit"), not
+#     a second hand-over alert. The escalation never publishes for a record that is already
 #     ESCALATED.
-#     OPEN-QUESTION (P1.C3-C, Q14): who is told what is not in the design. Placeholders: a run's
-#     offer reaches the provider like a staff offer (push and in-app, JOB OFFERS), with no SMS
-#     unless the per-market value `automaticRunOfferSms` (ILLUSTRATIVE false) is set; the
-#     hand-over alert goes to the assignment queue for holders of `assignment.view-assignments` in
-#     the market (communications, from `AutomaticRunStatusChanged`).
+#     Decided (owner, 2026-12-25, P1.C3-C Q14):
+#     a run's offer reaches the provider as push and in-app notices, like a staff offer (JOB
+#     OFFERS), with no SMS (the per-market value `automaticRunOfferSms` is false); the hand-over
+#     alert goes to the assignment queue for holders of `assignment.view-assignments` in the
+#     market (communications, from `AutomaticRunStatusChanged`).
 #   - Pause and take-over (Design §8.2: "They can pause a run or take it over and assign by hand at
 #     any time"). `pauseAdminAutomaticRun`: the run makes no new offer; an open offer stays open and
 #     its answer counts; at `handOverAt`, or when a slot reaches its limit, a paused run is handed
@@ -1173,32 +1186,30 @@
 #     the run and does nothing once it has moved on.
 #   - A take-over leaves an open offer open: it may already be accepted in the app, and staff see
 #     it on the staffing record and can cancel it.
-#   OPEN-QUESTION (P1.C3-C, Q4): what a "candidate tried" is. Placeholder: every offer the run
-#   made for the slot, whatever its outcome, counted per slot, so a team of three can see three
-#   times `candidatesBeforeHandOver` offers.
-#   OPEN-QUESTION (P1.C3-C, Q5): the design does not say what happens to an offer whose window
-#   would end after the hand-over time. Placeholder: the run makes no such offer and hands over.
-#   OPEN-QUESTION (P1.C3-C, Q6): when a run starts is not settled ("When a job needs a provider").
-#   Placeholders: `automaticRunLeadDays` (14, ILLUSTRATIVE, CONFIGURATION) before the visit, so a
-#   recurring plan does not offer a year of visits at once; switching a service to AUTOMATIC
-#   starts no run for occurrences already inside the lead time (they stay with staff); a slot that
-#   opens without a staff action inside the lead time starts a new run, but never after an
-#   earlier run of the occurrence ended TAKEN_OVER or HANDED_OVER (the conservative choice: once
+#   Decided (owner, 2026-12-25, P1.C3-C Q4): a "candidate tried" is every offer the run made for
+#   the slot, whatever its outcome, counted per slot, so a team of three can see three times
+#   `candidatesBeforeHandOver` offers.
+#   Decided (owner, 2026-12-25, P1.C3-C Q5): the run makes no offer whose window would end after
+#   the hand-over time; it hands over instead (HAND_OVER_TIME_REACHED).
+#   Decided (owner, 2026-12-25, P1.C3-C Q6): a run starts `automaticRunLeadDays` (14,
+#   CONFIGURATION) before the visit, so a recurring plan does not offer a year of visits at once;
+#   switching a service to AUTOMATIC starts no run for occurrences already inside the lead time
+#   (they stay with staff); a slot that opens without a staff action inside the lead time starts a
+#   new run, but never after an earlier run of the occurrence ended TAKEN_OVER or HANDED_OVER (once
 #   staff have had the job, it stays theirs).
-#   OPEN-QUESTION (P1.C3-C, Q7): Design §8.2 names pause and take-over, not resume; resume is the
-#   placeholder way out of a pause other than a take-over. Also open: whether a pause should have
-#   a time limit (placeholder: none, the hand-over time applies) and whether a take-over should
-#   withdraw the open offer (placeholder: no, above).
-#   OPEN-QUESTION (P1.C3-C, Q8): a newer settings version during a run. Placeholder: the run keeps
-#   its limits, re-reads the mode before every offer and hands over once it is not AUTOMATIC.
-#   OPEN-QUESTION (P1.C3-C, Q9): whether staff may assign by hand on a slot while a run covers it.
-#   Placeholder: no (409 `automatic-run-active`), so staff and the run never compete; staff take
-#   over first. Cancelling and releasing stay allowed: a cancelled offer counts as a try, and a
-#   released slot leaves the run (Q13).
-#   OPEN-QUESTION (P1.C3-C, Q10): the candidate facts of each step (rank, score, rounded distance,
-#   continuity, as at the offer) are shown only with `assignment.search-candidates`. They are
-#   fixed when the offer is made and cannot be re-queried, so they add no way of locating a
-#   search point (P1.C0-C Q12, Q20); whether operations should see them at all is for the owner.
+#   Decided (owner, 2026-12-25, P1.C3-C Q7): resume is allowed, besides the pause and take-over
+#   Design §8.2 names; a pause has no time limit, and the hand-over time still applies while
+#   paused; a take-over leaves the open offer open (above).
+#   Decided (owner, 2026-12-25, P1.C3-C Q8): a run keeps the limits it started with, re-reads the
+#   mode before every offer and hands over once it is not AUTOMATIC.
+#   Decided (owner, 2026-12-25, P1.C3-C Q9): staff may not assign by hand on a slot a run covers
+#   while the run is active (409 `automatic-run-active`), so staff and the run never compete;
+#   staff take over first. Cancelling and releasing stay allowed: a cancelled offer counts as a
+#   try, and a released slot leaves the run (Q13).
+#   Decided (owner, 2026-12-25, P1.C3-C Q10): the candidate facts of each step (rank, score,
+#   rounded distance, continuity, as at the offer) are shown only with
+#   `assignment.search-candidates`. They are fixed when the offer is made and cannot be
+#   re-queried, so they add no way of locating a search point (P1.C0-C Q12, Q20).
 #
 # PRIVACY OF PROVIDER DATA IN ADMIN (Design §7.2, §8.1, §16).
 # - Exact home coordinates are never in a response of this module, and no distance in one is
@@ -1301,19 +1312,25 @@
 # modules listen to assignment's events instead.
 #
 # CONFIGURATION. Every value below is a per-market configuration value, ILLUSTRATIVE until the
-# owner sets it (AGENTS.md section 5), except the API limits:
+# owner sets it (AGENTS.md section 5), except the API limits and the values marked P1.C3-C, which
+# the owner decided on 2026-12-25 as launch defaults (a market manager can change those of the
+# assignment settings in a published version):
 #   candidateHoldMinutes                    30   (Q6)
 #   overrideApprovalHoldMinutes             240  (Q6)
 #   offerResponseWindowMinutes              30   (Design §8.3 example; Q6); since P1.C3-C a value
 #                                           of the assignment settings, per market with a
 #                                           per-service override (AUTOMATIC ASSIGNMENT)
-#   candidatesBeforeHandOver                3    (assignment settings; P1.C3-C Q1)
-#   handOverHoursBeforeVisit                12   (assignment settings; P1.C3-C Q1)
-#   assignment settings bounds              1-10 candidates, 1-72 hours, 5-240 minutes (P1.C3-C Q1)
-#   automaticRunLeadDays                    14   (P1.C3-C Q6)
-#   automaticAssignmentRiskTierCodes        [standard] (P1.C3-C Q3; fail-closed, AUTOMATIC
-#                                           ASSIGNMENT)
-#   automaticRunOfferSms                    false (P1.C3-C Q14)
+#   assignment settings market default mode MANUAL (decided, P1.C3-C Q1)
+#   candidatesBeforeHandOver                3    (assignment settings; decided, P1.C3-C Q1)
+#   handOverHoursBeforeVisit                12   (assignment settings; decided, P1.C3-C Q1)
+#   assignment settings offer window        30 minutes (`offerResponseWindowMinutes` above;
+#                                           decided, P1.C3-C Q1)
+#   assignment settings bounds              1-10 candidates, 1-72 hours, 5-240 minutes (decided,
+#                                           P1.C3-C Q1)
+#   automaticRunLeadDays                    14   (decided, P1.C3-C Q6)
+#   automaticAssignmentRiskTierCodes        [standard] (decided, P1.C3-C Q3; fail-closed; D12
+#                                           stays open, AUTOMATIC ASSIGNMENT)
+#   automaticRunOfferSms                    false (decided, P1.C3-C Q14)
 #   offerResponseCutoffMinutesBeforeStart   120  (Q6)
 #   offerQuietHours                         21:00 to 07:00 local (Q6)
 #   unstaffedEscalationHoursBefore          12   (Design §8.3 example; Q6)
@@ -1390,7 +1407,8 @@
 # copied AssignmentRole for this module: Follow-ups, move it here); CoverageZone from markets; Code
 # and AdminConfigVersionStatus, the ConfigVersionStateConflictProblem and
 # ConfigVersionConflictProblem examples from catalogue; ApprovalStatus, Unauthorized, Forbidden
-# and the RetryAfter header from identity; ServiceAddress from booking. JobPayLineType is copied from the ledger's PayRuleType (no contract yet).
+# and the RetryAfter header from identity; ServiceAddress from booking. JobPayLineType is copied
+# from the ledger's PayRuleType (no contract yet).
 #
 # Every name, coordinate, reference, ID and amount in the examples is fake; amounts are
 # ILLUSTRATIVE (Design §5.2).
@@ -2507,8 +2525,9 @@ paths:
         `automaticAssignmentRiskTierCodes`, which is manual whatever is configured), the open
         draft and any published version not yet in effect, and the bounds a version must keep
         (`limitBounds`). Codes only: Admin shows the service and variant names from the catalogue
-        (`getAdminCatalogueService`). A market without any published version has no `inEffect` and every service is NEW_SERVICE (MANUAL). All values are
-        ILLUSTRATIVE until the owner sets them (P1.C3-C Q1). Sent with `Cache-Control: no-store`.
+        (`getAdminCatalogueService`). A market without any published version has no `inEffect`
+        and every service is NEW_SERVICE (MANUAL). The seeded version holds the launch defaults
+        the owner decided (P1.C3-C Q1). Sent with `Cache-Control: no-store`.
         Staff: `assignment.view-settings` in the market named by `X-Market` (400 without the
         header).
       security:
@@ -3015,8 +3034,8 @@ paths:
       tags: [assignment]
       summary: Resume a paused automatic run (staff)
       description: >-
-        PAUSED to RUNNING, with the run's `lockVersion` (P1.C3-C Q7: Design §8.2 names pause and
-        take-over; resume is the placeholder way back from a pause). The resume schedules the run's
+        PAUSED to RUNNING, with the run's `lockVersion` (Design §8.2 names pause and take-over; the
+        owner decided that a paused run can be resumed, P1.C3-C Q7). The resume schedules the run's
         next step, with a timer key of its own (`automatic-run-step:<runId>:resume:<lockVersion>`)
         due at the resume's stored time, and never offers inline: the step handler offers the job
         to the next candidate if the current slot has no open offer. A resume that finds
@@ -3026,8 +3045,9 @@ paths:
         the history entry has actor SYSTEM, the AuditLog records the staff request) and is
         answered with 200 and the HANDED_OVER run, which staff then assign. A run that is not
         PAUSED is answered with 409 `assignment-state-conflict`, and a stale `lockVersion` with
-        409 `concurrent-change`. Recorded in the run's status history (actor STAFF) and the AuditLog.
-        Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and
+        409 `concurrent-change`. Recorded in the run's status history (actor STAFF for a resume;
+        SYSTEM for the hand-over a late resume applies) and the AuditLog. Sent with
+        `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and
         `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
@@ -5059,20 +5079,22 @@ components:
       minimum: 1
       description: >-
         How many candidates an automatic run offers a slot to before it hands the job to staff
-        (Design §8.2). Within `limitBounds` (422 `out_of_range`). ILLUSTRATIVE (P1.C3-C Q1, Q4).
+        (Design §8.2). Within `limitBounds` (422 `out_of_range`). Launch default 3, decided by the
+        owner (P1.C3-C Q1, Q4).
     HandOverHoursBeforeVisit:
       type: integer
       minimum: 1
       description: >-
         How many hours before the visit's start an automatic run hands the job to staff if no
         provider has accepted (Design §8.2 "the hand-over time before the visit"). Within
-        `limitBounds`. ILLUSTRATIVE (P1.C3-C Q1, Q5).
+        `limitBounds`. Launch default 12, decided by the owner (P1.C3-C Q1, Q5).
     OfferResponseWindowMinutes:
       type: integer
       minimum: 1
       description: >-
         How long a provider has to answer an offer, staff or automatic (Design §7.2, §8.2, §8.3;
-        `respondBy`, JOB OFFERS). Within `limitBounds`. ILLUSTRATIVE (Q6, P1.C3-C Q1).
+        `respondBy`, JOB OFFERS). Within `limitBounds`. Launch default 30, decided by the owner
+        (P1.C3-C Q1).
     AssignmentMarketDefault:
       type: object
       description: The market default, the mode and limits of every service without a setting of its own that sets them.
@@ -5123,10 +5145,11 @@ components:
         illustrative:
           type: boolean
           description: >-
-            Whether the values are ILLUSTRATIVE placeholders (Design §5.2, P1.C3-C Q1), as in the
-            seeded version, rather than values the owner has set. Admin shows it. Only holders of
+            Whether the values are illustrative placeholders (Design §5.2) rather than values the
+            owner has set. The seeded version holds the owner-decided launch defaults (P1.C3-C
+            Q1), so it is false there. Admin shows it. Only holders of
             `assignment.manage-settings` change it, in a draft; the publication's AuditLog entry
-            records the content hash, so clearing it is audited.
+            records the content hash, so a change is audited.
         marketDefault:
           $ref: '#/components/schemas/AssignmentMarketDefault'
         services:
@@ -5161,7 +5184,8 @@ components:
       type: object
       description: >-
         The values a settings version may use, per market (422 `out_of_range` outside them), for
-        Admin's controls. ILLUSTRATIVE until the owner sets them (P1.C3-C Q1).
+        Admin's controls. Launch bounds decided by the owner (P1.C3-C Q1): candidates 1 to 10,
+        hours 1 to 72, minutes 5 to 240; `illustrative` is false for them.
       required: [candidatesBeforeHandOver, handOverHoursBeforeVisit, offerResponseWindowMinutes, illustrative]
       additionalProperties: false
       properties:
@@ -7091,7 +7115,7 @@ components:
             maxAssignedMinutes: 600
             blocks: []
     AdminAssignmentSettings:
-      summary: Version 4 in effect and draft 5 open (ILLUSTRATIVE values, fake codes and IDs)
+      summary: Version 4 in effect and draft 5 open (launch defaults, fake codes and IDs)
       value:
         inEffect:
           version: 4
@@ -7101,7 +7125,7 @@ components:
           lockVersion: 2
           inEffect: true
           effectiveFrom: '2026-12-30T21:00:00Z'
-          changeSummary: ILLUSTRATIVE values; childcare named
+          changeSummary: Launch defaults; childcare named
           contentHash: 4a5b6c7d8e9f00112233445566778899aabbccddeeff00112233445566778899
           createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
           createdAt: '2026-12-30T08:00:00Z'
@@ -7109,7 +7133,7 @@ components:
           publishedBy: 0194a1b2-3c00-7d00-8e00-000000000c02
           publishedAt: '2026-12-30T09:00:00Z'
         content:
-          illustrative: true
+          illustrative: false
           marketDefault:
             mode: MANUAL
             candidatesBeforeHandOver: 3
@@ -7180,7 +7204,7 @@ components:
           status: DRAFT
           lockVersion: 3
           inEffect: false
-          changeSummary: Deep cleaning automatic, laundry named (ILLUSTRATIVE)
+          changeSummary: Deep cleaning automatic, laundry named
           contentHash: 5b6c7d8e9f00112233445566778899aabbccddeeff0011223344556677889900
           createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
           createdAt: '2027-01-02T08:00:00Z'
@@ -7196,9 +7220,9 @@ components:
           offerResponseWindowMinutes:
             minimum: 5
             maximum: 240
-          illustrative: true
+          illustrative: false
     AdminAssignmentSettingsVersionList:
-      summary: The settings' history (ILLUSTRATIVE values, fake IDs)
+      summary: The settings' history (fake IDs)
       value:
         items:
           - version: 3
@@ -7208,7 +7232,7 @@ components:
             lockVersion: 1
             inEffect: false
             effectiveFrom: '2026-12-26T21:00:00Z'
-            changeSummary: ILLUSTRATIVE limits
+            changeSummary: Launch limits
             contentHash: 3a4b5c6d7e8f00112233445566778899aabbccddeeff00112233445566778899
             createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
             createdAt: '2026-12-26T08:00:00Z'
@@ -7222,7 +7246,7 @@ components:
             lockVersion: 2
             inEffect: true
             effectiveFrom: '2026-12-30T21:00:00Z'
-            changeSummary: ILLUSTRATIVE values; childcare named
+            changeSummary: Launch defaults; childcare named
             contentHash: 4a5b6c7d8e9f00112233445566778899aabbccddeeff00112233445566778899
             createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
             createdAt: '2026-12-30T08:00:00Z'
@@ -7235,17 +7259,17 @@ components:
             status: DRAFT
             lockVersion: 3
             inEffect: false
-            changeSummary: Deep cleaning automatic, laundry named (ILLUSTRATIVE)
+            changeSummary: Deep cleaning automatic, laundry named
             contentHash: 5b6c7d8e9f00112233445566778899aabbccddeeff0011223344556677889900
             createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
             createdAt: '2027-01-02T08:00:00Z'
             updatedAt: '2027-01-02T08:20:00Z'
     AdminAssignmentSettingsDraftInput:
-      summary: Deep cleaning switched to automatic, laundry named (ILLUSTRATIVE values)
+      summary: Deep cleaning switched to automatic, laundry named
       value:
-        changeSummary: Deep cleaning automatic, laundry named (ILLUSTRATIVE)
+        changeSummary: Deep cleaning automatic, laundry named
         content:
-          illustrative: true
+          illustrative: false
           marketDefault:
             mode: MANUAL
             candidatesBeforeHandOver: 3
@@ -7271,12 +7295,12 @@ components:
               variantCode: babysitting
               mode: MANUAL
     AdminAssignmentSettingsDraftUpdate:
-      summary: The draft, edited (ILLUSTRATIVE values)
+      summary: The draft, edited
       value:
         lockVersion: 2
-        changeSummary: Deep cleaning automatic, laundry named (ILLUSTRATIVE)
+        changeSummary: Deep cleaning automatic, laundry named
         content:
-          illustrative: true
+          illustrative: false
           marketDefault:
             mode: MANUAL
             candidatesBeforeHandOver: 3
@@ -7302,7 +7326,7 @@ components:
               variantCode: babysitting
               mode: MANUAL
     AdminAssignmentSettingsDraft:
-      summary: Draft 5, with the effective modes it would give (ILLUSTRATIVE values)
+      summary: Draft 5, with the effective modes it would give
       value:
         version: 5
         versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
@@ -7310,13 +7334,13 @@ components:
         status: DRAFT
         lockVersion: 3
         inEffect: false
-        changeSummary: Deep cleaning automatic, laundry named (ILLUSTRATIVE)
+        changeSummary: Deep cleaning automatic, laundry named
         contentHash: 5b6c7d8e9f00112233445566778899aabbccddeeff0011223344556677889900
         createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
         createdAt: '2027-01-02T08:00:00Z'
         updatedAt: '2027-01-02T08:20:00Z'
         content:
-          illustrative: true
+          illustrative: false
           marketDefault:
             mode: MANUAL
             candidatesBeforeHandOver: 3
@@ -7387,7 +7411,7 @@ components:
               handOverHoursBeforeVisit: 12
               offerResponseWindowMinutes: 30
     AdminAssignmentSettingsDiscarded:
-      summary: Draft 5, discarded (ILLUSTRATIVE values)
+      summary: Draft 5, discarded
       value:
         version: 5
         versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
@@ -7395,13 +7419,13 @@ components:
         status: DISCARDED
         lockVersion: 4
         inEffect: false
-        changeSummary: Deep cleaning automatic, laundry named (ILLUSTRATIVE)
+        changeSummary: Deep cleaning automatic, laundry named
         contentHash: 5b6c7d8e9f00112233445566778899aabbccddeeff0011223344556677889900
         createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
         createdAt: '2027-01-02T08:00:00Z'
         updatedAt: '2027-01-02T08:40:00Z'
         content:
-          illustrative: true
+          illustrative: false
           marketDefault:
             mode: MANUAL
             candidatesBeforeHandOver: 3
@@ -7472,7 +7496,7 @@ components:
               handOverHoursBeforeVisit: 12
               offerResponseWindowMinutes: 30
     AdminAssignmentSettingsPublished:
-      summary: Draft 5 published, in effect now (ILLUSTRATIVE values)
+      summary: Draft 5 published, in effect now
       value:
         version: 5
         versionId: 0194a1b2-3c00-7d00-8e00-000000000f05
@@ -7481,7 +7505,7 @@ components:
         lockVersion: 3
         inEffect: true
         effectiveFrom: '2027-01-02T08:30:00Z'
-        changeSummary: Deep cleaning automatic, laundry named (ILLUSTRATIVE)
+        changeSummary: Deep cleaning automatic, laundry named
         contentHash: 5b6c7d8e9f00112233445566778899aabbccddeeff0011223344556677889900
         createdBy: 0194a1b2-3c00-7d00-8e00-000000000c02
         createdAt: '2027-01-02T08:00:00Z'
@@ -7489,7 +7513,7 @@ components:
         publishedBy: 0194a1b2-3c00-7d00-8e00-000000000c02
         publishedAt: '2027-01-02T08:30:00Z'
         content:
-          illustrative: true
+          illustrative: false
           marketDefault:
             mode: MANUAL
             candidatesBeforeHandOver: 3
@@ -7560,7 +7584,7 @@ components:
               handOverHoursBeforeVisit: 12
               offerResponseWindowMinutes: 30
     AdminAutomaticRunPage:
-      summary: A run on its third candidate and one handed over (ILLUSTRATIVE limits, fake data)
+      summary: A run on its third candidate and one handed over (fake data)
       value:
         items:
           - runId: 0194a1b2-3c00-7d00-8e00-000000000a01
@@ -7599,7 +7623,7 @@ components:
             endedAt: '2027-01-04T05:30:00Z'
             lockVersion: 4
     AdminAutomaticRunRunning:
-      summary: A deep clean on its third and last candidate (ILLUSTRATIVE limits, fake names)
+      summary: A deep clean on its third and last candidate (fake names)
       value:
         id: 0194a1b2-3c00-7d00-8e00-000000000a01
         occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
@@ -7699,7 +7723,7 @@ components:
             source: timer
         lockVersion: 3
     AdminAutomaticRunPaused:
-      summary: The same run, paused by staff while the third offer is open (ILLUSTRATIVE limits)
+      summary: The same run, paused by staff while the third offer is open
       value:
         id: 0194a1b2-3c00-7d00-8e00-000000000a01
         occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
@@ -7809,7 +7833,7 @@ components:
             reasonCode: CUSTOMER_REQUEST
         lockVersion: 4
     AdminAutomaticRunResumed:
-      summary: The same run, resumed; the third offer is still open (ILLUSTRATIVE limits)
+      summary: The same run, resumed; the third offer is still open
       value:
         id: 0194a1b2-3c00-7d00-8e00-000000000a01
         occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
@@ -7923,7 +7947,7 @@ components:
             source: admin
         lockVersion: 5
     AdminAutomaticRunHandedOver:
-      summary: The same run after its third candidate did not answer in time (ILLUSTRATIVE limits)
+      summary: The same run after its third candidate did not answer in time
       value:
         id: 0194a1b2-3c00-7d00-8e00-000000000a01
         occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
@@ -8007,7 +8031,7 @@ components:
         withheld: [CANDIDATE_DETAILS]
         lockVersion: 4
     AdminAutomaticRunTakenOver:
-      summary: Taken over by staff while the third offer is still open (ILLUSTRATIVE limits)
+      summary: Taken over by staff while the third offer is still open
       value:
         id: 0194a1b2-3c00-7d00-8e00-000000000a01
         occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000103
