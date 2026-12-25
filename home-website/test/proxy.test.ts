@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSession, sealSession, SESSION_COOKIE } from "@/lib/session/cookies";
 import { sessionKeys } from "@/lib/session/keys";
 import { forgetRefreshes } from "@/lib/session/refresh";
-import { isStaticPath, proxy } from "@/proxy";
+import { isPaymentLinkPath, isStaticPath, proxy } from "@/proxy";
 
 import { connectionReset, session, tokens } from "./fixtures";
 
@@ -151,5 +151,33 @@ describe("session refresh", () => {
 
   it("drops a cookie that does not open, with the cookie's own attributes", async () => {
     expectSessionDeleted(await proxy(request("/en/account", { headers: { cookie: `${SESSION_COOKIE}=forged` } })));
+  });
+});
+
+describe("payment-link checkout (P1.D3)", () => {
+  const TOKEN = "pl_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample0";
+
+  it("passes /pay/… through with no language redirect, no session refresh and no cookie set", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    vi.stubGlobal("fetch", fetch);
+    for (const path of [`/pay/${TOKEN}`, "/pay/en/checkout", "/pay/return/0195c0de-0000-7000-8000-00000000a771"]) {
+      const response = await proxy(request(path, { headers: { cookie: `${SESSION_COOKIE}=not-a-sealed-session` } }));
+      expect(response.headers.get("x-middleware-next")).toBe("1");
+      expect(response.headers.get("location")).toBeNull();
+      expect(response.headers.get("set-cookie")).toBeNull();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("still refuses a cross-site post to the link checkout", async () => {
+    const response = await proxy(request("/pay/en/checkout", { method: "POST", headers: { origin: "http://evil.test" } }));
+    expect(response.status).toBe(403);
+  });
+
+  it("matches /pay/… only, not /pay or a page that starts with pay", () => {
+    expect(isPaymentLinkPath("/pay/en/checkout")).toBe(true);
+    expect(isPaymentLinkPath("/pay")).toBe(false);
+    expect(isPaymentLinkPath("/payments")).toBe(false);
+    expect(isPaymentLinkPath("/en/account/invoices")).toBe(false);
   });
 });

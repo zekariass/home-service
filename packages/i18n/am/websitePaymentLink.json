@@ -1,0 +1,23 @@
+{
+  "meta.title": "ደህንነቱ ተጠብቆ ይክፈሉ",
+  "shell.secure": "ደህንነቱ የተጠበቀ",
+  "shell.questions": "ጥያቄ አለዎት? ይህ ሊንክ ለመጣበት መልዕክት ምላሽ ይስጡ።",
+  "shell.partner": "ክፍያዎች የሚከናወኑት ፈቃድ ባለው የክፍያ አጋራችን ነው።",
+  "checkout.intro": "እዚህ ደህንነቱ ተጠብቆ ይክፈሉ። አካውንት ወይም መተግበሪያ አያስፈልግዎትም።",
+  "checkout.validUntil": "ይህ ሊንክ እስከ {when} ድረስ ያገለግላል።",
+  "problem.expired.title": "ይህ ሊንክ ጊዜው አልፏል",
+  "problem.expired.body": "የክፍያ ሊንኮች የሚያገለግሉት ለተወሰነ ጊዜ ነው። አዲስ ለመጠየቅ ይህ ሊንክ ለመጣበት መልዕክት ምላሽ ይስጡ።",
+  "problem.invalid.title": "ይህ ሊንክ ትክክል አይደለም",
+  "problem.invalid.body": "ከመልዕክትዎ ሙሉውን ሊንክ መክፈትዎን ያረጋግጡ። አሁንም ካልሰራ አዲስ ለመጠየቅ ለመልዕክቱ ምላሽ ይስጡ።",
+  "problem.missing.title": "የክፍያ ሊንክዎን እንደገና ይክፈቱ",
+  "problem.missing.body": "ለደህንነትዎ ሲባል ይህ ገጽ የሚሰራው ከመልዕክትዎ ያለውን ሊንክ ከከፈቱ በኋላ ብቻ ነው። ለመቀጠል እንደገና ይክፈቱት።",
+  "problem.tooManyRequests.title": "በጣም ብዙ ሙከራዎች",
+  "problem.tooManyRequests.body": "እባክዎ ትንሽ ይጠብቁ፣ ከዚያ እንደገና ይሞክሩ።",
+  "problem.tooManyRequests.bodyMinutes": "እባክዎ ከ{minutes, plural, one {# ደቂቃ} other {# ደቂቃዎች}} በኋላ እንደገና ይሞክሩ።",
+  "problem.error.title": "የሆነ ችግር ተፈጥሯል",
+  "problem.error.body": "ክፍያዎን መጫን አልቻልንም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።",
+  "problem.attemptNotFound.title": "ይህን ክፍያ እዚህ ማሳየት አንችልም",
+  "problem.attemptNotFound.body": "በሌላ ቦታ የተጀመረ ሊሆን ይችላል። የሚከፈለውን ለማየት ወደ ክፍያ ገጹ ይመለሱ።",
+  "problem.retry": "እንደገና ሞክር",
+  "problem.backToCheckout": "ወደ ክፍያ ገጹ ተመለስ"
+}

@@ -235,3 +235,22 @@
   gap: var(--space-8);
   list-style: none;
 }
+
+/* The payment-link pages' header and page (Figma "Payment-link page" 41:2): "Secure" in the success colour. */
+.secureBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--color-text-success);
+}
+
+.linkLanguages {
+  margin-inline-start: auto;
+}
+
+.linkMain {
+  display: grid;
+  gap: var(--space-16);
+  max-width: 40rem;
+  padding-block: var(--space-24) var(--space-48);
+}
