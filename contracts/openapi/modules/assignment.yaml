@@ -2034,7 +2034,6 @@ paths:
   /api/v1/admin/candidate-searches:
     post:
       operationId: searchAdminCandidates
-      x-implementation: planned
       tags: [assignment]
       summary: Search and rank candidate providers for a slot or an offer (staff)
       description: >-
@@ -2465,7 +2464,6 @@ paths:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     get:
       operationId: getAdminProviderWorkSchedule
-      x-implementation: planned
       tags: [assignment]
       summary: "A provider's holds and commitments, day by day (staff)"
       description: >-
