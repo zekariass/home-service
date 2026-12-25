@@ -78,7 +78,9 @@ describe('job offers', () => {
     await signIn();
 
     const card = await screen.findByTestId(`offer-${OFFER_ID}`);
-    expect(within(card).getByText('ETB 1,650.00')).toBeOnTheScreen();
+    // The total as sent (ETB 1,700.00), not the sum of the lines (1,650.00): never computed.
+    expect(within(card).getByText('ETB 1,700.00')).toBeOnTheScreen();
+    expect(within(card).queryByText('ETB 1,650.00')).toBeNull();
     expect(within(card).getByText('House cleaning · 4 hours')).toBeOnTheScreen();
     expect(within(card).getByText('Example Zone North · about 4 km from you')).toBeOnTheScreen();
     expect(within(card).getByTestId('offer-countdown')).toHaveTextContent('Reply in 20 min');
@@ -112,6 +114,35 @@ describe('job offers', () => {
     expect(backend.answered.get(OFFER_ID)).toBe(1);
     expect(screen).toHavePathname(`/jobs/${OFFER_ID}`);
     expect(announce).toHaveBeenCalledWith('Job accepted. It is in your upcoming jobs.');
+  });
+
+  it('two taps at once send one acceptance with one key (#80 review)', async () => {
+    backend.offers.set(OFFER_ID, fakeOffer());
+    await signIn();
+    await openOffer();
+    const button = screen.getByTestId('offer-accept');
+
+    // Two presses in the same frame, before React renders the busy state.
+    // (`fireEvent.press` twice would overlap two act() scopes; the host's click handler is the press.)
+    const press = (button.props as { onClick: () => void }).onClick;
+    await act(async () => {
+      press();
+      press();
+    });
+
+    expect(await screen.findByTestId('job-customer')).toBeOnTheScreen();
+    expect(answers(ACCEPT_PATH)).toHaveLength(1);
+    expect(backend.answered.get(OFFER_ID)).toBe(1);
+  });
+
+  it('an offer opened with 3 minutes left announces the real time left (#80 review)', async () => {
+    backend.offers.set(OFFER_ID, fakeOffer({ respondBy: '2026-12-24T05:02:30Z' }));
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    await signIn();
+    await openOffer();
+
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('3 minutes left to reply'));
+    expect(announce).not.toHaveBeenCalledWith('5 minutes left to reply');
   });
 
   it('an answer it could not confirm says so; the next tap sends the same key and the offer is accepted once', async () => {
@@ -215,11 +246,13 @@ describe('upcoming jobs offline', () => {
     const saved = await mockServices.cache.read(savedJobsResource, SAVED_JOBS_KEY);
     const job = saved?.value.jobs[0];
     expect(job?.details).toEqual({
-      serviceAddress: { values: { location: '9.0000,38.7500', house_number: 'Example 12', landmark: 'Example: behind the example building, blue gate' } },
+      serviceAddress: { values: { house_number: 'Example 12', landmark: 'Example: behind the example building, blue gate' } },
       customerFirstName: 'Example',
       customerNotes: 'The gate is the green one; please ring twice.',
     });
-    expect(JSON.stringify(saved?.value)).not.toMatch(/latitude|team|Sample|allowedActions/);
+    expect(JSON.stringify(saved?.value)).not.toMatch(/latitude|team|Sample|allowedActions|0194a1b2-3c00-7d00-8e00-000000000e1?0/);
+    // The map pin is not kept, not even as the address's LOCATION value (MF1 of the #80 review).
+    expect(JSON.stringify(saved?.value)).not.toContain('9.0000,38.7500');
 
     // The network goes. The job screen opens from what is saved on the phone, without a request.
     mockNetwork = 'offline';
@@ -248,6 +281,35 @@ describe('upcoming jobs offline', () => {
 
     expect(await screen.findByTestId('job-offline-no-copy')).toBeOnTheScreen();
     expect(screen.queryByTestId('job-customer')).toBeNull();
+    await waitFor(() => expect(savedRow()).toBeUndefined());
+  });
+
+  it('a job screen left open past the retention stops showing the job and deletes it (#80 review)', async () => {
+    backend.jobs.set(OFFER_ID, fakeJobFor(fakeOffer()));
+    await signIn();
+    await fireEvent.press(await screen.findByTestId(`job-${OFFER_ID}`));
+    expect(await screen.findByTestId('job-customer')).toBeOnTheScreen();
+
+    await act(async () => {
+      phoneNow = new Date('2026-12-26T11:00:01Z'); // offlineRetainUntil was 11:00
+    });
+
+    expect(await screen.findByTestId('job-expired', {}, { timeout: 3000 })).toBeOnTheScreen();
+    expect(screen.queryByTestId('job-customer')).toBeNull();
+    await waitFor(() => expect(savedRow()).toBeUndefined());
+  });
+
+  it('the Jobs tab left open past the retention deletes the job, not only hides it (#80 review)', async () => {
+    backend.jobs.set(OFFER_ID, fakeJobFor(fakeOffer()));
+    await signIn();
+    expect(await screen.findByTestId(`job-${OFFER_ID}`)).toBeOnTheScreen();
+    expect(savedRow()).toBeDefined();
+
+    await act(async () => {
+      phoneNow = new Date('2026-12-26T11:00:01Z');
+    });
+
+    await waitFor(() => expect(screen.queryByTestId(`job-${OFFER_ID}`)).toBeNull(), { timeout: 3000 });
     await waitFor(() => expect(savedRow()).toBeUndefined());
   });
 

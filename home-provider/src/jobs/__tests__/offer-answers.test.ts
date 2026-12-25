@@ -68,6 +68,21 @@ describe('OfferAnswers', () => {
     expect(answers.hasPending('accept', ID)).toBe(true);
   });
 
+  it('is single-flight: two taps at once send one request with one key and get the same outcome (#80 review)', async () => {
+    const { calls, answers } = setUp([() => fakeJobFor(fakeOffer())]);
+
+    const [first, second] = await Promise.all([answers.accept(ID), answers.accept(ID)]);
+
+    expect(calls).toHaveLength(1);
+    expect(first).toBe(second);
+    expect(first.kind).toBe('done');
+    // Once it is over, a new tap sends again.
+    const { calls: later, answers: again } = setUp([fail(new ApiError('network', 'no answer')), () => fakeJobFor(fakeOffer())]);
+    await again.accept(ID);
+    await again.accept(ID);
+    expect(later).toHaveLength(2);
+  });
+
   it('404 is gone, and any other final answer fails; neither keeps the key', async () => {
     const { answers } = setUp([fail(problem(404)), fail(problem(422, 'urn:home-service:problem:idempotency-key-reused'))]);
 

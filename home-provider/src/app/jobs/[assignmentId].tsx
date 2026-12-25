@@ -47,6 +47,13 @@ export default function JobScreen() {
         </View>
       </Centered>
     );
+  } else if (state.status === 'expired') {
+    body = (
+      <View style={{ gap: space[16] }}>
+        <Banner tone="info" icon="info" title={t('job.detailsEnded')} testID="job-expired" />
+        <Button kind="secondary" label={t('backToJobs')} onPress={() => router.replace('/')} fullWidth />
+      </View>
+    );
   } else if (state.status === 'gone') {
     body = (
       <View style={{ gap: space[16] }}>

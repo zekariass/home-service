@@ -5,14 +5,17 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 
 import { isHttpError } from '@/api/client';
 import { ApiNotConfiguredError } from '@/cache/cached-resource';
+import type { OfflineCache } from '@/cache/offline-cache';
 import { useNetworkStatus } from '@/network/network-status';
 import { useServices } from '@/services/app-services';
 import { NotSignedInError } from '@/session/access-tokens';
+import type { AuthorizedApi } from '@/session/authorized-api';
 import { useSession } from '@/session/session-context';
 
+import { useNow } from './job-format';
 import { getMyJob, getMyJobOffer, listMyJobOffers, listMyJobs, type MyJob, type MyJobOffer } from './jobs-api';
-import { OfferAnswers } from './offer-answers';
-import { SavedJobsStore, toSavedJob, type SavedJob, type SavedJobs } from './saved-jobs';
+import { OfferAnswers, type AnswerOutcome } from './offer-answers';
+import { SavedJobsStore, keepUntil, toSavedJob, type SavedJob, type SavedJobs } from './saved-jobs';
 
 interface JobsContextValue {
   readonly answers: OfferAnswers | null;
@@ -53,6 +56,49 @@ export function useJobs(): JobsContextValue {
  * are empty rather than an error.
  */
 const noAccount = (error: unknown) => error instanceof NotSignedInError;
+
+/**
+ * The list from the server, saved. The cache epoch is read BEFORE the request: an answer that
+ * arrives after sign-out (the cache was cleared meanwhile) is never saved for the next session,
+ * even when nothing aborted the request.
+ */
+export async function refreshUpcoming(api: AuthorizedApi, store: SavedJobsStore, cache: OfflineCache, signal?: AbortSignal): Promise<SavedJobs | null> {
+  const epoch = cache.epoch;
+  const list = await listMyJobs(api, signal);
+  return store.replace(list.items, epoch);
+}
+
+/** One job from the server, saved; a 404 deletes what was kept of it. The epoch as above. */
+export async function refreshJob(
+  api: AuthorizedApi,
+  store: SavedJobsStore,
+  cache: OfflineCache,
+  assignmentId: string,
+  signal?: AbortSignal,
+): Promise<{ readonly kind: 'saved'; readonly fresh: MyJob; readonly saved: SavedJobs | null } | { readonly kind: 'gone' }> {
+  const epoch = cache.epoch;
+  let fresh: MyJob;
+  try {
+    fresh = await getMyJob(api, assignmentId, signal);
+  } catch (error) {
+    if (isHttpError(error, 404)) {
+      await store.remove(assignmentId);
+      return { kind: 'gone' };
+    }
+    throw error;
+  }
+  return { kind: 'saved', fresh, saved: await store.upsert(fresh, epoch) };
+}
+
+/** Accepts, and saves the accepted job for offline use. The epoch as above. */
+export async function acceptOffer(answers: OfferAnswers, store: SavedJobsStore, cache: OfflineCache, assignmentId: string): Promise<AnswerOutcome<MyJob>> {
+  const epoch = cache.epoch;
+  const outcome = await answers.accept(assignmentId);
+  if (outcome.kind === 'done') {
+    await store.upsert(outcome.value, epoch);
+  }
+  return outcome;
+}
 
 /** Loads again when the cache is cleared (sign-out) and when `reload` is called. */
 function useReload(): readonly [number, () => void] {
@@ -123,7 +169,6 @@ export function useUpcomingJobs(): { readonly state: UpcomingState; readonly rel
     const controller = new AbortController();
     const show = (next: UpcomingState) => !controller.signal.aborted && setState(next);
     void (async () => {
-      const epoch = cache.epoch;
       const saved = await store.read();
       if (saved !== null) {
         show({ status: 'ready', saved, fromCache: true });
@@ -135,8 +180,7 @@ export function useUpcomingJobs(): { readonly state: UpcomingState; readonly rel
         return;
       }
       try {
-        const list = await listMyJobs(authorizedApi, controller.signal);
-        const next = await store.replace(list.items, epoch);
+        const next = await refreshUpcoming(authorizedApi, store, cache, controller.signal);
         if (next !== null) {
           show({ status: 'ready', saved: next, fromCache: false });
         }
@@ -160,11 +204,13 @@ export type JobState =
   | { readonly status: 'ready'; readonly job: SavedJob; readonly fromCache: boolean; readonly storedAt?: string; readonly refreshError?: unknown }
   /** Not (or no longer) this provider's job: what was kept of it is deleted. */
   | { readonly status: 'gone' }
+  /** The visit ended and its retention passed: what was kept of it is deleted. */
+  | { readonly status: 'expired' }
   | { readonly status: 'error'; readonly error: unknown };
 
 /** One job: the saved copy at once (readable offline), then getMyJob when online. */
 export function useJob(assignmentId: string): { readonly state: JobState; readonly reload: () => void } {
-  const { authorizedApi, cache } = useServices();
+  const { authorizedApi, cache, now: clock } = useServices();
   const { saved: store } = useJobs();
   const network = useNetworkStatus();
   const [attempt, reload] = useReload();
@@ -173,7 +219,6 @@ export function useJob(assignmentId: string): { readonly state: JobState; readon
     const controller = new AbortController();
     const show = (next: JobState) => !controller.signal.aborted && setState(next);
     void (async () => {
-      const epoch = cache.epoch;
       const saved = await store.read();
       const kept = saved?.jobs.find((job) => job.assignmentId === assignmentId);
       if (kept !== undefined) {
@@ -185,31 +230,37 @@ export function useJob(assignmentId: string): { readonly state: JobState; readon
         }
         return;
       }
-      let fresh: MyJob;
+      let answer: Awaited<ReturnType<typeof refreshJob>>;
       try {
-        fresh = await getMyJob(authorizedApi, assignmentId, controller.signal);
+        answer = await refreshJob(authorizedApi, store, cache, assignmentId, controller.signal);
       } catch (error) {
-        if (isHttpError(error, 404)) {
-          await store.remove(assignmentId);
-          show({ status: 'gone' });
-        } else if (kept === undefined) {
+        if (kept === undefined) {
           show({ status: 'error', error });
         } else {
           show({ status: 'ready', job: kept, fromCache: true, storedAt: saved?.fetchedAt, refreshError: error });
         }
         return;
       }
-      if (controller.signal.aborted) {
-        return;
-      }
-      const next = await store.upsert(fresh, epoch);
-      if (next !== null) {
-        show({ status: 'ready', job: next.jobs.find((job) => job.assignmentId === assignmentId) ?? toSavedJob(fresh), fromCache: false });
+      if (answer.kind === 'gone') {
+        show({ status: 'gone' });
+      } else if (answer.saved !== null) {
+        const fresh = answer.fresh;
+        show({ status: 'ready', job: answer.saved.jobs.find((job) => job.assignmentId === assignmentId) ?? toSavedJob(fresh), fromCache: false });
       }
     })();
     return () => controller.abort();
   }, [authorizedApi, cache, store, network, assignmentId, attempt]);
-  return { state, reload };
+
+  // Retention ends while the screen is open: the job is no longer shown, and it is deleted
+  // from the phone (should-fix 4 of the #80 review).
+  const now = useNow(clock, 1000);
+  const expired = state.status === 'ready' && keepUntil(state.job) <= now.getTime();
+  useEffect(() => {
+    if (expired) {
+      void store.read(); // deletes every expired job from storage
+    }
+  }, [expired, store]);
+  return { state: expired ? { status: 'expired' } : state, reload };
 }
 
 /** Offline, and this job was never saved on this phone. */

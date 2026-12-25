@@ -14,8 +14,9 @@
 // (SessionTokensIntegrationTest), signing in again on the same device replaces the previous
 // session. Idempotency-Keys follow the contract
 // (fulfilment.yaml `IdempotencyKey`): the same key and body get the first final answer again,
-// 4xx included; the same key with another body is 422 `idempotency-key-reused`; 5xx, 429 and
-// 409 `concurrent-change` are not kept. Every name, number and address here is fake.
+// 4xx included (a provider action's success is re-rendered from the current state, as
+// assignment.yaml OFFLINE AND RETRIES says); the same key with another body is 422
+// `idempotency-key-reused`; 5xx, 429 and 409 `concurrent-change` are not kept. Every name, number and address here is fake.
 import type { MyJob, MyJobOffer } from '@/jobs/jobs-api';
 
 import { jsonResponse, referenceAnswer } from './test-services';
@@ -78,7 +79,16 @@ export class FakeBackend {
   /** Access token -> session ID. */
   private readonly accessTokens = new Map<string, { readonly sessionId: string }>();
   /** Idempotency-Key -> the request it was first used for, and the final answer kept for it. */
-  private readonly idempotency = new Map<string, { readonly fingerprint: string; readonly status: number; readonly body: unknown }>();
+  private readonly idempotency = new Map<
+    string,
+    {
+      readonly fingerprint: string;
+      readonly status: number;
+      readonly body: unknown;
+      /** Provider actions keep only the outcome: a replay re-renders the current state (assignment.yaml OFFLINE AND RETRIES). */
+      readonly render?: () => { readonly status: number; readonly body: unknown };
+    }
+  >();
   /** The provider's offers and accepted jobs, by assignment ID. */
   readonly offers = new Map<string, MyJobOffer>();
   readonly jobs = new Map<string, MyJob>();
@@ -314,7 +324,11 @@ export class FakeBackend {
    * Runs a write once per Idempotency-Key (fulfilment.yaml `IdempotencyKey`): the same key, path
    * and body get the first final answer again; the same key with another body is 422.
    */
-  private keyed(request: FakeRequest, handle: () => { readonly status: number; readonly body: unknown }): Response {
+  private keyed(
+    request: FakeRequest,
+    handle: () => { readonly status: number; readonly body: unknown },
+    render?: () => { readonly status: number; readonly body: unknown },
+  ): Response {
     const key = request.headers['idempotency-key'];
     if (key === undefined || !/^[A-Za-z0-9-]{16,64}$/.test(key)) {
       return this.problem(400, { type: 'urn:home-service:problem:bad-request' });
@@ -325,11 +339,13 @@ export class FakeBackend {
       if (kept.fingerprint !== fingerprint) {
         return this.problem(422, { type: 'urn:home-service:problem:idempotency-key-reused' });
       }
-      return kept.status >= 400 ? this.problem(kept.status, kept.body as Record<string, unknown>) : jsonResponse(kept.status, kept.body);
+      // A success is re-rendered from the current state; a refusal is answered as it was.
+      const replay = kept.status < 400 && kept.render !== undefined ? kept.render() : kept;
+      return replay.status >= 400 ? this.problem(replay.status, replay.body as Record<string, unknown>) : jsonResponse(replay.status, replay.body);
     }
     const answer = handle();
     if (answer.status < 500 && answer.status !== 429) {
-      this.idempotency.set(key, { fingerprint, ...answer });
+      this.idempotency.set(key, { fingerprint, ...answer, render });
     }
     return answer.status >= 400 ? this.problem(answer.status, answer.body as Record<string, unknown>) : jsonResponse(answer.status, answer.body);
   }
@@ -352,6 +368,17 @@ export class FakeBackend {
         return offer === undefined ? this.problem(404) : jsonResponse(200, this.offerNow(offer));
       }
       if (method === 'POST' && action !== undefined) {
+        // A replay re-renders: the current job (404 once released) or the current offer.
+        const render =
+          action === '/acceptance'
+            ? () => {
+                const job = this.jobs.get(id);
+                return job === undefined ? { status: 404, body: {} } : { status: 200, body: job };
+              }
+            : () => {
+                const current = this.offers.get(id);
+                return current === undefined ? { status: 404, body: {} } : { status: 200, body: this.offerNow(current) };
+              };
         return this.keyed(request, () => {
           if (offer === undefined) return { status: 404, body: {} };
           const current = this.offerNow(offer);
@@ -367,7 +394,7 @@ export class FakeBackend {
           const declined: MyJobOffer = { ...offer, status: 'DECLINED', decidedAt, allowedActions: [] };
           this.offers.set(id, declined);
           return { status: 200, body: declined };
-        });
+        }, render);
       }
     }
     const jobMatch = /^\/api\/v1\/provider\/jobs\/([^/]+)$/.exec(path);
@@ -413,7 +440,9 @@ export function fakeOffer(overrides: Partial<MyJobOffer> = {}): MyJobOffer {
     },
     approximateDistanceKm: 4,
     pay: {
-      total: { amount: '1650.00', currency: 'ETB' },
+      // ILLUSTRATIVE. The total is not the sum of the lines on purpose: the backend computes it
+      // (assignment.yaml Q9, for example a pay-book rounding), and the app shows it as sent.
+      total: { amount: '1700.00', currency: 'ETB' },
       lines: [
         { type: 'HOURLY_RATE', amount: { amount: '1600.00', currency: 'ETB' }, paidMinutes: 240 },
         { type: 'ALLOWANCE', amount: { amount: '50.00', currency: 'ETB' } },
@@ -448,7 +477,13 @@ export function fakeJobFor(offer: MyJobOffer, overrides: Partial<MyJob> = {}): M
     offlineRetainUntil: new Date(Date.parse(offer.endsAt) + 2 * 60 * 60 * 1000).toISOString(),
     details: {
       serviceAddress: {
-        values: { location: '9.0000,38.7500', house_number: 'Example 12', landmark: 'Example: behind the example building, blue gate' },
+        values: {
+          location: '9.0000,38.7500',
+          city: '0194a1b2-3c00-7d00-8e00-000000000e00',
+          sub_city: '0194a1b2-3c00-7d00-8e00-000000000e10',
+          house_number: 'Example 12',
+          landmark: 'Example: behind the example building, blue gate',
+        },
         zoneId: offer.area.id,
       },
       location: { latitude: 9.0, longitude: 38.75 },

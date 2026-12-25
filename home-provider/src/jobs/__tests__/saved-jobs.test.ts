@@ -1,6 +1,6 @@
 import { MemoryCacheStore } from '@/cache/memory-store';
 import { OfflineCache } from '@/cache/offline-cache';
-import { RETAIN_AFTER_JOB_MS_ILLUSTRATIVE, SAVED_JOBS_KEY, SavedJobsStore, keepUntil, savedJobsResource, toSavedJob } from '@/jobs/saved-jobs';
+import { RETAIN_AFTER_JOB_MS_ILLUSTRATIVE, addressTextValues, SAVED_JOBS_KEY, SavedJobsStore, keepUntil, savedJobsResource, toSavedJob } from '@/jobs/saved-jobs';
 import { fakeJobFor, fakeOffer } from '@/test/fake-backend';
 import { TestCipher } from '@/test/test-services';
 
@@ -20,11 +20,20 @@ describe('toSavedJob', () => {
   it('keeps only the address values, the first name and the notes of the details', () => {
     const saved = toSavedJob(job('a'));
     expect(saved.details).toEqual({
-      serviceAddress: { values: expect.objectContaining({ house_number: 'Example 12' }) },
+      serviceAddress: { values: { house_number: 'Example 12', landmark: 'Example: behind the example building, blue gate' } },
       customerFirstName: 'Example',
       customerNotes: 'The gate is the green one; please ring twice.',
     });
     expect(JSON.stringify(saved)).not.toMatch(/latitude|team|allowedActions|occurrenceId/);
+    // No map pin, even as the address's LOCATION value, and no city or sub-city ID (MF1 of the #80 review).
+    expect(JSON.stringify(saved)).not.toContain('9.0000,38.7500');
+    expect(JSON.stringify(saved)).not.toContain('000000000e10');
+  });
+
+  it('drops a pin or an ID under any key, and empty values', () => {
+    expect(
+      addressTextValues({ pin: '-1.2921, 36.8219', district: '0194a1b2-3c00-7d00-8e00-000000000e10', gate: ' ', landmark: 'Example: blue gate' }),
+    ).toEqual({ landmark: 'Example: blue gate' });
   });
 
   it('keeps no details unless they are RELEASED', () => {

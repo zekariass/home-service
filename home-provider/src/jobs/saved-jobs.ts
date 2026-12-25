@@ -4,9 +4,11 @@
 // What is kept, and only that (data minimisation, Design §13.1):
 // - Only ACCEPTED upcoming jobs: what listMyJobs, getMyJob and an acceptance answer return.
 //   Offers are never kept (they are answered online, and they hold pay and a distance).
-// - Of the released details only the service address's values, the customer's first name and
-//   the customer's notes (access hints such as "the green gate", phone-like text already masked
-//   by the server). Not the map pin, not the team's names: no K1 screen needs them offline.
+// - Of the released details only the service address's free-text values (house number,
+//   landmark: what the job screen shows), the customer's first name and the customer's notes
+//   (access hints such as "the green gate", phone-like text already masked by the server). Not
+//   the map pin (neither `details.location` nor the address's LOCATION value), not the city and
+//   sub-city IDs (the area names them), not the team's names: no K1 screen needs them offline.
 //
 // Where: the offline cache, encrypted at rest and sealed with the signed-in account
 // (`personal: true`, offline-cache.ts), so it never decrypts for another account; sign-out's
@@ -43,7 +45,7 @@ export interface SavedJobDetails {
   readonly customerNotes?: string;
 }
 
-/** One accepted job as kept on the device: MyJob without the map pin, the team and the actions. */
+/** One accepted job as kept on the device: MyJob without the map pin, the IDs, the team and the actions. */
 export interface SavedJob {
   readonly assignmentId: string;
   readonly role: MyJob['role'];
@@ -95,6 +97,26 @@ export const savedJobsResource: CachedResource<SavedJobs> = {
 
 export const SAVED_JOBS_KEY = 'upcoming';
 
+/** The address keys that are never free text (markets.yaml AddressField: LOCATION, CITY, SUB_CITY in Ethiopia's schema). */
+const NOT_TEXT_KEYS = new Set(['location', 'city', 'sub_city']);
+/** `latitude,longitude` (a LOCATION value), whatever its key. */
+const COORDINATES = /^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/;
+/** An ID (a CITY or SUB_CITY value), whatever its key. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Only the address's free-text values: the map pin and the city and sub-city IDs are dropped by
+ * key and, for a market whose keys differ, by their shape (markets.yaml: a LOCATION value is
+ * `latitude,longitude`, CITY and SUB_CITY values are IDs). Empty values are dropped too.
+ */
+export function addressTextValues(values: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(values).filter(
+      ([key, value]) => !NOT_TEXT_KEYS.has(key) && value.trim() !== '' && !COORDINATES.test(value) && !UUID.test(value.trim()),
+    ),
+  );
+}
+
 /** The minimum of a MyJob the app keeps (see the file comment). */
 export function toSavedJob(job: MyJob): SavedJob {
   const details = job.detailsStatus === 'RELEASED' ? job.details : undefined;
@@ -116,7 +138,7 @@ export function toSavedJob(job: MyJob): SavedJob {
       ? {}
       : {
           details: {
-            serviceAddress: { values: details.serviceAddress.values },
+            serviceAddress: { values: addressTextValues(details.serviceAddress.values) },
             customerFirstName: details.customerFirstName,
             ...(details.customerNotes === undefined ? {} : { customerNotes: details.customerNotes }),
           },
@@ -204,6 +226,9 @@ export class SavedJobsStore {
 
   private async save(saved: SavedJobs, epoch: number): Promise<SavedJobs | null> {
     const kept: SavedJobs = { ...saved, jobs: currentJobs(saved.jobs, this.now()) };
+    if (epoch !== this.cache.epoch) {
+      return null; // signed out meanwhile: the answer belongs to the ended session
+    }
     try {
       if (kept.jobs.length === 0) {
         await this.cache.remove(savedJobsResource, SAVED_JOBS_KEY);

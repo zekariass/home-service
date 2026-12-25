@@ -11,7 +11,7 @@
 // - An accepted job is saved for offline use at once (saved-jobs.ts), then its screen opens.
 import { color, radius, space } from '@home-service/design-tokens';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Modal, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -20,7 +20,7 @@ import { useT } from '@/i18n/locale';
 import { OfferCard } from '@/jobs/job-cards';
 import { timeLeftMs, useNow } from '@/jobs/job-format';
 import { DECLINE_REASONS, type JobDeclineReasonCode, type MyJobOffer } from '@/jobs/jobs-api';
-import { useJobs, useOffer } from '@/jobs/jobs-context';
+import { acceptOffer, useJobs, useOffer } from '@/jobs/jobs-context';
 import { useServiceList } from '@/jobs/reference-data';
 import { useNetworkStatus } from '@/network/network-status';
 import { useServices } from '@/services/app-services';
@@ -53,6 +53,7 @@ export default function OfferScreen() {
   const services = useServiceList();
   const { state, reload, set } = useOffer(assignmentId);
   const [busy, setBusy] = useState<'accept' | 'decline' | null>(null);
+  const answering = useRef(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [reason, setReason] = useState<JobDeclineReasonCode | undefined>(undefined);
@@ -61,23 +62,26 @@ export default function OfferScreen() {
   const left = offer?.status === 'OPEN' ? timeLeftMs(offer, now) : undefined;
   const stage = countdownStage(left);
 
-  // Announce the time left when it reaches 5 minutes, 1 minute and zero, and read the offer
+  // Announce the time left when it enters the last 5 minutes and the last minute (with the real
+  // time left, also when the offer opens inside them) and when it is up, and read the offer
   // again at zero: the server decides whether it can still be answered.
-  const [lastStage, setLastStage] = useState(stage);
-  if (stage !== lastStage) {
-    setLastStage(stage);
+  const [lastStage, setLastStage] = useState<{ readonly stage: typeof stage; readonly left: number | undefined }>({ stage, left });
+  if (stage !== lastStage.stage) {
+    setLastStage({ stage, left });
   }
   useEffect(() => {
-    if (lastStage === 'five' || lastStage === 'one') {
-      const minutes = lastStage === 'five' ? 5 : 1;
-      AccessibilityInfo.announceForAccessibility(t('offer.replyInLabel', { minutes }));
-    } else if (lastStage === 'up') {
+    const { stage: entered, left: leftThen } = lastStage;
+    if ((entered === 'five' || entered === 'one') && leftThen !== undefined) {
+      AccessibilityInfo.announceForAccessibility(
+        leftThen < 60_000 ? t('offer.replyInSecondsLabel') : t('offer.replyInLabel', { minutes: Math.ceil(leftThen / 60_000) }),
+      );
+    } else if (entered === 'up') {
       AccessibilityInfo.announceForAccessibility(t('offer.timeUp'));
       reload();
     }
     // Only a change of stage announces, not every second.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastStage]);
+  }, [lastStage.stage]);
 
   const say = (next: Message) => {
     setMessage(next);
@@ -103,14 +107,15 @@ export default function OfferScreen() {
     });
 
   const accept = async () => {
-    if (answers === null || busy !== null) return;
+    // Two taps in one frame both see `busy` still null: the ref stops the second (the answers
+    // are single-flight too, so even then one request would be sent).
+    if (answers === null || answering.current) return;
+    answering.current = true;
     setBusy('accept');
     setMessage(null);
-    const epoch = cache.epoch;
-    const outcome = await answers.accept(assignmentId);
+    const outcome = await acceptOffer(answers, saved, cache, assignmentId);
     switch (outcome.kind) {
       case 'done':
-        await saved.upsert(outcome.value, epoch);
         AccessibilityInfo.announceForAccessibility(t('result.accepted'));
         router.replace({ pathname: '/jobs/[assignmentId]', params: { assignmentId } });
         break;
@@ -128,11 +133,13 @@ export default function OfferScreen() {
         failed(outcome.error);
         break;
     }
+    answering.current = false;
     setBusy(null);
   };
 
   const decline = async () => {
-    if (answers === null || busy !== null) return;
+    if (answers === null || answering.current) return;
+    answering.current = true;
     setBusy('decline');
     setMessage(null);
     const outcome = await answers.decline(assignmentId, reason);
@@ -160,6 +167,7 @@ export default function OfferScreen() {
         failed(outcome.error);
         break;
     }
+    answering.current = false;
     setBusy(null);
   };
 

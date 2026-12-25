@@ -18,6 +18,9 @@
 //   screen can say what became of it: expired, no longer available, or already accepted or
 //   declined (an earlier answer whose reply was lost, for example after the app restarted).
 //
+// - Single-flight per offer and action: two taps in one frame (before the button is disabled)
+//   share one request and one key (should-fix 3 of the #80 review).
+//
 // Pending keys live in memory, per session: an instance is made for each signed-in session
 // (jobs-context.tsx) and dropped with it.
 import { isHttpError } from '@/api/client';
@@ -48,6 +51,8 @@ export type AnswerOutcome<T> =
 
 export class OfferAnswers {
   private readonly pending = new Map<string, KeyedAttempt>();
+  /** The answer being sent, per slot: a second call while it runs gets the same outcome. */
+  private readonly inFlight = new Map<string, Promise<AnswerOutcome<unknown>>>();
 
   constructor(
     private readonly api: AuthorizedApi,
@@ -68,13 +73,28 @@ export class OfferAnswers {
     return this.send('decline', assignmentId, body, (sent, key) => declineMyJobOffer(this.api, assignmentId, sent, key));
   }
 
-  private async send<B extends object, T>(
+  private send<B extends object, T>(
     action: 'accept' | 'decline',
     assignmentId: string,
     body: B,
     request: (body: B, key: string) => Promise<T>,
   ): Promise<AnswerOutcome<T>> {
     const slot = `${action}:${assignmentId}`;
+    const running = this.inFlight.get(slot) as Promise<AnswerOutcome<T>> | undefined;
+    if (running !== undefined) {
+      return running;
+    }
+    const sending = this.sendOnce(slot, assignmentId, body, request).finally(() => this.inFlight.delete(slot));
+    this.inFlight.set(slot, sending);
+    return sending;
+  }
+
+  private async sendOnce<B extends object, T>(
+    slot: string,
+    assignmentId: string,
+    body: B,
+    request: (body: B, key: string) => Promise<T>,
+  ): Promise<AnswerOutcome<T>> {
     const attempt = attemptFor(this.pending.get(slot), body, this.newId);
     // Sent exactly as compared: the canonical form of the body.
     const sent = JSON.parse(attempt.body) as B;

@@ -10,13 +10,14 @@
 // Not in this task: the availability switch (P1.B1b's schedule) and the notifications bell.
 import { color, space } from '@home-service/design-tokens';
 import { useRouter } from 'expo-router';
+import { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
 import { ApiError } from '@/api/client';
 import { useT } from '@/i18n/locale';
 import { OfferCard, JobCard } from '@/jobs/job-cards';
 import { useNow } from '@/jobs/job-format';
-import { useOffers, useUpcomingJobs } from '@/jobs/jobs-context';
+import { useJobs, useOffers, useUpcomingJobs } from '@/jobs/jobs-context';
 import { useServiceList } from '@/jobs/reference-data';
 import { currentJobs } from '@/jobs/saved-jobs';
 import { useNetworkStatus } from '@/network/network-status';
@@ -42,6 +43,14 @@ export default function JobsTab() {
   const saved = upcoming.state.status === 'ready' ? upcoming.state.saved : null;
   const jobs = saved === null ? [] : currentJobs(saved.jobs, now);
   const fromCache = upcoming.state.status === 'ready' && upcoming.state.fromCache;
+  // A job whose retention ended while the tab is open is deleted from the phone, not only hidden.
+  const { saved: store } = useJobs();
+  const hasExpired = saved !== null && jobs.length < saved.jobs.length;
+  useEffect(() => {
+    if (hasExpired) {
+      void store.read(); // deletes every expired job from storage
+    }
+  }, [hasExpired, store]);
   const loading = offers.state.status === 'loading' && upcoming.state.status === 'loading';
   const nothing =
     offers.state.status === 'ready' && openOffers.length === 0 && upcoming.state.status === 'ready' && !fromCache && jobs.length === 0;
