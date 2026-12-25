@@ -1,6 +1,7 @@
-// The design's components (Figma, Components page) that the skeleton needs, built from the
-// design tokens only. Names follow the Figma components: Button, App bar, Banner, Empty state,
-// Option card, plus the error state of the States page.
+// The design's components (Figma, Components page) that the app needs, built from the design
+// tokens only. Names follow the Figma components: Button, App bar, Icon button, Banner, Empty
+// state, Option card, Section header, Card, plus the error state of the States page. Button,
+// App bar, Icon button and Banner are the customer app's versions (home-mobile, P1.M1).
 import { color, radius, size, space } from '@home-service/design-tokens';
 import type { Locale } from '@home-service/i18n';
 import type { ReactNode } from 'react';
@@ -10,39 +11,52 @@ import { AppText } from './app-text';
 import { Icon, type IconName } from './icon';
 import { componentSize } from './metrics';
 
-/** Button, Large: 48 px minimum height (the touch target). Primary or Tertiary (text). */
+/**
+ * Button. Large: 48 px minimum height (the touch target). Small: 36 px, with a 48 px hit area.
+ * Primary (filled), Secondary (outlined) or Tertiary (text).
+ */
 export function Button({
   label,
   onPress,
   kind = 'primary',
+  size: buttonSize = 'large',
   icon,
   disabled = false,
   fullWidth = false,
+  accessibilityLabel,
   testID,
 }: {
   readonly label: string;
   readonly onPress: () => void;
-  readonly kind?: 'primary' | 'tertiary';
+  readonly kind?: 'primary' | 'secondary' | 'tertiary';
+  readonly size?: 'large' | 'small';
   readonly icon?: IconName;
   readonly disabled?: boolean;
   readonly fullWidth?: boolean;
+  readonly accessibilityLabel?: string;
   readonly testID?: string;
 }) {
   const primary = kind === 'primary';
+  const secondary = kind === 'secondary';
+  const small = buttonSize === 'small';
   // Disabled changes the label colour too, never colour alone on the background.
   const labelColor = disabled ? color.text.disabled : primary ? color.text.onBrand : color.text.brand;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled }}
+      accessibilityLabel={accessibilityLabel}
       disabled={disabled}
       onPress={onPress}
       testID={testID}
+      hitSlop={small ? (size.touchMin - componentSize.chipMinHeight) / 2 : undefined}
       style={({ pressed }) => ({
-        minHeight: size.touchMin,
-        paddingHorizontal: space[20],
-        paddingVertical: space[12],
+        minHeight: small ? componentSize.chipMinHeight : size.touchMin,
+        paddingHorizontal: small ? space[16] : space[20],
+        paddingVertical: small ? space[8] : space[12],
         borderRadius: radius.md,
+        borderWidth: secondary ? componentSize.secondaryBorder : 0,
+        borderColor: disabled ? color.border.default : color.border.brand,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -56,10 +70,12 @@ export function Button({
               : color.bg.brand
           : pressed
             ? color.bg.brandSubtle
-            : undefined,
+            : secondary
+              ? color.bg.surface
+              : undefined,
       })}>
       {icon !== undefined && <Icon name={icon} tint={labelColor} />}
-      <AppText variant="labelL" color={labelColor} align="center">
+      <AppText variant={small ? 'labelM' : 'labelL'} color={labelColor} align="center">
         {label}
       </AppText>
     </Pressable>
@@ -85,8 +101,21 @@ export function RootAppBar({ title }: { readonly title: string }) {
   );
 }
 
-/** App bar, Back type: back button and title, for screens pushed on the stack. */
-export function BackAppBar({ title, backLabel, onBack }: { readonly title: string; readonly backLabel: string; readonly onBack: () => void }) {
+/**
+ * App bar, Back type: back button and title, for screens pushed on the stack. Flow screens
+ * (sign-in, address) add the trailing close button, which leaves the whole flow.
+ */
+export function BackAppBar({
+  title,
+  backLabel,
+  onBack,
+  close,
+}: {
+  readonly title: string;
+  readonly backLabel: string;
+  readonly onBack: () => void;
+  readonly close?: { readonly label: string; readonly onPress: () => void };
+}) {
   return (
     <View
       style={{
@@ -97,43 +126,66 @@ export function BackAppBar({ title, backLabel, onBack }: { readonly title: strin
         gap: space[8],
         backgroundColor: color.bg.canvas,
       }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={backLabel}
-        onPress={onBack}
-        style={({ pressed }) => ({
-          width: size.touchMin,
-          height: size.touchMin,
-          borderRadius: radius.full,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: pressed ? color.bg.subtle : undefined,
-        })}>
-        <Icon name="chevronLeft" tint={color.icon.primary} />
-      </Pressable>
+      <IconButton icon="chevronLeft" label={backLabel} onPress={onBack} />
       <AppText variant="titleS" accessibilityRole="header" style={{ flex: 1 }}>
         {title}
       </AppText>
+      {close !== undefined && <IconButton icon="close" label={close.label} onPress={close.onPress} testID="app-bar-close" />}
     </View>
   );
 }
 
-/** Banner: an inline message. Inverse tone is the offline banner; info tone explains. */
+/** Icon button: 48 x 48, icon only, always with an accessibility label (Figma "Icon button"). */
+export function IconButton({
+  icon,
+  label,
+  onPress,
+  testID,
+}: {
+  readonly icon: IconName;
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly testID?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      testID={testID}
+      style={({ pressed }) => ({
+        width: size.touchMin,
+        height: size.touchMin,
+        borderRadius: radius.full,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: pressed ? color.bg.subtle : undefined,
+      })}>
+      <Icon name={icon} tint={color.icon.primary} />
+    </Pressable>
+  );
+}
+
+/** Banner: an inline message. Inverse tone is the offline banner; info explains; danger reports a failure. */
 export function Banner({
   tone,
   icon,
   title,
   body,
+  testID,
 }: {
-  readonly tone: 'inverse' | 'info';
+  readonly tone: 'inverse' | 'info' | 'danger';
   readonly icon: IconName;
   readonly title: string;
-  readonly body: string;
+  readonly body?: string;
+  readonly testID?: string;
 }) {
   const inverse = tone === 'inverse';
+  const danger = tone === 'danger';
   return (
     <View
-      accessibilityRole={inverse ? 'alert' : undefined}
+      testID={testID}
+      accessibilityRole={inverse || danger ? 'alert' : undefined}
       style={{
         flexDirection: 'row',
         alignItems: 'flex-start',
@@ -141,17 +193,19 @@ export function Banner({
         paddingHorizontal: space[16],
         paddingVertical: space[12],
         borderRadius: radius.md,
-        backgroundColor: inverse ? color.bg.inverse : color.bg.infoSubtle,
+        backgroundColor: inverse ? color.bg.inverse : danger ? color.bg.dangerSubtle : color.bg.infoSubtle,
         alignSelf: 'stretch',
       }}>
-      <Icon name={icon} tint={inverse ? color.icon.onBrand : color.text.info} />
+      <Icon name={icon} tint={inverse ? color.icon.onBrand : danger ? color.icon.danger : color.text.info} />
       <View style={{ flex: 1, gap: space[2] }}>
         <AppText variant="labelM" color={inverse ? color.text.onBrand : color.text.primary}>
           {title}
         </AppText>
-        <AppText variant="bodyS" color={inverse ? color.text.onBrand : color.text.secondary}>
-          {body}
-        </AppText>
+        {body !== undefined && (
+          <AppText variant="bodyS" color={inverse ? color.text.onBrand : color.text.secondary}>
+            {body}
+          </AppText>
+        )}
       </View>
     </View>
   );
@@ -335,6 +389,34 @@ export function ActionBar({ children, bottomInset }: { readonly children: ReactN
         padding: space[16],
         paddingBottom: space[16] + bottomInset,
         gap: space[8],
+      }}>
+      {children}
+    </View>
+  );
+}
+
+/** Section header: a list's title. */
+export function SectionHeader({ title }: { readonly title: string }) {
+  return (
+    <AppText variant="titleS" accessibilityRole="header">
+      {title}
+    </AppText>
+  );
+}
+
+/** Card: a bordered surface. */
+export function Card({ children, tone = 'surface' }: { readonly children: ReactNode; readonly tone?: 'surface' | 'brand' }) {
+  const brand = tone === 'brand';
+  return (
+    <View
+      style={{
+        backgroundColor: brand ? color.bg.brandSubtle : color.bg.surface,
+        borderWidth: brand ? 0 : 1,
+        borderColor: color.border.default,
+        borderRadius: radius.lg,
+        padding: space[16],
+        gap: space[12],
+        alignSelf: 'stretch',
       }}>
       {children}
     </View>

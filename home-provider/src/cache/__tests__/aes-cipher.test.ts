@@ -154,6 +154,43 @@ describe('AesGcmCacheCipher', () => {
   });
 });
 
+describe('AesGcmCacheCipher.discardUnusableKey', () => {
+  it('discards the key that failed, and then the rows', async () => {
+    const secureStore = new MemorySecureStore();
+    await secureStore.set(CACHE_KEY_NAME, 'not-a-key');
+    const cipher = new AesGcmCacheCipher(secureStore);
+    await expect(cipher.decrypt('payload', 'row-1')).rejects.toBeInstanceOf(CacheKeyUnusableError);
+    const onDiscarded = jest.fn(async () => undefined);
+
+    await cipher.discardUnusableKey(onDiscarded);
+
+    expect(secureStore.values.has(CACHE_KEY_NAME)).toBe(false);
+    expect(onDiscarded).toHaveBeenCalledTimes(1);
+  });
+
+  it('a late discard keeps the key a concurrent write created since, and its rows (issue #55)', async () => {
+    const secureStore = new MemorySecureStore();
+    await secureStore.set(CACHE_KEY_NAME, 'not-a-key');
+    const cipher = new AesGcmCacheCipher(secureStore);
+    // A read and a write both meet the corrupt key.
+    await expect(cipher.decrypt('payload', 'row-1')).rejects.toBeInstanceOf(CacheKeyUnusableError);
+    await expect(cipher.encrypt('{"n":1}', 'row-2')).rejects.toBeInstanceOf(CacheKeyUnusableError);
+    // The write discards it and creates a new key for its row.
+    await cipher.discardUnusableKey(async () => undefined);
+    const payload = await cipher.encrypt('{"n":1}', 'row-2');
+    const newKey = secureStore.values.get(CACHE_KEY_NAME);
+    expect(newKey).toMatch(/^key/);
+
+    // Then the read's discard runs.
+    const onDiscarded = jest.fn(async () => undefined);
+    await cipher.discardUnusableKey(onDiscarded);
+
+    expect(secureStore.values.get(CACHE_KEY_NAME)).toBe(newKey);
+    expect(onDiscarded).not.toHaveBeenCalled();
+    expect(await cipher.decrypt(payload, 'row-2')).toBe('{"n":1}');
+  });
+});
+
 describe('OfflineCache with AesGcmCacheCipher', () => {
   const resource: CachedResource<{ readonly n: number }> = { name: 'thing', version: 1, maxAgeMs: 60_000 };
 

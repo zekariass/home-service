@@ -24,6 +24,14 @@ const icons = {
   check: { source: require('../../assets/icons/check-on-brand.svg'), width: 11.3333, height: 8.41667, box: 14 },
   // Error state, 36 px box.
   alertCircle: { source: require('../../assets/icons/alert-circle.svg'), width: 32, height: 32, box: 36 },
+  // P1.K1 sign-in (the customer app's exports of the same Figma icons, home-mobile/assets/icons).
+  // App bar close, 24 px box.
+  close: { source: require('../../assets/icons/close.svg'), width: 14, height: 14, box: 24 },
+  // Locked-out illustration, 24 px box.
+  lock: { source: require('../../assets/icons/lock.svg'), width: 20, height: 22, box: 24 },
+  // Chip check and field error, 16 px boxes.
+  checkSmall: { source: require('../../assets/icons/check-small.svg'), width: 12.6667, height: 9.33333, box: 16 },
+  alertCircleSmall: { source: require('../../assets/icons/alert-circle-small.svg'), width: 15.3333, height: 15.3333, box: 16 },
 } as const;
 
 export type IconName = keyof typeof icons;

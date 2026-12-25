@@ -41,6 +41,31 @@ describe('createApiClient', () => {
     expect(init.headers).not.toHaveProperty('X-Market');
   });
 
+  it('sends a new correlation ID with every request, and the same one on each retry of it', async () => {
+    const fetch = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(503, { title: 'Service Unavailable', status: 503 }))
+      .mockResolvedValue(jsonResponse(200, testMarkets));
+    let next = 0;
+    const { api } = client(fetch, { newCorrelationId: () => `test-correlation-${++next}` });
+
+    await api.get('/api/v1/markets');
+    await api.get('/api/v1/markets');
+
+    const sent = fetch.mock.calls.map(([, init]) => (init as RequestInit).headers as Record<string, string>);
+    expect(sent.map((headers) => headers['X-Correlation-Id'])).toEqual(['test-correlation-1', 'test-correlation-1', 'test-correlation-2']);
+    expect(sent.every((headers) => headers['X-Market'] === 'ET')).toBe(true);
+  });
+
+  it('sends no correlation ID the API would reject (1 to 64 letters, digits and hyphens)', async () => {
+    const fetch = jest.fn(async () => jsonResponse(200, testMarkets));
+    const { api } = client(fetch, { newCorrelationId: () => 'not valid: spaces and a colon' });
+
+    await api.get('/api/v1/markets');
+
+    expect((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].headers).not.toHaveProperty('X-Correlation-Id');
+  });
+
   it('retries a 503 with backoff, then returns the answer', async () => {
     const fetch = jest
       .fn()
@@ -187,5 +212,62 @@ describe('createApiClient', () => {
 
     expect(error.message).toBe('GET /api/v1/markets/{code} answered 404');
     expect(error.message).not.toContain('api.example.test');
+  });
+});
+
+describe('createApiClient writes (P1.M1)', () => {
+  it('sends a write without an Idempotency-Key once, even when it fails in a retryable way', async () => {
+    const fetch = jest.fn(async () => jsonResponse(503, { title: 'Service Unavailable', status: 503 }));
+    const { api } = client(fetch);
+
+    await expect(api.request('POST', '/api/v1/auth/otp/challenges', { body: { phoneNumber: '+251900000012', accountType: 'CUSTOMER' } })).rejects.toMatchObject({
+      kind: 'http',
+      status: 503,
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a write with an Idempotency-Key, sending the same key, body and token each time', async () => {
+    const fetch = jest
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Network request failed'))
+      .mockResolvedValueOnce(jsonResponse(201, { id: 'a1' }));
+    const { api } = client(fetch);
+
+    await expect(
+      api.request('POST', '/api/v1/customer/addresses', { body: { label: 'Home', values: {} }, idempotencyKey: 'key-1', accessToken: 'access-1' }),
+    ).resolves.toEqual({ id: 'a1' });
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls as [string, RequestInit][]) {
+      expect(init.method).toBe('POST');
+      expect(init.body).toBe(JSON.stringify({ label: 'Home', values: {} }));
+      expect(init.headers).toMatchObject({ 'Idempotency-Key': 'key-1', Authorization: 'Bearer access-1', 'Content-Type': 'application/json' });
+    }
+  });
+
+  it('resolves a 204 without reading a body, and puts the query in the URL', async () => {
+    const fetch = jest.fn(async () => ({ ok: true, status: 204, headers: { get: () => null }, json: async () => Promise.reject(new Error('no body')) }) as unknown as Response);
+    const { api } = client(fetch);
+
+    await expect(
+      api.request('DELETE', '/api/v1/customer/addresses/{addressId}', { pathParams: { addressId: 'a1' }, query: { lockVersion: 3 } }),
+    ).resolves.toBeUndefined();
+
+    expect((fetch.mock.calls[0] as unknown as [string])[0]).toBe('https://api.example.test/api/v1/customer/addresses/a1?lockVersion=3');
+  });
+
+  it('reports Retry-After seconds and the problem type of a refused write', async () => {
+    const fetch = jest.fn(async () =>
+      jsonResponse(429, { type: 'urn:example:too-many', title: 'Too Many Requests', status: 429 }, { 'Retry-After': '120' }),
+    );
+    const { api } = client(fetch);
+
+    const error = (await api.request('POST', '/api/v1/auth/otp/challenges', { body: {} }).catch((caught: unknown) => caught)) as ApiError;
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.retryAfterSeconds).toBe(120);
+    expect(error.problemType).toBe('urn:example:too-many');
   });
 });
