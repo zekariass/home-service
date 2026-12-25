@@ -3570,7 +3570,7 @@ export interface paths {
         };
         /**
          * List occurrences that need staffing or attention (staff)
-         * @description The assignment queue (Design §8.1, §8.3, §9.1; Plan P1.C2): the market's occurrences that are SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (and ARRIVED or IN_PROGRESS with an open or flagged HELPER slot) and start between `from` and `to` (local dates in each occurrence's time zone; default today to today plus 7 days, at most 31 days), whose staffing matches `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, which leaves out occurrences with a RUNNING or PAUSED automatic run: AUTOMATIC_RUN_ACTIVE lists them). Occurrences of agreements that are not ACTIVE, TRIAL or NOTICE_PERIOD are listed only when they have a pending or ACCEPTED assignment, with AGREEMENT_NOT_ACTIVE or AGREEMENT_ENDED (Q18). ESCALATED ones first, then by `startsAt`. Each item shows its agreement's status, its slots, the earliest `respondBy` and its attention codes, but no customer name, address or contact. Filters are codes and IDs only. Sent with `Cache-Control: no-store`, like every other success response with a body in this module. Staff: `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         * @description The assignment queue (Design §8.1, §8.3, §9.1; Plan P1.C2): the market's occurrences that are SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (and ARRIVED or IN_PROGRESS with an open or flagged HELPER slot) and start between `from` and `to` (local dates in each occurrence's time zone; default today to today plus 7 days, at most 31 days), whose staffing matches `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, which leaves out an occurrence while a RUNNING or PAUSED automatic run covers every slot that is not FILLED and no FILLED slot shows an attention code: AUTOMATIC_RUN_ACTIVE lists it). Occurrences of agreements that are not ACTIVE, TRIAL or NOTICE_PERIOD are listed only when they have a pending or ACCEPTED assignment, with AGREEMENT_NOT_ACTIVE or AGREEMENT_ENDED (Q18). ESCALATED ones first, then by `startsAt`. Each item shows its agreement's status, its slots, the earliest `respondBy` and its attention codes, but no customer name, address or contact. Filters are codes and IDs only. Sent with `Cache-Control: no-store`, like every other success response with a body in this module. Staff: `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
          */
         get: operations["listAdminAssignmentQueue"];
         put?: never;
@@ -4030,7 +4030,7 @@ export interface paths {
         put?: never;
         /**
          * Resume a paused automatic run (staff)
-         * @description PAUSED to RUNNING, with the run's `lockVersion` (P1.C3-C Q7: Design §8.2 names pause and take-over; resume is the placeholder way back from a pause). The resume schedules the run's next step, due at once, and never offers inline: the step handler offers the job to the next candidate if the current slot has no open offer. A resume that finds `handOverAt` passed, or the effective mode of the service no longer AUTOMATIC (a newer settings version, or a tier no longer allowed), hands the run over in the same transaction (HAND_OVER_TIME_REACHED, MODE_NOT_AUTOMATIC or MANUAL_ENHANCED_TIER) and is answered with 200 and the HANDED_OVER run, which staff then assign. A run that is not PAUSED is answered with 409 `assignment-state-conflict`, and a stale `lockVersion` with 409 `concurrent-change`. Recorded in the run's status history (actor STAFF) and the AuditLog. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         * @description PAUSED to RUNNING, with the run's `lockVersion` (P1.C3-C Q7: Design §8.2 names pause and take-over; resume is the placeholder way back from a pause). The resume schedules the run's next step, with a timer key of its own (`automatic-run-step:<runId>:resume:<lockVersion>`) due at the resume's stored time, and never offers inline: the step handler offers the job to the next candidate if the current slot has no open offer. A resume that finds `handOverAt` passed, or the effective mode of the service no longer AUTOMATIC (a newer settings version, or a tier no longer allowed), applies the system's hand-over instead in the same transaction (HAND_OVER_TIME_REACHED, MODE_NOT_AUTOMATIC or MANUAL_ENHANCED_TIER; the history entry has actor SYSTEM, the AuditLog records the staff request) and is answered with 200 and the HANDED_OVER run, which staff then assign. A run that is not PAUSED is answered with 409 `assignment-state-conflict`, and a stale `lockVersion` with 409 `concurrent-change`. Recorded in the run's status history (actor STAFF) and the AuditLog. Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
          */
         post: operations["resumeAdminAutomaticRun"];
         delete?: never;
@@ -8315,7 +8315,7 @@ export interface components {
             recordedAt?: components["schemas"]["RecordedAt"];
         };
         /**
-         * @description UNSTAFFED: a slot is OPEN. AWAITING_RESPONSE: a slot is PENDING. ATTENTION: a slot has an attention code. STAFFED: every slot is FILLED without attention (for browsing). AUTOMATIC_RUN_ACTIVE: an automatic run is RUNNING or PAUSED on the occurrence. AUTOMATIC_HANDED_OVER: a slot shows AUTOMATIC_RUN_HANDED_OVER (Design §8.3 "Automatic assignment handed over to staff"). Neither is in the default (UNSTAFFED, AWAITING_RESPONSE and ATTENTION), which also leaves out every occurrence with an active run, whatever its slots: the run is working on it (file header, ESCALATION AND THE QUEUE).
+         * @description UNSTAFFED: a slot is OPEN. AWAITING_RESPONSE: a slot is PENDING. ATTENTION: a slot has an attention code. STAFFED: every slot is FILLED without attention (for browsing). AUTOMATIC_RUN_ACTIVE: an automatic run is RUNNING or PAUSED on the occurrence. AUTOMATIC_HANDED_OVER: a slot shows AUTOMATIC_RUN_HANDED_OVER (Design §8.3 "Automatic assignment handed over to staff"). Neither is in the default (UNSTAFFED, AWAITING_RESPONSE and ATTENTION), which also leaves out an occurrence while its active run covers every slot that is not FILLED and no FILLED slot shows an attention code (file header, ESCALATION AND THE QUEUE).
          * @enum {string}
          */
         AssignmentQueueNeed: "UNSTAFFED" | "AWAITING_RESPONSE" | "ATTENTION" | "STAFFED" | "AUTOMATIC_RUN_ACTIVE" | "AUTOMATIC_HANDED_OVER";
@@ -8341,7 +8341,7 @@ export interface components {
          */
         AutomaticRunStatus: "RUNNING" | "PAUSED" | "COMPLETED" | "HANDED_OVER" | "TAKEN_OVER" | "CANCELLED";
         /**
-         * @description Why a run ended. COMPLETED: ALL_SLOTS_FILLED. HANDED_OVER: CANDIDATE_LIMIT_REACHED, HAND_OVER_TIME_REACHED (`handOverAt`, the earlier of the hand-over time and the offer cut-off, reached; no full response window left before it, P1.C3-C Q5; or an offer refused with `too_late_to_offer`), NO_RECOMMENDED_CANDIDATE, MODE_NOT_AUTOMATIC (a newer settings version made the service manual, P1.C3-C Q8), MANUAL_ENHANCED_TIER. TAKEN_OVER: TAKEN_OVER_BY_STAFF. CANCELLED: OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE.
+         * @description Why a run ended. COMPLETED: ALL_SLOTS_FILLED. HANDED_OVER: CANDIDATE_LIMIT_REACHED, HAND_OVER_TIME_REACHED (`handOverAt`, the earliest of the hand-over time, the offer cut-off and the escalation time, reached; no full response window left before it, P1.C3-C Q5; or an offer refused with `too_late_to_offer`), NO_RECOMMENDED_CANDIDATE, MODE_NOT_AUTOMATIC (a newer settings version made the service manual, P1.C3-C Q8), MANUAL_ENHANCED_TIER. TAKEN_OVER: TAKEN_OVER_BY_STAFF. CANCELLED: OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE.
          * @enum {string}
          */
         AutomaticRunEndReason: "ALL_SLOTS_FILLED" | "CANDIDATE_LIMIT_REACHED" | "HAND_OVER_TIME_REACHED" | "NO_RECOMMENDED_CANDIDATE" | "MODE_NOT_AUTOMATIC" | "MANUAL_ENHANCED_TIER" | "TAKEN_OVER_BY_STAFF" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_NOT_ACTIVE";
@@ -8369,7 +8369,7 @@ export interface components {
             openOfferRespondBy?: string;
             /**
              * Format: date-time
-             * @description The run's deadline: the earlier of `startsAt` minus its `handOverHoursBeforeVisit` and `startsAt` minus `offerResponseCutoffMinutesBeforeStart` (file header, AUTOMATIC ASSIGNMENT, Deadline).
+             * @description The run's deadline: the earliest of `startsAt` minus its `handOverHoursBeforeVisit`, `startsAt` minus `offerResponseCutoffMinutesBeforeStart` and `startsAt` minus `unstaffedEscalationHoursBefore` (file header, AUTOMATIC ASSIGNMENT, Deadline).
              */
             handOverAt: string;
             /** Format: date-time */
@@ -9387,7 +9387,7 @@ export interface components {
             openOfferRespondBy?: string;
             /**
              * Format: date-time
-             * @description The run's deadline: the earlier of `startsAt` minus its `handOverHoursBeforeVisit` and `startsAt` minus `offerResponseCutoffMinutesBeforeStart` (file header, AUTOMATIC ASSIGNMENT, Deadline).
+             * @description The run's deadline: the earliest of `startsAt` minus its `handOverHoursBeforeVisit`, `startsAt` minus `offerResponseCutoffMinutesBeforeStart` and `startsAt` minus `unstaffedEscalationHoursBefore` (file header, AUTOMATIC ASSIGNMENT, Deadline).
              */
             handOverAt: string;
             /** Format: date-time */
@@ -9531,7 +9531,7 @@ export interface components {
             limits: components["schemas"]["AssignmentLimits"];
             /**
              * Format: date-time
-             * @description The run's deadline: the earlier of `startsAt` minus its `handOverHoursBeforeVisit` and `startsAt` minus `offerResponseCutoffMinutesBeforeStart` (file header, AUTOMATIC ASSIGNMENT, Deadline).
+             * @description The run's deadline: the earliest of `startsAt` minus its `handOverHoursBeforeVisit`, `startsAt` minus `offerResponseCutoffMinutesBeforeStart` and `startsAt` minus `unstaffedEscalationHoursBefore` (file header, AUTOMATIC ASSIGNMENT, Deadline).
              */
             handOverAt: string;
             /** Format: date-time */
@@ -11229,7 +11229,7 @@ export interface components {
          * @example 2027-01-18
          */
         ToDate: string;
-        /** @description Only occurrences whose staffing is in one of these situations (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, leaving out occurrences with an active automatic run, which AUTOMATIC_RUN_ACTIVE lists). */
+        /** @description Only occurrences whose staffing is in one of these situations (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, leaving out an occurrence while an active automatic run covers every slot that needs staff, which AUTOMATIC_RUN_ACTIVE lists). */
         QueueNeedFilter: components["schemas"]["AssignmentQueueNeed"][];
         /** @description Only occurrences whose service address is in this city of the market (markets module's `listCities`). */
         StaffingCityFilter: string;
@@ -20115,7 +20115,7 @@ export interface operations {
                  * @example 2027-01-18
                  */
                 to?: components["parameters"]["ToDate"];
-                /** @description Only occurrences whose staffing is in one of these situations (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, leaving out occurrences with an active automatic run, which AUTOMATIC_RUN_ACTIVE lists). */
+                /** @description Only occurrences whose staffing is in one of these situations (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, leaving out an occurrence while an active automatic run covers every slot that needs staff, which AUTOMATIC_RUN_ACTIVE lists). */
                 need?: components["parameters"]["QueueNeedFilter"];
                 /** @description Only occurrences whose service address is in this city of the market (markets module's `listCities`). */
                 cityId?: components["parameters"]["StaffingCityFilter"];

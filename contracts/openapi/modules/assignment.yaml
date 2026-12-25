@@ -661,6 +661,13 @@
 #   itself: the slot goes back to the queue for staff (Design §8.1: "reassign if the provider
 #   declines ... or doesn't respond within the window"), and the escalation below still applies.
 #   Inside an automatic run, the run offers the job to the next candidate (AUTOMATIC ASSIGNMENT).
+#   Every timer key of this module names one triggering transition or one deadline, never just a
+#   record or a step number, and its due time comes from stored data (a deadline, or the
+#   `occurredAt` of the transition that triggered it), never from "now". On main,
+#   `Timers.schedule` returns the existing timer for a repeated key, even one that has already
+#   fired, and refuses a different due time for it, so a key reused for a second trigger would
+#   either do nothing or fail. The automatic-run timers (`automatic-run-start`,
+#   `automatic-run-hand-over`, `automatic-run-step`) follow this rule (AUTOMATIC ASSIGNMENT).
 # - `offerResponseWindowMinutes` is the effective value of the assignment settings for the
 #   occurrence's service and variant (AUTOMATIC ASSIGNMENT), read when the offer is made, for
 #   staff offers and automatic ones alike (Design §8.2: "the same ... response windows").
@@ -874,25 +881,31 @@
 # `assignment.unstaffed-escalation:<occurrenceId>:<startsAt>` (the start in the key, so a
 # retimed occurrence gets a new timer and the old one is cancelled), due
 # `unstaffedEscalationHoursBefore` before `startsAt` (at once if that has passed). Its handler
-# re-checks: if the agreement is not ACTIVE, TRIAL or NOTICE_PERIOD it does nothing (an unpaid or
-# paused visit is not escalated; payment escalates at once, above); if an automatic run is
-# RUNNING or PAUSED on the occurrence it does nothing either (the run's hand-over is the alert;
-# AUTOMATIC ASSIGNMENT, One alert); if a slot is not FILLED, or is FILLED by a provider whose slot
-# shows an attention code, the staffing record is ESCALATED (`escalatedAt`), which puts it first in
-# the queue, and `OccurrenceStaffingEscalated` is published for the operations notification
-# (communications), never for a record that is already ESCALATED. A run that ends HANDED_OVER or
-# TAKEN_OVER after the due time, with a slot not FILLED, makes the record ESCALATED in its own
-# transaction without publishing `OccurrenceStaffingEscalated`, so staff get one alert for the
-# visit. Attention codes are derived from the current records (the slot's last assignment, the
-# provider's current state), never stored as a status, and clear themselves when the condition
-# ends or the slot is staffed again. `escalated` clears when every slot is FILLED without an
-# attention code (and is set again if that changes before the visit); `escalatedAt` keeps the
-# first time it fired. The queue (`listAdminAssignmentQueue`) lists the market's open occurrences
-# that need staffing or attention, escalated first, then by `startsAt`; it is where fulfilment's
-# live board links occurrences without a visit record (fulfilment.yaml, THE LIVE BOARD).
-# Occurrences with an active automatic run are left out of its default view, because the run is
-# working on them; staff see them with need AUTOMATIC_RUN_ACTIVE, and they come back into the
-# default view when the run hands over or is taken over.
+# runs the ESCALATION CHECK: if the agreement is not ACTIVE, TRIAL or NOTICE_PERIOD it does
+# nothing (an unpaid or paused visit is not escalated; payment escalates at once, above); if an
+# automatic run is RUNNING or PAUSED and covers every slot that is not FILLED, and no FILLED slot
+# shows an attention code, it does nothing either (the run is working on all of it, and its
+# hand-over is the alert; AUTOMATIC ASSIGNMENT, One alert); otherwise, if a slot is not FILLED, or
+# is FILLED by a provider whose slot shows an attention code, the staffing record is ESCALATED
+# (`escalatedAt`), which puts it first in the queue, and `OccurrenceStaffingEscalated` is
+# published for the operations notification (communications), never for a record that is already
+# ESCALATED. So a slot no run covers (added after the run started, or released by staff) is
+# escalated as usual even while a run works on the others. Every end of a run at or after the due
+# time (COMPLETED, HANDED_OVER, TAKEN_OVER or CANCELLED) runs the escalation check again in its
+# own transaction; it publishes `OccurrenceStaffingEscalated` only when the run did not end
+# HANDED_OVER (whose `AutomaticRunStatusChanged` is the one alert) and a slot is still not FILLED
+# or shows an attention code. Attention codes are derived from the current records (the slot's
+# last assignment, the provider's current state), never stored as a status, and clear themselves
+# when the condition ends or the slot is staffed again. `escalated` clears when every slot is
+# FILLED without an attention code (and is set again if that changes before the visit);
+# `escalatedAt` keeps the first time it fired. The queue (`listAdminAssignmentQueue`) lists the
+# market's open occurrences that need staffing or attention, escalated first, then by `startsAt`;
+# it is where fulfilment's live board links occurrences without a visit record (fulfilment.yaml,
+# THE LIVE BOARD). An occurrence is left out of its default view only while an active run covers
+# every slot that is not FILLED and no FILLED slot shows an attention code (the same condition);
+# staff see it with need AUTOMATIC_RUN_ACTIVE. It comes back into the default view when a slot
+# the run does not cover needs staff, and when the run ends in any way: HANDED_OVER, TAKEN_OVER,
+# COMPLETED with an uncovered slot still open, or CANCELLED.
 #
 # AUTOMATIC ASSIGNMENT (Design §8.2: "Who assigns the provider is configuration, not code"; §8.3
 # "Automatic assignment handed over to staff"; §9.1; §17: at the launch, owner decision of
@@ -963,8 +976,9 @@
 #   `out_of_range` outside them) are ILLUSTRATIVE per-market values too:
 #   `candidatesBeforeHandOver` 1 to 10, `handOverHoursBeforeVisit` 1 to 72,
 #   `offerResponseWindowMinutes` 5 to 240. A hand-over time shorter than
-#   `offerResponseCutoffMinutesBeforeStart` is allowed: the run's deadline is the earlier of the
-#   two (AUTOMATIC RUNS).
+#   `offerResponseCutoffMinutesBeforeStart`, or longer before the visit than
+#   `unstaffedEscalationHoursBefore` allows, is allowed: the run's deadline is the earliest of the
+#   three (AUTOMATIC RUNS, Deadline).
 #   OPEN-QUESTION (P1.C3-C, Q2): Design §8.2 says "each service can override it", but the approved
 #   Admin design lists a row per variant (house cleaning: deep clean and regular cleaning), and
 #   Plan P1.C4 switches "deep cleaning" to automatic, which the catalogue holds as a variant.
@@ -997,13 +1011,14 @@
 #     cannot be added or changed while a run is active (409 `automatic-run-active`); a slot added
 #     after a run ended is covered by no run, and staff assign it. A covered slot leaves the run's
 #     coverage when staff release its provider (staff chose to act; they assign it, which the run
-#     does not refuse for a slot it does not cover). When a provider of a covered slot the run
-#     filled withdraws or is offboarded, the slot stays covered and a step is scheduled, so the
-#     run offers it again (LEAD first).
+#     does not refuse for a slot it does not cover); the release also schedules a step (Steps
+#     after an answer), so the run completes or hands over at once if nothing else is left for it.
+#     When a provider of a covered slot the run filled withdraws or is offboarded, the slot stays
+#     covered and a step is scheduled, so the run offers it again (LEAD first).
 #     OPEN-QUESTION (P1.C3-C, Q13): which slots a run covers, and what happens when one reopens,
 #     is not in the design. Placeholders as above: the slots open at the start (and a converted
-#     LEAD); later slots are not covered; a staff release takes the slot out of the run; a
-#     provider's withdrawal or offboarding keeps it in.
+#     LEAD); later slots are not covered; a staff release takes the slot out of the run and
+#     schedules a step; a provider's withdrawal or offboarding keeps it in and schedules a step.
 #   - Choosing and offering. For the slot, the run runs the candidate search (CANDIDATE SEARCH)
 #     with the market's default radius and offers the job (mode OFFER, with the same holds, pay
 #     shown, quiet hours, response window, cut-off and agreement gate as a staff offer) to the
@@ -1016,9 +1031,11 @@
 #     that concerns the occurrence, not the candidate, ends the run instead of cycling through
 #     candidates: `too_late_to_offer` hands over (HAND_OVER_TIME_REACHED), and an agreement that is
 #     not ACTIVE, TRIAL or NOTICE_PERIOD cancels it (AGREEMENT_NOT_ACTIVE).
-#   - Deadline. The run's `handOverAt` is the earlier of `startsAt` minus `handOverHoursBeforeVisit`
-#     and `startsAt` minus `offerResponseCutoffMinutesBeforeStart` (JOB OFFERS), so a short
-#     hand-over time never lets a run offer after the cut-off. A run makes an offer only when its
+#   - Deadline. The run's `handOverAt` is the earliest of `startsAt` minus
+#     `handOverHoursBeforeVisit`, `startsAt` minus `offerResponseCutoffMinutesBeforeStart` (JOB
+#     OFFERS) and `startsAt` minus `unstaffedEscalationHoursBefore` (ESCALATION AND THE QUEUE), so
+#     a short hand-over time never lets a run offer after the cut-off, and a run never delays the
+#     escalation (Design §8.3). A run makes an offer only when its
 #     whole response window, from the window opening (after the quiet hours, if inside them), ends
 #     by `handOverAt`; otherwise it hands over with HAND_OVER_TIME_REACHED. So every run offer has
 #     its full window, and a run never leaves an open offer behind at `handOverAt`.
@@ -1033,14 +1050,26 @@
 #     transaction (HOLDS); and a slot of an occurrence inside that lead time that opens without a
 #     staff action (a provider withdrew or was offboarded, or the system cancelled a pending offer)
 #     while no run is active. A staff action never starts a run.
-#   - Steps after an answer. Any end of the run's open offer, an acceptance (in the app or
-#     recorded by staff), a decline, an expiry or a cancellation (by staff or the system), and the
-#     withdrawal or offboarding of a provider the run placed on a covered slot, schedules
-#     `assignment.automatic-run-step:<runId>:<n>` (n: the number of the step it concerns), due at
-#     once, in the transaction of that change, which never locks the run row (Concurrency). The
-#     step handler then completes the run when every covered slot is FILLED, or offers the next
-#     candidate for the first OPEN covered slot (the same slot after a decline, the next slot after
-#     an acceptance), or hands over.
+#   - Steps after an answer. Each change that can let the run move on schedules one step timer,
+#     with a key of its own and a due time from stored data (JOB OFFERS, Timers), in the
+#     transaction of that change, which never locks the run row (Concurrency):
+#     - an end of the run's open offer (an acceptance in the app or recorded by staff, a decline,
+#       an expiry, a cancellation by staff or the system) and a release of the provider of a
+#       covered slot (a withdrawal, an offboarding, or a staff release, which also ends the slot's
+#       coverage): key `assignment.automatic-run-step:<runId>:<assignmentId>:<toStatus>`, due at
+#       the `occurredAt` of that assignment transition as stored in its StatusHistory row. An
+#       assignment reaches each status at most once, so an acceptance and a later withdrawal of
+#       the same assignment have two keys, and a repeated delivery of one change finds its own
+#       timer;
+#     - a resume: key `assignment.automatic-run-step:<runId>:resume:<lockVersion>`, with the run's
+#       `lockVersion` after the resume, due at the resume's stored time (its StatusHistory row), so
+#       a step that fired and did nothing while the run was PAUSED never blocks the one after a
+#       resume.
+#     The step handler re-reads the run and its slots under the locks, so the order in which
+#     several step timers fire does not matter, and a step that finds nothing to do does nothing.
+#     It completes the run when every covered slot is FILLED, or offers the next candidate for the
+#     first OPEN covered slot (the same slot after a decline, the next slot after an acceptance),
+#     or hands over.
 #   - Hand-over (Design §8.2: "If it reaches the configured number of candidates, or the hand-over
 #     time before the visit, it hands the job to the assignment queue with an alert for staff"):
 #     the run is HANDED_OVER when a slot has had `candidatesBeforeHandOver` offers from the run
@@ -1054,13 +1083,16 @@
 #     (ALL_SLOTS_FILLED) instead of handing it over when every covered slot is FILLED. The slots
 #     still open show AUTOMATIC_RUN_HANDED_OVER for staff until they are staffed.
 #   - One alert (Design §8.3: "Automatic assignment handed over to staff: alert immediately").
-#     `AutomaticRunStatusChanged` to HANDED_OVER is the run's one alert. While a run is RUNNING or
-#     PAUSED, the unstaffed escalation is suppressed for its occurrence: its timer handler does
-#     nothing for an occurrence with an active run (ESCALATION AND THE QUEUE). When a run ends
-#     HANDED_OVER or TAKEN_OVER after the escalation's due time, with a slot not FILLED, the
-#     staffing record is ESCALATED in that transaction without `OccurrenceStaffingEscalated`, so
-#     the hand-over is the only alert; when the due time comes later, the escalation applies as
-#     usual, and it never publishes for a record that is already ESCALATED.
+#     `AutomaticRunStatusChanged` to HANDED_OVER is the run's one alert. The unstaffed escalation
+#     is suppressed only while the run covers every slot that is not FILLED and no FILLED slot
+#     shows an attention code; a slot the run does not cover is escalated as usual (ESCALATION AND
+#     THE QUEUE). Every end of a run at or after the escalation's due time (COMPLETED, HANDED_OVER,
+#     TAKEN_OVER or CANCELLED) runs the escalation check again in that transaction: the record is
+#     ESCALATED if a slot still needs staff, and `OccurrenceStaffingEscalated` is published only
+#     if the run did not end HANDED_OVER, so a hand-over is the only alert. Because `handOverAt`
+#     is never later than the escalation's due time (Deadline), a run normally ends by then; the
+#     escalation timer, when it fires later, never publishes for a record that is already
+#     ESCALATED.
 #     OPEN-QUESTION (P1.C3-C, Q14): who is told what is not in the design. Placeholders: a run's
 #     offer reaches the provider like a staff offer (push and in-app, JOB OFFERS), with no SMS
 #     unless the per-market value `automaticRunOfferSms` (ILLUSTRATIVE false) is set; the
@@ -1070,8 +1102,9 @@
 #     any time"). `pauseAdminAutomaticRun`: the run makes no new offer; an open offer stays open and
 #     its answer counts; at `handOverAt`, or when a slot reaches its limit, a paused run is handed
 #     over as a running one would be, and it completes if its last covered slot is filled.
-#     `resumeAdminAutomaticRun`: the run goes on; it schedules a step at once (never offers inline),
-#     whose handler offers the next candidate if the current slot has no open offer. A resume that
+#     `resumeAdminAutomaticRun`: the run goes on; it schedules a step with its own key (Steps after
+#     an answer) and never offers inline; the step handler offers the next candidate if the
+#     current slot has no open offer. A resume that
 #     finds `handOverAt` passed, or the mode no longer AUTOMATIC, hands the run over instead
 #     (answered with 200 and the HANDED_OVER run). `takeOverAdminAutomaticRun`: the run ends
 #     TAKEN_OVER and makes no further offer; staff assign by hand (`createAdminAssignment`).
@@ -1102,15 +1135,19 @@
 #     RUNNING -pause-> PAUSED [staff];
 #     PAUSED -resume-> RUNNING [staff; guards: before `handOverAt`, and the effective mode is still
 #       AUTOMATIC with the tier allowed; schedules a step];
-#     PAUSED -resume-late-> HANDED_OVER [staff; `handOverAt` has passed (HAND_OVER_TIME_REACHED) or
-#       the mode is no longer AUTOMATIC (MODE_NOT_AUTOMATIC, MANUAL_ENHANCED_TIER)];
+#     (no resume-late row: when a staff resume finds `handOverAt` passed or the mode no longer
+#       AUTOMATIC, the service applies the system's `hand-over` row below instead of `resume`, in
+#       the same transaction, so the StatusHistory entry has actor SYSTEM and source
+#       `automatic-run` and its reason; the staff request is recorded in the AuditLog, and the
+#       request is answered with 200 and the HANDED_OVER run);
 #     RUNNING -step-> RUNNING [system, step handler: a covered slot is still OPEN and the limits
 #       allow another offer: the next offer, a new step, `lockVersion` changes; no status change,
 #       so no StatusHistory row]; PAUSED -step-> PAUSED [system: the same, but no offer is made];
 #     RUNNING or PAUSED -complete-> COMPLETED [system, step handler or hand-over timer: every
 #       covered slot is FILLED, ALL_SLOTS_FILLED];
-#     RUNNING or PAUSED -hand-over-> HANDED_OVER [system: the reasons above; a PAUSED run only for
-#       CANDIDATE_LIMIT_REACHED and HAND_OVER_TIME_REACHED];
+#     RUNNING or PAUSED -hand-over-> HANDED_OVER [system: the reasons above; a PAUSED run for
+#       CANDIDATE_LIMIT_REACHED and HAND_OVER_TIME_REACHED, and for MODE_NOT_AUTOMATIC and
+#       MANUAL_ENHANCED_TIER when a resume finds them];
 #     RUNNING or PAUSED -take-over-> TAKEN_OVER [staff];
 #     RUNNING or PAUSED -cancel-> CANCELLED [system: the occurrence or agreement changes above].
 #     COMPLETED, HANDED_OVER, TAKEN_OVER and CANCELLED are final; a later run of the same
@@ -1738,8 +1775,9 @@ paths:
         are SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (and ARRIVED or IN_PROGRESS with an open or
         flagged HELPER slot) and start between `from` and `to` (local dates in each occurrence's
         time zone; default today to today plus 7 days, at most 31 days), whose staffing matches
-        `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, which leaves out occurrences
-        with a RUNNING or PAUSED automatic run: AUTOMATIC_RUN_ACTIVE lists them). Occurrences of
+        `need` (default UNSTAFFED, AWAITING_RESPONSE and ATTENTION, which leaves out an occurrence
+        while a RUNNING or PAUSED automatic run covers every slot that is not FILLED and no FILLED
+        slot shows an attention code: AUTOMATIC_RUN_ACTIVE lists it). Occurrences of
         agreements
         that are not ACTIVE, TRIAL or NOTICE_PERIOD are listed only when they have a pending or
         ACCEPTED assignment, with AGREEMENT_NOT_ACTIVE or AGREEMENT_ENDED (Q18). ESCALATED ones
@@ -2979,14 +3017,16 @@ paths:
       description: >-
         PAUSED to RUNNING, with the run's `lockVersion` (P1.C3-C Q7: Design §8.2 names pause and
         take-over; resume is the placeholder way back from a pause). The resume schedules the run's
-        next step, due at once, and never offers inline: the step handler offers the job to the
-        next candidate if the current slot has no open offer. A resume that finds `handOverAt`
-        passed, or the effective mode of the service no longer AUTOMATIC (a newer settings version,
-        or a tier no longer allowed), hands the run over in the same transaction
-        (HAND_OVER_TIME_REACHED, MODE_NOT_AUTOMATIC or MANUAL_ENHANCED_TIER) and is answered with
-        200 and the HANDED_OVER run, which staff then assign. A run that is not PAUSED is answered
-        with 409 `assignment-state-conflict`, and a stale `lockVersion` with 409
-        `concurrent-change`. Recorded in the run's status history (actor STAFF) and the AuditLog.
+        next step, with a timer key of its own (`automatic-run-step:<runId>:resume:<lockVersion>`)
+        due at the resume's stored time, and never offers inline: the step handler offers the job
+        to the next candidate if the current slot has no open offer. A resume that finds
+        `handOverAt` passed, or the effective mode of the service no longer AUTOMATIC (a newer
+        settings version, or a tier no longer allowed), applies the system's hand-over instead in
+        the same transaction (HAND_OVER_TIME_REACHED, MODE_NOT_AUTOMATIC or MANUAL_ENHANCED_TIER;
+        the history entry has actor SYSTEM, the AuditLog records the staff request) and is
+        answered with 200 and the HANDED_OVER run, which staff then assign. A run that is not
+        PAUSED is answered with 409 `assignment-state-conflict`, and a stale `lockVersion` with
+        409 `concurrent-change`. Recorded in the run's status history (actor STAFF) and the AuditLog.
         Sent with `Cache-Control: no-store`. Staff: `assignment.manage-automatic-runs` and
         `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
       security:
@@ -3135,8 +3175,8 @@ components:
       explode: true
       description: >-
         Only occurrences whose staffing is in one of these situations (default UNSTAFFED,
-        AWAITING_RESPONSE and ATTENTION, leaving out occurrences with an active automatic run,
-        which AUTOMATIC_RUN_ACTIVE lists).
+        AWAITING_RESPONSE and ATTENTION, leaving out an occurrence while an active automatic run
+        covers every slot that needs staff, which AUTOMATIC_RUN_ACTIVE lists).
       schema:
         type: array
         uniqueItems: true
@@ -3372,8 +3412,9 @@ components:
         AUTOMATIC_RUN_ACTIVE: an automatic run is RUNNING or PAUSED on the occurrence.
         AUTOMATIC_HANDED_OVER: a slot shows AUTOMATIC_RUN_HANDED_OVER (Design §8.3 "Automatic
         assignment handed over to staff"). Neither is in the default (UNSTAFFED, AWAITING_RESPONSE
-        and ATTENTION), which also leaves out every occurrence with an active run, whatever its
-        slots: the run is working on it (file header, ESCALATION AND THE QUEUE).
+        and ATTENTION), which also leaves out an occurrence while its active run covers every
+        slot that is not FILLED and no FILLED slot shows an attention code (file header,
+        ESCALATION AND THE QUEUE).
       enum: [UNSTAFFED, AWAITING_RESPONSE, ATTENTION, STAFFED, AUTOMATIC_RUN_ACTIVE, AUTOMATIC_HANDED_OVER]
     AssignmentActorType:
       type: string
@@ -5389,9 +5430,9 @@ components:
       type: string
       description: >-
         Why a run ended. COMPLETED: ALL_SLOTS_FILLED. HANDED_OVER: CANDIDATE_LIMIT_REACHED,
-        HAND_OVER_TIME_REACHED (`handOverAt`, the earlier of the hand-over time and the offer
-        cut-off, reached; no full response window left before it, P1.C3-C Q5; or an offer refused
-        with `too_late_to_offer`),
+        HAND_OVER_TIME_REACHED (`handOverAt`, the earliest of the hand-over time, the offer
+        cut-off and the escalation time, reached; no full response window left before it,
+        P1.C3-C Q5; or an offer refused with `too_late_to_offer`),
         NO_RECOMMENDED_CANDIDATE, MODE_NOT_AUTOMATIC (a newer settings version made the service
         manual, P1.C3-C Q8), MANUAL_ENHANCED_TIER. TAKEN_OVER: TAKEN_OVER_BY_STAFF. CANCELLED:
         OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_NOT_ACTIVE.
@@ -5594,9 +5635,9 @@ components:
           type: string
           format: date-time
           description: >-
-            The run's deadline: the earlier of `startsAt` minus its `handOverHoursBeforeVisit` and
-            `startsAt` minus `offerResponseCutoffMinutesBeforeStart` (file header, AUTOMATIC
-            ASSIGNMENT, Deadline).
+            The run's deadline: the earliest of `startsAt` minus its `handOverHoursBeforeVisit`,
+            `startsAt` minus `offerResponseCutoffMinutesBeforeStart` and `startsAt` minus
+            `unstaffedEscalationHoursBefore` (file header, AUTOMATIC ASSIGNMENT, Deadline).
         startedAt:
           type: string
           format: date-time
@@ -5655,9 +5696,9 @@ components:
           type: string
           format: date-time
           description: >-
-            The run's deadline: the earlier of `startsAt` minus its `handOverHoursBeforeVisit` and
-            `startsAt` minus `offerResponseCutoffMinutesBeforeStart` (file header, AUTOMATIC
-            ASSIGNMENT, Deadline).
+            The run's deadline: the earliest of `startsAt` minus its `handOverHoursBeforeVisit`,
+            `startsAt` minus `offerResponseCutoffMinutesBeforeStart` and `startsAt` minus
+            `unstaffedEscalationHoursBefore` (file header, AUTOMATIC ASSIGNMENT, Deadline).
         startedAt:
           type: string
           format: date-time
@@ -5729,9 +5770,9 @@ components:
           type: string
           format: date-time
           description: >-
-            The run's deadline: the earlier of `startsAt` minus its `handOverHoursBeforeVisit` and
-            `startsAt` minus `offerResponseCutoffMinutesBeforeStart` (file header, AUTOMATIC
-            ASSIGNMENT, Deadline).
+            The run's deadline: the earliest of `startsAt` minus its `handOverHoursBeforeVisit`,
+            `startsAt` minus `offerResponseCutoffMinutesBeforeStart` and `startsAt` minus
+            `unstaffedEscalationHoursBefore` (file header, AUTOMATIC ASSIGNMENT, Deadline).
         startedAt:
           type: string
           format: date-time
