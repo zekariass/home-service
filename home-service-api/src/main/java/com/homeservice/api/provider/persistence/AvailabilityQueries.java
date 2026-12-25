@@ -30,7 +30,7 @@ import com.homeservice.api.shared.market.MarketScope;
  * The bulk reads take the market's rows, or only those of {@code providerIds} when it is given,
  * and are index-backed: weekly slots by {@code (market_id, weekday)}, exceptions by
  * {@code (market_id, exception_date)} and approved leave by the partial index on
- * {@code (market_id, ends_on)} (V20261225_1900). They do not join {@code providers}: the caller
+ * {@code (market_id, ends_on)} (V20261225_2000). They do not join {@code providers}: the caller
  * reads the ACTIVE providers first ({@link #findActiveProviders}) and ignores the rows of others,
  * so each statement is a plain index range, whatever the planner's statistics. The caller bounds
  * the dates.

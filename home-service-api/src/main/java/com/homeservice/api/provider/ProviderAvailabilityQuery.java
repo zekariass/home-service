@@ -42,7 +42,7 @@ import com.homeservice.api.provider.persistence.AvailabilityQueries.WeeklySlotRo
  * of providers: the ACTIVE providers (with their zone),
  * the weekly slots of the weekdays the window touches, the exceptions dated in it and the APPROVED
  * leave overlapping it, each restricted by an index on {@code market_id} and the weekday or date
- * (V20261225_1900), plus the market's coverage zones and cities once, for the zones of providers
+ * (V20261225_2000), plus the market's coverage zones and cities once, for the zones of providers
  * without an availability row. The last three do not join {@code providers}; rows of providers
  * that are not ACTIVE are read and ignored. The window is at most {@link #MAX_WINDOW} long, so
  * the dates read are bounded (the window's UTC dates widened by a day on each side, which covers
