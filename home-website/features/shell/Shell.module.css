@@ -1,0 +1,189 @@
+/* The site shell: header, language switch, market chip and footer (Figma "Customer web / Landing"). */
+
+.skipLink {
+  position: absolute;
+  top: var(--space-8);
+  left: var(--space-8);
+  z-index: 10;
+  padding: var(--space-12) var(--space-16);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-inverse);
+  color: var(--color-text-on-brand);
+  transform: translateY(-200%);
+}
+
+.skipLink:focus {
+  transform: none;
+}
+
+.header {
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-default);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-24);
+  min-height: 64px;
+  padding-block: var(--space-8);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-touch-min);
+  color: var(--color-text-brand);
+  text-decoration: none;
+}
+
+.nav {
+  flex: 1 1 auto;
+}
+
+.navList,
+.languageList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  list-style: none;
+}
+
+.navLink,
+.accountLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--size-touch-min);
+  padding-inline: var(--space-12);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+
+.navLink:hover,
+.accountLink:hover,
+.languageLink:hover {
+  background: var(--color-bg-brand-subtle);
+}
+
+.accountLink {
+  color: var(--color-text-brand);
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin-inline-start: auto;
+}
+
+.accountPlaceholder,
+.marketPlaceholder {
+  display: inline-block;
+  width: 96px;
+  height: var(--size-touch-min);
+}
+
+.marketPlaceholder {
+  width: 152px;
+}
+
+.languages {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--color-icon-secondary);
+}
+
+.languageLink,
+.languageCurrent {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-touch-min);
+  min-width: var(--size-touch-min);
+  justify-content: center;
+  padding-inline: var(--space-8);
+  border-radius: var(--radius-md);
+}
+
+.languageLink {
+  color: var(--color-text-brand);
+}
+
+.languageCurrent {
+  color: var(--color-text-primary);
+  text-decoration: underline;
+  text-underline-offset: var(--space-4);
+}
+
+.market {
+  position: relative;
+}
+
+.marketSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: var(--size-touch-min);
+  padding-inline: var(--space-12);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-full);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  list-style: none;
+}
+
+.marketSummary::-webkit-details-marker {
+  display: none;
+}
+
+.marketPanel {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + var(--space-8));
+  z-index: 5;
+  display: grid;
+  gap: var(--space-12);
+  width: min(320px, calc(100vw - 2 * var(--site-gutter)));
+  padding: var(--space-16);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  box-shadow: var(--elevation-overlay);
+}
+
+.marketPanel form {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.marketFieldset {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.footer {
+  margin-top: auto;
+  background: var(--color-bg-inverse);
+  color: var(--color-text-on-brand);
+}
+
+.footerInner {
+  display: grid;
+  gap: var(--space-8);
+  padding-block: var(--space-40);
+}
+
+.footerBrand {
+  color: var(--color-text-on-brand);
+}
+
+@media (max-width: 767px) {
+  .nav {
+    order: 3;
+    flex-basis: 100%;
+  }
+}

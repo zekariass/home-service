@@ -54,6 +54,9 @@ jobs:
   # The JavaScript jobs share one npm workspace (root package.json) and one lockfile
   # (package-lock.json): each runs `npm ci` once at the root, then its checks through the
   # workspace.
+  # The customer website (home-website, P1.W1): lint, typecheck, unit, component and accessibility
+  # tests, build, a smoke test of the production build (next start), and the append-only rule of
+  # its navigation registry against the base (chosen as in the admin job).
   website:
     name: website
     runs-on: ubuntu-latest
@@ -61,6 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -78,9 +82,38 @@ jobs:
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run typecheck -w home-website
+      - name: Test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run test -w home-website
       - name: Build
+        id: build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build -w home-website
+      - name: Production smoke test
+        # next start on a free port: the development session key is refused, cross-site posts get
+        # 403, pages carry their language, fonts are self-hosted, and the security headers are sent.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: node home-website/scripts/smoke-production.mjs
+      - name: Navigation registry is append-only
+        if: ${{ !cancelled() }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base="origin/$BASE_BRANCH"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          elif git rev-parse --quiet --verify 'HEAD^1' >/dev/null; then
+            base='HEAD^1'
+          else
+            echo 'First commit of the repository: nothing to compare with.'
+            exit 0
+          fi
+          node home-website/scripts/check-navigation-append-only.mjs "$base"
 
   # The admin console (home-admin, P0.08): lint, typecheck, unit and component tests, build, a smoke
   # test of the production build (next start), and the

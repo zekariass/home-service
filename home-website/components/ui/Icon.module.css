@@ -1,0 +1,26 @@
+.box {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.drawing,
+.stroke {
+  position: absolute;
+}
+
+.stroke {
+  background-color: currentColor;
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+}
+
+/* Windows High Contrast: masks are dropped with backgrounds, so draw the icon in the text colour. */
+@media (forced-colors: active) {
+  .stroke {
+    background-color: CanvasText;
+    forced-color-adjust: none;
+  }
+}

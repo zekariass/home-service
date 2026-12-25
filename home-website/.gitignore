@@ -40,3 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+# .env.development is committed on purpose: it holds no secret, only development-only switches
+# (see the file). next build and next start never load it.
+!.env.development
