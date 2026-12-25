@@ -48,8 +48,10 @@ import com.homeservice.api.shared.time.TestClock;
  * vetting details (each check appends an access entry to the market's AuditLog chain), a third of
  * the providers missing the tier's vetting checks, {@value #PARALLEL} searches at a time.
  * </ul>
- * The two concurrent measurements are asserted under {@link #CONCURRENT_P95_LIMIT}, a bound set from
- * what CI measured (the PR records the numbers) with room for a slower runner.
+ * The two concurrent measurements are asserted under {@link #CONCURRENT_P95_LIMIT}: measured in CI,
+ * not tuned locally. CI run 51861920670 (PR #79, head 45577c4) measured p95 280 ms standard, 641 ms
+ * standard 3 at a time and 497 ms worst case 3 at a time; 1.5 s leaves about twice that for a loaded
+ * runner.
  */
 @IntegrationTest
 class CandidateSearchPerformanceIntegrationTest {
@@ -70,7 +72,7 @@ class CandidateSearchPerformanceIntegrationTest {
 
 	static final int ROUNDS = 7;
 
-	static final Duration CONCURRENT_P95_LIMIT = Duration.ofSeconds(3);
+	static final Duration CONCURRENT_P95_LIMIT = Duration.ofMillis(1_500);
 
 	@Autowired
 	ApplicationContext context;
