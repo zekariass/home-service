@@ -161,6 +161,24 @@ describe('saving a new address: the Idempotency-Key', () => {
     expect(backend.addresses).toHaveLength(1);
   });
 
+  it('(a2) after a 422 for too many addresses, the same values saved again get a new key, not the kept 422', async () => {
+    setup();
+    await returning();
+    await signIn();
+    backend.addressLimit = 0;
+    await fillNewAddress('03');
+
+    await fireEvent.press(screen.getByTestId('address-save'));
+    expect(await screen.findByText('You have saved as many addresses as you can. Delete one first.')).toBeOnTheScreen();
+    backend.addressLimit = 1; // as if the customer deleted one on another device
+    await fireEvent.press(screen.getByTestId('address-save'));
+
+    expect(await screen.findByText('Home')).toBeOnTheScreen();
+    expect(keys()).toHaveLength(2);
+    expect(keys()[1]).not.toBe(keys()[0]);
+    expect(backend.addresses).toHaveLength(1);
+  });
+
   it('(b) after the answers were lost, saving the same values again reuses the key: saved once', async () => {
     setup({ timeoutMs: 300 });
     await returning();

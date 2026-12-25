@@ -91,6 +91,8 @@ export class FakeBackend {
   /** Access-token lifetime, in seconds. */
   accessSeconds = 600;
   stepUpRequiredForEmail = true;
+  /** Saved addresses allowed per customer (the real limit is configuration). */
+  addressLimit = Number.POSITIVE_INFINITY;
 
   private readonly challenges = new Map<string, Challenge>();
   private readonly wrongCodes = new Map<string, number>();
@@ -398,6 +400,9 @@ export class FakeBackend {
       // A server-side rule the app does not check itself: a woreda is a number.
       if (values.woreda !== undefined && !/^[0-9]+$/.test(values.woreda)) {
         errors.push({ pointer: '/values/woreda', code: 'not_a_woreda' });
+      }
+      if (this.addresses.length >= this.addressLimit) {
+        errors.push({ pointer: '', code: 'too_many_addresses' });
       }
       if (errors.length > 0) {
         return keep(422, { title: 'Unprocessable Content', status: 422, correlationId: 'fake-correlation-id', errors });
