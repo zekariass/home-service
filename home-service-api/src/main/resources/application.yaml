@@ -367,8 +367,12 @@ home-service:
       distinct-phone-numbers-per-link: 2
       # How long after a link expires or is revoked its attempts can still be read, status only.
       attempt-readable-after-end: 24h
-      # Requests per minute per client IP, and per link (API limit).
-      requests-per-minute: 30
+      # Requests per minute naming one link, from any address (API limit).
+      requests-per-minute-per-link: 30
+      # Requests per minute from one client address (an IPv6 /64), to any link (API limit). Set high:
+      # many customers share one address behind a mobile carrier's NAT, so this is not the main
+      # defence (the token's 256 bits are); it stops one noisy client.
+      requests-per-minute-per-client-ip: 600
       # Lookups of unknown tokens per minute, across all clients (API limit).
       unknown-lookups-per-minute: 100
       # The website's base URL: a link is <website-base-url>/pay/<token>. Required in staging and prod.
@@ -378,6 +382,14 @@ home-service:
     # rotation also PAYMENT_PREVIOUS_TOKEN_KEY and PAYMENT_PREVIOUS_TOKEN_KEY_ID. The website server's
     # X-Service-Key is kept only as its SHA-256 (hex): PAYMENT_WEBSITE_SERVICE_KEY_HASH, and during a
     # rotation PAYMENT_PREVIOUS_WEBSITE_SERVICE_KEY_HASH.
+    # Rotating the token key: configure the new key with a new ID as PAYMENT_TOKEN_KEY(_ID) and move the
+    # old one to PAYMENT_PREVIOUS_TOKEN_KEY(_ID). New links, idempotency fingerprints and pseudonyms use
+    # the new key; values made with the old one are still found while it is configured. Keep the
+    # previous key for at least the longest of links.lifetime plus links.attempt-readable-after-end
+    # (links made before the rotation stay usable and readable), checkout.idempotency-key-retention
+    # (a replayed request still matches its fingerprint), and an hour (phone-number pseudonyms count
+    # prompts per hour); only then remove it. Removing it earlier ends those links (404) and makes
+    # replays of older keys answer 422.
     secrets:
       token-key-id: ${PAYMENT_TOKEN_KEY_ID:}
       token-key: ${PAYMENT_TOKEN_KEY:}
@@ -625,6 +637,9 @@ home-service:
             customer-action-timeout: 180s
     links:
       website-base-url: https://www.example.test
+      # Lower than in production, so tests can reach the per-address limit without the global
+      # unknown-token limit (100) answering first.
+      requests-per-minute-per-client-ip: 40
     secrets:
       # A throwaway token key per run, and the hash of a well-known test website key (not a secret).
       website-service-key-hash: d3d6c6f88ceaf9d1dd73ff5fdc393b568486b5fa791da8070bab597339137e95  # sha256(test-website-service-key-not-a-secret-00001)

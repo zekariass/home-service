@@ -309,6 +309,11 @@ public class PaymentService {
 	 * gateway's checkout URL (or none, for a prompt on the customer's phone), or {@code FAILED} if the
 	 * gateway refused.
 	 * <p>
+	 * Package-private since P1.D1: customers and payment links start attempts through
+	 * {@link CheckoutService} and {@link PaymentLinkService}, which serialise the starts of an invoice,
+	 * warn about an earlier attempt still awaiting the customer, and keep the link budgets. This
+	 * lower-level start does none of that, so no other module may call it.
+	 * <p>
 	 * OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 3): how many attempts an intent may have, and
 	 * whether a new one may start while another is still pending (the customer could then pay
 	 * twice; the second success becomes a duplicate), are not decided. Built: up to
@@ -323,7 +328,7 @@ public class PaymentService {
 	 * same idempotency key
 	 * @throws IllegalTransactionStateException if called inside a transaction
 	 */
-	public PaymentAttemptView startAttempt(UUID intentId, String method, String idempotencyKey, Actor actor,
+	PaymentAttemptView startAttempt(UUID intentId, String method, String idempotencyKey, Actor actor,
 			String source) {
 		requireNoTransaction();
 		MarketScope.require();

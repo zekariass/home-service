@@ -21,6 +21,7 @@ import org.springframework.util.unit.DataSize;
 
 import com.homeservice.api.billing.PaymentCustomerAction;
 import com.homeservice.api.billing.PaymentMethodGroup;
+import com.homeservice.api.billing.payment.gateway.PaymentGateway;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGatewayAccess;
 import com.homeservice.api.shared.id.UuidV7;
@@ -36,7 +37,7 @@ class PaymentPropertiesTests {
 			Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofHours(24), Duration.ofSeconds(30));
 
 	static final PaymentProperties.Links LINKS = new PaymentProperties.Links(Duration.ofHours(72), 5, 6, 2,
-			Duration.ofHours(24), 30, 100, URI.create("https://www.example.test"));
+			Duration.ofHours(24), 30, 600, 100, URI.create("https://www.example.test"));
 
 	@Test
 	void valuesAreValidatedAndAnEmptyMarketListMeansNoPayments() {
@@ -158,6 +159,29 @@ class PaymentPropertiesTests {
 				Profiles.of(FakePaymentGateway.PROFILES))).isTrue();
 	}
 
+	/**
+	 * A gateway call that may outlast the request lease would let a retry with the same
+	 * Idempotency-Key ask the gateway again while the first call is still running.
+	 */
+	@Test
+	void aGatewayCallMustEndWithinTheRequestLease() {
+		for (Duration timeout : List.of(CHECKOUT.requestLease(), CHECKOUT.requestLease().plusSeconds(1))) {
+			PaymentGateway slow = (PaymentGateway) java.lang.reflect.Proxy.newProxyInstance(
+					PaymentGateway.class.getClassLoader(), new Class<?>[] { PaymentGateway.class },
+					(proxy, called, arguments) -> switch (called.getName()) {
+						case "id" -> "example-slow";
+						case "callTimeout" -> timeout;
+						default -> throw new UnsupportedOperationException(called.getName());
+					});
+			assertThatIllegalStateException()
+				.isThrownBy(() -> new PaymentGatewayRouter(List.of(slow), properties(Map.of()),
+						code -> Optional.of(ETHIOPIA), environment("test")))
+				.withMessageContaining("request-lease");
+		}
+		assertThat(FakePaymentGatewayAccess.create(Clock.systemUTC()).callTimeout())
+			.isLessThan(CHECKOUT.requestLease());
+	}
+
 	private static MockEnvironment environment(String... profiles) {
 		MockEnvironment environment = new MockEnvironment();
 		environment.setActiveProfiles(profiles);
@@ -179,7 +203,7 @@ class PaymentPropertiesTests {
 	}
 
 	private static PaymentProperties.Links links(URI websiteBaseUrl) {
-		return new PaymentProperties.Links(Duration.ofHours(72), 5, 6, 2, Duration.ofHours(24), 30, 100, websiteBaseUrl);
+		return new PaymentProperties.Links(Duration.ofHours(72), 5, 6, 2, Duration.ofHours(24), 30, 600, 100, websiteBaseUrl);
 	}
 
 	private static PaymentProperties properties(Map<String, PaymentProperties.MarketPayments> markets) {

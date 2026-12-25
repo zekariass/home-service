@@ -134,6 +134,10 @@ public final class PaymentSecrets {
 			throw new IllegalStateException(
 					"Missing home-service.payments.links.website-base-url (PAYMENT_LINK_WEBSITE_BASE_URL)");
 		}
+		if (production && !"https".equals(payments.links().websiteBaseUrl().getScheme())) {
+			// A link carries a bearer token: never over plain HTTP outside local development and tests.
+			throw new IllegalStateException("home-service.payments.links.website-base-url must be an https URL");
+		}
 		return new PaymentSecrets(keys, websiteKeyHashes);
 	}
 

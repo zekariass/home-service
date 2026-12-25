@@ -30,6 +30,7 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.AuditEntry;
 import com.homeservice.api.administration.AuditLog;
+import com.homeservice.api.billing.payment.PaymentProperties;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementView;
@@ -86,6 +87,9 @@ class PaymentLinkIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	PaymentProperties properties;
 
 	BillingFixtures billing;
 
@@ -312,14 +316,18 @@ class PaymentLinkIntegrationTest {
 		CheckoutIntegrationTest.clearRateLimits(this.redis);
 		InvoiceView invoice = invoice("1250.00");
 		Link link = create(invoice, "key-0000000000001501");
-		for (int i = 0; i < 30; i++) {
+		int perLink = this.properties.links().requestsPerMinutePerLink();
+		int perAddress = this.properties.links().requestsPerMinutePerClientIp();
+		// Set higher than the per-link limit: many customers share an address behind a carrier's NAT.
+		assertThat(perAddress).isGreaterThan(perLink);
+		for (int i = 0; i < perLink; i++) {
 			this.links.resolve(link.token(), "198.51.100." + i);
 		}
 		// The link itself, from any address.
 		assertThatThrownBy(() -> this.links.resolve(link.token(), "198.51.100.200"))
 			.isInstanceOf(PaymentRequestsThrottledException.class);
 		CheckoutIntegrationTest.clearRateLimits(this.redis);
-		for (int i = 0; i < 30; i++) {
+		for (int i = 0; i < perAddress; i++) {
 			assertThatThrownBy(() -> this.links.resolve(PaymentLinkService.newToken(), CLIENT))
 				.isInstanceOf(PaymentLinkNotFoundException.class);
 		}

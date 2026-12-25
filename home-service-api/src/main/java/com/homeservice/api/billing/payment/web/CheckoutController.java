@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.homeservice.api.billing.CheckoutService;
+import com.homeservice.api.billing.PaymentAttemptRequest;
 import com.homeservice.api.billing.payment.web.CheckoutRequests.CustomerPaymentAttemptInput;
 import com.homeservice.api.billing.payment.web.CheckoutResponses.CheckoutResponse;
 import com.homeservice.api.billing.payment.web.CheckoutResponses.PaymentAttemptProgressResponse;
@@ -61,8 +62,9 @@ class CheckoutController {
 			@Valid @RequestBody CustomerPaymentAttemptInput input) {
 		UUID customer = customer();
 		requireIdempotencyKey(idempotencyKey);
+		PaymentAttemptRequest request = input.toRequest(this.currencies);
 		return PaymentAttemptProgressResponse
-			.from(this.checkout.startAttempt(invoiceId, customer, idempotencyKey, input.toRequest()), this.currencies);
+			.from(this.checkout.startAttempt(invoiceId, customer, idempotencyKey, request), this.currencies);
 	}
 
 	@GetMapping("/api/v1/payment-attempts/{attemptId}")

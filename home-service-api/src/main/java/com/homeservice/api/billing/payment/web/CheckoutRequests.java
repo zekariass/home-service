@@ -6,6 +6,8 @@ import jakarta.validation.constraints.Pattern;
 import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.billing.PaymentAttemptRequest;
+import com.homeservice.api.shared.money.CurrencyDefinition;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.money.MoneyAmount;
 
@@ -27,9 +29,9 @@ final class CheckoutRequests {
 			@NotNull MoneyAmount expectedAmount, @Nullable String phoneNumber,
 			@Nullable Boolean acknowledgeEarlierAttemptAwaiting) {
 
-		PaymentAttemptRequest toRequest() {
+		PaymentAttemptRequest toRequest(CurrencyDefinitions currencies) {
 			return attemptRequest(this.method, this.expectedAmount, this.phoneNumber,
-					this.acknowledgeEarlierAttemptAwaiting);
+					this.acknowledgeEarlierAttemptAwaiting, currencies);
 		}
 
 		@Override
@@ -54,9 +56,9 @@ final class CheckoutRequests {
 			@NotNull @Pattern(regexp = METHOD) String method, @NotNull MoneyAmount expectedAmount,
 			@Nullable String phoneNumber, @Nullable Boolean acknowledgeEarlierAttemptAwaiting) {
 
-		PaymentAttemptRequest toRequest() {
+		PaymentAttemptRequest toRequest(CurrencyDefinitions currencies) {
 			return attemptRequest(this.method, this.expectedAmount, this.phoneNumber,
-					this.acknowledgeEarlierAttemptAwaiting);
+					this.acknowledgeEarlierAttemptAwaiting, currencies);
 		}
 
 		@Override
@@ -66,10 +68,23 @@ final class CheckoutRequests {
 
 	}
 
+	/**
+	 * The request, with the expected amount read at its currency's precision.
+	 * @throws BadCheckoutRequestException (400) for an unknown currency, or an amount with more decimal
+	 * places than its currency has; checked before any lookup
+	 */
 	private static PaymentAttemptRequest attemptRequest(String method, MoneyAmount expectedAmount,
-			@Nullable String phoneNumber, @Nullable Boolean acknowledged) {
-		return new PaymentAttemptRequest(method, Money.of(expectedAmount.amount(), expectedAmount.currency()),
-				phoneNumber, Boolean.TRUE.equals(acknowledged));
+			@Nullable String phoneNumber, @Nullable Boolean acknowledged, CurrencyDefinitions currencies) {
+		CurrencyDefinition currency = currencies.find(expectedAmount.currency())
+			.orElseThrow(() -> new BadCheckoutRequestException("The expected amount's currency is not known."));
+		Money amount;
+		try {
+			amount = expectedAmount.toMoney(currency);
+		}
+		catch (ArithmeticException tooPrecise) {
+			throw new BadCheckoutRequestException("The expected amount has more decimal places than its currency.");
+		}
+		return new PaymentAttemptRequest(method, amount, phoneNumber, Boolean.TRUE.equals(acknowledged));
 	}
 
 }

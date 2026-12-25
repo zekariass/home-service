@@ -1,5 +1,7 @@
 package com.homeservice.api.billing.payment.gateway;
 
+import java.time.Duration;
+
 import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.billing.PaymentFailureReason;
@@ -39,6 +41,17 @@ public interface PaymentGateway {
 	 * outcome is unknown (timeout, 5xx)
 	 */
 	GatewayCheckout createPayment(GatewayPaymentRequest request);
+
+	/**
+	 * The longest {@link #createPayment} may take before the adapter gives up with a
+	 * {@link GatewayException} whose outcome is unknown: the adapter's connect plus read timeout,
+	 * retries included. Must be shorter than {@code home-service.payments.checkout.request-lease}
+	 * ({@code PaymentGatewayRouter} refuses to start otherwise): while the call runs, a retry with the
+	 * same Idempotency-Key is answered "still being handled", and once the lease is over it may ask
+	 * the gateway again, which is safe (same gateway idempotency key) but should not race the first
+	 * call. Real adapters set it with their HTTP client's timeouts (P1.D2).
+	 */
+	Duration callTimeout();
 
 	/**
 	 * Asks the gateway, server-side, for the payment's current state. Never changes it. The only

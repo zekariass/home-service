@@ -18,6 +18,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -238,6 +240,32 @@ class CheckoutIntegrationTest {
 		assertThatThrownBy(() -> start(invoice, "key-0000000000000052", WALLET, "1250.00", PHONE, true))
 			.isInstanceOf(PaymentIdempotencyKeyReusedException.class);
 		assertThat(statusesOf(invoice)).hasSize(1);
+	}
+
+	/**
+	 * An Idempotency-Key is bound to its whole request: the same key with another invoice, method,
+	 * amount or phone number is refused (422), and each case differs from the first request in that
+	 * one field only, so it fails if the field is left out of the fingerprint. The acknowledgement is
+	 * not part of it: the client adds it when it resends the same request after the warning.
+	 */
+	@ParameterizedTest(name = "another {0}")
+	@ValueSource(strings = { "invoice", "method", "amount", "phone number" })
+	void theIdempotencyKeyIsBoundToEachFieldOfTheRequest(String changed) {
+		InvoiceView invoice = invoice("1250.00");
+		InvoiceView other = invoice("1250.00");
+		String key = "key-0000000000000061";
+		AttemptProgressView first = start(invoice, key, WALLET, "1250.00", PHONE, false);
+
+		InvoiceView target = changed.equals("invoice") ? other : invoice;
+		String method = changed.equals("method") ? CARD : WALLET;
+		String amount = changed.equals("amount") ? "1300.00" : "1250.00";
+		String phone = changed.equals("phone number") ? OTHER_PHONE : PHONE;
+		assertThatThrownBy(() -> start(target, key, method, amount, phone, false))
+			.isInstanceOf(PaymentIdempotencyKeyReusedException.class);
+
+		assertThat(start(invoice, key, WALLET, "1250.00", PHONE, true).attempt().id()).isEqualTo(first.attempt().id());
+		assertThat(statusesOf(invoice)).hasSize(1);
+		assertThat(statusesOf(other)).isEmpty();
 	}
 
 	@Test

@@ -45,6 +45,14 @@ class PaymentSecretsTests {
 			.isThrownBy(() -> PaymentSecrets.load(secrets("k-2029", KEY, hash(WEBSITE_KEY), false), payments(null),
 					true))
 			.withMessageContaining("website-base-url");
+		// A link carries a bearer token: production never builds http links.
+		assertThatIllegalStateException()
+			.isThrownBy(() -> PaymentSecrets.load(secrets("k-2029", KEY, hash(WEBSITE_KEY), false),
+					payments(URI.create("http://www.example.test")), true))
+			.withMessageContaining("https");
+		assertThat(PaymentSecrets.load(secrets(null, null, null, true), payments(URI.create("http://localhost:3000")),
+				false)
+			.currentKeyId()).startsWith("generated-");
 		assertThat(load(secrets("k-2029", KEY, hash(WEBSITE_KEY), false), true).currentKeyId()).isEqualTo("k-2029");
 		// Outside production a throwaway key may be generated, but only when asked for.
 		assertThat(load(secrets(null, null, null, true), false).currentKeyId()).startsWith("generated-");
@@ -106,7 +114,7 @@ class PaymentSecretsTests {
 	private static PaymentProperties payments(@Nullable URI websiteBaseUrl) {
 		return new PaymentProperties(Duration.ofHours(24), 10, Duration.ofMinutes(5), DataSize.ofKilobytes(64), Map.of(),
 				PaymentPropertiesTests.CHECKOUT, new PaymentProperties.Links(Duration.ofHours(72), 5, 6, 2,
-						Duration.ofHours(24), 30, 100, websiteBaseUrl));
+						Duration.ofHours(24), 30, 600, 100, websiteBaseUrl));
 	}
 
 	static String hash(String value) {

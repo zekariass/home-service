@@ -17,6 +17,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import jakarta.persistence.EntityManager;
+
 import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -111,6 +113,8 @@ public class CheckoutService {
 
 	private final JdbcClient jdbc;
 
+	private final EntityManager entityManager;
+
 	private final TransactionTemplate transactions;
 
 	private final TransactionTemplate readOnly;
@@ -119,7 +123,7 @@ public class CheckoutService {
 			PaymentIntentInvoiceRepository intentInvoices, PaymentAttemptRepository attempts,
 			PaymentIdempotencyKeyRepository keys, PaymentGatewayRouter router, PaymentProperties properties,
 			PaymentSecrets secrets, PaymentRateLimiter limiter, PhoneNumberService phoneNumbers, MarketService markets,
-			JdbcClient jdbc, PlatformTransactionManager transactionManager) {
+			JdbcClient jdbc, EntityManager entityManager, PlatformTransactionManager transactionManager) {
 		this.payments = payments;
 		this.invoices = invoices;
 		this.intents = intents;
@@ -133,6 +137,7 @@ public class CheckoutService {
 		this.phoneNumbers = phoneNumbers;
 		this.markets = markets;
 		this.jdbc = jdbc;
+		this.entityManager = entityManager;
 		this.transactions = new TransactionTemplate(transactionManager);
 		this.readOnly = new TransactionTemplate(transactionManager);
 		this.readOnly.setReadOnly(true);
@@ -404,6 +409,10 @@ public class CheckoutService {
 			return replay(known.get(), invoiceId, request, now);
 		}
 		guard.run();
+		// The invoice's intents are locked before any of them, or their attempts, is read in this
+		// transaction: a lock query does not refresh an instance already in the persistence context,
+		// so a snapshot read first would be checked as it was before a concurrent change committed.
+		lockIntentsOf(invoiceId);
 		InvoiceView invoice = this.invoices.get(invoiceId);
 		Snapshot snapshot = snapshot(invoice);
 		requireNoConflict(snapshot);
@@ -446,7 +455,7 @@ public class CheckoutService {
 		PaymentGateway gateway = this.router.route(marketCode, request.method())
 			.orElseThrow(() -> new PaymentInvalidInputException("/method", PaymentInvalidInputException.METHOD_NOT_AVAILABLE));
 		Prompt prompt = prompt(settings, request, caller, now);
-		PaymentIntentEntity intent = (snapshot.usable() != null) ? this.payments.lockedIntent(snapshot.usable().id())
+		PaymentIntentEntity intent = (snapshot.usable() != null) ? lockedFreshIntent(snapshot.usable().id())
 				: raiseIntent(snapshot, invoice, caller);
 		this.payments.requireOpen(intent);
 		PaymentAttemptEntity attempt = this.payments.recordNewAttempt(intent, request.method(), gateway, settings,
@@ -604,7 +613,7 @@ public class CheckoutService {
 	private PaymentIntentEntity raiseIntent(Snapshot snapshot, InvoiceView invoice, Caller caller) {
 		Optional<UUID> open = this.intentInvoices.findOpenIntentIdByInvoiceId(invoice.id());
 		if (open.isPresent()) {
-			PaymentIntentEntity stale = this.payments.lockedIntent(open.get());
+			PaymentIntentEntity stale = lockedFreshIntent(open.get());
 			if (stale.getStatus() == PaymentIntentStatus.OPEN && this.payments.now().isBefore(stale.getExpiresAt())
 					&& this.intentInvoices.countByIntentId(stale.id()) == 1) {
 				this.payments.applyIntent(stale, PaymentIntentEvent.CANCEL, CHECKOUT,
@@ -614,6 +623,29 @@ public class CheckoutService {
 		}
 		PaymentIntentView raised = this.payments.createIntent(List.of(invoice.id()), caller.actor(), caller.source());
 		return this.payments.lockedIntent(raised.id());
+	}
+
+	/**
+	 * Locks every intent of the invoice, in ID order, reading only their IDs first. Intents that pay
+	 * the invoice change status only under their own lock (a gateway answer, an expiry, an
+	 * allocation), and attempts are added only by the checkout under the invoice's lock, so what the
+	 * snapshot then reads stays as it is until this transaction ends.
+	 */
+	private void lockIntentsOf(UUID invoiceId) {
+		for (UUID intentId : this.intentInvoices.findIntentIdsByInvoiceId(invoiceId)) {
+			this.payments.lockedIntent(intentId);
+		}
+	}
+
+	/**
+	 * The intent, locked and read again after the lock: an intent raised by another module between
+	 * {@link #lockIntentsOf} and the snapshot is in the persistence context unlocked, and the lock
+	 * query alone would return that copy as it was.
+	 */
+	private PaymentIntentEntity lockedFreshIntent(UUID intentId) {
+		PaymentIntentEntity intent = this.payments.lockedIntent(intentId);
+		this.entityManager.refresh(intent);
+		return intent;
 	}
 
 	/** Serialises the starts for one invoice until the transaction ends. */

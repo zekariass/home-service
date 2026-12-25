@@ -4,6 +4,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
@@ -68,6 +69,8 @@ public class FakePaymentGateway implements PaymentGateway {
 	/** The gateway's ID: in configuration, as the webhook source and in the webhook URL. */
 	public static final String ID = "fake";
 
+	static final Duration CALL_TIMEOUT = Duration.ofSeconds(1);
+
 	/** The profiles the fake exists in. */
 	public static final String PROFILES = "(local | test) & !(staging | prod)";
 
@@ -104,6 +107,12 @@ public class FakePaymentGateway implements PaymentGateway {
 	@Override
 	public String id() {
 		return ID;
+	}
+
+	/** The fake answers at once, in memory. */
+	@Override
+	public Duration callTimeout() {
+		return CALL_TIMEOUT;
 	}
 
 	@Override

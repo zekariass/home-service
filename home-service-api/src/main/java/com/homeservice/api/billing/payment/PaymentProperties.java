@@ -223,14 +223,18 @@ public record PaymentProperties(Duration intentLifetime, int maxAttemptsPerInten
 	 * @param distinctPhoneNumbersPerLink how many different phone numbers one link may prompt (Q9, Q10)
 	 * @param attemptReadableAfterEnd how long after a link expires or is revoked the attempts started
 	 * through it can still be read, status only ({@code paymentLinkAttemptReadableHours})
-	 * @param requestsPerMinute requests per minute per client IP, and per link (API limit)
+	 * @param requestsPerMinutePerLink requests per minute naming one link, from any address (API limit)
+	 * @param requestsPerMinutePerClientIp requests per minute from one client address (an IPv6 /64), to
+	 * any link (API limit). Set high: many customers share one address behind a mobile carrier's NAT
+	 * (contract billing.yaml, "RATE LIMITS")
 	 * @param unknownLookupsPerMinute lookups of tokens no link has, per minute, across all clients
 	 * (API limit)
 	 * @param websiteBaseUrl the website's base URL; a link is {@code <websiteBaseUrl>/pay/<token>}.
 	 * Required in staging and production ({@code PaymentSecrets})
 	 */
 	public record Links(Duration lifetime, int attemptsPerLink, int attemptsPerIntent, int distinctPhoneNumbersPerLink,
-			Duration attemptReadableAfterEnd, int requestsPerMinute, int unknownLookupsPerMinute,
+			Duration attemptReadableAfterEnd, int requestsPerMinutePerLink, int requestsPerMinutePerClientIp,
+			int unknownLookupsPerMinute,
 			@Nullable URI websiteBaseUrl) {
 
 		public Links {
@@ -239,7 +243,8 @@ public record PaymentProperties(Duration intentLifetime, int maxAttemptsPerInten
 			atLeastOne(attemptsPerIntent, "links.attempts-per-intent");
 			atLeastOne(distinctPhoneNumbersPerLink, "links.distinct-phone-numbers-per-link");
 			positive(attemptReadableAfterEnd, "links.attempt-readable-after-end");
-			atLeastOne(requestsPerMinute, "links.requests-per-minute");
+			atLeastOne(requestsPerMinutePerLink, "links.requests-per-minute-per-link");
+			atLeastOne(requestsPerMinutePerClientIp, "links.requests-per-minute-per-client-ip");
 			atLeastOne(unknownLookupsPerMinute, "links.unknown-lookups-per-minute");
 			if (websiteBaseUrl != null && websiteBaseUrl.toString().isEmpty()) {
 				websiteBaseUrl = null;

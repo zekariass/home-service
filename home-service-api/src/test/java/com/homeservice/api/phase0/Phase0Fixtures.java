@@ -16,6 +16,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 
 import org.awaitility.core.ConditionTimeoutException;
@@ -24,7 +25,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.client.RestClient;
 
 import com.homeservice.api.administration.versioning.ConfigAction;
+import com.homeservice.api.billing.AttemptProgressView;
+import com.homeservice.api.billing.CheckoutService;
 import com.homeservice.api.billing.ListenerCompletion;
+import com.homeservice.api.billing.PaymentAttemptRequest;
 import com.homeservice.api.billing.PaymentAttemptView;
 import com.homeservice.api.billing.PaymentIntentView;
 import com.homeservice.api.billing.PaymentRecords;
@@ -111,6 +115,8 @@ final class Phase0Fixtures {
 
 	private final PaymentService payments;
 
+	private final CheckoutService checkout;
+
 	private final FakePaymentGateway gateway;
 
 	private final LedgerService ledger;
@@ -128,10 +134,11 @@ final class Phase0Fixtures {
 	/** The event IDs of the webhooks this test built, which are the only inbox rows it waits for. */
 	private final List<String> webhookEventIds = new ArrayList<>();
 
-	Phase0Fixtures(AgreementService agreements, PaymentService payments, FakePaymentGateway gateway,
-			LedgerService ledger, JdbcClient jdbc, Clock clock, int port) {
+	Phase0Fixtures(AgreementService agreements, PaymentService payments, CheckoutService checkout,
+			FakePaymentGateway gateway, LedgerService ledger, JdbcClient jdbc, Clock clock, int port) {
 		this.agreements = agreements;
 		this.payments = payments;
+		this.checkout = checkout;
 		this.gateway = gateway;
 		this.ledger = ledger;
 		this.jdbc = jdbc;
@@ -193,8 +200,7 @@ final class Phase0Fixtures {
 		PaymentIntentView intent = inEthiopia(
 				() -> this.payments.createIntent(List.of(invoiceId), CUSTOMER, "customer-app"));
 		trackIntent(intent.id());
-		PaymentAttemptView attempt = inEthiopia(() -> this.payments.startAttempt(intent.id(), WALLET,
-				"phase0-" + UuidV7.next(), CUSTOMER, "customer-app"));
+		PaymentAttemptView attempt = startWithFakeWallet(invoiceId, intent.amount());
 		this.gateway.complete(attempt.id());
 		String body = webhookBody("evt_phase0_" + UuidV7.next(), "payment.succeeded", attempt.id());
 		int status = deliverWebhook(body, this.clock.instant());
@@ -203,6 +209,18 @@ final class Phase0Fixtures {
 		}
 		awaitQuiet();
 		return inEthiopia(() -> this.payments.getAttempt(attempt.id()));
+	}
+
+	/**
+	 * The payer starts paying the invoice with the fake wallet through the checkout, as the customer
+	 * app does, on the invoice's open intent. Each call prompts a new fake phone number, so the
+	 * per-number prompt limit is never reached.
+	 */
+	PaymentAttemptView startWithFakeWallet(UUID invoiceId, Money amount) {
+		String phoneNumber = "+25190" + String.format("%07d", ThreadLocalRandom.current().nextInt(10_000_000));
+		AttemptProgressView started = inEthiopia(() -> this.checkout.startAttempt(invoiceId, PAYER,
+				"phase0-" + UuidV7.next(), new PaymentAttemptRequest(WALLET, amount, phoneNumber, false)));
+		return inEthiopia(() -> this.payments.getAttempt(started.attempt().id()));
 	}
 
 	/** Remembers a payment intent for {@link #deleteCreated()}. */
@@ -441,10 +459,16 @@ final class Phase0Fixtures {
 
 	private void deleteRows() {
 		for (UUID intentId : this.intentIds) {
-			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id = :intent").param("intent", intentId).update();
-			// One statement: the intent and its attempts reference each other.
+			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id = :intent "
+					+ "OR target_id IN (SELECT id FROM payment_attempts WHERE intent_id = :intent)")
+				.param("intent", intentId)
+				.update();
+			// One statement: the intent and its attempts reference each other, and a checkout's
+			// Idempotency-Key references its attempt.
 			this.jdbc.sql("""
-					WITH attempts AS (DELETE FROM payment_attempts WHERE intent_id = :intent),
+					WITH idempotency_keys AS (DELETE FROM payment_idempotency_keys
+					                          WHERE attempt_id IN (SELECT id FROM payment_attempts WHERE intent_id = :intent)),
+					     attempts AS (DELETE FROM payment_attempts WHERE intent_id = :intent),
 					     shares AS (DELETE FROM payment_intent_invoices WHERE intent_id = :intent)
 					DELETE FROM payment_intents WHERE id = :intent
 					""").param("intent", intentId).update();

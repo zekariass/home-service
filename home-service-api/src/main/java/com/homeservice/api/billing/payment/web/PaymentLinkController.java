@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.homeservice.api.billing.PaymentAttemptRequest;
 import com.homeservice.api.billing.PaymentLinkAccess;
 import com.homeservice.api.billing.PaymentLinkService;
 import com.homeservice.api.billing.payment.web.CheckoutRequests.PaymentLinkAttemptInput;
@@ -62,9 +63,10 @@ class PaymentLinkController {
 			@RequestHeader("Idempotency-Key") String idempotencyKey, @Valid @RequestBody PaymentLinkAttemptInput input,
 			HttpServletRequest request) {
 		CheckoutController.requireIdempotencyKey(idempotencyKey);
+		PaymentAttemptRequest attempt = input.toRequest(this.currencies);
 		PaymentLinkAccess access = this.links.resolve(input.token(), this.clientAddresses.of(request, clientIp));
 		return MarketScope.call(access.marketId(), () -> PaymentAttemptProgressResponse
-			.from(this.links.startAttempt(access, idempotencyKey, input.toRequest()), this.currencies));
+			.from(this.links.startAttempt(access, idempotencyKey, attempt), this.currencies));
 	}
 
 	@PostMapping("/api/v1/payment-links/attempts/{attemptId}/status")

@@ -91,7 +91,8 @@ public class PaymentRateLimiter {
 	 */
 	public void acquire(Limit limit, String subject) {
 		int max = switch (limit) {
-			case CLIENT_IP, PAYMENT_LINK -> this.properties.links().requestsPerMinute();
+			case CLIENT_IP -> this.properties.links().requestsPerMinutePerClientIp();
+			case PAYMENT_LINK -> this.properties.links().requestsPerMinutePerLink();
 			case UNKNOWN_PAYMENT_LINKS -> this.properties.links().unknownLookupsPerMinute();
 			case CUSTOMER -> this.properties.checkout().customerRequestsPerMinute();
 		};
@@ -108,7 +109,7 @@ public class PaymentRateLimiter {
 			Metrics.counter(UNAVAILABLE_METRIC).increment();
 			log.error("The checkout rate limiter cannot reach Redis ({}): refusing the request",
 					ex.getClass().getSimpleName());
-			throw new PaymentGatewayUnavailableException("The checkout rate limiter is unavailable", ex);
+			throw PaymentGatewayUnavailableException.checkoutUnavailable("The checkout rate limiter is unavailable", ex);
 		}
 		if (count == null || count > max) {
 			Duration retryAfter = Duration.between(now, Instant.ofEpochMilli((window + 1) * windowMillis));

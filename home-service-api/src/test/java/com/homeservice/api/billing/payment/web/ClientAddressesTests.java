@@ -31,7 +31,7 @@ class ClientAddressesTests {
 			new PaymentProperties(Duration.ofHours(24), 10, Duration.ofMinutes(5), DataSize.ofKilobytes(64), Map.of(),
 					new PaymentProperties.Checkout(Duration.ofMinutes(30), 5, 60, Duration.ofSeconds(5),
 							Duration.ofSeconds(30), Duration.ofHours(24), Duration.ofSeconds(30)),
-					new PaymentProperties.Links(Duration.ofHours(72), 5, 6, 2, Duration.ofHours(24), 30, 100,
+					new PaymentProperties.Links(Duration.ofHours(72), 5, 6, 2, Duration.ofHours(24), 30, 600, 100,
 							URI.create("https://www.example.test"))),
 			false));
 

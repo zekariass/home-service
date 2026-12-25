@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
@@ -28,6 +29,7 @@ import org.springframework.web.client.RestClient;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.OpenApiContract;
+import com.homeservice.api.billing.payment.PaymentProperties;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
 import com.homeservice.api.identity.IdentityApi;
 import com.homeservice.api.identity.IdentityTestData;
@@ -97,6 +99,9 @@ class CheckoutContractIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	PaymentProperties properties;
 
 	private final OpenApiContract contract = OpenApiContract.load();
 
@@ -286,6 +291,36 @@ class CheckoutContractIntegrationTest {
 		assertThat(((Map<?, ?>) status.json().get("attempt")).get("checkoutUrl")).isNull();
 	}
 
+	/**
+	 * The manage permission never implies the view permission (contract billing.yaml): staff with
+	 * only billing.manage-payment-links, or with neither, cannot list, create or revoke links.
+	 */
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = { "manage only", "neither" })
+	void staffWithoutTheViewPermissionCannotListCreateOrRevokeLinks(String who) {
+		String permission = who.equals("manage only") ? "billing.manage-payment-links" : "support.read-complaints";
+		String token = this.identity.staffToken(
+				this.identity.staffUser("test-link-" + who.replace(' ', '-') + "-" + UuidV7.next(), List.of("ET"),
+						permission),
+				NOW);
+		Actual created = exchange(HttpMethod.POST, "/api/v1/admin/invoices/" + this.invoice.id() + "/payment-links",
+				null, this.linkStaff, "ET", Map.of("Idempotency-Key", "key-0000000000005401"));
+		Map<?, ?> link = (Map<?, ?>) created.json().get("link");
+
+		matches("GET", ADMIN_LINKS, exchange(HttpMethod.GET, "/api/v1/admin/invoices/" + this.invoice.id()
+				+ "/payment-links", null, token, "ET", Map.of()), 403);
+		matches("POST", ADMIN_LINKS, exchange(HttpMethod.POST, "/api/v1/admin/invoices/" + this.invoice.id()
+				+ "/payment-links", null, token, "ET", Map.of("Idempotency-Key", "key-0000000000005402")), 403);
+		matches("POST", ADMIN_REVOKE, exchange(HttpMethod.POST, "/api/v1/admin/payment-links/" + link.get("id")
+				+ "/revocation", Map.of("lockVersion", link.get("lockVersion"), "reason", "REPLACED"), token, "ET",
+				Map.of()), 403);
+		// Nothing was created or revoked.
+		Actual listed = exchange(HttpMethod.GET, "/api/v1/admin/invoices/" + this.invoice.id() + "/payment-links",
+				null, this.viewerOnly, "ET", Map.of());
+		assertThat((List<?>) listed.json().get("items")).singleElement()
+			.satisfies(item -> assertThat(((Map<?, ?>) item).get("status")).isEqualTo("ACTIVE"));
+	}
+
 	@Test
 	void unknownMalformedAndBusyLinkRequestsGetTheDocumentedProblems() {
 		matches("POST", LINK_CHECKOUT,
@@ -300,9 +335,19 @@ class CheckoutContractIntegrationTest {
 		matches("GET", ADMIN_LINKS, exchange(HttpMethod.GET, "/api/v1/admin/invoices/" + this.invoice.id()
 				+ "/payment-links", null, this.customer, "ET", Map.of()), 403);
 
+		// More decimals than the currency has: 400, before any lookup (an unknown token is not a 404 here).
+		Map<String, Object> tooPrecise = new LinkedHashMap<>(attemptBody("fake-card", null));
+		tooPrecise.put("expectedAmount", Map.of("amount", "1250.005", "currency", "ETB"));
+		matches("POST", START, exchange(HttpMethod.POST, "/api/v1/invoices/" + this.invoice.id() + "/payment-attempts",
+				tooPrecise, this.customer, null, Map.of("Idempotency-Key", "key-0000000000005302")), 400);
+		tooPrecise.put("token", PaymentLinkService.newToken());
+		matches("POST", LINK_START,
+				linkPost("/api/v1/payment-links/attempts", tooPrecise, Map.of("Idempotency-Key", "key-0000000000005303")),
+				400);
+
 		CheckoutIntegrationTest.clearRateLimits(this.redis);
 		Actual last = null;
-		for (int i = 0; i < 31; i++) {
+		for (int i = 0; i <= this.properties.links().requestsPerMinutePerClientIp(); i++) {
 			last = linkPost("/api/v1/payment-links/checkout", Map.of("token", PaymentLinkService.newToken()), Map.of());
 		}
 		matches("POST", LINK_CHECKOUT, last, 429);

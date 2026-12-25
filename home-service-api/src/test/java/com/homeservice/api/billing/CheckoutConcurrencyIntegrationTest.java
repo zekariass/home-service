@@ -4,7 +4,10 @@ import static com.homeservice.api.billing.BillingFixtures.PAYER;
 import static com.homeservice.api.billing.BillingFixtures.inEthiopia;
 import static com.homeservice.api.billing.PaymentFixtures.CARD;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -19,10 +22,14 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
@@ -69,6 +76,9 @@ class CheckoutConcurrencyIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	PlatformTransactionManager transactionManager;
 
 	BillingFixtures billing;
 
@@ -130,6 +140,108 @@ class CheckoutConcurrencyIntegrationTest {
 		});
 		assertThat(outcomes).filteredOn(AttemptProgressView.class::isInstance).isNotEmpty();
 		assertThat(this.fake.payment(attempts.getFirst()).orElseThrow().creationRequests()).isEqualTo(1);
+	}
+
+	/**
+	 * A start that waits for the intent's lock while another transaction pays the intent (a late
+	 * gateway success after the attempt was seen as failed) decides on the intent as committed, not
+	 * on a copy read before the lock: the invoice is being paid, so the start is refused and nothing
+	 * is charged. Before P1.D1's fix the start read the intent first, and the lock query returned
+	 * that stale OPEN copy: a second attempt was dispatched on a PAID intent when the change left the
+	 * version as it was, and the start failed with an optimistic-locking error when it raised it.
+	 */
+	@ParameterizedTest(name = "version raised: {0}")
+	@ValueSource(booleans = { true, false, true, false })
+	void aStartWaitingForTheIntentDecidesOnItsCommittedState(boolean versionRaised) throws Exception {
+		InvoiceView invoice = this.fixtures.issuedInvoice(this.order, "1250.00");
+		AttemptProgressView first = start(invoice, "key-stale-first-" + invoice.id().toString().substring(0, 8));
+		this.fake.fail(first.attempt().id());
+		inEthiopia(() -> this.payments.verify(first.attempt().id()));
+		this.fixtures.awaitQuiet();
+		UUID intentId = this.fixtures.attemptNow(first.attempt().id()).intentId();
+		String key = "key-stale-second-" + invoice.id().toString().substring(0, 8);
+
+		CountDownLatch locked = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		try {
+			Future<?> holder = pool.submit(() -> new TransactionTemplate(this.transactionManager)
+				.executeWithoutResult(status -> {
+					this.jdbc.sql("SELECT id FROM payment_intents WHERE id = :intent FOR UPDATE")
+						.param("intent", intentId)
+						.query(UUID.class)
+						.single();
+					locked.countDown();
+					await(release);
+					// The late success, as the webhook handler records it (without its events).
+					Timestamp at = Timestamp.from(NOW);
+					String version = versionRaised ? ", version = version + 1" : "";
+					this.jdbc.sql("UPDATE payment_attempts SET status = 'SUCCEEDED', confirmed_at = :at, "
+							+ "version = version + 1 WHERE id = :attempt")
+						.param("at", at)
+						.param("attempt", first.attempt().id())
+						.update();
+					this.jdbc.sql("UPDATE payment_intent_invoices SET open_invoice_id = NULL WHERE intent_id = :intent")
+						.param("intent", intentId)
+						.update();
+					this.jdbc.sql("UPDATE payment_intents SET status = 'PAID', paid_attempt_id = :attempt, "
+							+ "paid_at = :at" + version + " WHERE id = :intent")
+						.param("attempt", first.attempt().id())
+						.param("at", at)
+						.param("intent", intentId)
+						.update();
+				}));
+			await(locked);
+			Future<Object> starter = pool.submit(() -> {
+				try {
+					return (Object) start(invoice, key);
+				}
+				catch (RuntimeException refused) {
+					return refused;
+				}
+			});
+			awaitWaitingForALock();
+			release.countDown();
+			holder.get(60, TimeUnit.SECONDS);
+			Object outcome = starter.get(60, TimeUnit.SECONDS);
+
+			assertThat(outcome).isInstanceOfSatisfying(PaymentCheckoutConflictException.class,
+					conflict -> assertThat(conflict.kind()).isEqualTo(PaymentCheckoutConflictException.Kind.STATE_CONFLICT));
+			assertThat(attemptsOf(invoice)).containsExactly(first.attempt().id());
+			assertThatThrownBy(() -> start(invoice, key)).isInstanceOf(PaymentCheckoutConflictException.class);
+		}
+		finally {
+			release.countDown();
+			pool.shutdownNow();
+		}
+	}
+
+	private AttemptProgressView start(InvoiceView invoice, String key) {
+		return inEthiopia(() -> this.checkout.startAttempt(invoice.id(), PAYER, key,
+				new PaymentAttemptRequest(CARD, Money.of("1250.00", "ETB"), null, false)));
+	}
+
+	/** Until some transaction waits for a row lock (the start, waiting for the holder). */
+	private void awaitWaitingForALock() throws InterruptedException {
+		long until = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+		while (this.jdbc.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Long.class).single() == 0) {
+			if (System.nanoTime() - until > 0) {
+				throw new AssertionError("The start never waited for the intent's lock");
+			}
+			Thread.sleep(20);
+		}
+	}
+
+	private static void await(CountDownLatch latch) {
+		try {
+			if (!latch.await(30, TimeUnit.SECONDS)) {
+				throw new AssertionError("Timed out");
+			}
+		}
+		catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			throw new AssertionError(interrupted);
+		}
 	}
 
 	/** Each caller's answer, or the exception it got. */
