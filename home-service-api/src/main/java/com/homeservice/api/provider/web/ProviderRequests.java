@@ -14,6 +14,10 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import org.jspecify.annotations.Nullable;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 import com.homeservice.api.markets.GeoPoint;
 import com.homeservice.api.provider.ApplicationChannel;
@@ -35,6 +39,52 @@ final class ProviderRequests {
 	static final String LANGUAGE_CODE = "^[a-z]{2,3}$";
 
 	private ProviderRequests() {
+	}
+
+	/**
+	 * A field of a PATCH body that can be removed: left out, it is null (unchanged); sent as null,
+	 * an empty {@link Optional} (removed); sent with a value, that value. Jackson on its own gives
+	 * an empty {@code Optional} for both of the first two.
+	 */
+	abstract static class Removable<T> extends ValueDeserializer<Optional<T>> {
+
+		private final Class<T> type;
+
+		Removable(Class<T> type) {
+			this.type = type;
+		}
+
+		@Override
+		public Optional<T> deserialize(JsonParser parser, DeserializationContext context) {
+			return Optional.of(context.readValue(parser, this.type));
+		}
+
+		@Override
+		public Object getNullValue(DeserializationContext context) {
+			return Optional.empty();
+		}
+
+		@Override
+		public @Nullable Object getAbsentValue(DeserializationContext context) {
+			return null;
+		}
+
+	}
+
+	static final class RemovableInteger extends Removable<Integer> {
+
+		RemovableInteger() {
+			super(Integer.class);
+		}
+
+	}
+
+	static final class RemovableGeoPoint extends Removable<GeoPointInput> {
+
+		RemovableGeoPoint() {
+			super(GeoPointInput.class);
+		}
+
 	}
 
 	/** How an application staff record reached us. */
@@ -107,9 +157,10 @@ final class ProviderRequests {
 			@Nullable @Size(min = 1, max = 200) String fullName, @Nullable @Size(min = 1, max = 100) String firstName,
 			@Nullable @Pattern(regexp = PHONE_NUMBER) String phoneNumber,
 			@Nullable List<@Pattern(regexp = LANGUAGE_CODE) String> languages,
-			@Nullable Optional<Integer> yearsOfExperience, @Nullable List<String> appliedCategoryCodes,
-			@Nullable List<UUID> preferredZoneIds, @Nullable List<UUID> coverageZoneIds,
-			@Nullable Optional<GeoPointInput> homeLocation) {
+			@JsonDeserialize(using = RemovableInteger.class) @Nullable Optional<Integer> yearsOfExperience,
+			@Nullable List<String> appliedCategoryCodes, @Nullable List<UUID> preferredZoneIds,
+			@Nullable List<UUID> coverageZoneIds,
+			@JsonDeserialize(using = RemovableGeoPoint.class) @Nullable Optional<GeoPointInput> homeLocation) {
 
 		@Override
 		public String toString() {

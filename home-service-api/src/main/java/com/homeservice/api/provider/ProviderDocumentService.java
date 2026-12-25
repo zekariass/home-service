@@ -39,6 +39,7 @@ import com.homeservice.api.provider.persistence.ProviderRepository;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.storage.FileClassification;
 import com.homeservice.api.shared.storage.FileStorageService;
 import com.homeservice.api.shared.storage.NewFile;
@@ -192,7 +193,7 @@ public class ProviderDocumentService {
 		ProviderDocumentEntity document = this.documents.save(new ProviderDocumentEntity(providerId, input.kind(),
 				input.idTypeCode(), input.documentNumber(), input.issuedOn(), input.expiresOn(), ProviderActor.of(actor)));
 		this.records.recordCreated(DocumentLifecycle.RECORD_TYPE, document.id(), ProviderDocumentStatus.AWAITING_FILES,
-				"create", actor, ProviderRecords.STAFF_SOURCE, null);
+				"create", actor, ProviderRecords.sourceOf(actor), null);
 		this.documents.flush();
 		return view(document, access, actor);
 	}
@@ -322,7 +323,7 @@ public class ProviderDocumentService {
 		if (document.getStatus() == ProviderDocumentStatus.AWAITING_FILES && (pending || !available)) {
 			throw new ProviderInvalidInputException("", pending ? "file_pending" : "file_required");
 		}
-		this.transitions.apply(document, Event.SUBMIT, actor, context, ProviderRecords.STAFF_SOURCE, null);
+		this.transitions.apply(document, Event.SUBMIT, actor, context, ProviderRecords.sourceOf(actor), null);
 		document.submit(this.records.now());
 		this.documents.flush();
 		return view(document, access, actor);
@@ -401,9 +402,10 @@ public class ProviderDocumentService {
 
 	/**
 	 * AWAITING_FILES or PENDING_REVIEW to WITHDRAWN, under the provider lock; its files are deleted
-	 * from storage after the commit. Not transactional itself.
+	 * from storage after the commit. Not transactional itself. The provider withdraws only their
+	 * own AWAITING_FILES documents, without a reason.
 	 */
-	public ProviderDocumentView withdraw(UUID documentId, long lockVersion, String reason, Actor actor,
+	public ProviderDocumentView withdraw(UUID documentId, long lockVersion, @Nullable String reason, Actor actor,
 			ProviderAccess access) {
 		record Withdrawn(ProviderDocumentView view, List<UUID> storedFiles) {
 		}
@@ -412,7 +414,7 @@ public class ProviderDocumentService {
 			this.records.lock(document.getProviderId());
 			ProviderRecords.requireVersion(document, lockVersion);
 			List<UUID> storedFiles = this.transitions
-				.apply(document, Event.WITHDRAW, actor, DocumentLifecycle.Context.READY, ProviderRecords.STAFF_SOURCE,
+				.apply(document, Event.WITHDRAW, actor, DocumentLifecycle.Context.READY, ProviderRecords.sourceOf(actor),
 						reason)
 				.filesToDelete();
 			document.review(ProviderActor.of(actor), this.records.now(), reason, null);

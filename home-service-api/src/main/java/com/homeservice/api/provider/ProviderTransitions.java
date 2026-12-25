@@ -35,11 +35,14 @@ class ProviderTransitions {
 
 	private final DocumentTransitions documentTransitions;
 
+	private final LeaveTransitions leaveTransitions;
+
 	ProviderTransitions(ProviderRecords records, StageRecordRepository stages,
-			DocumentTransitions documentTransitions) {
+			DocumentTransitions documentTransitions, LeaveTransitions leaveTransitions) {
 		this.records = records;
 		this.stages = stages;
 		this.documentTransitions = documentTransitions;
+		this.leaveTransitions = leaveTransitions;
 	}
 
 	/**
@@ -61,6 +64,9 @@ class ProviderTransitions {
 			if (effect.equals(ProviderLifecycle.END_RECORD)) {
 				filesToDelete.addAll(this.documentTransitions.endRecord(provider.id(),
 						Objects.requireNonNullElse(reason, "Record ended")));
+			}
+			else if (effect.equals(ProviderLifecycle.CANCEL_OPEN_LEAVE)) {
+				this.leaveTransitions.endRecord(provider);
 			}
 			else if (effect.equals(ProviderLifecycle.PASS_ACTIVATION_STAGE)) {
 				systemPass(provider, PipelineStage.ACTIVATION);

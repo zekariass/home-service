@@ -302,6 +302,76 @@ public class ProviderService {
 	}
 
 	/**
+	 * The signed-in provider's changes to their own record (provider.yaml MyProviderProfileChanges).
+	 * Recorded in the AuditLog with the names of the fields changed, never their values.
+	 * OPEN-QUESTION (P1.B0-C, Q9; https://github.com/zekariass/home-service/pull/44): what a provider
+	 * may change themselves is not settled. Placeholder, the contract's: languages, preferred zones
+	 * and the home location while the record is open; names, years of experience and applied
+	 * categories only while APPLICANT (409 otherwise); everything else through staff.
+	 */
+	@Transactional
+	public ProviderView updateOwn(UUID providerId, OwnProfileChanges changes, Actor actor) {
+		ProviderEntity provider = this.records.lockForChange(providerId, changes.lockVersion());
+		if (!provider.getStatus().isOpen()) {
+			throw new ProviderStateConflictException("The record is " + provider.getStatus());
+		}
+		boolean applicantOnly = changes.fullName() != null || changes.firstName() != null
+				|| changes.yearsOfExperience() != null || changes.appliedCategoryCodes() != null;
+		if (applicantOnly && provider.getStatus() != ProviderStatus.APPLICANT) {
+			throw new ProviderStateConflictException("Only an applicant changes these fields; staff change them later");
+		}
+		List<InputError> errors = new ArrayList<>();
+		if (changes.appliedCategoryCodes() != null) {
+			checkCategories(changes.appliedCategoryCodes(), "/appliedCategoryCodes", errors);
+		}
+		if (changes.preferredZoneIds() != null) {
+			checkZones(changes.preferredZoneIds(), "/preferredZoneIds", errors);
+		}
+		throwIfAny(errors);
+		List<String> changed = new ArrayList<>();
+		if (changes.fullName() != null || changes.firstName() != null) {
+			provider.rename(Objects.requireNonNullElse(changes.fullName(), provider.getFullName()),
+					Objects.requireNonNullElse(changes.firstName(), provider.getFirstName()));
+			if (changes.fullName() != null) {
+				changed.add("fullName");
+			}
+			if (changes.firstName() != null) {
+				changed.add("firstName");
+			}
+		}
+		if (changes.languages() != null) {
+			provider.changeLanguages(distinct(changes.languages()));
+			changed.add("languages");
+		}
+		if (changes.yearsOfExperience() != null) {
+			provider.changeYearsOfExperience(changes.yearsOfExperience().orElse(null));
+			changed.add("yearsOfExperience");
+		}
+		if (changes.appliedCategoryCodes() != null) {
+			provider.changeAppliedCategories(distinct(changes.appliedCategoryCodes()));
+			changed.add("appliedCategoryCodes");
+		}
+		if (changes.preferredZoneIds() != null) {
+			replaceZones(provider.id(), ProviderZoneEntity.Kind.PREFERRED, changes.preferredZoneIds());
+			changed.add("preferredZoneIds");
+		}
+		if (changes.homeLocation() != null) {
+			if (changes.homeLocation().isPresent()) {
+				moveHome(provider, changes.homeLocation().get());
+			}
+			else {
+				provider.removeHome();
+			}
+			changed.add("homeLocation");
+		}
+		this.records.refreshCurrentStage(provider);
+		this.records.recordAction(actor, "provider.record.changed", ProviderLifecycle.RECORD_TYPE, provider.id(),
+				Map.of("fields", changed));
+		this.records.flush();
+		return this.records.view(provider, ProviderAccess.OWNER, null);
+	}
+
+	/**
 	 * Saves and flushes the record, answering a concurrent insert or change to the same phone number
 	 * (which the exists check before cannot see) with 409, like the check. The database error, which
 	 * quotes the number, is not kept as the cause: it must not reach the logs.

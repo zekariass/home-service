@@ -40,6 +40,12 @@ public final class ProviderLifecycle {
 	/** Offboarding and closing an application (provider.yaml, "Status domains"). */
 	public static final SideEffect END_RECORD = SideEffect.named("withdraw-open-documents-and-cancel-document-timers");
 
+	/**
+	 * Offboarding and closing an application also cancel the record's REQUESTED leave and its
+	 * APPROVED leave that has not started (provider.yaml, "Status domains").
+	 */
+	public static final SideEffect CANCEL_OPEN_LEAVE = SideEffect.named("cancel-open-leave");
+
 	/** Activation records ACTIVATION as PASSED by the system. */
 	public static final SideEffect PASS_ACTIVATION_STAGE = SideEffect.named("pass-activation-stage");
 
@@ -55,7 +61,7 @@ public final class ProviderLifecycle {
 		.add()
 		.transition(ProviderStatus.APPLICANT, Event.CLOSE_APPLICATION, ProviderStatus.APPLICATION_CLOSED)
 		.allowedActors(ActorType.STAFF)
-		.sideEffects(END_RECORD, PUBLISH_STATUS_CHANGED)
+		.sideEffects(END_RECORD, CANCEL_OPEN_LEAVE, PUBLISH_STATUS_CHANGED)
 		.add()
 		.transition(ProviderStatus.ACTIVE, Event.SUSPEND, ProviderStatus.SUSPENDED)
 		.allowedActors(ActorType.STAFF)
@@ -67,11 +73,11 @@ public final class ProviderLifecycle {
 		.add()
 		.transition(ProviderStatus.ACTIVE, Event.OFFBOARD, ProviderStatus.OFFBOARDED)
 		.allowedActors(ActorType.STAFF)
-		.sideEffects(END_RECORD, PUBLISH_STATUS_CHANGED)
+		.sideEffects(END_RECORD, CANCEL_OPEN_LEAVE, PUBLISH_STATUS_CHANGED)
 		.add()
 		.transition(ProviderStatus.SUSPENDED, Event.OFFBOARD, ProviderStatus.OFFBOARDED)
 		.allowedActors(ActorType.STAFF)
-		.sideEffects(END_RECORD, PUBLISH_STATUS_CHANGED)
+		.sideEffects(END_RECORD, CANCEL_OPEN_LEAVE, PUBLISH_STATUS_CHANGED)
 		.add()
 		.build();
 
