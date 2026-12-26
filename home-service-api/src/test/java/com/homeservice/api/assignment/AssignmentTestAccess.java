@@ -2,6 +2,8 @@ package com.homeservice.api.assignment;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.UUID;
 
 import org.springframework.context.ApplicationContext;
@@ -22,9 +24,27 @@ public final class AssignmentTestAccess {
 
 	private final ProviderHolds holds;
 
+	private final StaffingTestData staffing;
+
 	public AssignmentTestAccess(ApplicationContext context) {
 		this.data = new AssignmentTestData(context);
 		this.holds = context.getBean(ProviderHolds.class);
+		this.staffing = new StaffingTestData(context);
+	}
+
+	/** An ACTIVE one-time house-cleaning order at the Bole pin, and its occurrence's ID ({@link StaffingTestData}). */
+	public UUID occurrence(LocalDate date, LocalTime start, Duration length) {
+		return this.staffing.occurrence(date, start, length);
+	}
+
+	/** Publishes the illustrative pay book of the tests unless one is in force. */
+	public void ensurePayBook(Instant now) {
+		this.staffing.ensurePayBook(now);
+	}
+
+	/** An eligible cleaner for {@link #occurrence}, removed with it. */
+	public UUID cleanerForOccurrences(String firstName, double eastMeters, Instant now) {
+		return this.staffing.cleaner(firstName, eastMeters, now);
 	}
 
 	/** An eligible cleaner whose home is {@code eastMeters} east of the Bole pin. */
@@ -52,6 +72,7 @@ public final class AssignmentTestAccess {
 	}
 
 	public void deleteAll() {
+		this.staffing.deleteAll();
 		this.data.deleteAll();
 	}
 

@@ -11,7 +11,7 @@ import org.springframework.core.env.Environment;
  * (two each, at most) and the {@link ProviderChecks} threads' must be at most half the pool.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(AssignmentProperties.class)
+@EnableConfigurationProperties({ AssignmentProperties.class, AssignmentIdempotency.Secrets.class })
 class AssignmentConfiguration implements InitializingBean {
 
 	/** Hikari's own default, when the pool size is not configured. */
