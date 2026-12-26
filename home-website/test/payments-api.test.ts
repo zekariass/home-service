@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { callApi } from "@/lib/api/http";
-import { clientIpFrom, serviceKey, serviceKeyWarning } from "@/lib/api/service-key";
+import { clientIpFrom, serviceKey, websiteServerConfigurationProblem } from "@/lib/api/service-key";
 import type { CustomerSession } from "@/lib/session/cookies";
 
 import { json, session } from "./fixtures";
@@ -45,12 +45,15 @@ describe("the website server's credential", () => {
     expect(serviceKey({})).toBeNull();
   });
 
-  it("warns at start-up without a key, without echoing a configured value", () => {
-    expect(serviceKeyWarning({})).toContain("HOME_WEBSITE_SERVICE_KEY is not set");
-    const warning = serviceKeyWarning({ HOME_WEBSITE_SERVICE_KEY: "bad key value 123456" });
-    expect(warning).toContain("not a usable key");
-    expect(warning).not.toContain("bad key value");
-    expect(serviceKeyWarning({ HOME_WEBSITE_SERVICE_KEY: "test-website-service-key-not-a-secret-00001" })).toBeNull();
+  it("makes a production server refuse to start without a usable key or the address header, never echoing a value", () => {
+    const KEY = "test-website-service-key-not-a-secret-00001";
+    expect(websiteServerConfigurationProblem({})).toContain("HOME_WEBSITE_SERVICE_KEY is required");
+    const unusable = websiteServerConfigurationProblem({ HOME_WEBSITE_SERVICE_KEY: "bad key value 123456", HOME_WEBSITE_CLIENT_IP_HEADER: "x-real-ip" });
+    expect(unusable).toContain("not a usable key");
+    expect(unusable).not.toContain("bad key value");
+    expect(websiteServerConfigurationProblem({ HOME_WEBSITE_SERVICE_KEY: KEY })).toContain("HOME_WEBSITE_CLIENT_IP_HEADER is required");
+    expect(websiteServerConfigurationProblem({ HOME_WEBSITE_SERVICE_KEY: KEY, HOME_WEBSITE_CLIENT_IP_HEADER: "x real ip" })).toContain("not a header name");
+    expect(websiteServerConfigurationProblem({ HOME_WEBSITE_SERVICE_KEY: KEY, HOME_WEBSITE_CLIENT_IP_HEADER: "X-Real-IP" })).toBeNull();
   });
 
   it("reads the customer's address from the configured header only, the last entry of a list, checked as an IP address", () => {

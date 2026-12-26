@@ -248,3 +248,78 @@ export function AttemptView({
     </>
   );
 }
+
+/** How long the waiting screen waits before reading the attempt again after a failed read. */
+export function retryReadSeconds(retryAfterSeconds: number | null): number {
+  return Math.max(5, Math.min(retryAfterSeconds ?? 10, 60));
+}
+
+/**
+ * The waiting screen when reading the attempt failed for a moment (no answer, a 5xx, 429): the
+ * payment itself is not affected, so the page keeps waiting and reads it again (the poller, the
+ * <noscript> refresh, "Check status again") instead of replacing the screen with an error and
+ * stopping the updates. Only the correlation reference of the failure is shown.
+ */
+export function AttemptUncheckedView({
+  locale,
+  auto,
+  links,
+  retryAfterSeconds,
+  reference,
+  heading = "h1",
+}: {
+  locale: Locale;
+  auto: boolean;
+  links: Pick<AttemptLinks, "self" | "autoOff" | "autoOn">;
+  retryAfterSeconds: number | null;
+  reference: string | null;
+  heading?: "h1" | "h2";
+}) {
+  const t = createTranslator(locale, "websitePayments");
+  const seconds = retryReadSeconds(retryAfterSeconds);
+  const Heading = heading;
+  return (
+    <>
+      <section className={`${ui.card} ${styles.state}`} aria-labelledby="attempt-title">
+        <span className={`${styles.ring} ${styles.ringNeutral}`}>
+          <Icon name="clock-large" size={24} />
+        </span>
+        <div className={styles.stateText} role="status" aria-live="polite" aria-atomic="true">
+          <Heading id="attempt-title" className="text-title-l">
+            {t("attempt.unchecked.title")}
+          </Heading>
+          <p className="text-body-l">{t("attempt.unchecked.body")}</p>
+          {reference !== null && <p className={`text-body-s ${ui.hint}`}>{t("errors.reference", { reference })}</p>}
+        </div>
+        <div className={styles.stateActions}>
+          <a href={links.self} className={buttonClass("secondary")}>
+            {t("attempt.checkAgain")}
+          </a>
+        </div>
+      </section>
+      {auto && (
+        <>
+          <StatusPoller seconds={seconds} />
+          <NoScriptRefresh seconds={seconds} />
+        </>
+      )}
+      <p className={`text-body-s ${ui.hint}`}>
+        {auto ? (
+          <>
+            {t("attempt.autoNote")}{" "}
+            <a href={links.autoOff} className={styles.actionLink}>
+              {t("attempt.autoOff")}
+            </a>
+          </>
+        ) : (
+          <>
+            {t("attempt.autoOffNote")}{" "}
+            <a href={links.autoOn} className={styles.actionLink}>
+              {t("attempt.autoOn")}
+            </a>
+          </>
+        )}
+      </p>
+    </>
+  );
+}

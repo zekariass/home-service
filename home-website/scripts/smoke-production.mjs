@@ -16,12 +16,16 @@
 //    - paying an invoice (P1.W1c): the checkout is sent with no-store, the billing calls carry the
 //      website's service key and the customer's address, the pay form works without JavaScript
 //      (a plain post starts the attempt with the page's Idempotency-Key and the number in E.164),
-//      the waiting page refreshes itself without JavaScript, and no phone number reaches the log;
+//      the waiting page refreshes itself without JavaScript, a card post without JavaScript ends
+//      on this website (never a cross-origin redirect, which form-action 'self' would block), and
+//      no phone number reaches the log;
 //    - languages, fonts and the security headers (HSTS included).
 // B. The development key configured as the key, with the development flag on: sign-in is not set
 //    up, and a cookie sealed with that key does not open the account (A proves the same check
 //    passes for a usable key).
 // C. No HOME_WEBSITE_ORIGIN: the server refuses to start.
+// D, E. No HOME_WEBSITE_SERVICE_KEY, then no HOME_WEBSITE_CLIENT_IP_HEADER: the server refuses to
+//    start (the API would rate-limit every customer as one address).
 //
 // Usage, after `next build`: node home-website/scripts/smoke-production.mjs
 // Exit status 0 when every check passes, 1 otherwise. Every server is always stopped.
@@ -51,6 +55,7 @@ const FAKE_INVOICE_ID = "01942a10-0000-7a00-8000-000000000601";
 const FAKE_ATTEMPT_ID = "01942a10-0000-7a00-8000-000000000801";
 const FAKE_SERVICE_KEY = "test-website-service-key-not-a-secret-00001";
 const FAKE_CLIENT_IP = "192.0.2.10";
+const FAKE_GATEWAY_URL = "https://checkout.example.test/pay/fake-session";
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -119,6 +124,7 @@ async function startFakeApi() {
   const profile = { id: "01941f6c-8a00-7c11-9e2f-6a5b4c3d2e1f", marketCode: "ET", firstName: FAKE_NAME, lastName: "Testperson", email: null, phoneNumber: FAKE_PHONE, language: "en", calendarDisplay: "GREGORIAN", showLocalTime: false, lockVersion: 1, createdAt: "2026-12-01T00:00:00Z" };
   const money = (amount) => ({ amount, currency: "ETB" });
   const wallet = { code: "fake-wallet", group: "MOBILE_MONEY", names: [{ language: "en", name: "Example wallet (fake)" }], customerAction: "APPROVE_ON_PHONE", requiresPhoneNumber: true };
+  const card = { code: "fake-card", group: "CARD", names: [{ language: "en", name: "Example card (fake)" }], customerAction: "REDIRECT", requiresPhoneNumber: false };
   const attempt = { id: FAKE_ATTEMPT_ID, status: "AWAITING_CUSTOMER_ACTION", method: "fake-wallet", customerAction: "APPROVE_ON_PHONE", amount: money("8370.00"), phoneNumberMasked: "+**********19", customerActionExpiresAt: "2099-01-01T00:00:00Z", createdAt: "2027-01-05T07:00:00Z" };
   const checkout = {
     marketCode: "ET",
@@ -126,7 +132,7 @@ async function startFakeApi() {
     state: "PAYABLE",
     amountToPay: money("8370.00"),
     attempts: [],
-    methods: [wallet],
+    methods: [wallet, card],
   };
   const server = createHttpServer((request, response) => {
     const chunks = [];
@@ -157,7 +163,12 @@ async function startFakeApi() {
       if (path === `/api/v1/visits/${FAKE_VISIT_ID}/check-in-code`) return send(200, { code: FAKE_CHECK_IN_CODE, qrValue: "Zm9yLWV4YW1wbGVzLW9ubHktZmFrZQ", validFrom: "2027-01-12T04:30:00Z", validUntil: "2027-01-12T09:30:00Z" });
       // P1.W1c: one invoice to pay, and the attempt its payment starts (fake values).
       if (path === `/api/v1/invoices/${FAKE_INVOICE_ID}/checkout`) return send(200, checkout);
-      if (path === `/api/v1/invoices/${FAKE_INVOICE_ID}/payment-attempts` && request.method === "POST") return send(201, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
+      if (path === `/api/v1/invoices/${FAKE_INVOICE_ID}/payment-attempts` && request.method === "POST") {
+        const started = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        // A card (REDIRECT) start answers with the gateway's page on another origin.
+        const shown = started.method === "fake-card" ? { ...attempt, method: "fake-card", customerAction: "REDIRECT", checkoutUrl: FAKE_GATEWAY_URL, phoneNumberMasked: undefined, customerActionExpiresAt: undefined } : attempt;
+        return send(201, { attempt: shown, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
+      }
       if (path === `/api/v1/payment-attempts/${FAKE_ATTEMPT_ID}`) return send(200, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
       if (path === "/api/v1/markets/ET/payment-methods") return send(200, { items: [wallet] });
       if (path === "/api/v1/auth/sessions/current" && request.method === "DELETE") return (response.writeHead(204), response.end());
@@ -336,6 +347,22 @@ try {
     check(waiting.status === 200 && waitingHtml.includes('<noscript><meta http-equiv="refresh" content="5"></noscript>') && waitingHtml.includes('role="timer"'), `the waiting screen counts down and refreshes itself without JavaScript (${waiting.status})`);
     check(/\bno-store\b/.test(waiting.headers.get("cache-control") ?? ""), "the waiting screen is sent with no-store");
     check(!a.output.join("").includes("900000019") && !a.output.join("").includes(FAKE_SERVICE_KEY), "the website's log has no phone number and no service key");
+    // A card (REDIRECT) post without JavaScript: the CSP's form-action 'self' also covers the
+    // redirects after a form post, so the answer must stay on this website (its waiting screen
+    // links to the gateway), never a Location on the gateway's origin.
+    const cardForm = new FormData();
+    for (const [name, value] of payFields ?? []) cardForm.append(name, name === "idempotencyKey" ? crypto.randomUUID() : value);
+    cardForm.append("method", "fake-card");
+    const cardBody = new Response(cardForm);
+    const cardBytes = Buffer.from(await cardBody.arrayBuffer());
+    const cardPaid = await rawRequest(origin, {
+      method: "POST",
+      path: payPath,
+      headers: { Origin: origin, Cookie: cookie, "Content-Type": cardBody.headers.get("content-type"), "Content-Length": cardBytes.length },
+      body: cardBytes,
+    });
+    check(cardPaid.status === 303 && cardPaid.headers.location === attemptPath, `a card payment posted without JavaScript ends on this website's waiting screen, never a cross-origin Location (${cardPaid.status} ${cardPaid.headers.location})`);
+    check(/form-action 'self'/.test(english.headers.get("content-security-policy") ?? ""), "with the CSP's form-action 'self' unchanged");
 
     const signIn = await (await fetch(`${origin}/en/sign-in`)).text();
     check(signIn.includes('type="tel"') && !signIn.includes("Sign-in is not set up on this website yet."), "sign-in offers the phone form on a configured server");
@@ -395,6 +422,8 @@ try {
     HOME_WEBSITE_DEVELOPMENT_SESSION_KEY: "enabled",
     HOME_WEBSITE_SESSION_KEYS: Buffer.from(developmentKey).toString("base64"),
     HOME_WEBSITE_ORIGIN: origin,
+    HOME_WEBSITE_SERVICE_KEY: FAKE_SERVICE_KEY,
+    HOME_WEBSITE_CLIENT_IP_HEADER: "x-real-ip",
   }));
   try {
     await waitUntilReady(b);
@@ -415,6 +444,22 @@ try {
     check(c.output.join("").includes("HOME_WEBSITE_ORIGIN is required"), "and says why");
   } finally {
     c.stop();
+  }
+
+  // ---------- D and E. No service key, then no client-address header: the API would count every
+  // customer as the website's one address, so the server refuses to start.
+  for (const [missing, env] of [
+    ["HOME_WEBSITE_SERVICE_KEY", { HOME_WEBSITE_CLIENT_IP_HEADER: "x-real-ip" }],
+    ["HOME_WEBSITE_CLIENT_IP_HEADER", { HOME_WEBSITE_SERVICE_KEY: FAKE_SERVICE_KEY }],
+  ]) {
+    const server = await startWebsite((origin) => ({ ...common, HOME_WEBSITE_SESSION_KEYS: Buffer.from(sessionKey).toString("base64url"), HOME_WEBSITE_ORIGIN: origin, ...env }));
+    try {
+      const code = await Promise.race([server.exited, new Promise((resolve) => setTimeout(() => resolve("still running"), 30_000))]);
+      check(code !== "still running" && code !== 0, `without ${missing} the server refuses to start (exit ${code})`);
+      check(server.output.join("").includes(`${missing} is required`) && !server.output.join("").includes(FAKE_SERVICE_KEY), "and says why, without the key's value");
+    } finally {
+      server.stop();
+    }
   }
 } catch (error) {
   failures.push(String(error?.stack ?? error));

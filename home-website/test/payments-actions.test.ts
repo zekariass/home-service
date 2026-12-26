@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CustomerSession } from "@/lib/session/cookies";
 
-import { connectionReset, json, session } from "./fixtures";
+import { connectionRefused, connectionReset, json, session } from "./fixtures";
 import { attempt, PAY_IDS } from "./payment-fixtures";
 
 /*
@@ -116,14 +116,11 @@ describe("starting a payment", () => {
     expect(sent(1).headers.get("x-client-ip")).toBe("192.0.2.10");
   });
 
-  it("goes to the gateway's https page for a redirect method, and never to another kind of URL", async () => {
+  it("shows this website's waiting screen for a redirect method too, never a redirect to the gateway (CSP form-action 'self')", async () => {
     const redirectAttempt = { ...attempt, method: "fake-card", customerAction: "REDIRECT", checkoutUrl: GATEWAY, phoneNumberMasked: undefined };
     store.fetch.mockImplementation(async () => json(201, { attempt: redirectAttempt, checkoutState: "IN_PROGRESS" })());
-    expect(await redirectOf(startInvoicePayment(IDLE_PAY_FORM, form({ ...values, method: "fake-card" })))).toBe(GATEWAY);
-    expect(sent().body).not.toHaveProperty("phoneNumber");
-
-    store.fetch.mockImplementation(async () => json(201, { attempt: { ...redirectAttempt, checkoutUrl: "javascript:alert(1)" }, checkoutState: "IN_PROGRESS" })());
     expect(await redirectOf(startInvoicePayment(IDLE_PAY_FORM, form({ ...values, method: "fake-card" })))).toBe(attemptPage);
+    expect(sent().body).not.toHaveProperty("phoneNumber");
   });
 
   it("reads the checkout again with a notice when the amount changed", async () => {
@@ -145,6 +142,26 @@ describe("starting a payment", () => {
     store.fetch.mockImplementation(async () => json(503, { type: URN("payment-gateway-unavailable") }, { "retry-after": "20" })());
     const state = await startInvoicePayment(IDLE_PAY_FORM, form(values));
     expect(state).toMatchObject({ error: "gatewayUnavailable", locked: true, idempotencyKey: KEY, retryAfterSeconds: 20 });
+  });
+
+  it.each([
+    ["429", json(429, { type: URN("rate-limited") }, { "retry-after": "60" })],
+    ["a refused connection", connectionRefused()],
+    ["403", json(403, { type: "about:blank" })],
+    ["409 concurrent-change", json(409, { type: URN("concurrent-change") })],
+  ])("after a lost answer, keeps the same locked request and key when the retry gets %s", async (_name, answer) => {
+    store.fetch.mockImplementationOnce(async () => connectionReset()());
+    const lost = await startInvoicePayment(IDLE_PAY_FORM, form(values));
+    expect(lost).toMatchObject({ error: "unknownOutcome", locked: true, uncertain: true, idempotencyKey: KEY });
+    store.fetch.mockImplementationOnce(async () => answer());
+    const retried = await startInvoicePayment(lost, form(values));
+    expect(retried).toMatchObject({ locked: true, uncertain: true, idempotencyKey: KEY });
+    expect(retried.error).not.toBe("generic");
+  });
+
+  it("keeps the doubt across a post without JavaScript, through the locked form's hidden field", async () => {
+    store.fetch.mockImplementation(async () => connectionRefused()());
+    expect(await startInvoicePayment(IDLE_PAY_FORM, form({ ...values, uncertain: "1" }))).toMatchObject({ error: "unknownOutcome", locked: true, uncertain: true, idempotencyKey: KEY });
   });
 
   it("warns before a second request, then resends the same request acknowledged with the same key", async () => {

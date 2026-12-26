@@ -29,7 +29,7 @@ import { RequestView } from "@/features/requests/RequestView";
 import { catalogueNames } from "@/lib/catalogue/server";
 import { DEFAULT_DISPLAY } from "@/lib/format/when";
 
-import { AttemptView, type AttemptLinks } from "@/features/payments/AttemptView";
+import { AttemptUncheckedView, AttemptView, type AttemptLinks } from "@/features/payments/AttemptView";
 import { InvoiceCheckoutView } from "@/features/payments/InvoiceCheckoutView";
 import { InvoiceListView, InvoiceView } from "@/features/payments/InvoicesView";
 import { IDLE_PAY_FORM, methodNameOf, type PayFormState } from "@/features/payments/model";
@@ -136,6 +136,8 @@ const names = (locale: Locale) => catalogueNames(locale, [booking.houseCleaning]
 const ETHIOPIAN = { calendar: "ETHIOPIAN", showLocalTime: true } as const;
 const DATES = { display: DEFAULT_DISPLAY, timeZone: "Africa/Addis_Ababa" } as const;
 const PAY_KEY = "0195c0de-0000-7000-8000-00000000abce";
+/** The key of a request that may have started a payment: not the page's own key. */
+export const UNCERTAIN_KEY = "0195c0de-0000-7000-8000-00000000abcd";
 
 function checkoutPage(locale: Locale, checkout: typeof pay.checkout, initialState?: PayFormState) {
   const path = `/${locale}/account/invoices/${pay.PAY_IDS.invoice}/pay`;
@@ -347,7 +349,7 @@ export const mainPages: Record<string, (locale: Locale) => string> = {
   "checkout field errors": (locale) =>
     checkoutPage(locale, pay.checkout, { ...IDLE_PAY_FORM, error: "invalid", fieldErrors: { phone: "phoneInvalid" }, inputs: { method: "fake-wallet", phone: "12" }, idempotencyKey: PAY_KEY, attempt: 1 }),
   "checkout unknown outcome": (locale) =>
-    checkoutPage(locale, pay.checkout, { ...IDLE_PAY_FORM, error: "unknownOutcome", inputs: { method: "fake-wallet", phone: "0900000001" }, idempotencyKey: PAY_KEY, locked: true, reference: "0b7c2d3e-example-correlation", attempt: 1 }),
+    checkoutPage(locale, pay.checkout, { ...IDLE_PAY_FORM, error: "unknownOutcome", inputs: { method: "fake-wallet", phone: "0900000001" }, idempotencyKey: UNCERTAIN_KEY, locked: true, uncertain: true, reference: "0b7c2d3e-example-correlation", attempt: 1 }),
   "checkout earlier payment awaiting": (locale) =>
     checkoutPage(locale, pay.checkoutInProgress, {
       ...IDLE_PAY_FORM,
@@ -367,4 +369,8 @@ export const mainPages: Record<string, (locale: Locale) => string> = {
   "payment failed": (locale) => attemptPage(locale, pay.progress({ status: "FAILED", failureReason: "INSUFFICIENT_FUNDS" })),
   "payment expired": (locale) => attemptPage(locale, pay.progress({ status: "EXPIRED" })),
   "payment duplicate": (locale) => attemptPage(locale, pay.progress({ status: "DUPLICATE" }, { checkoutState: "PAID" })),
+  "payment status unchecked": (locale) => {
+    const path = `/${locale}/account/invoices/${pay.PAY_IDS.invoice}/payments/${pay.PAY_IDS.attempt}`;
+    return account(locale, path, <AttemptUncheckedView locale={locale} auto links={{ self: path, autoOff: `${path}?auto=off`, autoOn: path }} retryAfterSeconds={null} reference="0b7c2d3e-example-correlation" />);
+  },
 };

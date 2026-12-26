@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { runtimeVariable } from "@/lib/runtime/environment";
 
 /*
- * No `import "server-only"`: instrumentation.ts reads serviceKeyWarning at start-up. Nothing here
+ * No `import "server-only"`: instrumentation.ts reads websiteServerConfigurationProblem at start-up. Nothing here
  * is sent anywhere; lib/api/website-server.ts sends the headers.
  *
  * The website server's own credential for the billing operations it calls for a customer
@@ -15,12 +15,15 @@ import { runtimeVariable } from "@/lib/runtime/environment";
  * - HOME_WEBSITE_SERVICE_KEY: the key, a secret per environment from the secret store. Read on the
  *   server when a call is made, never at build time, never logged, never sent to a browser (only
  *   the server-only lib/api/website-server.ts sends it; the website has no NEXT_PUBLIC_
- *   variables). Without it the website sends neither header, and the API counts every customer as
- *   the website's one address.
+ *   variables). Required in a production build: the server refuses to start without it
+ *   (instrumentation.ts), because the API would count every customer as the website's one address.
  * - HOME_WEBSITE_CLIENT_IP_HEADER: the request header in which the deployment's own reverse proxy
  *   or load balancer puts the visitor's address, for example `x-real-ip`. For a list header such as
  *   `x-forwarded-for`, the LAST entry is taken: the one the website's own proxy appended, which a
- *   visitor cannot choose (entries before it can be forged). Without it no X-Client-IP is sent.
+ *   visitor cannot choose (entries before it can be forged). Required in a production build, like
+ *   the key. The proxy must OVERWRITE that header on every request: Next.js sets x-forwarded-for
+ *   only when it is absent, so a header a visitor sent would otherwise reach the website as it is
+ *   (home-website/README.md, "Deployment").
  *   Which header to trust depends on the hosting, which is not decided (OPEN-QUESTION, PR "Open
  *   questions": the hosting's proxy header).
  *
@@ -42,12 +45,22 @@ export function serviceKey(env: Readonly<Record<string, string | undefined>> = p
   return key !== undefined && SERVICE_KEY.test(key) ? key : null;
 }
 
-/** Why the payment pages will be rate-limited as one client (production start-up warning), or null. */
-export function serviceKeyWarning(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
-  if (serviceKey(env) !== null) return null;
-  return runtimeVariable(SERVICE_KEY_VARIABLE, env)?.trim()
-    ? `${SERVICE_KEY_VARIABLE} is not a usable key (16 to 256 visible ASCII characters); payment calls are sent without it`
-    : `${SERVICE_KEY_VARIABLE} is not set; payment calls are sent without it, and the API limits every customer as the website's one address`;
+/**
+ * Why a production server must not start (instrumentation.ts), or null. Without the key or the
+ * header the API counts every customer as the website's one address, so a few waiting screens
+ * polling would bring every customer to 429 (fail closed, like HOME_WEBSITE_ORIGIN). The value of
+ * the key is never part of the message.
+ */
+export function websiteServerConfigurationProblem(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  if (serviceKey(env) === null) {
+    return runtimeVariable(SERVICE_KEY_VARIABLE, env)?.trim()
+      ? `${SERVICE_KEY_VARIABLE} is not a usable key (16 to 256 visible ASCII characters)`
+      : `${SERVICE_KEY_VARIABLE} is required in a production build (the website server's key for the payment calls, from the secret store)`;
+  }
+  const header = runtimeVariable(CLIENT_IP_HEADER_VARIABLE, env)?.trim().toLowerCase();
+  if (!header) return `${CLIENT_IP_HEADER_VARIABLE} is required in a production build (the request header in which the deployment's proxy puts the visitor's address, for example x-real-ip)`;
+  if (!HEADER_NAME.test(header)) return `${CLIENT_IP_HEADER_VARIABLE} is not a header name (letters, digits and hyphens)`;
+  return null;
 }
 
 /** The visitor's address from the configured header, or null when none is configured or usable. */

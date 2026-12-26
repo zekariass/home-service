@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mainPages } from "./pages";
+import { mainPages, UNCERTAIN_KEY } from "./pages";
 import { PAY_IDS } from "./payment-fixtures";
 
 /* The invoices, receipts, checkout and payment pages as rendered HTML: what they show, and what they do not. */
@@ -88,7 +88,10 @@ describe("the checkout", () => {
     expect(shown).not.toMatch(/nothing (was|has been) (charged|changed|taken)/i);
     expect(locked).toContain('type="hidden" name="method" value="fake-wallet"');
     expect(locked).toContain('type="hidden" name="phone" value="0900000001"');
-    expect(locked).toContain('name="idempotencyKey" value="0195c0de-0000-7000-8000-00000000abce"');
+    // The key of the request that may have started a payment, not the page's own one.
+    expect(locked).toContain(`name="idempotencyKey" value="${UNCERTAIN_KEY}"`);
+    expect(locked).not.toContain('value="0195c0de-0000-7000-8000-00000000abce"');
+    expect(locked).toContain('type="hidden" name="uncertain" value="1"');
     expect(locked).not.toContain('type="radio"');
     expect(shown).toContain("Reference: 0b7c2d3e-example-correlation");
   });
@@ -158,5 +161,28 @@ describe("the payment screens (Design §10.5)", () => {
   it("renders in Amharic", () => {
     expect(text(page("payment approve on phone", "am"))).toContain("ስልክዎን ይመልከቱና ክፍያውን ያጽድቁ");
     expect(text(page("checkout payable", "am"))).toContain("የሞባይል ገንዘብ");
+  });
+});
+
+describe("a read of the attempt that failed for a moment", () => {
+  it("keeps the waiting screen, announced, and goes on reading it again, with and without JavaScript", () => {
+    const html = page("payment status unchecked");
+    const shown = text(html);
+    expect(shown).toContain("We couldn't check your payment just now");
+    expect(shown).toContain("This doesn't change your payment.");
+    expect(shown).toContain("Reference: 0b7c2d3e-example-correlation");
+    expect(html).toMatch(/role="status" aria-live="polite" aria-atomic="true"/);
+    expect(html).toContain('<noscript><meta http-equiv="refresh" content="10"></noscript>');
+    expect(html).toContain("Check status again");
+    expect(html).toContain("?auto=off");
+  });
+});
+
+describe("the partner line", () => {
+  it("is Figma's wording (41:16) on every payment screen, never a claim that a payment is paid", () => {
+    for (const name of ["payment approve on phone", "payment failed"]) {
+      expect(text(page(name))).toContain("Payments are processed by our licensed payment partner.");
+      expect(text(page(name))).not.toContain("Paid securely");
+    }
   });
 });

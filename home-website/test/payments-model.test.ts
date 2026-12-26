@@ -32,7 +32,7 @@ const URN = (name: string) => `urn:home-service:problem:${name}`;
 const KEY = "0195c0de-0000-7000-8000-00000000abcf";
 const NEW_KEY = "0195c0de-0000-7000-8000-00000000abd0";
 
-const values: PayFormValues = { method: "fake-wallet", phoneInput: "0900 000 001", expectedAmount: { amount: "8370.00", currency: "ETB" }, phoneMethods: ["fake-wallet"], acknowledged: false, idempotencyKey: KEY };
+const values: PayFormValues = { method: "fake-wallet", phoneInput: "0900 000 001", expectedAmount: { amount: "8370.00", currency: "ETB" }, phoneMethods: ["fake-wallet"], acknowledged: false, uncertain: false, idempotencyKey: KEY };
 
 describe("what a refused or unanswered start means", () => {
   it.each([
@@ -58,10 +58,10 @@ describe("what a refused or unanswered start means", () => {
     expect(paymentErrorOf(given)).toBe(error);
   });
 
-  it("reads a link's 410 as expired and its 400 and 404 as not valid", () => {
+  it("reads a link's 410 as expired, its 404 as not valid, and its 400 (a malformed body) as the generic error", () => {
     expect(paymentErrorOf(problem(410, URN("payment-link-expired")), "link")).toBe("linkExpired");
     expect(paymentErrorOf(problem(404), "link")).toBe("linkInvalid");
-    expect(paymentErrorOf(problem(400), "link")).toBe("linkInvalid");
+    expect(paymentErrorOf(problem(400), "link")).toBe("generic");
   });
 
   it("keeps the key only while the attempt may exist: a lost answer, any 5xx, a request still being handled", () => {
@@ -78,6 +78,44 @@ describe("what a refused or unanswered start means", () => {
   it("after earlier-payment-awaiting, resends the same request acknowledged with the same key (billing.yaml RETRY)", () => {
     const state = failedPayState(IDLE_PAY_FORM, problem(409, URN("earlier-payment-awaiting"), { earlierAttempts: [{ method: "fake-wallet", channel: "PAYMENT_LINK" }] }), values, KEY, () => NEW_KEY);
     expect(state).toMatchObject({ error: "earlierAwaiting", locked: true, acknowledged: true, idempotencyKey: KEY, earlierAttempts: [{ method: "fake-wallet", channel: "PAYMENT_LINK" }] });
+  });
+
+  describe("once a request with the key may have started a payment", () => {
+    const uncertain = failedPayState(IDLE_PAY_FORM, problem(null, null, { mayHaveTakenEffect: true }), values, KEY, () => NEW_KEY);
+
+    it("is uncertain, locked, with the same key", () => {
+      expect(uncertain).toMatchObject({ error: "unknownOutcome", locked: true, uncertain: true, idempotencyKey: KEY });
+    });
+
+    it.each([
+      ["429", problem(429, null, { retryAfterSeconds: 60 }), "tooManyRequests"],
+      ["a refused connection", problem(null), "unknownOutcome"],
+      ["403", problem(403), "unknownOutcome"],
+      ["409 concurrent-change", problem(409, URN("concurrent-change")), "unknownOutcome"],
+      ["401", problem(401), "sessionEnded"],
+      ["another 500", problem(500), "unknownOutcome"],
+      ["503 payment-gateway-unavailable", problem(503, URN("payment-gateway-unavailable")), "gatewayUnavailable"],
+      ["409 idempotency-request-in-progress", problem(409, URN("idempotency-request-in-progress")), "requestInProgress"],
+    ] as const)("stays locked with the same key after %s, and never says the payment was not started", (_name, answer, error) => {
+      const state = failedPayState(uncertain, answer, values, KEY, () => NEW_KEY);
+      expect(state).toMatchObject({ error, locked: true, uncertain: true, idempotencyKey: KEY });
+      expect(state.error).not.toBe("generic");
+    });
+
+    it("stays uncertain from the hidden field alone, as a post without JavaScript starts from the initial state", () => {
+      expect(failedPayState(IDLE_PAY_FORM, problem(429), { ...values, uncertain: true }, KEY, () => NEW_KEY)).toMatchObject({ error: "tooManyRequests", locked: true, uncertain: true, idempotencyKey: KEY });
+      // Without it, a 429 is a definite refusal: a new key.
+      expect(failedPayState(IDLE_PAY_FORM, problem(429), values, KEY, () => NEW_KEY)).toMatchObject({ locked: false, uncertain: false, idempotencyKey: NEW_KEY });
+    });
+
+    it("keeps the doubt through the earlier-payment warning", () => {
+      expect(failedPayState(uncertain, problem(409, URN("earlier-payment-awaiting")), values, KEY, () => NEW_KEY)).toMatchObject({ error: "earlierAwaiting", locked: true, uncertain: true, idempotencyKey: KEY });
+    });
+
+    it("is settled by an answer the API keeps for the key: a 422 gives a new key", () => {
+      const state = failedPayState(uncertain, problem(422, URN("invalid-input"), { errors: [{ pointer: "/phoneNumber", code: "phone_number_invalid" }] }), values, KEY, () => NEW_KEY);
+      expect(state).toMatchObject({ error: "invalid", locked: false, uncertain: false, idempotencyKey: NEW_KEY });
+    });
   });
 
   it("gives a new key after a definite refusal, with the field errors of a 422", () => {

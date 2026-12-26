@@ -6,7 +6,7 @@ import { Suspense } from "react";
 import { Breadcrumbs } from "@/components/ui/details";
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
-import { AttemptView } from "@/features/payments/AttemptView";
+import { AttemptUncheckedView, AttemptView } from "@/features/payments/AttemptView";
 import { methodNameOf } from "@/features/payments/model";
 import { attemptPath, checkoutPath, invoicePath, invoicesPath, receiptsPath } from "@/features/payments/paths";
 import { displayContext, requestTime } from "@/features/requests/display";
@@ -45,15 +45,20 @@ async function PaymentAttempt({
   const access = await accountAccess(locale, path);
   if (access.kind === "not-configured") return <NotConfiguredState locale={locale} />;
   const [progress, context, methods] = await Promise.all([getMyPaymentAttempt(access.caller, attemptId), displayContext(access.caller), paymentMethodsOf(access.session.market)]);
+  const auto = query.auto !== "off";
   if (!progress.ok) {
-    if (progress.problem.status === 404) notFound();
+    const { status, retryAfterSeconds, correlationId } = progress.problem;
+    if (status === 404) notFound();
+    // A read that failed for a moment does not change the payment: keep waiting and read again.
+    if (status === null || status === 429 || status >= 500) {
+      return <AttemptUncheckedView locale={locale} auto={auto} links={{ self: auto ? path : `${path}?auto=off`, autoOff: `${path}?auto=off`, autoOn: path }} retryAfterSeconds={retryAfterSeconds} reference={correlationId} />;
+    }
     return <AccountProblem locale={locale} problem={progress.problem} returnTo={path} />;
   }
   const t = createTranslator(locale, "websitePayments");
   const requests = createTranslator(locale, "websiteRequests");
   const account = createTranslator(locale, "websiteAccount");
   const { attempt } = progress.data;
-  const auto = query.auto !== "off";
   const now = await requestTime();
   const confirmedAt = attempt.confirmedAt;
   const when = confirmedAt === undefined ? null : `${instantDateText(locale, confirmedAt, context.timeZone, context.display)} · ${instantTimeText(locale, confirmedAt, context.timeZone, context.display)}`;

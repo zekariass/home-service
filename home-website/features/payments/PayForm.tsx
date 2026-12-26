@@ -161,6 +161,7 @@ export function PayForm({
         <input type="hidden" name="method" value={state.inputs.method} />
         <input type="hidden" name="phone" value={state.inputs.phone} />
         {state.acknowledged && <input type="hidden" name="acknowledge" value="true" />}
+        {state.uncertain && <input type="hidden" name="uncertain" value="1" />}
         {state.error === "earlierAwaiting" ? (
           <FocusTarget focusKey={state.attempt}>
             <Notice tone="warning" title={t("earlier.title")} role="alert">

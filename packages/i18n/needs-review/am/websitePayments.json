@@ -241,5 +241,7 @@
   "chip.expired",
   "chip.cancelled",
   "chip.review",
-  "chip.refunded"
+  "chip.refunded",
+  "attempt.unchecked.title",
+  "attempt.unchecked.body"
 ]

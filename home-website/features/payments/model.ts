@@ -268,7 +268,7 @@ export type PaymentError =
   | "unknownOutcome"
   | "tooManyRequests"
   | "notFound"
-  /** A payment link that expired or was revoked (410), or that is not valid (400, 404). */
+  /** A payment link that expired or was revoked (410), or that no link has (404). */
   | "linkExpired"
   | "linkInvalid"
   | "sessionEnded"
@@ -279,7 +279,10 @@ export function paymentErrorOf(problem: ApiProblem, channel: "signedIn" | "link"
   const { status, type } = problem;
   if (status === 401) return "sessionEnded";
   if (channel === "link" && status === 410) return "linkExpired";
-  if (channel === "link" && (status === 400 || status === 404)) return "linkInvalid";
+  // 404: no link has this token. A link's 400 ("the body or the token is malformed") has no code
+  // that tells the two apart; the website checks the token's format before every call
+  // (lib/api/payment-links.ts), so a 400 is a malformed body: the generic error with its reference.
+  if (channel === "link" && status === 404) return "linkInvalid";
   if (status === 404) return "notFound";
   if (status === 409) {
     switch (type) {
@@ -368,6 +371,13 @@ export interface PayFormState {
   readonly locked: boolean;
   /** Whether the locked request carries `acknowledgeEarlierAttemptAwaiting: true`. */
   readonly acknowledged: boolean;
+  /**
+   * Whether a request with this key may have started a payment (a lost answer, a 5xx, a request
+   * still being handled): the key and the locked request stay until an answer settles it
+   * (uncertainOutcome). Sent back as the hidden `uncertain` field, so it survives a post without
+   * JavaScript, which starts from the initial state.
+   */
+  readonly uncertain: boolean;
   /** The earlier attempts a 409 earlier-payment-awaiting named. */
   readonly earlierAttempts: readonly EarlierAttempt[];
   /** The API's correlation ID of the failure, shown as the error reference. */
@@ -385,6 +395,7 @@ export const IDLE_PAY_FORM: PayFormState = {
   idempotencyKey: null,
   locked: false,
   acknowledged: false,
+  uncertain: false,
   earlierAttempts: [],
   reference: null,
   retryAfterSeconds: null,
@@ -400,6 +411,8 @@ export interface PayFormValues {
   /** The methods that need a phone number to prompt, as the page listed them. */
   readonly phoneMethods: readonly string[];
   readonly acknowledged: boolean;
+  /** The hidden `uncertain` field: an earlier request with this key may have started a payment. */
+  readonly uncertain: boolean;
   readonly idempotencyKey: string | null;
 }
 
@@ -428,6 +441,7 @@ export function readPayForm(formData: FormData): PayFormValues | null {
       .split(",")
       .filter((code) => METHOD_CODE.test(code)),
     acknowledged: formData.get("acknowledge") === "true",
+    uncertain: formData.get("uncertain") === "1",
     idempotencyKey: KEY.test(key) ? key : null,
   };
 }
@@ -474,10 +488,25 @@ export function payInputs(values: PayFormValues): PayInputs {
   return { method: METHOD_CODE.test(values.method) ? values.method : "", phone: values.phoneInput.slice(0, PHONE_INPUT_MAX_LENGTH) };
 }
 
+/**
+ * The answers that do not settle a key whose request may have started a payment: the API keeps no
+ * answer for them (billing.yaml RETRY: 5xx, 429, 409 concurrent-change and a request still being
+ * handled), or they come before the key is looked at (401, 403, a connection refused). After such
+ * an answer to a retry the attempt may still exist, so the key and the locked request stay.
+ */
+const UNSETTLED_AFTER_UNCERTAIN: ReadonlySet<PaymentError> = new Set<PaymentError>(["unknownOutcome", "gatewayUnavailable", "requestInProgress", "tooManyRequests", "concurrentChange", "sessionEnded", "generic"]);
+
 /** The state after a refused or unanswered start. */
 export function failedPayState(previous: PayFormState, problem: ApiProblem, values: PayFormValues, sentKey: string, newKey: () => string, channel: "signedIn" | "link" = "signedIn"): PayFormState {
-  const error = paymentErrorOf(problem, channel);
-  const keep = keepsKey(error);
+  const answered = paymentErrorOf(problem, channel);
+  // An earlier request with this key may have started a payment (this state, or the hidden field
+  // of a post without JavaScript), and this answer does not settle it: keep waiting for one that
+  // does, with the same key and the same request, and never say that nothing happened.
+  const uncertainBefore = (previous.uncertain && previous.idempotencyKey === sentKey) || values.uncertain;
+  const stillUncertain = uncertainBefore && UNSETTLED_AFTER_UNCERTAIN.has(answered);
+  // "We couldn't start the payment" is not true while the first request's outcome is unknown.
+  const error: PaymentError = stillUncertain && (answered === "generic" || answered === "concurrentChange") ? "unknownOutcome" : answered;
+  const keep = keepsKey(error) || stillUncertain;
   const earlier = error === "earlierAwaiting";
   return {
     error,
@@ -488,6 +517,8 @@ export function failedPayState(previous: PayFormState, problem: ApiProblem, valu
     idempotencyKey: keep || earlier ? sentKey : newKey(),
     locked: keep || earlier,
     acknowledged: earlier || (keep && values.acknowledged),
+    // A warning about an earlier attempt does not settle this key either.
+    uncertain: keepsKey(error) || stillUncertain || (earlier && uncertainBefore),
     earlierAttempts: earlier ? (problem.earlierAttempts ?? []) : [],
     reference: problem.correlationId,
     retryAfterSeconds: problem.retryAfterSeconds,

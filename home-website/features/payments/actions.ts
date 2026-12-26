@@ -11,7 +11,7 @@ import { toE164 } from "@/lib/market/market";
 import { sameOriginAction } from "@/lib/security/server-action";
 
 import { attemptPath, checkoutPath } from "./paths";
-import { failedPayState, IDLE_PAY_FORM, payInputs, readPayForm, reloadNoticeOf, safeCheckoutUrl, startInput, type PayFormState } from "./model";
+import { failedPayState, IDLE_PAY_FORM, payInputs, readPayForm, reloadNoticeOf, startInput, type PayFormState } from "./model";
 
 /*
  * Paying an invoice from the account (billing.yaml startMyPaymentAttempt, P1.D1). The phone number
@@ -27,8 +27,8 @@ function localeOf(formData: FormData): Locale {
 }
 
 /**
- * Starts a payment of the invoice with the chosen method. On success: to the gateway's hosted page
- * (a REDIRECT method), or to the attempt's waiting screen. A refusal that changes what the checkout
+ * Starts a payment of the invoice with the chosen method. On success: to the attempt's waiting
+ * screen, which for a REDIRECT method links to the gateway's hosted page. A refusal that changes what the checkout
  * shows (the amount changed, a payment in progress, nothing to pay, no attempts left) reads the
  * checkout again with a notice; every other answer stays on the form (PayFormState), keeping the
  * Idempotency-Key only while the attempt may exist (model.ts keepsKey).
@@ -57,7 +57,9 @@ export const startInvoicePayment = sameOriginAction(async function startInvoiceP
     if (notice !== null) redirect(`${path}?notice=${notice}`);
     return state;
   }
-  const { attempt } = result.data;
-  const gateway = attempt.customerAction === "REDIRECT" && attempt.status === "AWAITING_CUSTOMER_ACTION" ? safeCheckoutUrl(attempt.checkoutUrl) : null;
-  redirect(gateway ?? attemptPath(locale, invoiceId, attempt.id));
+  // Always this website's waiting screen, never the gateway directly: the CSP's `form-action
+  // 'self'` also applies to the redirects that follow a form post, so a 303 to the gateway after a
+  // post without JavaScript would be blocked. For a REDIRECT method that screen links to the
+  // gateway's page ("Continue to the payment page", a plain link, which form-action does not cover).
+  redirect(attemptPath(locale, invoiceId, result.data.attempt.id));
 });
