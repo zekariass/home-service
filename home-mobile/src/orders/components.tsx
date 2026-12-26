@@ -5,8 +5,9 @@
 import { color, radius, size, space } from '@home-service/design-tokens';
 import type { DayOfWeek } from '@home-service/i18n';
 import { Image } from 'expo-image';
-import { useState, type ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
+import { disableAppSwitcherProtectionAsync, enableAppSwitcherProtectionAsync, usePreventScreenCapture } from 'expo-screen-capture';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Platform, Pressable, View } from 'react-native';
 
 import { useT } from '@/i18n/locale';
 import { AppText } from '@/ui/app-text';
@@ -237,10 +238,33 @@ function QrCode({ value, label }: { readonly value: string; readonly label: stri
   );
 }
 
+/** The key of the screen-capture block the check-in code holds while it is shown. */
+export const CHECK_IN_CAPTURE_KEY = 'check-in-code';
+
+/**
+ * While the check-in code is on screen, the phone may not capture it (expo-screen-capture): no
+ * screenshots or recordings, and a blank Recents preview on Android (FLAG_SECURE); a blurred
+ * app-switcher snapshot on iOS. Only while this card is mounted: every other screen stays
+ * capturable. A decision the owner can reverse (PR #85): it also blocks screenshots the customer
+ * takes on purpose.
+ */
+function useCheckInCaptureProtection(): void {
+  usePreventScreenCapture(CHECK_IN_CAPTURE_KEY);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return;
+    }
+    void enableAppSwitcherProtectionAsync().catch(() => undefined);
+    return () => {
+      void disableAppSwitcherProtectionAsync().catch(() => undefined);
+    };
+  }, []);
+}
+
 /**
  * Figma "Check-in code" (15:696): the four digits in white boxes on the brand colour, the
  * instruction, and the QR alternative. The code is a secret (fulfilment.yaml): it is shown here
- * only, never logged, and the screen drops it when it closes.
+ * only, never logged or captured, and the screen drops it when it closes.
  */
 export function CheckInCodeCard({
   code,
@@ -254,6 +278,7 @@ export function CheckInCodeCard({
   readonly validUntil: string | null;
 }) {
   const t = useT('mobileOrders');
+  useCheckInCaptureProtection();
   const [showQr, setShowQr] = useState(false);
   const digits = codeDigits(code);
   return (

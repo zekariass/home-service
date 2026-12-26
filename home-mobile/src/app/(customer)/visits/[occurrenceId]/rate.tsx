@@ -20,7 +20,6 @@ import { getMyVisit, idParam, type CustomerVisit } from '@/orders/orders-api';
 import { characterCount, checkFeedback, FEEDBACK_MAX_LENGTH, ratingInput, useRatingSender } from '@/orders/rating';
 import { aspectName } from '@/orders/texts';
 import { ActionProblemBanner, announce, leadOf } from '@/orders/visit-sections';
-import { useSession } from '@/session/session-context';
 import { LoadError } from '@/shell/states';
 import { AppText } from '@/ui/app-text';
 import { ActionBar, BackAppBar, Button, Card, EmptyState, Skeleton } from '@/ui/components';
@@ -79,12 +78,15 @@ function RatingForm({ visit, appBar, onVisitChanged }: { readonly visit: Custome
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const sender = useRatingSender();
-  const { session } = useSession();
-  // The session the screen was opened in: a rating answered after a sign-out is not acted on.
-  const sessionRef = useRef(session);
+  // False once the screen has gone (back, or closed with the session): a late answer then neither
+  // navigates (that would pop the screen under it) nor is announced.
+  const mounted = useRef(true);
   useEffect(() => {
-    sessionRef.current = session;
-  }, [session]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [overall, setOverall] = useState<number | undefined>(undefined);
   const [scores, setScores] = useState<Readonly<Record<string, number>>>({});
   const [feedback, setFeedback] = useState('');
@@ -116,12 +118,11 @@ function RatingForm({ visit, appBar, onVisitChanged }: { readonly visit: Custome
       return;
     }
     sendingRef.current = true;
-    const started = sessionRef.current;
     setSending(true);
     setProblem(null);
     try {
       const outcome = await sender.send(visit.occurrenceId, ratingInput(overall, scores, aspects, checked.value));
-      if (sessionRef.current !== started) {
+      if (!mounted.current) {
         return;
       }
       if (outcome.kind === 'rated') {
@@ -136,7 +137,9 @@ function RatingForm({ visit, appBar, onVisitChanged }: { readonly visit: Custome
       }
     } finally {
       sendingRef.current = false;
-      setSending(false);
+      if (mounted.current) {
+        setSending(false);
+      }
     }
   };
 

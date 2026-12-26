@@ -13,7 +13,7 @@
 //
 // The kept keys live in memory for the session (`useRatingSender`), so leaving the rating screen
 // and coming back after a lost answer still sends the same key. Feedback is never logged.
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { ApiError } from '@/api/client';
 import { attemptFor, outcomeUnknown, type KeyedAttempt } from '@/api/idempotency';
@@ -138,22 +138,56 @@ export class RatingSender {
 
 /**
  * One sender per signed-in session (by session ID), so a kept key outlives the rating screen but
- * not the session. Only the last session's is kept.
+ * not the session. Only the last session's is kept, and none once signed out: a kept attempt
+ * holds the rating's body, feedback included. Every end of a session wipes the cache
+ * (session-wipe.ts), whose clear signal drops the sender even when no rating screen is open to
+ * see the sign-out.
  */
 let current: { readonly sessionId: string; readonly api: AuthorizedApi; readonly sender: RatingSender } | undefined;
 
-function senderFor(sessionId: string, api: AuthorizedApi, newId: () => string): RatingSender {
-  if (current === undefined || current.sessionId !== sessionId || current.api !== api) {
-    current = { sessionId, api, sender: new RatingSender(api, newId) };
+function senderFor(sessionId: string, api: AuthorizedApi, newId: () => string, clearSignal: AbortSignal): RatingSender {
+  if (current !== undefined && current.sessionId === sessionId && current.api === api) {
+    return current.sender;
   }
-  return current.sender;
+  const kept = { sessionId, api, sender: new RatingSender(api, newId) };
+  // While a wipe runs the session is ending: its sender is not kept.
+  if (clearSignal.aborted) {
+    current = undefined;
+    return kept.sender;
+  }
+  current = kept;
+  clearSignal.addEventListener(
+    'abort',
+    () => {
+      if (current === kept) {
+        current = undefined;
+      }
+    },
+    { once: true },
+  );
+  return kept.sender;
+}
+
+function dropSender(): void {
+  current = undefined;
+}
+
+/** The sender kept for the session, if any (for tests: that none outlives a sign-out). */
+export function keptRatingSender(): RatingSender | undefined {
+  return current?.sender;
 }
 
 export function useRatingSender(): RatingSender | null {
-  const { authorizedApi, newId } = useServices();
+  const { authorizedApi, newId, cache } = useServices();
   const { session } = useSession();
+  const signedIn = session !== null && session.kind === 'customer';
+  useEffect(() => {
+    if (!signedIn) {
+      dropSender();
+    }
+  }, [signedIn]);
   return useMemo(
-    () => (authorizedApi === null || session === null || session.kind !== 'customer' ? null : senderFor(session.sessionId, authorizedApi, newId)),
-    [authorizedApi, newId, session],
+    () => (authorizedApi === null || session === null || session.kind !== 'customer' ? null : senderFor(session.sessionId, authorizedApi, newId, cache.clearSignal)),
+    [authorizedApi, newId, session, cache],
   );
 }
