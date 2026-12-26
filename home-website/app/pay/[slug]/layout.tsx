@@ -34,7 +34,7 @@ export async function generateMetadata({ params }: LayoutProps<"/pay/[slug]">): 
   const locale = isLocale(slug) ? slug : DEFAULT_LOCALE;
   const t = createTranslator(locale, "websitePaymentLink");
   const shell = createTranslator(locale, "websiteShell");
-  return { title: `${t("meta.title")} · ${shell("brand.name")}`, robots: { index: false, follow: false }, referrer: "no-referrer" };
+  return { title: `${t("meta.title")} · ${shell("brand.name")}`, robots: { index: false, follow: false }, referrer: "same-origin" };
 }
 
 export default async function PaymentLinkLayout({ children, params }: LayoutProps<"/pay/[slug]">) {

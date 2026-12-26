@@ -319,7 +319,12 @@ try {
     for (const directive of ["frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"]) check(csp.includes(directive), `Content-Security-Policy has ${directive}`);
     check(english.headers.get("x-frame-options") === "DENY", "X-Frame-Options is DENY");
     check(english.headers.get("x-content-type-options") === "nosniff", "X-Content-Type-Options is nosniff");
-    check(english.headers.get("referrer-policy") === "no-referrer", "Referrer-Policy is no-referrer");
+    // Referrer-Policy same-origin, never no-referrer on a page: under no-referrer Chrome sends
+    // `Origin: null` with a form posted without JavaScript, which the CSRF check refuses (403), so
+    // every form without JavaScript would fail. This harness sends Origin itself and cannot show
+    // what a browser sends, so it checks the policy that decides it, on every kind of page, and
+    // that a post with `Origin: null` is still refused.
+    check(english.headers.get("referrer-policy") === "same-origin", `Referrer-Policy is same-origin (${english.headers.get("referrer-policy")})`);
     check(/^max-age=\d{8,}; includeSubDomains$/.test(english.headers.get("strict-transport-security") ?? ""), `Strict-Transport-Security is sent (${english.headers.get("strict-transport-security")})`);
     check(!english.headers.has("x-powered-by"), "no X-Powered-By header");
     check(/\/_next\/static\/media\/[^"]+\.woff2/.test(englishHtml), "the page preloads a font from the website's own files");
@@ -351,7 +356,7 @@ try {
     const payHtml = await payPage.text();
     const payCache = payPage.headers.get("cache-control") ?? "";
     check(payPage.status === 200 && payHtml.includes('name="expectedAmount" value="8370.00"'), `GET ${payPath} with a session shows the pay form with the API's amount (${payPage.status})`);
-    check(/\bno-store\b/.test(payCache) && /\bprivate\b/.test(payCache) && payPage.headers.get("referrer-policy") === "no-referrer", `the checkout is sent with Cache-Control private, no-store and no referrer (${payCache})`);
+    check(/\bno-store\b/.test(payCache) && /\bprivate\b/.test(payCache) && payPage.headers.get("referrer-policy") === "same-origin", `the checkout is sent with Cache-Control private, no-store and Referrer-Policy same-origin (${payCache})`);
     const checkoutCall = api.calls.findLast((call) => call.path === `/api/v1/invoices/${FAKE_INVOICE_ID}/checkout`);
     check(checkoutCall?.serviceKey === FAKE_SERVICE_KEY && checkoutCall?.clientIp === FAKE_CLIENT_IP, "the checkout call carries the website's service key and the customer's address");
     const payFields = hiddenFieldsOf(payHtml, 'name="expectedAmount"');
@@ -376,6 +381,7 @@ try {
     check(startCall?.idempotencyKey === payKey && startBody.phoneNumber === "+251900000019" && startBody.expectedAmount?.amount === "8370.00" && startBody.acknowledgeEarlierAttemptAwaiting === false, "it sends the page's key, the shown amount and the number in E.164");
     const waiting = await fetch(`${origin}${attemptPath}`, { headers: { Cookie: cookie } });
     const waitingHtml = await waiting.text();
+    check(waiting.headers.get("referrer-policy") === "same-origin", "the waiting screen is sent with Referrer-Policy same-origin");
     check(waiting.status === 200 && waitingHtml.includes('<noscript><meta http-equiv="refresh" content="5"></noscript>') && waitingHtml.includes('role="timer"'), `the waiting screen counts down and refreshes itself without JavaScript (${waiting.status})`);
     check(/\bno-store\b/.test(waiting.headers.get("cache-control") ?? ""), "the waiting screen is sent with no-store");
     check(!a.output.join("").includes("900000019") && !a.output.join("").includes(FAKE_SERVICE_KEY), "the website's log has no phone number and no service key");
@@ -406,14 +412,15 @@ try {
       linkCookieHeader.startsWith(`${LINK_COOKIE}=${FAKE_LINK_TOKEN};`) && ["path=/pay", "httponly", "secure", "samesite=lax"].every((part) => linkCookieAttributes.includes(part)) && !/max-age|expires/.test(linkCookieHeader.toLowerCase()),
       `and keeps the token in an HttpOnly, Secure, SameSite=Lax session cookie for /pay (${linkCookieHeader.replace(FAKE_LINK_TOKEN, "<token>")})`,
     );
-    check(/\bno-store\b/.test(opened.headers["cache-control"] ?? "") && opened.headers["referrer-policy"] === "no-referrer", "with no-store and no referrer");
+    check(/\bno-store\b/.test(opened.headers["cache-control"] ?? "") && opened.headers["referrer-policy"] === "no-referrer", `with no-store and Referrer-Policy no-referrer, not the pages' same-origin (${opened.headers["referrer-policy"]})`);
     check(api.calls.length === callsBeforeLink, "opening the link calls no API operation (a link-preview bot changes nothing)");
     const linkCookie = `${LINK_COOKIE}=${FAKE_LINK_TOKEN}`;
     const linkPage = await fetch(`${origin}/pay/en/checkout`, { headers: { Cookie: linkCookie, "x-real-ip": FAKE_CLIENT_IP } });
     const linkHtml = await linkPage.text();
     const linkCache = linkPage.headers.get("cache-control") ?? "";
     check(linkPage.status === 200 && linkHtml.includes('name="expectedAmount" value="8370.00"'), `GET /pay/en/checkout with the link's cookie shows the pay form with the API's amount (${linkPage.status})`);
-    check(/\bno-store\b/.test(linkCache) && linkPage.headers.get("referrer-policy") === "no-referrer", `the link's checkout is sent with no-store and no referrer (${linkCache})`);
+    check(/\bno-store\b/.test(linkCache) && linkPage.headers.get("referrer-policy") === "same-origin", `the link's checkout is sent with no-store and Referrer-Policy same-origin (${linkCache})`);
+    check(!/<meta name="referrer" content="(?!same-origin")/.test(linkHtml), "and no <meta name=\"referrer\"> on it asks for less (a browser would send Origin: null with its form)");
     const streamed = (html) => html.includes("<!--$?-->") || /<template id="B:/.test(html) || /<div hidden id="S:/.test(html);
     check(streamed(payHtml), "control: the account's checkout, which streams inside <Suspense>, has the streaming markers");
     check(!streamed(linkHtml), "the link's checkout arrives complete, with nothing streamed in later (it works without JavaScript)");
@@ -462,6 +469,7 @@ try {
     check(linkStart?.idempotencyKey === linkKey && linkStartBody.token === FAKE_LINK_TOKEN && linkStartBody.phoneNumber === "+251900000019" && linkStartBody.expectedAmount?.amount === "8370.00", "it sends the token in the body, the page's key, the shown amount and the number in E.164");
     const linkWaiting = await fetch(`${origin}${linkAttemptPath}`, { headers: { Cookie: linkCookie } });
     const linkWaitingHtml = await linkWaiting.text();
+    check(linkWaiting.headers.get("referrer-policy") === "same-origin", "the link's waiting screen is sent with Referrer-Policy same-origin");
     check(linkWaiting.status === 200 && linkWaitingHtml.includes('<noscript><meta http-equiv="refresh" content="5"></noscript>') && /role="status" aria-live="polite"/.test(linkWaitingHtml) && !streamed(linkWaitingHtml), `the link's waiting screen arrives complete, is announced and refreshes itself without JavaScript (${linkWaiting.status})`);
     check(linkFields?.some(([name, value]) => name === "link" && value === FAKE_LINK_FINGERPRINT) === true, "the link's pay form names the link by its token's fingerprint, never the token");
     // The same form, posted from a page that was for another link of this browser.
@@ -495,7 +503,16 @@ try {
       body: linkCardBytes,
     });
     check(linkCard.status === 303 && linkCard.headers.location === linkAttemptPath, `a card payment through the link posted without JavaScript ends on this website's waiting screen, never a cross-origin Location (${linkCard.status} ${linkCard.headers.location})`);
+    // What a browser sends under Referrer-Policy no-referrer: `Origin: null`. Still refused.
+    const nullOrigin = await rawRequest(origin, {
+      method: "POST",
+      path: "/pay/en/checkout",
+      headers: { Origin: "null", Cookie: linkCookie, "Content-Type": linkCardBody.headers.get("content-type"), "Content-Length": linkCardBytes.length },
+      body: linkCardBytes,
+    });
+    check(nullOrigin.status === 403, `a post with Origin: null is still refused (${nullOrigin.status})`);
     const back = await rawRequest(origin, { path: `/pay/return/${FAKE_ATTEMPT_ID}?gatewayRef=fake`, headers: { Cookie: linkCookie } });
+    check(back.headers["referrer-policy"] === "no-referrer", `the gateway's return answers with Referrer-Policy no-referrer (${back.headers["referrer-policy"]})`);
     const returnCall = api.calls.findLast((call) => call.path === `/api/v1/payment-links/attempts/${FAKE_ATTEMPT_ID}/return`);
     check(back.status === 303 && back.headers.location === linkAttemptPath && JSON.parse(returnCall?.body || "{}").token === FAKE_LINK_TOKEN, `coming back from the gateway records the return and shows the waiting screen (${back.status} ${back.headers.location})`);
     check(!a.output.join("").includes(FAKE_LINK_TOKEN) && !a.output.join("").includes("900000019"), "the website's log has no payment-link token and no phone number");

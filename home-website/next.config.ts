@@ -2,7 +2,8 @@ import type { NextConfig } from "next";
 
 /*
  * Response headers for every page. The website never runs inside another site's frame, sends
- * forms only to itself and never names the previous page to another site.
+ * forms only to itself and never names the previous page to another site (Referrer-Policy
+ * same-origin).
  *
  * OPEN-QUESTION (Follow-ups): a full Content-Security-Policy with script nonces. With cache
  * components, a nonce makes every page dynamic, so this first policy covers what needs no nonce.
@@ -14,7 +15,12 @@ const securityHeaders = [
   },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Referrer-Policy", value: "no-referrer" },
+  // same-origin, not no-referrer: under no-referrer a browser sends `Origin: null` with a plain
+  // form post (no JavaScript), which the CSRF check refuses (lib/security/origin.ts), so every form
+  // without JavaScript would fail. same-origin sends the real Origin on the website's own posts and
+  // never a Referer to another site. Responses that need none at all say so themselves (the
+  // payment link's `GET /pay/<token>`), and links to a gateway carry rel="noreferrer".
+  { key: "Referrer-Policy", value: "same-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" },
 ];
 
@@ -33,7 +39,17 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   async headers() {
     const production = process.env.NODE_ENV !== "development";
-    return [{ source: "/:path*", headers: production ? [...securityHeaders, strictTransportSecurity] : securityHeaders }];
+    return [
+      { source: "/:path*", headers: production ? [...securityHeaders, strictTransportSecurity] : securityHeaders },
+      // Redirects only, never a page with a form: no Referer at all. These come after the rule
+      // above because the last matching rule sets a header (it overrides the route's own header):
+      // the payment link's token exchange, `GET /pay/<token>` (billing.yaml "PAYMENT-LINK TOKEN"),
+      // and the gateways' return pages.
+      ...["/pay/:token", "/pay/return/:attemptId", "/:locale/account/invoices/:invoiceId/payments/:attemptId/return"].map((source) => ({
+        source,
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      })),
+    ];
   },
 };
 
