@@ -11,6 +11,7 @@ import org.springdoc.core.customizers.GlobalOpenApiCustomizer;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.Discriminator;
@@ -18,8 +19,9 @@ import io.swagger.v3.oas.models.media.Schema;
 
 /**
  * Test-only: describes the assignment API's Jackson union (the candidate search's target,
- * {@link CandidateSearchRequests.TargetInput}) as Jackson reads it, for the API contract check:
- * a {@code oneOf} of plain objects, each with its own {@code type} value. A copy of booking's
+ * {@link CandidateSearchRequests.TargetInput}, and the assignment's mode, {@link AssignmentRequests.AssignmentInput})
+ * as Jackson reads it, for the API contract check: a {@code oneOf} of plain objects, each with its own
+ * discriminator value. A copy of booking's
  * {@code BookingOpenApiCustomizer} (springdoc is a test dependency, so the main code cannot carry
  * its annotations).
  * OPEN-QUESTION (P1.A1 follow-up): the same rule belongs in the shared contract check.
@@ -29,7 +31,8 @@ class AssignmentOpenApiCustomizer implements GlobalOpenApiCustomizer {
 
 	private static final String REF = "#/components/schemas/";
 
-	private static final List<Class<?>> UNIONS = List.of(CandidateSearchRequests.TargetInput.class);
+	private static final List<Class<?>> UNIONS = List.of(CandidateSearchRequests.TargetInput.class,
+			AssignmentRequests.AssignmentInput.class);
 
 	@Override
 	@SuppressWarnings({ "rawtypes", "unchecked" })
@@ -44,23 +47,24 @@ class AssignmentOpenApiCustomizer implements GlobalOpenApiCustomizer {
 				continue;
 			}
 			JsonSubTypes subTypes = Objects.requireNonNull(union.getAnnotation(JsonSubTypes.class));
+			String property = Objects.requireNonNull(union.getAnnotation(JsonTypeInfo.class)).property();
 			List<String> members = new ArrayList<>();
 			for (JsonSubTypes.Type subType : subTypes.value()) {
 				String name = subType.value().getSimpleName();
 				members.add(REF + name);
-				schemas.put(name, plainObject(schemas.get(name), subType.name()));
+				schemas.put(name, plainObject(schemas.get(name), property, subType.name()));
 			}
 			Schema oneOf = new Schema();
 			members.forEach(member -> oneOf.addOneOfItem(new Schema().$ref(member)));
-			oneOf.setDiscriminator(new Discriminator().propertyName("type"));
+			oneOf.setDiscriminator(new Discriminator().propertyName(property));
 			schemas.put(parent, oneOf);
 			schemas.values().forEach(schema -> useParent(schema, parent, members));
 		}
 	}
 
-	/** The subtype's own properties, without {@code allOf} its parents, and its {@code type} value. */
+	/** The subtype's own properties, without {@code allOf} its parents, and its discriminator value. */
 	@SuppressWarnings({ "rawtypes", "unchecked" })
-	private static Schema plainObject(Schema subtype, String typeName) {
+	private static Schema plainObject(Schema subtype, String property, String typeName) {
 		if (subtype.getAllOf() == null) {
 			return subtype;
 		}
@@ -76,7 +80,7 @@ class AssignmentOpenApiCustomizer implements GlobalOpenApiCustomizer {
 		Schema type = new Schema();
 		type.addType("string");
 		type.setEnum(List.of(typeName));
-		properties.put("type", type);
+		properties.put(property, type);
 		plain.setProperties(properties);
 		plain.setRequired(subtype.getRequired());
 		return plain;
