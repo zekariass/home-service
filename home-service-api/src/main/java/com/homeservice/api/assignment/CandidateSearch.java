@@ -225,8 +225,10 @@ public class CandidateSearch {
 	 * their own ({@link SearchPoints}); the per-provider checks run on other connections
 	 * ({@link ProviderChecks}). The rest, with the AuditLog entry, runs in the caller's transaction,
 	 * or a new one. A caller in a transaction must not have appended to this market's AuditLog in it
-	 * yet: the checks of a caller with {@code provider.view-vetting-details} append to that chain on
-	 * other connections and would wait for the caller's commit.
+	 * yet: the checks of a caller with {@code provider.view-vetting-details}, and the cap of a search
+	 * point's redraws, append to that chain on other connections and would wait for the caller's
+	 * commit. Their lock waits are bounded, so such a search fails after
+	 * {@link SearchPoints#OWN_TRANSACTION_LOCK_WAIT} instead of waiting forever.
 	 * @throws CandidateSearchBusyException when {@code max-concurrent-searches} are running and none
 	 * ends within {@code search-admission-wait}
 	 * @throws CandidateSearchRateLimitedException above {@code candidateSearchesPerStaffPerHour}
@@ -234,6 +236,8 @@ public class CandidateSearch {
 	 * occurrence not in the market
 	 * @throws SlotNotFoundException for a slot that is not the occurrence's
 	 * @throws InvalidAssignmentInputException for a target or filter the records cannot answer
+	 * @throws org.springframework.dao.CannotAcquireLockException when a transaction the search starts
+	 * on another connection waits longer than {@link SearchPoints#OWN_TRANSACTION_LOCK_WAIT} for a lock
 	 */
 	public CandidateSearchView search(CandidateQuery query, Caller caller) {
 		MarketScope.require();

@@ -20,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.AuditRecord;
+import com.homeservice.api.assignment.persistence.LockWaits;
 import com.homeservice.api.assignment.persistence.SearchPointQueries;
 import com.homeservice.api.assignment.persistence.SearchPointQueries.PointState;
 import com.homeservice.api.markets.GeoPoint;
@@ -54,6 +55,14 @@ class SearchPoints {
 
 	static final String POINT_TYPE = "assignment.search-point";
 
+	/**
+	 * How long a transaction this class or {@link ProviderChecks} starts on another connection waits
+	 * for a lock. Long enough for another search's short AuditLog append; a caller that holds the
+	 * market's AuditLog chain itself gets a {@link org.springframework.dao.CannotAcquireLockException}
+	 * after it, instead of waiting forever for its own commit.
+	 */
+	static final Duration OWN_TRANSACTION_LOCK_WAIT = Duration.ofSeconds(5);
+
 	private static final Duration REDRAW_PERIOD = Duration.ofDays(365);
 
 	private final SearchPointQueries points;
@@ -64,6 +73,8 @@ class SearchPoints {
 
 	private final ApplicationEventPublisher events;
 
+	private final LockWaits lockWaits;
+
 	private final Clock clock;
 
 	private final TransactionTemplate own;
@@ -71,8 +82,10 @@ class SearchPoints {
 	private final SecureRandom random = new SecureRandom();
 
 	SearchPoints(SearchPointQueries points, ProviderDirectory providers, AuditLog audit,
-			ApplicationEventPublisher events, PlatformTransactionManager transactionManager, Clock clock) {
+			ApplicationEventPublisher events, LockWaits lockWaits, PlatformTransactionManager transactionManager,
+			Clock clock) {
 		this.points = points;
+		this.lockWaits = lockWaits;
 		this.providers = providers;
 		this.audit = audit;
 		this.events = events;
@@ -137,7 +150,12 @@ class SearchPoints {
 		// A draw, a redraw or the cap: committed on their own, so they stand even if the caller's
 		// transaction fails later, and the AuditLog entry of the cap never holds the market's audit
 		// chain for the rest of a search (whose eligibility checks append to it on other connections).
-		return Objects.requireNonNull(this.own.execute(status -> change(providerId, at, settings)));
+		// Its lock waits are bounded: a caller that has appended to the chain would wait for itself.
+		return Objects.requireNonNull(LockWaits.translate("A search point's change",
+				() -> this.own.execute(status -> {
+					this.lockWaits.bound(OWN_TRANSACTION_LOCK_WAIT);
+					return change(providerId, at, settings);
+				})));
 	}
 
 	private Usability change(UUID providerId, GeoPoint at, AssignmentProperties.Market settings) {
