@@ -123,10 +123,13 @@ class ProviderHoldsIntegrationTest {
 
 	/**
 	 * The provider's work lock, not only the constraint, orders two holds of one provider: while
-	 * another transaction holds the lock, placing a hold waits, and goes on when it ends.
+	 * another transaction holds the lock, placing a hold waits, and goes on when it ends. The lock
+	 * row is committed first, so the hold waits on the row lock ({@code FOR UPDATE}), not on the
+	 * other transaction's uncommitted insert of that row.
 	 */
 	@Test
 	void placingAHoldWaitsForTheProvidersWorkLock() throws Exception {
+		MarketScope.run(ETHIOPIA, () -> this.transactions.executeWithoutResult(status -> this.time.lock(this.provider)));
 		CountDownLatch locked = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
 		ExecutorService pool = Executors.newFixedThreadPool(2);
