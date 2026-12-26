@@ -105,8 +105,22 @@ export const isReceiptSummary: Guard<CustomerReceiptSummary> = (value): value is
   isIn(RECEIPT_STATUSES)(value.paymentStatus) &&
   isOptionalString(value.number);
 
+function isSeller(value: unknown): boolean {
+  return value === undefined || (isObject(value) && isString(value.legalName) && isString(value.taxRegistrationNumber) && isOptionalString(value.address));
+}
+
+function isTaxLines(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.every((line) => isObject(line) && isString(line.taxCode) && isString(line.ratePercent) && isMoney(line.taxableAmount) && isMoney(line.amount)))
+  );
+}
+
 export const isReceipt: Guard<CustomerReceipt> = (value): value is CustomerReceipt =>
   isReceiptSummary(value) &&
+  isSeller((value as Fields).seller) &&
+  isTaxLines((value as Fields).taxLines) &&
   isString((value as Fields).confirmedAt) &&
   Array.isArray((value as Fields).allocations) &&
   ((value as Fields).allocations as unknown[]).every((item) => isObject(item) && isString(item.invoiceId) && isString(item.invoiceNumber) && isMoney(item.amount));
@@ -124,9 +138,11 @@ export const isInvoiceSummary: Guard<CustomerInvoiceSummary> = (value): value is
 export const isInvoice: Guard<CustomerInvoice> = (value): value is CustomerInvoice =>
   isInvoiceSummary(value) &&
   Array.isArray((value as Fields).lines) &&
-  ((value as Fields).lines as unknown[]).every((line) => isObject(line) && isString(line.item) && typeof line.quantity === 'number' && isMoney(line.unitAmount) && isMoney(line.amount)) &&
+  ((value as Fields).lines as unknown[]).every(
+    (line) => isObject(line) && typeof line.lineNumber === 'number' && isString(line.item) && typeof line.quantity === 'number' && isMoney(line.unitAmount) && isMoney(line.amount),
+  ) &&
   Array.isArray((value as Fields).creditNotes) &&
-  ((value as Fields).creditNotes as unknown[]).every((note) => isObject(note) && isString(note.number) && isMoney(note.amount)) &&
+  ((value as Fields).creditNotes as unknown[]).every((note) => isObject(note) && isString(note.id) && isString(note.number) && isString(note.reason) && isMoney(note.amount)) &&
   Array.isArray((value as Fields).receipts) &&
   ((value as Fields).receipts as unknown[]).every(isReceiptSummary);
 

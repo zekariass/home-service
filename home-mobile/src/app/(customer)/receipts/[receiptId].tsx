@@ -4,7 +4,8 @@
 // OPEN-QUESTION (billing.yaml P1.W0-C Q7, decision D6, Design §10.5 and §19 item 6): the
 // market's receipt rules (a receipt number series, the seller's details and the tax breakdown) are
 // not configured. Until they are, `number`, `seller` and `taxLines` are absent and the screen is
-// titled "Payment confirmation", not "Receipt": it never presents itself as a tax receipt. The
+// titled "Payment confirmation", not "Receipt": it never presents itself as a tax receipt. Only
+// a receipt with all three is titled "Receipt {number}"; a number alone is shown as a detail. The
 // seller and tax sections show when the API sends them.
 import { color, space } from '@home-service/design-tokens';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -26,8 +27,16 @@ import { BackAppBar, Card, EmptyState, SectionHeader, Skeleton } from '@/ui/comp
 import { Icon } from '@/ui/icon';
 import { Screen } from '@/ui/screen';
 
-function receiptTitle(t: ReturnType<typeof useT<'mobileOrders'>>, receipt: Pick<CustomerReceipt, 'number'>): string {
-  return receipt.number === undefined ? t('receipt.confirmation') : t('receipt.numbered', { number: receipt.number });
+/**
+ * A receipt only with its number, the seller's details and the tax lines (billing.yaml Q7);
+ * anything less is a payment confirmation, even with a number.
+ */
+function isFullReceipt(receipt: Pick<CustomerReceipt, 'number' | 'seller' | 'taxLines'>): boolean {
+  return receipt.number !== undefined && receipt.seller !== undefined && receipt.taxLines !== undefined && receipt.taxLines.length > 0;
+}
+
+function receiptTitle(t: ReturnType<typeof useT<'mobileOrders'>>, receipt: Pick<CustomerReceipt, 'number' | 'seller' | 'taxLines'>): string {
+  return isFullReceipt(receipt) ? t('receipt.numbered', { number: receipt.number! }) : t('receipt.confirmation');
 }
 
 export default function ReceiptScreen() {
@@ -81,7 +90,7 @@ function ReceiptDetail({ receipt }: { readonly receipt: CustomerReceipt }) {
           </View>
           <Status style={RECEIPT_CHIP[receipt.paymentStatus]} label={t(`receiptStatus.${receipt.paymentStatus}`)} testID="receipt-status" />
         </View>
-        {receipt.number === undefined && (
+        {!isFullReceipt(receipt) && (
           <AppText variant="bodyS" color={color.text.secondary}>
             {t('receipt.confirmationBody')}
           </AppText>

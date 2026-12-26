@@ -126,22 +126,50 @@ export function VisitSteps({ visit }: { readonly visit: CustomerVisit }) {
 /**
  * The check-in code (fulfilment.yaml getMyCheckInCode), only while the provider is confirmed or
  * on the way; the screen mounts this section only then, and only while the app is in the
- * foreground. The code is a secret: it is held in this component's state only (dropped when the
- * section closes), never logged, cached or put in a URL. A 403 means only the person receiving the
- * service gets it (a gift's payer, Design §6.9); a 409 that the visit moved on (the screen reloads).
+ * foreground. The code is a secret: it is held in the inner component's state only, never
+ * logged, cached or put in a URL, and dropped when the section closes or the code's window ends
+ * (the inner component unmounts). A 403 means only the person receiving the service gets it (a
+ * gift's payer, Design §6.9); a 409 that the visit moved on (the screen reloads).
  */
 export function CheckInSection({ visit, onVisitChanged }: { readonly visit: CustomerVisit; readonly onVisitChanged: () => void }) {
+  const t = useT('mobileOrders');
+  // The visit answer at which the code's window was found closed: the next answer (a poll, the
+  // return to the foreground) asks for the code again.
+  const [closedAt, setClosedAt] = useState<CustomerVisit | null>(null);
+  const close = useCallback(() => setClosedAt(visit), [visit]);
+  if (closedAt === visit) {
+    return <Banner tone="info" icon="info" title={t('checkIn.expired')} testID="check-in-expired" />;
+  }
+  return <CheckInCode visit={visit} onVisitChanged={onVisitChanged} onClosed={close} />;
+}
+
+function CheckInCode({
+  visit,
+  onVisitChanged,
+  onClosed,
+}: {
+  readonly visit: CustomerVisit;
+  readonly onVisitChanged: () => void;
+  readonly onClosed: () => void;
+}) {
   const t = useT('mobileOrders');
   const { locale } = useLocale();
   const { now } = useServices();
   const occurrenceId = visit.occurrenceId;
   const load = useCallback<Loader<CustomerCheckInCode>>((api, signal) => getMyCheckInCode(api, occurrenceId, signal), [occurrenceId]);
   const { state, reload } = useLiveResource(load);
-  // The window whose end has passed: a code with another window is shown again.
-  const [expiredWindow, setExpiredWindow] = useState<string | null>(null);
+
+  // Each new answer for the visit (the 30 s poll, the return to the foreground) reads the code
+  // again, so a lock that started or ended, or code check-in turned off, shows.
+  const seen = useRef(visit);
+  useEffect(() => {
+    if (seen.current !== visit) {
+      seen.current = visit;
+      reload();
+    }
+  }, [visit, reload]);
 
   const validUntil = state.status === 'ready' ? state.data.validUntil : undefined;
-  const expired = validUntil !== undefined && expiredWindow === validUntil;
   useEffect(() => {
     if (validUntil === undefined) {
       return;
@@ -150,13 +178,16 @@ export function CheckInSection({ visit, onVisitChanged }: { readonly visit: Cust
     if (!Number.isFinite(left)) {
       return;
     }
-    // A code past its window is not shown, and the visit is read again.
+    // When the window ends the code is dropped at once; the visit is read again if it ended while
+    // shown (not for a code that came already closed, which would ask again and again).
     const timer = setTimeout(() => {
-      setExpiredWindow(validUntil);
-      onVisitChanged();
+      onClosed();
+      if (left > 0) {
+        onVisitChanged();
+      }
     }, Math.max(left, 0));
     return () => clearTimeout(timer);
-  }, [validUntil, now, onVisitChanged]);
+  }, [validUntil, now, onClosed, onVisitChanged]);
 
   const conflict = state.status === 'error' && state.error instanceof ApiError && state.error.kind === 'http' && state.error.status === 409;
   useEffect(() => {
@@ -188,9 +219,6 @@ export function CheckInSection({ visit, onVisitChanged }: { readonly visit: Cust
   const code = state.data;
   if (code.disabled === true) {
     return <Banner tone="info" icon="info" title={t('checkIn.disabled')} testID="check-in-disabled" />;
-  }
-  if (expired) {
-    return <Banner tone="info" icon="info" title={t('checkIn.expired')} testID="check-in-expired" />;
   }
   const lockedUntil = code.lockedUntil === undefined ? null : (formatInstant(locale, code.lockedUntil, visit.timeZone)?.time ?? null);
   const until = formatInstant(locale, code.validUntil, visit.timeZone)?.time ?? null;
@@ -266,6 +294,14 @@ export function CompletionSection({ visit, onUpdated, onReload }: { readonly vis
   const router = useRouter();
   const { authorizedApi } = useServices();
   const confirming = useRef(false);
+  // False once the screen has gone: a late answer is then neither shown nor announced.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ readonly problem: ActionProblem; readonly reference?: string } | null>(null);
 
@@ -286,9 +322,15 @@ export function CompletionSection({ visit, onUpdated, onReload }: { readonly vis
       // The screen closes with the session; an answer for an earlier session is not shown
       // (useLiveResource ignores a replace from another scope).
       const updated = await confirmMyVisitCompletion(authorizedApi, visit.occurrenceId);
+      if (!mounted.current) {
+        return;
+      }
       onUpdated(updated);
       announce(t('completion.confirmed'));
     } catch (error) {
+      if (!mounted.current) {
+        return;
+      }
       const found = actionProblemOf(error);
       setProblem({ problem: found, reference: error instanceof ApiError ? error.correlationId : undefined });
       announce(t(`errors.${found}`));
@@ -297,7 +339,9 @@ export function CompletionSection({ visit, onUpdated, onReload }: { readonly vis
       }
     } finally {
       confirming.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   };
 

@@ -33,9 +33,12 @@ function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.kind === 'http' && error.status === 404;
 }
 
-/** True while the app is in the foreground. The check-in code is not shown, nor kept, in the background. */
+/**
+ * True while the app is in the foreground ('active'; 'inactive' and 'background' are not). The
+ * check-in code is not shown, nor kept, and the visit is not polled, when it is not.
+ */
 function useAppActive(): boolean {
-  const [active, setActive] = useState(AppState.currentState !== 'background');
+  const [active, setActive] = useState(AppState.currentState === 'active');
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => setActive(state === 'active'));
     return () => subscription.remove();
@@ -76,7 +79,7 @@ export default function VisitScreen() {
     announced.current = status;
   }, [status, t]);
 
-  // Read again when the screen comes back into view (after rating), and every 30 s while live.
+  // Read again when the screen comes back into view (after rating), not when it first opens.
   const appeared = useRef(false);
   useFocusEffect(
     useCallback(() => {
@@ -84,13 +87,20 @@ export default function VisitScreen() {
         reload();
       }
       appeared.current = true;
-      if (!live) {
+    }, [reload]),
+  );
+  // Every 30 s while the visit can still change, the screen is in view and the app in the
+  // foreground: going to the background does not blur the screen, so `active` stops it.
+  useFocusEffect(
+    useCallback(() => {
+      if (!live || !active) {
         return;
       }
       const timer = setInterval(reload, REFRESH_EVERY_MS);
       return () => clearInterval(timer);
-    }, [live, reload]),
+    }, [live, active, reload]),
   );
+  // Back in the foreground: read the live visit again at once.
   const wasActive = useRef(active);
   useEffect(() => {
     if (active && !wasActive.current && live) {

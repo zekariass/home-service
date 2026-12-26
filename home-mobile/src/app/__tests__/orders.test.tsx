@@ -7,8 +7,10 @@
 // at a time, and amounts are shown as the API sent them.
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { router } from 'expo-router';
+import { AccessibilityInfo, AppState, type AppStateStatus } from 'react-native';
 
 import type { NetworkStatus } from '@/network/network-status';
+import { keptRatingSender } from '@/orders/rating';
 import { FAKE_CODE, FakeBackend } from '@/test/fake-backend';
 import { FAKE_CHECK_IN_CODE, FAKE_QR_VALUE, FakeOrders, PLAN_ID, RECEIPT_ID, VISIT_ID } from '@/test/fake-orders';
 import { createTestServices, testCities, type TestServices } from '@/test/test-services';
@@ -20,6 +22,29 @@ let orders: FakeOrders;
 
 jest.mock('@/services/device-services', () => ({ createDeviceServices: () => mockServices }));
 jest.mock('@/network/network-status', () => ({ useNetworkStatus: () => mockNetwork }));
+
+/** The screen-capture blocks held now, by key, and the iOS app-switcher protection. */
+const mockCapture = { blocked: new Set<string>(), switcherProtected: false };
+jest.mock('expo-screen-capture', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { useEffect } = require('react') as typeof import('react');
+  return {
+    usePreventScreenCapture: (key = 'default') => {
+      useEffect(() => {
+        mockCapture.blocked.add(key);
+        return () => {
+          mockCapture.blocked.delete(key);
+        };
+      }, [key]);
+    },
+    enableAppSwitcherProtectionAsync: async () => {
+      mockCapture.switcherProtected = true;
+    },
+    disableAppSwitcherProtectionAsync: async () => {
+      mockCapture.switcherProtected = false;
+    },
+  };
+});
 
 const NOW = new Date('2027-01-11T04:40:00Z');
 const VISIT_PATH = `/api/v1/visits/${VISIT_ID}`;
@@ -46,8 +71,27 @@ beforeAll(() => {
 }, 120_000);
 
 let logged: unknown[][];
+let announced: string[];
+let appStateListeners: ((state: AppStateStatus) => void)[];
 
 beforeEach(async () => {
+  mockCapture.blocked.clear();
+  mockCapture.switcherProtected = false;
+  announced = [];
+  jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation((message: string) => {
+    announced.push(message);
+  });
+  appStateListeners = [];
+  // The preset's AppState mock has no state of its own: the app starts in the foreground.
+  mockAppState('active');
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+    appStateListeners.push(listener as (state: AppStateStatus) => void);
+    return {
+      remove: () => {
+        appStateListeners = appStateListeners.filter((item) => item !== listener);
+      },
+    } as ReturnType<typeof AppState.addEventListener>;
+  });
   backend = new FakeBackend(() => NOW);
   orders = new FakeOrders(() => NOW);
   backend.orders = orders;
@@ -74,6 +118,36 @@ async function signIn() {
   await fireEvent.changeText(await screen.findByTestId('otp-input'), FAKE_CODE);
   await fireEvent.press(screen.getByTestId('verify-code'));
   await screen.findByTestId('profile-phone');
+}
+
+function mockAppState(state: AppStateStatus) {
+  (AppState as { currentState: AppStateStatus }).currentState = state;
+}
+
+/** The app moves to the background or back to the foreground. */
+async function setAppState(state: AppStateStatus) {
+  mockAppState(state);
+  await act(async () => {
+    for (const listener of [...appStateListeners]) {
+      listener(state);
+    }
+  });
+}
+
+async function advanceTime(ms: number) {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
+}
+
+/** Lets the answers in flight arrive (the timers are fake: no setImmediate). */
+async function settle() {
+  await act(async () => {
+    for (let turn = 0; turn < 20; turn += 1) {
+      await Promise.resolve();
+    }
+    jest.advanceTimersByTime(100);
+  });
 }
 
 async function go(path: string) {
@@ -318,5 +392,196 @@ describe('signed out and sign-out', () => {
     await waitFor(() => expect(screen.queryByTestId('check-in-code')).toBeNull());
     expect(screen.queryByTestId('visit-status')).toBeNull();
     expectCodeNowhere();
+  }, 60_000);
+});
+
+describe('the visit screen in the background (review of PR #85)', () => {
+  const reads = () => requestsTo('GET', VISIT_PATH).length;
+  const codeReads = () => requestsTo('GET', `${VISIT_PATH}/check-in-code`).length;
+
+  it('reads the visit once on open, polls only in the foreground, and drops the code in the background', async () => {
+    orders.advance('PROVIDER_CONFIRMED');
+    await signIn();
+    await openVisit();
+    expect(await screen.findByTestId('check-in-code')).toBeOnTheScreen();
+    expect(reads()).toBe(1);
+    expect(codeReads()).toBe(1);
+
+    // In the foreground: one poll every 30 s, and the code is read again with it.
+    await advanceTime(30_000);
+    await waitFor(() => expect(reads()).toBe(2));
+    await waitFor(() => expect(codeReads()).toBe(2));
+
+    // In the background: the code leaves the tree at once, and nothing is read for 2 minutes.
+    await setAppState('background');
+    expect(screen.queryByTestId('check-in-code')).toBeNull();
+    expect(screen.queryByText('Check-in code 4 8 1 5')).toBeNull();
+    await advanceTime(120_000);
+    expect(reads()).toBe(2);
+
+    // Back in the foreground: one read at once, and the code again.
+    await setAppState('active');
+    await waitFor(() => expect(reads()).toBe(3));
+    expect(await screen.findByTestId('check-in-code')).toBeOnTheScreen();
+    expect(reads()).toBe(3);
+  }, 60_000);
+
+  it('does not poll a visit that can no longer change', async () => {
+    orders.advance('COMPLETED');
+    await signIn();
+    await openVisit('past');
+    await screen.findByTestId('confirm-completion');
+    expect(reads()).toBe(1);
+    await advanceTime(120_000);
+    expect(reads()).toBe(1);
+  }, 60_000);
+
+  it('shows a lock that starts later, on the next poll', async () => {
+    orders.advance('EN_ROUTE');
+    await signIn();
+    await openVisit();
+    await screen.findByTestId('check-in-code');
+    expect(screen.queryByTestId('check-in-locked')).toBeNull();
+    orders.codeLockedUntil = '2027-01-11T05:10:00Z';
+    await advanceTime(30_000);
+    expect(await screen.findByTestId('check-in-locked')).toBeOnTheScreen();
+  }, 60_000);
+});
+
+describe('screen capture while the check-in code shows', () => {
+  it('is blocked only while the code card is on screen', async () => {
+    await signIn();
+    await openVisit();
+    expect(mockCapture.blocked.size).toBe(0);
+
+    await advance('PROVIDER_CONFIRMED', 'Scheduled');
+    await screen.findByTestId('check-in-code');
+    expect([...mockCapture.blocked]).toEqual(['check-in-code']);
+    await waitFor(() => expect(mockCapture.switcherProtected).toBe(true));
+
+    // In the background the card goes, and with it the block.
+    await setAppState('background');
+    expect(mockCapture.blocked.size).toBe(0);
+    await setAppState('active');
+    await screen.findByTestId('check-in-code');
+    expect(mockCapture.blocked.size).toBe(1);
+
+    // Checked in: the code is spent; the screen can be captured again.
+    await advance('ARRIVED', 'Arrived');
+    expect(mockCapture.blocked.size).toBe(0);
+    await waitFor(() => expect(mockCapture.switcherProtected).toBe(false));
+  }, 60_000);
+});
+
+describe('late answers (review of PR #85)', () => {
+  async function completedVisit() {
+    orders.advance('COMPLETED');
+    await signIn();
+    await openVisit('past');
+    await screen.findByTestId('confirm-completion');
+  }
+
+  it('a rating answered after the customer went back does not pop the visit screen', async () => {
+    await completedVisit();
+    await fireEvent.press(screen.getByTestId('rate-visit'));
+    await fireEvent.press(await screen.findByTestId('rate-overall-5'));
+    const held = backend.holdNextAnswer('POST', `${VISIT_PATH}/rating`);
+    await fireEvent.press(screen.getByTestId('rate-send'));
+    await held.handled;
+    const backButtons = screen.getAllByLabelText('Back');
+    await fireEvent.press(backButtons[backButtons.length - 1]);
+    await waitFor(() => expect(screen).toHavePathname(`/visits/${VISIT_ID}`));
+    held.release();
+    await settle();
+    await advanceTime(1_000);
+    expect(screen).toHavePathname(`/visits/${VISIT_ID}`);
+    expect(announced).not.toContain('Thank you. Your rating was sent.');
+  }, 60_000);
+
+  it('a rating answered after a sign-out is neither announced nor followed by a navigation', async () => {
+    await completedVisit();
+    await fireEvent.press(screen.getByTestId('rate-visit'));
+    await fireEvent.press(await screen.findByTestId('rate-overall-5'));
+    const held = backend.holdNextAnswer('POST', `${VISIT_PATH}/rating`);
+    await fireEvent.press(screen.getByTestId('rate-send'));
+    await held.handled;
+    // The customer leaves for the Profile tab and signs out while the rating is on its way.
+    await go('/profile');
+    await fireEvent.press(await screen.findByTestId('sign-out'));
+    await waitFor(() => expect(screen.queryByTestId('profile-phone')).toBeNull(), { timeout: 10_000 });
+    held.release();
+    await settle();
+    await advanceTime(1_000);
+    expect(announced).not.toContain('Thank you. Your rating was sent.');
+    expect(screen).toHavePathname('/profile');
+    expect(keptRatingSender()).toBeUndefined();
+  }, 60_000);
+
+  it('two taps on Confirm in the same frame send one request', async () => {
+    await completedVisit();
+    const button = screen.getByTestId('confirm-completion');
+    // Both taps reach the handler before React renders again (one act scope): only a guard
+    // that is set at once, not the disabled state, stops the second.
+    await act(async () => {
+      await Promise.all([fireEvent.press(button), fireEvent.press(button)]);
+    });
+    expect(await screen.findByTestId('completion-confirmed')).toBeOnTheScreen();
+    expect(requestsTo('POST', `${VISIT_PATH}/completion-confirmation`)).toHaveLength(1);
+  }, 60_000);
+
+  it('a confirmation answered after the screen went is not announced', async () => {
+    await completedVisit();
+    const held = backend.holdNextAnswer('POST', `${VISIT_PATH}/completion-confirmation`);
+    await fireEvent.press(screen.getByTestId('confirm-completion'));
+    await held.handled;
+    const backButtons = screen.getAllByLabelText('Back');
+    await fireEvent.press(backButtons[backButtons.length - 1]);
+    await waitFor(() => expect(screen.queryByTestId('confirm-completion')).toBeNull());
+    held.release();
+    await settle();
+    expect(announced).not.toContain('You confirmed this visit.');
+  }, 60_000);
+
+  it('the cache clear signal blanks a record that is shown', async () => {
+    orders.advance('PROVIDER_CONFIRMED');
+    await signIn();
+    await openVisit();
+    await screen.findByTestId('check-in-code');
+    await act(async () => {
+      await mockServices.cache.clear();
+    });
+    expect(screen.queryByTestId('visit-status')).toBeNull();
+    expect(screen.queryByTestId('check-in-code')).toBeNull();
+  }, 60_000);
+});
+
+describe('receipts (review of PR #85)', () => {
+  it('is a payment confirmation with a number but without the seller and tax lines', async () => {
+    orders.receipt = { ...orders.receipt, number: 'RC-TEST-0001' };
+    await signIn();
+    await go(`/receipts/${RECEIPT_ID}`);
+    expect(await screen.findByTestId('receipt-title')).toHaveTextContent('Payment confirmation');
+    expect(screen.getByText('RC-TEST-0001')).toBeOnTheScreen();
+  }, 60_000);
+
+  it('is a receipt with its number, the seller and the tax lines', async () => {
+    orders.receipt = {
+      ...orders.receipt,
+      number: 'RC-TEST-0001',
+      seller: { legalName: 'Example Services PLC', taxRegistrationNumber: '0000000000' },
+      taxLines: [{ taxCode: 'VAT', ratePercent: '15', taxableAmount: { amount: '8695.65', currency: 'ETB' }, amount: { amount: '1304.35', currency: 'ETB' } }],
+    };
+    await signIn();
+    await go(`/receipts/${RECEIPT_ID}`);
+    expect(await screen.findByTestId('receipt-title')).toHaveTextContent('Receipt RC-TEST-0001');
+    expect(screen.getByText('VAT 15%')).toBeOnTheScreen();
+  }, 60_000);
+
+  it('says it cannot show a receipt whose seller is malformed', async () => {
+    orders.receipt = { ...orders.receipt, seller: { legalName: 'Example Services PLC' } as never };
+    await signIn();
+    await go(`/receipts/${RECEIPT_ID}`);
+    expect(await screen.findByTestId('retry')).toBeOnTheScreen();
+    expect(screen.queryByTestId('receipt-title')).toBeNull();
   }, 60_000);
 });
