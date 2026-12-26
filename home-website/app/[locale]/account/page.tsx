@@ -1,12 +1,11 @@
 import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { OverviewView } from "@/features/account/OverviewView";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { getMyCustomerProfile, listMyAddresses } from "@/lib/api/customer";
 
 export async function generateMetadata({ params }: PageProps<"/[locale]/account">): Promise<Metadata> {
@@ -18,11 +17,7 @@ export async function generateMetadata({ params }: PageProps<"/[locale]/account"
 export default async function AccountPage({ params }: PageProps<"/[locale]/account">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <Overview locale={locale} />
-    </Suspense>
-  );
+  return <Overview locale={locale} />;
 }
 
 async function Overview({ locale }: { locale: Locale }) {

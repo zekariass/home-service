@@ -2,12 +2,11 @@ import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { io } from "next/cache";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { settingsReference, settingsStatus, SettingsView } from "@/features/settings/SettingsView";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { getMyCustomerProfile, listMyDataRequests } from "@/lib/api/customer";
 import { activeMarkets } from "@/lib/market/server";
 
@@ -20,11 +19,7 @@ export async function generateMetadata({ params }: PageProps<"/[locale]/account/
 export default async function SettingsPage({ params, searchParams }: PageProps<"/[locale]/account/settings">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <Settings locale={locale} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <Settings locale={locale} searchParams={searchParams} />;
 }
 
 async function Settings({ locale, searchParams }: { locale: Locale; searchParams: Promise<Record<string, string | string[] | undefined>> }) {

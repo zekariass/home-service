@@ -1,13 +1,12 @@
 import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { OrdersView } from "@/features/orders/OrdersView";
 import { displayContext } from "@/features/requests/display";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { listMyVisits, type VisitPeriod } from "@/lib/api/fulfilment";
 import { cursorOf } from "@/lib/api/ids";
 import { listMyAgreements } from "@/lib/api/scheduling";
@@ -22,11 +21,7 @@ export async function generateMetadata({ params }: PageProps<"/[locale]/account/
 export default async function OrdersPage({ params, searchParams }: PageProps<"/[locale]/account/orders">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <Orders locale={locale} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <Orders locale={locale} searchParams={searchParams} />;
 }
 
 async function Orders({ locale, searchParams }: { locale: Locale; searchParams: Promise<Record<string, string | string[] | undefined>> }) {

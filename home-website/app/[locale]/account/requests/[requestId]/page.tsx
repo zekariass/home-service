@@ -1,14 +1,13 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { displayContext, locationSummarizer, requestTime } from "@/features/requests/display";
 import { requestPageStatus } from "@/features/requests/outcome";
 import { RequestView } from "@/features/requests/RequestView";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { getMyRequest } from "@/lib/api/booking";
 import { isUuid } from "@/lib/api/ids";
 import { pageLocale } from "@/lib/i18n/server";
@@ -20,13 +19,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RequestPage({ params, searchParams }: PageProps<"/[locale]/account/requests/[requestId]">) {
-  // The ID is known only at request time: it is read inside <Suspense>.
   const locale = await pageLocale();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <Request locale={locale} params={params} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <Request locale={locale} params={params} searchParams={searchParams} />;
 }
 
 async function Request({ locale, params, searchParams }: { locale: Locale; params: PageProps<"/[locale]/account/requests/[requestId]">["params"]; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
