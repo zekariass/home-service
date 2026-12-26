@@ -4,3 +4,4 @@
 {"id":"account-settings","area":"account","href":"/account/settings"}
 {"id":"account-orders","area":"account","href":"/account/orders"}
 {"id":"account-requests","area":"account","href":"/account/requests"}
+{"id":"account-invoices","area":"account","href":"/account/invoices"}

@@ -2,7 +2,7 @@ import styles from "./Icon.module.css";
 import { icons, type IconName } from "./icons";
 
 /** A decorative icon from the design (components/ui/icons.ts). Meaning is always carried by text. */
-export function Icon({ name, size }: { name: IconName; size: 14 | 16 | 20 | 24 | 32 }) {
+export function Icon({ name, size }: { name: IconName; size: 14 | 16 | 20 | 24 | 28 | 32 }) {
   const icon = icons[name];
   return (
     <span className={styles.box} style={{ width: size, height: size }} aria-hidden="true">

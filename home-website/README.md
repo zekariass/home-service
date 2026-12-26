@@ -70,6 +70,16 @@ and every action repeats the check itself (`sameOriginAction`, `lib/security/`).
 server without `HOME_WEBSITE_ORIGIN` refuses to start (`instrumentation.ts`). Production
 responses carry Strict-Transport-Security.
 
+**Deployment: the payment calls' credential.** A production server refuses to start without
+`HOME_WEBSITE_SERVICE_KEY` and `HOME_WEBSITE_CLIENT_IP_HEADER` (`instrumentation.ts`,
+`lib/api/service-key.ts`): without them the API rate-limits every customer as the website's one
+address, and a few waiting screens polling a payment could answer 429 to everyone. The reverse
+proxy or load balancer in front of the website must **overwrite** the header named in
+`HOME_WEBSITE_CLIENT_IP_HEADER` with the visitor's address on every request (for a list header such
+as `x-forwarded-for`, the website takes the last entry, the one that proxy appended). Next.js sets
+`x-forwarded-for` only when the request has none, so a header the visitor sent would otherwise
+reach the website as it is, and one visitor could spend another's limit.
+
 **Forms work without JavaScript.** Every form posts to a server action (`useActionState` keeps the
 values and errors); JavaScript adds the resend countdown and "Use my location".
 
