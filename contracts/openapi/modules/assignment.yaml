@@ -1842,7 +1842,6 @@ paths:
       - $ref: '#/components/parameters/StaffingOccurrenceId'
     get:
       operationId: getAdminOccurrenceStaffing
-      x-implementation: planned
       tags: [assignment]
       summary: "Get an occurrence's staffing: slots, assignments and holds (staff)"
       description: >-
@@ -1890,7 +1889,6 @@ paths:
       - $ref: '#/components/parameters/StaffingOccurrenceId'
     put:
       operationId: replaceAdminStaffingSlots
-      x-implementation: planned
       tags: [assignment]
       summary: "Set an occurrence's team slots (staff)"
       description: >-
@@ -1951,7 +1949,6 @@ paths:
       - $ref: '#/components/parameters/StaffingOccurrenceId'
     post:
       operationId: createAdminAssignment
-      x-implementation: planned
       tags: [assignment]
       summary: Assign a provider to a team slot (staff)
       description: >-
@@ -1978,7 +1975,8 @@ paths:
         be ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active`, Q18). On a slot that a
         RUNNING or PAUSED automatic run covers, answered with 409 `automatic-run-active`: take it
         over first (`takeOverAdminAutomaticRun`, P1.C3-C Q9, Q13). RECORD_ACCEPTANCE of
-        the LEAD makes the occurrence PROVIDER_CONFIRMED. The body's fields depend on `mode`
+        the LEAD makes the occurrence PROVIDER_CONFIRMED (from P1.C1b-2, with scheduling's entry point;
+        until then the occurrence's status is left as it is). The body's fields depend on `mode`
         (`alsoSms` only with OFFER, `response` only and always with RECORD_ACCEPTANCE; 400
         otherwise). `lockVersion` is the staffing record's. Recorded in the AuditLog, with the
         override. The pay in the answer is withheld as PAY without
@@ -2053,7 +2051,8 @@ paths:
         provider Q25 (withheld as VETTING_DETAILS). A body in POST, so nothing reaches access logs;
         the server never logs it. Every search is recorded in the AuditLog (who, when, the target,
         the rounded radius and the provider IDs of both lists) and rate-limited per staff user
-        (429 with `Retry-After` above `candidateSearchesPerStaffPerHour`). An occurrence of another
+        (429 with `Retry-After` above `candidateSearchesPerStaffPerHour`; a search counts once it is
+        admitted, also when it is then answered with 404 or 422). An occurrence of another
         market, or a slot that is not the occurrence's, is answered with 404. A request of another
         market is answered as one booking has not recorded as a target, 422
         `request_target_unknown` (assignment cannot ask booking, MODULE DEPENDENCIES), so the answer
@@ -2122,7 +2121,6 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     get:
       operationId: getAdminAssignment
-      x-implementation: planned
       tags: [assignment]
       summary: Get an assignment, with its response and history (staff)
       description: >-
@@ -2168,7 +2166,6 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     post:
       operationId: offerAdminAssignment
-      x-implementation: planned
       tags: [assignment]
       summary: Send the offer of a candidate assignment (staff)
       description: >-
@@ -2227,7 +2224,6 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     post:
       operationId: recordAdminAssignmentResponse
-      x-implementation: planned
       tags: [assignment]
       summary: "Record the provider's answer given outside the app (staff)"
       description: >-
@@ -2235,7 +2231,7 @@ paths:
         whether the provider accepted, declined, didn't respond or confirmed by phone, with who
         recorded it and when"): ACCEPTED (CANDIDATE_IDENTIFIED, OFFERED or AWAITING_RESPONSE to
         ACCEPTED, with the guards of the file header, including an APPROVED enhanced-tier
-        override, and the occurrence rows for the LEAD), DECLINED (to DECLINED), or NO_RESPONSE
+        override, and the occurrence rows for the LEAD from P1.C1b-2), DECLINED (to DECLINED), or NO_RESPONSE
         (OFFERED or AWAITING_RESPONSE to EXPIRED, before `respondBy` too). `respondedAt` is when
         the provider answered, not after now (422). A recorded acceptance is not refused for
         `respondBy` having passed while the assignment is still AWAITING_RESPONSE, since staff
@@ -2296,7 +2292,6 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     post:
       operationId: cancelAdminAssignment
-      x-implementation: planned
       tags: [assignment]
       summary: Withdraw a candidate or an open offer (staff)
       description: >-
@@ -2350,13 +2345,13 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     post:
       operationId: releaseAdminAssignment
-      x-implementation: planned
       tags: [assignment]
       summary: Release an accepted provider without a replacement yet (staff)
       description: >-
         ACCEPTED to RELEASED, with a reason code and an optional note (Design §8.1: "reassign if
         the provider ... becomes unavailable"): the commitment ends and the slot opens. For the
-        LEAD the occurrence goes back to SCHEDULED (`release-lead`, also from EN_ROUTE). A pending
+        LEAD the occurrence goes back to SCHEDULED (`release-lead`, also from EN_ROUTE; from P1.C1b-2,
+        until then the occurrence's status is left as it is). A pending
         replacement of this assignment, if any, stays and becomes the slot's pending offer; if it
         is accepted later, that is a plain acceptance (`confirm-provider` for the LEAD, STATUS
         DOMAINS). Only while the occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE, and for
