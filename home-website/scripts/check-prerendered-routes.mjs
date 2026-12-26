@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 const appDirectory = fileURLToPath(new URL("..", import.meta.url));
 const serverApp = join(appDirectory, ".next", "server", "app");
 // Pages that depend on the visitor: account pages, sign-in pages, and the language home pages.
-const VISITOR_PAGE = /^(en|am)(\.meta$|\/(account|sign-in)([./]|$))/;
+const VISITOR_PAGE = /^(en|am)(\.meta$|\/(account|sign-in)([./]|$))|^pay\//;
 
 if (!existsSync(serverApp)) {
   console.error(`No build output at ${serverApp}: run next build first.`);

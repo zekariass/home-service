@@ -19,6 +19,12 @@
 //      the waiting page refreshes itself without JavaScript, a card post without JavaScript ends
 //      on this website (never a cross-origin redirect, which form-action 'self' would block), and
 //      no phone number reaches the log;
+//    - the payment-link checkout (P1.D3): opening `/pay/<token>` only moves the token into an
+//      HttpOnly, Secure, SameSite=Lax cookie for /pay and answers 303 to a page without it, calling
+//      no API operation; the checkout arrives complete (nothing streamed), loads nothing from
+//      another site and stays within its JavaScript budget; the token goes to the API in POST
+//      bodies only; the pay form, the waiting page and the gateway's return work without
+//      JavaScript; and no token or phone number reaches the log;
 //    - languages, fonts and the security headers (HSTS included).
 // B. The development key configured as the key, with the development flag on: sign-in is not set
 //    up, and a cookie sealed with that key does not open the account (A proves the same check
@@ -30,11 +36,12 @@
 // Usage, after `next build`: node home-website/scripts/smoke-production.mjs
 // Exit status 0 when every check passes, 1 otherwise. Every server is always stopped.
 import { spawn, spawnSync } from "node:child_process";
-import { webcrypto as crypto } from "node:crypto";
+import { createHash, webcrypto as crypto } from "node:crypto";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const appDirectory = fileURLToPath(new URL("..", import.meta.url));
 const require = createRequire(new URL("../package.json", import.meta.url));
@@ -56,6 +63,14 @@ const FAKE_ATTEMPT_ID = "01942a10-0000-7a00-8000-000000000801";
 const FAKE_SERVICE_KEY = "test-website-service-key-not-a-secret-00001";
 const FAKE_CLIENT_IP = "192.0.2.10";
 const FAKE_GATEWAY_URL = "https://checkout.example.test/pay/fake-session";
+const FAKE_LINK_TOKEN = `pl_smoke_${"Fake0".repeat(8)}`;
+const LINK_COOKIE = "__Secure-hs-pay-link";
+// features/payment-link/token.ts tokenFingerprint: the first 8 bytes of the token's SHA-256.
+const FAKE_LINK_FINGERPRINT = createHash("sha256").update(FAKE_LINK_TOKEN, "utf8").digest().subarray(0, 8).toString("base64url");
+// The most JavaScript, gzipped, the payment-link checkout may load (P1.D3 "minimal JavaScript"):
+// measured at 209 KiB, React and the Next.js runtime plus the shared message catalogue, which every
+// client component of the website imports whole (follow-up: one catalogue per namespace).
+const LINK_SCRIPT_BUDGET_GZIP = 230 * 1024;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -171,6 +186,23 @@ async function startFakeApi() {
       }
       if (path === `/api/v1/payment-attempts/${FAKE_ATTEMPT_ID}`) return send(200, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
       if (path === "/api/v1/markets/ET/payment-methods") return send(200, { items: [wallet] });
+      // P1.D3: the same invoice through a payment link; the token must arrive in the body.
+      if (path.startsWith("/api/v1/payment-links/")) {
+        const linkBody = (() => {
+          try {
+            return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+          } catch {
+            return {};
+          }
+        })();
+        if (request.method !== "POST" || linkBody.token !== FAKE_LINK_TOKEN) return send(404, { status: 404 });
+        if (path === "/api/v1/payment-links/checkout") return send(200, { link: { expiresAt: "2099-01-01T00:00:00Z" }, checkout });
+        if (path === "/api/v1/payment-links/attempts") {
+          const shown = linkBody.method === "fake-card" ? { ...attempt, method: "fake-card", customerAction: "REDIRECT", checkoutUrl: FAKE_GATEWAY_URL, phoneNumberMasked: undefined, customerActionExpiresAt: undefined } : attempt;
+          return send(201, { attempt: shown, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
+        }
+        if (path === `/api/v1/payment-links/attempts/${FAKE_ATTEMPT_ID}/status` || path === `/api/v1/payment-links/attempts/${FAKE_ATTEMPT_ID}/return`) return send(200, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
+      }
       if (path === "/api/v1/auth/sessions/current" && request.method === "DELETE") return (response.writeHead(204), response.end());
       send(404, { status: 404 });
     });
@@ -287,7 +319,12 @@ try {
     for (const directive of ["frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"]) check(csp.includes(directive), `Content-Security-Policy has ${directive}`);
     check(english.headers.get("x-frame-options") === "DENY", "X-Frame-Options is DENY");
     check(english.headers.get("x-content-type-options") === "nosniff", "X-Content-Type-Options is nosniff");
-    check(english.headers.get("referrer-policy") === "no-referrer", "Referrer-Policy is no-referrer");
+    // Referrer-Policy same-origin, never no-referrer on a page: under no-referrer Chrome sends
+    // `Origin: null` with a form posted without JavaScript, which the CSRF check refuses (403), so
+    // every form without JavaScript would fail. This harness sends Origin itself and cannot show
+    // what a browser sends, so it checks the policy that decides it, on every kind of page, and
+    // that a post with `Origin: null` is still refused.
+    check(english.headers.get("referrer-policy") === "same-origin", `Referrer-Policy is same-origin (${english.headers.get("referrer-policy")})`);
     check(/^max-age=\d{8,}; includeSubDomains$/.test(english.headers.get("strict-transport-security") ?? ""), `Strict-Transport-Security is sent (${english.headers.get("strict-transport-security")})`);
     check(!english.headers.has("x-powered-by"), "no X-Powered-By header");
     check(/\/_next\/static\/media\/[^"]+\.woff2/.test(englishHtml), "the page preloads a font from the website's own files");
@@ -319,7 +356,7 @@ try {
     const payHtml = await payPage.text();
     const payCache = payPage.headers.get("cache-control") ?? "";
     check(payPage.status === 200 && payHtml.includes('name="expectedAmount" value="8370.00"'), `GET ${payPath} with a session shows the pay form with the API's amount (${payPage.status})`);
-    check(/\bno-store\b/.test(payCache) && /\bprivate\b/.test(payCache) && payPage.headers.get("referrer-policy") === "no-referrer", `the checkout is sent with Cache-Control private, no-store and no referrer (${payCache})`);
+    check(/\bno-store\b/.test(payCache) && /\bprivate\b/.test(payCache) && payPage.headers.get("referrer-policy") === "same-origin", `the checkout is sent with Cache-Control private, no-store and Referrer-Policy same-origin (${payCache})`);
     const checkoutCall = api.calls.findLast((call) => call.path === `/api/v1/invoices/${FAKE_INVOICE_ID}/checkout`);
     check(checkoutCall?.serviceKey === FAKE_SERVICE_KEY && checkoutCall?.clientIp === FAKE_CLIENT_IP, "the checkout call carries the website's service key and the customer's address");
     const payFields = hiddenFieldsOf(payHtml, 'name="expectedAmount"');
@@ -344,6 +381,7 @@ try {
     check(startCall?.idempotencyKey === payKey && startBody.phoneNumber === "+251900000019" && startBody.expectedAmount?.amount === "8370.00" && startBody.acknowledgeEarlierAttemptAwaiting === false, "it sends the page's key, the shown amount and the number in E.164");
     const waiting = await fetch(`${origin}${attemptPath}`, { headers: { Cookie: cookie } });
     const waitingHtml = await waiting.text();
+    check(waiting.headers.get("referrer-policy") === "same-origin", "the waiting screen is sent with Referrer-Policy same-origin");
     check(waiting.status === 200 && waitingHtml.includes('<noscript><meta http-equiv="refresh" content="5"></noscript>') && waitingHtml.includes('role="timer"'), `the waiting screen counts down and refreshes itself without JavaScript (${waiting.status})`);
     check(/\bno-store\b/.test(waiting.headers.get("cache-control") ?? ""), "the waiting screen is sent with no-store");
     check(!a.output.join("").includes("900000019") && !a.output.join("").includes(FAKE_SERVICE_KEY), "the website's log has no phone number and no service key");
@@ -363,6 +401,121 @@ try {
     });
     check(cardPaid.status === 303 && cardPaid.headers.location === attemptPath, `a card payment posted without JavaScript ends on this website's waiting screen, never a cross-origin Location (${cardPaid.status} ${cardPaid.headers.location})`);
     check(/form-action 'self'/.test(english.headers.get("content-security-policy") ?? ""), "with the CSP's form-action 'self' unchanged");
+
+    // P1.D3: the payment-link checkout, without JavaScript.
+    const callsBeforeLink = api.calls.length;
+    const opened = await rawRequest(origin, { path: `/pay/${FAKE_LINK_TOKEN}`, headers: { "Accept-Language": "en" } });
+    const linkCookieHeader = [opened.headers["set-cookie"] ?? []].flat().find((value) => value.startsWith(`${LINK_COOKIE}=`)) ?? "";
+    const linkCookieAttributes = linkCookieHeader.toLowerCase().split(/;\s*/);
+    check(opened.status === 303 && opened.headers.location === "/pay/en/checkout", `GET /pay/<token> answers 303 to the checkout, whose address has no token (${opened.status} ${opened.headers.location})`);
+    check(
+      linkCookieHeader.startsWith(`${LINK_COOKIE}=${FAKE_LINK_TOKEN};`) && ["path=/pay", "httponly", "secure", "samesite=lax"].every((part) => linkCookieAttributes.includes(part)) && !/max-age|expires/.test(linkCookieHeader.toLowerCase()),
+      `and keeps the token in an HttpOnly, Secure, SameSite=Lax session cookie for /pay (${linkCookieHeader.replace(FAKE_LINK_TOKEN, "<token>")})`,
+    );
+    check(/\bno-store\b/.test(opened.headers["cache-control"] ?? "") && opened.headers["referrer-policy"] === "no-referrer", `with no-store and Referrer-Policy no-referrer, not the pages' same-origin (${opened.headers["referrer-policy"]})`);
+    check(api.calls.length === callsBeforeLink, "opening the link calls no API operation (a link-preview bot changes nothing)");
+    const linkCookie = `${LINK_COOKIE}=${FAKE_LINK_TOKEN}`;
+    const linkPage = await fetch(`${origin}/pay/en/checkout`, { headers: { Cookie: linkCookie, "x-real-ip": FAKE_CLIENT_IP } });
+    const linkHtml = await linkPage.text();
+    const linkCache = linkPage.headers.get("cache-control") ?? "";
+    check(linkPage.status === 200 && linkHtml.includes('name="expectedAmount" value="8370.00"'), `GET /pay/en/checkout with the link's cookie shows the pay form with the API's amount (${linkPage.status})`);
+    check(/\bno-store\b/.test(linkCache) && linkPage.headers.get("referrer-policy") === "same-origin", `the link's checkout is sent with no-store and Referrer-Policy same-origin (${linkCache})`);
+    check(!/<meta name="referrer" content="(?!same-origin")/.test(linkHtml), "and no <meta name=\"referrer\"> on it asks for less (a browser would send Origin: null with its form)");
+    const streamed = (html) => html.includes("<!--$?-->") || /<template id="B:/.test(html) || /<div hidden id="S:/.test(html);
+    check(streamed(payHtml), "control: the account's checkout, which streams inside <Suspense>, has the streaming markers");
+    check(!streamed(linkHtml), "the link's checkout arrives complete, with nothing streamed in later (it works without JavaScript)");
+    check(!/(?:src|href|action)="(?:https?:)?\/\//.test(linkHtml), "the link's checkout loads nothing from another site");
+    check(!linkHtml.includes(FAKE_LINK_TOKEN), "the link's checkout does not contain the token");
+    const linkCheckoutCall = api.calls.findLast((call) => call.path === "/api/v1/payment-links/checkout");
+    check(linkCheckoutCall?.serviceKey === FAKE_SERVICE_KEY && linkCheckoutCall?.clientIp === FAKE_CLIENT_IP && JSON.parse(linkCheckoutCall.body || "{}").token === FAKE_LINK_TOKEN, "the link's checkout call carries the token in its body, the service key and the customer's address");
+    const missing = await (await fetch(`${origin}/pay/en/checkout`)).text();
+    check(missing.includes("Open your payment link again") && !missing.includes('name="expectedAmount"'), "the link's checkout without the cookie asks to open the link again");
+
+    // The JavaScript the link's checkout loads: the pay form, the poller and the runtime they need.
+    // None blocks rendering (all async; the page is complete HTML and its forms post without it),
+    // and the polyfills a modern browser skips (nomodule) are not counted.
+    const scriptTags = [...linkHtml.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g)];
+    const loaded = scriptTags.filter(([tag]) => !/\bnoModule\b/i.test(tag));
+    let scriptBytes = 0;
+    let scriptGzipBytes = 0;
+    for (const [, src] of loaded) {
+      const bytes = Buffer.from(await (await fetch(`${origin}${unescapeHtml(src)}`)).arrayBuffer());
+      scriptBytes += bytes.length;
+      scriptGzipBytes += gzipSync(bytes).length;
+    }
+    console.log(`The link's checkout loads ${loaded.length} script(s): ${Math.round(scriptBytes / 1024)} KiB, ${Math.round(scriptGzipBytes / 1024)} KiB gzipped.`);
+    check(loaded.every(([tag, src]) => src.startsWith("/_next/static/") && /\basync\b/.test(tag)), "every script of the link's checkout is the website's own and loads async, never blocking the page");
+    check(scriptGzipBytes <= LINK_SCRIPT_BUDGET_GZIP, `the link's checkout stays within its JavaScript budget (${Math.round(scriptGzipBytes / 1024)} KiB gzipped, budget ${LINK_SCRIPT_BUDGET_GZIP / 1024} KiB)`);
+
+    const linkFields = hiddenFieldsOf(linkHtml, 'name="expectedAmount"');
+    const linkKey = linkFields?.find(([name]) => name === "idempotencyKey")?.[1];
+    check(linkFields !== null && /^[0-9a-f-]{36}$/.test(linkKey ?? "") && !linkFields.some(([name]) => name === "token"), "the link's pay form carries one Idempotency-Key and no token");
+    const linkForm = new FormData();
+    for (const [name, value] of linkFields ?? []) linkForm.append(name, value);
+    linkForm.append("method", "fake-wallet");
+    linkForm.append("phone", "0900 000 019");
+    const linkBody = new Response(linkForm);
+    const linkBytes = Buffer.from(await linkBody.arrayBuffer());
+    const linkPaid = await rawRequest(origin, {
+      method: "POST",
+      path: "/pay/en/checkout",
+      headers: { Origin: origin, Cookie: linkCookie, "Content-Type": linkBody.headers.get("content-type"), "Content-Length": linkBytes.length },
+      body: linkBytes,
+    });
+    const linkAttemptPath = `/pay/en/attempts/${FAKE_ATTEMPT_ID}?link=${FAKE_LINK_FINGERPRINT}`;
+    check(linkPaid.status === 303 && linkPaid.headers.location === linkAttemptPath, `the link's pay form posted without JavaScript starts the payment and shows the waiting screen (${linkPaid.status} ${linkPaid.headers.location})`);
+    const linkStart = api.calls.findLast((call) => call.method === "POST" && call.path === "/api/v1/payment-links/attempts");
+    const linkStartBody = linkStart === undefined ? {} : JSON.parse(linkStart.body || "{}");
+    check(linkStart?.idempotencyKey === linkKey && linkStartBody.token === FAKE_LINK_TOKEN && linkStartBody.phoneNumber === "+251900000019" && linkStartBody.expectedAmount?.amount === "8370.00", "it sends the token in the body, the page's key, the shown amount and the number in E.164");
+    const linkWaiting = await fetch(`${origin}${linkAttemptPath}`, { headers: { Cookie: linkCookie } });
+    const linkWaitingHtml = await linkWaiting.text();
+    check(linkWaiting.headers.get("referrer-policy") === "same-origin", "the link's waiting screen is sent with Referrer-Policy same-origin");
+    check(linkWaiting.status === 200 && linkWaitingHtml.includes('<noscript><meta http-equiv="refresh" content="5"></noscript>') && /role="status" aria-live="polite"/.test(linkWaitingHtml) && !streamed(linkWaitingHtml), `the link's waiting screen arrives complete, is announced and refreshes itself without JavaScript (${linkWaiting.status})`);
+    check(linkFields?.some(([name, value]) => name === "link" && value === FAKE_LINK_FINGERPRINT) === true, "the link's pay form names the link by its token's fingerprint, never the token");
+    // The same form, posted from a page that was for another link of this browser.
+    const startsBefore = api.calls.filter((call) => call.path === "/api/v1/payment-links/attempts").length;
+    const otherForm = new FormData();
+    for (const [name, value] of linkFields ?? []) otherForm.append(name, name === "link" ? "fp_OTHERxx1" : value);
+    otherForm.append("method", "fake-wallet");
+    otherForm.append("phone", "0900 000 019");
+    const otherBody = new Response(otherForm);
+    const otherBytes = Buffer.from(await otherBody.arrayBuffer());
+    const other = await rawRequest(origin, {
+      method: "POST",
+      path: "/pay/en/checkout",
+      headers: { Origin: origin, Cookie: linkCookie, "Content-Type": otherBody.headers.get("content-type"), "Content-Length": otherBytes.length },
+      body: otherBytes,
+    });
+    check(
+      other.status === 303 && other.headers.location === "/pay/en/checkout?link=changed" && api.calls.filter((call) => call.path === "/api/v1/payment-links/attempts").length === startsBefore,
+      `a post from a page for another link of this browser pays nothing and shows the current link's checkout (${other.status} ${other.headers.location})`,
+    );
+    // A card (REDIRECT) post without JavaScript stays on this website (CSP form-action 'self').
+    const linkCardForm = new FormData();
+    for (const [name, value] of linkFields ?? []) linkCardForm.append(name, name === "idempotencyKey" ? crypto.randomUUID() : value);
+    linkCardForm.append("method", "fake-card");
+    const linkCardBody = new Response(linkCardForm);
+    const linkCardBytes = Buffer.from(await linkCardBody.arrayBuffer());
+    const linkCard = await rawRequest(origin, {
+      method: "POST",
+      path: "/pay/en/checkout",
+      headers: { Origin: origin, Cookie: linkCookie, "Content-Type": linkCardBody.headers.get("content-type"), "Content-Length": linkCardBytes.length },
+      body: linkCardBytes,
+    });
+    check(linkCard.status === 303 && linkCard.headers.location === linkAttemptPath, `a card payment through the link posted without JavaScript ends on this website's waiting screen, never a cross-origin Location (${linkCard.status} ${linkCard.headers.location})`);
+    // What a browser sends under Referrer-Policy no-referrer: `Origin: null`. Still refused.
+    const nullOrigin = await rawRequest(origin, {
+      method: "POST",
+      path: "/pay/en/checkout",
+      headers: { Origin: "null", Cookie: linkCookie, "Content-Type": linkCardBody.headers.get("content-type"), "Content-Length": linkCardBytes.length },
+      body: linkCardBytes,
+    });
+    check(nullOrigin.status === 403, `a post with Origin: null is still refused (${nullOrigin.status})`);
+    const back = await rawRequest(origin, { path: `/pay/return/${FAKE_ATTEMPT_ID}?gatewayRef=fake`, headers: { Cookie: linkCookie } });
+    check(back.headers["referrer-policy"] === "no-referrer", `the gateway's return answers with Referrer-Policy no-referrer (${back.headers["referrer-policy"]})`);
+    const returnCall = api.calls.findLast((call) => call.path === `/api/v1/payment-links/attempts/${FAKE_ATTEMPT_ID}/return`);
+    check(back.status === 303 && back.headers.location === linkAttemptPath && JSON.parse(returnCall?.body || "{}").token === FAKE_LINK_TOKEN, `coming back from the gateway records the return and shows the waiting screen (${back.status} ${back.headers.location})`);
+    check(!a.output.join("").includes(FAKE_LINK_TOKEN) && !a.output.join("").includes("900000019"), "the website's log has no payment-link token and no phone number");
 
     const signIn = await (await fetch(`${origin}/en/sign-in`)).text();
     check(signIn.includes('type="tel"') && !signIn.includes("Sign-in is not set up on this website yet."), "sign-in offers the phone form on a configured server");

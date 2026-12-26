@@ -26,6 +26,7 @@ import { aspectName, RateVisitView, VisitView } from "@/features/orders/VisitVie
 import { OfferView } from "@/features/requests/OfferView";
 import { RequestListView } from "@/features/requests/RequestListView";
 import { RequestView } from "@/features/requests/RequestView";
+import { LinkCheckoutView, LinkProblemView, LinkShell, type LinkProblem } from "@/features/payment-link/LinkViews";
 import { catalogueNames } from "@/lib/catalogue/server";
 import { DEFAULT_DISPLAY } from "@/lib/format/when";
 
@@ -164,6 +165,68 @@ function attemptPage(locale: Locale, progress: ReturnType<typeof pay.progress>, 
     <AttemptView locale={locale} progress={progress} methodName={methodNameOf(locale, progress.attempt.method, pay.methods)} now={NOW} auto={auto} links={links} when={progress.attempt.confirmedAt === undefined ? null : "Tue, Jan 5 · 9:58 AM"} />,
   );
 }
+
+/** A payment-link page (app/pay/[slug]/layout.tsx): its own document, no website header or account. */
+function linkDocument(locale: Locale, path: string, content: ReactNode): string {
+  return `<!DOCTYPE html>${renderToStaticMarkup(
+    <AppRouterContext.Provider value={router}>
+      <html lang={locale}>
+        {/* eslint-disable-next-line @next/next/no-head-element */}
+        <head>
+          <title>home-service</title>
+        </head>
+        <body>
+          <LinkShell locale={locale} path={path}>
+            {content}
+          </LinkShell>
+        </body>
+      </html>
+    </AppRouterContext.Provider>,
+  )}`;
+}
+
+export const LINK_EXPIRES_AT = "2027-01-12T06:00:00Z";
+/** A link's token fingerprint (features/payment-link/token.ts), fake. */
+export const LINK_FINGERPRINT = "fp_EXAMPLE1";
+
+function linkCheckoutPage(locale: Locale, checkout: typeof pay.checkout, initialState?: PayFormState, linkChanged = false) {
+  return linkDocument(
+    locale,
+    `/pay/${locale}/checkout`,
+    <LinkCheckoutView
+      locale={locale}
+      data={{ link: { expiresAt: LINK_EXPIRES_AT }, checkout }}
+      notice={null}
+      method={null}
+      initialKey={PAY_KEY}
+      fingerprint={LINK_FINGERPRINT}
+      linkChanged={linkChanged}
+      validUntil="Tue, Jan 12 · 9:00 AM"
+      initialState={initialState}
+    />,
+  );
+}
+
+function linkAttemptPage(locale: Locale, progress: ReturnType<typeof pay.progress>) {
+  const path = `/pay/${locale}/attempts/${progress.attempt.id}?link=${LINK_FINGERPRINT}`;
+  const paid = progress.checkoutState === "PAID";
+  const links: AttemptLinks = {
+    self: path,
+    autoOff: `${path}&auto=off`,
+    autoOn: path,
+    resend: paid ? null : `/pay/${locale}/checkout?method=${progress.attempt.method}`,
+    checkout: paid ? null : `/pay/${locale}/checkout`,
+    done: { href: `/pay/${locale}/checkout`, label: "See the invoice" },
+  };
+  return linkDocument(
+    locale,
+    path,
+    <AttemptView locale={locale} progress={progress} methodName={methodNameOf(locale, progress.attempt.method, pay.methods)} now={NOW} auto links={links} when={progress.attempt.confirmedAt === undefined ? null : "Tue, Jan 5 · 9:58 AM"} />,
+  );
+}
+
+const linkProblem = (locale: Locale, problem: LinkProblem, extra: { retryAfterSeconds?: number; reference?: string } = {}) =>
+  linkDocument(locale, `/pay/${locale}/checkout`, <LinkProblemView locale={locale} problem={problem} retryHref={`/pay/${locale}/checkout`} {...extra} />);
 
 /** Each main page, by name, in one language. */
 export const mainPages: Record<string, (locale: Locale) => string> = {
@@ -372,5 +435,29 @@ export const mainPages: Record<string, (locale: Locale) => string> = {
   "payment status unchecked": (locale) => {
     const path = `/${locale}/account/invoices/${pay.PAY_IDS.invoice}/payments/${pay.PAY_IDS.attempt}`;
     return account(locale, path, <AttemptUncheckedView locale={locale} auto links={{ self: path, autoOff: `${path}?auto=off`, autoOn: path }} retryAfterSeconds={null} reference="0b7c2d3e-example-correlation" />);
+  },
+  "link checkout": (locale) => linkCheckoutPage(locale, pay.checkout),
+  "link checkout in progress": (locale) => linkCheckoutPage(locale, pay.checkoutInProgress),
+  "link checkout paid": (locale) => linkCheckoutPage(locale, { ...pay.checkout, state: "PAID", attempts: [], methods: [] }),
+  "link checkout not payable": (locale) => linkCheckoutPage(locale, { ...pay.checkout, state: "NOT_PAYABLE", notPayableReason: "ATTEMPTS_EXHAUSTED", attempts: [], methods: [] }),
+  "link checkout unknown outcome": (locale) =>
+    linkCheckoutPage(locale, pay.checkout, { ...IDLE_PAY_FORM, error: "unknownOutcome", inputs: { method: "fake-wallet", phone: "0900000001" }, idempotencyKey: UNCERTAIN_KEY, locked: true, uncertain: true, reference: "0b7c2d3e-example-correlation", attempt: 1 }),
+  "link checkout changed": (locale) => linkCheckoutPage(locale, pay.checkout, undefined, true),
+  "link payment approve on phone": (locale) => linkAttemptPage(locale, pay.progress({})),
+  "link payment taking longer": (locale) => linkAttemptPage(locale, pay.progress({ customerActionExpiresAt: new Date(NOW - 1000).toISOString() })),
+  "link payment confirming": (locale) => linkAttemptPage(locale, pay.progress({ status: "PROCESSING" })),
+  "link payment paid": (locale) => linkAttemptPage(locale, pay.progress({ status: "SUCCEEDED", confirmedAt: "2027-01-05T06:58:30Z" })),
+  "link payment failed": (locale) => linkAttemptPage(locale, pay.progress({ status: "FAILED", failureReason: "DECLINED" })),
+  "link payment expired": (locale) => linkAttemptPage(locale, pay.progress({ status: "EXPIRED" })),
+  "link expired": (locale) => linkProblem(locale, "expired"),
+  "link invalid": (locale) => linkProblem(locale, "invalid"),
+  "link missing": (locale) => linkProblem(locale, "missing"),
+  "link too many requests": (locale) => linkProblem(locale, "tooManyRequests", { retryAfterSeconds: 120 }),
+  "link error": (locale) => linkProblem(locale, "error", { reference: "0b7c2d3e-example-correlation" }),
+  "link expired pending": (locale) => linkProblem(locale, "expiredPending"),
+  "link other link": (locale) => linkProblem(locale, "otherLink"),
+  "link payment unchecked": (locale) => {
+    const path = `/pay/${locale}/attempts/${pay.PAY_IDS.attempt}?link=${LINK_FINGERPRINT}`;
+    return linkDocument(locale, path, <AttemptUncheckedView locale={locale} auto links={{ self: path, autoOff: `${path}&auto=off`, autoOn: path }} retryAfterSeconds={30} reference="0b7c2d3e-example-correlation" />);
   },
 };

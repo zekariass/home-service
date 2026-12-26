@@ -29,6 +29,7 @@ describe("server actions", () => {
       "app/actions.ts",
       "features/addresses/actions.ts",
       "features/orders/actions.ts",
+      "features/payment-link/actions.ts",
       "features/payments/actions.ts",
       "features/requests/actions.ts",
       "features/settings/actions.ts",

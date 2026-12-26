@@ -34,6 +34,11 @@ export function isStaticPath(pathname: string): boolean {
   return STATIC_PATH.test(pathname);
 }
 
+/** `/pay/…`: the payment-link checkout (app/pay). `/pay` alone is not one of its pages. */
+export function isPaymentLinkPath(pathname: string): boolean {
+  return pathname.startsWith("/pay/");
+}
+
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   // First, on every path and before anything else.
   if (!SAFE_METHODS.has(request.method) && !isSameOriginRequest(request.headers, originPolicy())) {
@@ -44,6 +49,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   if (isStaticPath(pathname)) {
     return SAFE_METHODS.has(request.method) ? NextResponse.next() : new NextResponse(null, { status: 405 });
   }
+  // The payment-link checkout (P1.D3) has its own root layout and no language prefix, and is not
+  // the account: no locale redirect and no session refresh (the link's cookie is scoped to /pay).
+  // The origin check above still applies to its posts.
+  if (isPaymentLinkPath(pathname)) return NextResponse.next();
   const first = pathname.split("/")[1];
   if (!isLocale(first)) {
     if (!SAFE_METHODS.has(request.method)) return new NextResponse(null, { status: 404 });

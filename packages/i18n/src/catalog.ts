@@ -18,6 +18,7 @@ import enProviderShell from '../en/providerShell.json';
 import enProviderSignIn from '../en/providerSignIn.json';
 import enWebsiteAccount from '../en/websiteAccount.json';
 import enWebsiteOrders from '../en/websiteOrders.json';
+import enWebsitePaymentLink from '../en/websitePaymentLink.json';
 import enWebsitePayments from '../en/websitePayments.json';
 import enWebsiteRequests from '../en/websiteRequests.json';
 import enWebsiteShell from '../en/websiteShell.json';
@@ -36,6 +37,7 @@ import amProviderShell from '../am/providerShell.json';
 import amProviderSignIn from '../am/providerSignIn.json';
 import amWebsiteAccount from '../am/websiteAccount.json';
 import amWebsiteOrders from '../am/websiteOrders.json';
+import amWebsitePaymentLink from '../am/websitePaymentLink.json';
 import amWebsitePayments from '../am/websitePayments.json';
 import amWebsiteRequests from '../am/websiteRequests.json';
 import amWebsiteShell from '../am/websiteShell.json';
@@ -59,6 +61,7 @@ export const en = {
   providerSignIn: enProviderSignIn,
   websiteAccount: enWebsiteAccount,
   websiteOrders: enWebsiteOrders,
+  websitePaymentLink: enWebsitePaymentLink,
   websitePayments: enWebsitePayments,
   websiteRequests: enWebsiteRequests,
   websiteShell: enWebsiteShell,
@@ -85,6 +88,7 @@ export const am = {
   providerSignIn: amProviderSignIn,
   websiteAccount: amWebsiteAccount,
   websiteOrders: amWebsiteOrders,
+  websitePaymentLink: amWebsitePaymentLink,
   websitePayments: amWebsitePayments,
   websiteRequests: amWebsiteRequests,
   websiteShell: amWebsiteShell,
