@@ -28,6 +28,14 @@ final class BookingRecords {
 	 */
 	static final String CUSTOMER_REASON = "customer-provided";
 
+	/**
+	 * The status history's reason for a transition whose staff reason is kept as an erasable staff
+	 * note (P1.A1b): only the note's ID, never its text, which can be the customer's words.
+	 */
+	static String staffNoteReason(java.util.UUID noteId) {
+		return "staff-note:" + noteId;
+	}
+
 	/** Source of the booking module's own reactions and timers. */
 	static final String SYSTEM_SOURCE = "booking-system";
 

@@ -45,8 +45,17 @@ final class BookingRequests {
 	record FormAnswersChange(@NotNull @Min(1) Integer formVersion, @Nullable ObjectNode set,
 			@Nullable List<String> remove) {
 
+		/**
+		 * The change; a question in both {@code set} and {@code remove}, or a {@code null} in
+		 * {@code remove}, is a 400.
+		 */
 		AnswersChange toChange() {
-			return new AnswersChange(this.formVersion, this.set, (this.remove != null) ? this.remove : List.of());
+			List<String> removed = (this.remove != null) ? this.remove : List.of();
+			if (removed.stream().anyMatch(java.util.Objects::isNull)
+					|| (this.set != null && removed.stream().anyMatch(this.set::has))) {
+				throw new InvalidAnswersChangeException();
+			}
+			return new AnswersChange(this.formVersion, this.set, removed);
 		}
 
 	}

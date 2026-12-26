@@ -291,8 +291,20 @@ final class BookingFixtures {
 		this.jdbc.sql("""
 				DELETE FROM offers WHERE request_id IN (SELECT id FROM service_requests WHERE service_code = :service)
 				""").params(service).update();
+		this.jdbc.sql("""
+				DELETE FROM request_staff_notes WHERE request_id IN
+				  (SELECT id FROM service_requests WHERE service_code = :service)
+				""").params(service).update();
 		this.jdbc.sql("DELETE FROM service_requests WHERE service_code = :service").params(service).update();
 		this.jdbc.sql("DELETE FROM services WHERE code = :service").params(service).update();
+	}
+
+	/** Publishes another version of the service's form; returns its number. */
+	int publishFormVersion(JsonNode form) {
+		return inEthiopia(() -> {
+			ServiceFormView draft = this.forms.createDraft(this.serviceCode, form, "Test form", MAKER);
+			return this.forms.publish(this.serviceCode, draft.versionId(), null, MAKER);
+		}).number();
 	}
 
 	static JsonNode json(String text) {

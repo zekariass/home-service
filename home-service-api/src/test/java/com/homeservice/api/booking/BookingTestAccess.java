@@ -65,6 +65,13 @@ public final class BookingTestAccess {
 	 */
 	public static UUID staffStartedDraft(ApplicationContext context, String serviceCode, UUID customerId,
 			UUID staffId, boolean complete) {
+		return staffStartedDraft(context, serviceCode, customerId, staffId, complete ? ANSWERS : null);
+	}
+
+	/** As {@link #staffStartedDraft(ApplicationContext, String, UUID, UUID, boolean)}, with these answers. */
+	public static UUID staffStartedDraft(ApplicationContext context, String serviceCode, UUID customerId,
+			UUID staffId, @org.jspecify.annotations.Nullable String answers) {
+		boolean complete = answers != null;
 		RequestRepository repository = context.getBean(RequestRepository.class);
 		ReferenceCodeGenerator references = context.getBean(ReferenceCodeGenerator.class);
 		ServiceForms forms = context.getBean(ServiceForms.class);
@@ -78,7 +85,7 @@ public final class BookingTestAccess {
 			request.chooseModel(ServiceModel.ONE_TIME_VISIT);
 			if (complete) {
 				request.answer(1, forms.getPublishedForm(serviceCode, 1).versionId(),
-						(ObjectNode) BookingFixtures.json(BookingFixtures.ANSWERS));
+						(ObjectNode) BookingFixtures.json(answers));
 				request.locate(BookingFixtures.address());
 				request.prefer(new ScheduleRule.OneTime(
 						LocalDate.ofInstant(clock.instant(), BookingFixtures.BOLE_TIME).plusDays(10), LocalTime.of(9, 0),
@@ -89,6 +96,11 @@ public final class BookingTestAccess {
 					BookingRecords.STAFF_SOURCE);
 			return request.id();
 		}));
+	}
+
+	/** Publishes a priced test service whose form marks these questions {@code child_or_elderly}. */
+	public static Service publishServiceProtecting(ApplicationContext context, String... questions) {
+		return new Service(fixtures(context).publishService(BookingFixtures.formProtecting(questions)));
 	}
 
 	private static BookingFixtures fixtures(ApplicationContext context) {
@@ -112,6 +124,11 @@ public final class BookingTestAccess {
 
 		public int agreementsOf(UUID offerId) {
 			return this.fixtures.agreementsOf(offerId);
+		}
+
+		/** Publishes another form version protecting these questions; returns its number. */
+		public int publishFormVersion(String... protectedQuestions) {
+			return this.fixtures.publishFormVersion(BookingFixtures.formProtecting(protectedQuestions));
 		}
 
 		public void deleteCreated() {

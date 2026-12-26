@@ -17,12 +17,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.catalogue.CatalogueAdministration;
 import com.homeservice.api.catalogue.ServiceFormView;
 import com.homeservice.api.catalogue.ServiceForms;
+import com.homeservice.api.catalogue.ServiceModel;
 import com.homeservice.api.pricing.PricingAdministration;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.time.TestClock;
@@ -95,16 +97,21 @@ class BookingOnBehalfIntegrationTest {
 		this.fixtures.publishService();
 		RequestView request = this.fixtures.requestUnderReview();
 
+		ObjectNode answers = JsonNodeFactory.instance.objectNode().put("bedrooms", 4)
+			.put("access_notes", "Fake access text 4242");
+		Map<String, String> moved = new LinkedHashMap<>(BookingFixtures.address());
+		moved.put("woreda", "Test woreda 77");
 		RequestView changed = inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
-				new RequestChanges(request.lockVersion(), "deep", null, set(1, "bedrooms", 4), null, null, null,
+				new RequestChanges(request.lockVersion(), "deep", null, new AnswersChange(1, answers, List.of()), moved,
+						null, new RequestChanges.Replacement<>(new Recipient.Contact("Test Recipient", "+251900000302")),
 						new RequestChanges.Replacement<>("Fake note: gate code by phone")),
-				"Customer called to add a bedroom"));
+				"Customer Test Caller said to add a bedroom"));
 
 		assertThat(changed.variantCode()).isEqualTo("deep");
 		assertThat(changed.customerNotes()).isEqualTo("Fake note: gate code by phone");
 		assertThat(changed.form().answers().get("bedrooms").asInt()).isEqualTo(4);
 		assertThat(changed.form().answers().get("bathrooms").asInt()).isEqualTo(2);
-		assertThat(changed.serviceAddress()).isEqualTo(request.serviceAddress());
+		assertThat(changed.serviceAddress()).containsEntry("woreda", "Test woreda 77");
 		assertThat(changed.preferredSchedule()).isEqualTo(request.preferredSchedule());
 		assertThat(changed.zoneId()).isEqualTo(BookingFixtures.BOLE_ZONE);
 		assertThat(changed.status()).isEqualTo(RequestStatus.UNDER_REVIEW);
@@ -115,11 +122,21 @@ class BookingOnBehalfIntegrationTest {
 		assertThat(entry.get("actor_id")).isEqualTo(this.fixtures.staff.staffId().toString());
 		JsonNode details = JsonMapper.shared().readTree((String) entry.get("details"));
 		assertThat(details.get("status").asString()).isEqualTo("UNDER_REVIEW");
-		assertThat(details.get("reason").asString()).isEqualTo("Customer called to add a bedroom");
 		assertThat(details.get("fields").valueStream().map(JsonNode::asString).toList())
-			.containsExactly("variantCode", "form", "customerNotes");
-		assertThat(details.get("questions").valueStream().map(JsonNode::asString).toList()).containsExactly("bedrooms");
-		assertThat((String) entry.get("details")).doesNotContain("gate code");
+			.containsExactly("variantCode", "form", "serviceAddress", "recipient", "customerNotes");
+		assertThat(details.get("questions").valueStream().map(JsonNode::asString).toList())
+			.containsExactly("access_notes", "bedrooms");
+		// Names only: no answer, address, recipient, note or reason text.
+		assertThat((String) entry.get("details")).doesNotContain("gate code").doesNotContain("4242")
+			.doesNotContain("woreda 77").doesNotContain("Test Recipient").doesNotContain("900000302")
+			.doesNotContain("Test Caller");
+		// The reason is an erasable staff note; the audit entry only points at it.
+		assertThat(details.get("reasonRecorded").asBoolean()).isTrue();
+		Map<String, Object> note = onlyNote(request.id());
+		assertThat(note).containsEntry("kind", "CHANGE")
+			.containsEntry("text", "Customer Test Caller said to add a bedroom")
+			.containsEntry("staff_id", this.fixtures.staff.staffId());
+		assertThat(details.get("staffNoteId").asString()).isEqualTo(note.get("id").toString());
 		// A change is not a status transition: the history is unchanged.
 		assertThat(historyEvents(request.id())).containsExactly("CREATE", "SUBMIT", "START_REVIEW");
 	}
@@ -142,6 +159,54 @@ class BookingOnBehalfIntegrationTest {
 				notes(draft.lockVersion(), "Fake note"), null));
 		assertThat(changed.customerNotes()).isEqualTo("Fake note");
 		assertThat(audits(draft.id(), RequestService.CHANGED_ON_BEHALF_ACTION)).hasSize(1);
+	}
+
+	@Test
+	void aRequestUnderReviewOrAwaitingClarificationNeedsAReasonAndCanBeChanged() {
+		this.fixtures.publishService();
+		RequestView underReview = this.fixtures.requestUnderReview();
+		RequestView clarifying = inEthiopia(() -> {
+			RequestView reviewed = this.fixtures.requestUnderReview();
+			return this.requests.requestClarification(this.fixtures.staff, reviewed.id(), reviewed.lockVersion(),
+					"How many bathrooms?");
+		});
+		assertThat(clarifying.status()).isEqualTo(RequestStatus.CLARIFICATION_REQUIRED);
+
+		for (RequestView request : List.of(underReview, clarifying)) {
+			assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+					notes(request.lockVersion(), "Fake note"), null)))
+				.isInstanceOf(StaffReasonRequiredException.class);
+			RequestView changed = inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+					notes(request.lockVersion(), "Fake note"), "Customer called back"));
+			assertThat(changed.customerNotes()).isEqualTo("Fake note");
+			assertThat(changed.status()).isEqualTo(request.status());
+		}
+	}
+
+	@Test
+	void aReasonOfOnlySpacesIsRefused() {
+		this.fixtures.publishService();
+		RequestView request = this.fixtures.requestUnderReview();
+
+		assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+				notes(request.lockVersion(), "Fake note"), "   ")))
+			.isInstanceOfSatisfying(InvalidBookingInputException.class,
+					ex -> assertThat(ex.errors()).containsExactly(new InputError("/reason", "invalid")));
+		assertThat(notes(request.id())).isEmpty();
+	}
+
+	@Test
+	void aChangeOfARequestUnderReviewIsCheckedAgain() {
+		this.fixtures.publishService();
+		RequestView request = this.fixtures.requestUnderReview();
+		Map<String, String> outside = new LinkedHashMap<>(BookingFixtures.address());
+		outside.put("location", "9.6000,41.8600");
+
+		assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+				new RequestChanges(request.lockVersion(), null, null, null, outside, null, null, null),
+				"Fake reason")))
+			.isInstanceOf(InvalidBookingInputException.class);
+		assertThat(staffView(request.id()).zoneId()).isEqualTo(BookingFixtures.BOLE_ZONE);
 	}
 
 	@Test
@@ -219,6 +284,58 @@ class BookingOnBehalfIntegrationTest {
 		RequestView changed = inEthiopia(
 				() -> this.requests.updateForStaff(this.fixtures.staff, submitted.id(), contact, "Fake reason"));
 		assertThat(changed.recipient()).isInstanceOf(Recipient.Contact.class);
+	}
+
+	@Test
+	void aNulCharacterInAnAnswerAnAddressOrAContactIsRefusedOnEveryPath() {
+		this.fixtures.publishService();
+		RequestView draft = inEthiopia(() -> this.requests.create(this.fixtures.customerId, this.fixtures.serviceCode,
+				RequestDetails.NONE));
+		Map<String, String> address = new LinkedHashMap<>(BookingFixtures.address());
+		address.put("landmark", "Fake\u0000landmark");
+		RequestChanges withNul = new RequestChanges(draft.lockVersion(), null, null,
+				set(1, "access_notes", "Fake\u0000note"), address, null,
+				new RequestChanges.Replacement<>(new Recipient.Contact("Test\u0000Recipient", "+251900000302")), null);
+		List<InputError> expected = List.of(new InputError("/form/set/access_notes", "invalid"),
+				new InputError("/serviceAddress/values/landmark", "invalid"), new InputError("/recipient/name", "invalid"));
+
+		assertThatThrownBy(() -> inEthiopia(
+				() -> this.requests.updateForStaff(this.fixtures.staff, draft.id(), withNul, null)))
+			.isInstanceOfSatisfying(InvalidBookingInputException.class,
+					ex -> assertThat(ex.errors()).containsExactlyInAnyOrderElementsOf(expected));
+		assertThatThrownBy(() -> inEthiopia(() -> this.requests.update(this.fixtures.customerId, draft.id(), withNul)))
+			.isInstanceOfSatisfying(InvalidBookingInputException.class,
+					ex -> assertThat(ex.errors()).containsExactlyInAnyOrderElementsOf(expected));
+		ObjectNode answers = (ObjectNode) BookingFixtures.json(BookingFixtures.ANSWERS);
+		answers.put("access_notes", "Fake\u0000note");
+		RequestDetails details = new RequestDetails(null, ServiceModel.ONE_TIME_VISIT, new AnswersInput(1, answers),
+				address, null, new Recipient.Contact("Test\u0000Recipient", "+251900000302"), null);
+		assertThatThrownBy(() -> inEthiopia(
+				() -> this.requests.create(this.fixtures.customerId, this.fixtures.serviceCode, details)))
+			.isInstanceOfSatisfying(InvalidBookingInputException.class,
+					ex -> assertThat(ex.errors()).containsExactlyInAnyOrder(
+							new InputError("/form/answers/access_notes", "invalid"),
+							new InputError("/serviceAddress/values/landmark", "invalid"),
+							new InputError("/recipient/name", "invalid")));
+	}
+
+	@Test
+	void aStaffChangeNamingAQuestionTheFormDoesNotHaveIsRefusedAlikeWhateverIsAnswered() {
+		this.fixtures.publishSafeguardedService();
+		RequestView without = this.fixtures.requestUnderReview(BookingFixtures.ANSWERS);
+		RequestView with = this.fixtures.requestUnderReview(BookingFixtures.ANSWERS_WITH_HOUSEHOLD);
+		ObjectNode unknown = JsonNodeFactory.instance.objectNode().put("zz1", 1).put("zz2", 1).put("zz3", 1);
+
+		for (RequestView request : List.of(without, with)) {
+			assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+					form(request.lockVersion(), new AnswersChange(1, unknown, List.of())), "Fake reason")))
+				.isInstanceOfSatisfying(InvalidBookingInputException.class,
+						ex -> assertThat(ex.errors()).containsExactly(new InputError("/form", "unknown_question")));
+			assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+					form(request.lockVersion(), new AnswersChange(1, null, List.of("zz1"))), "Fake reason")))
+				.isInstanceOfSatisfying(InvalidBookingInputException.class,
+						ex -> assertThat(ex.errors()).containsExactly(new InputError("/form", "unknown_question")));
+		}
 	}
 
 	@Test
@@ -312,6 +429,98 @@ class BookingOnBehalfIntegrationTest {
 		assertThat(staffView(request.id()).form().formVersion()).isEqualTo(1);
 	}
 
+	@Test
+	void aQuestionShownOnlyThroughAProtectedAnswerIsWithheldAndRefusedAlikeWhateverTheAnswer() {
+		// duration is protected, and hours is shown only if duration is "hours": whether hours is
+		// shown, and its answer, reveal duration.
+		this.fixtures.publishService(BookingFixtures.formProtecting("duration"));
+		RequestView byHours = this.fixtures.requestUnderReview(BookingFixtures.ANSWERS);
+		RequestView halfDay = this.fixtures.requestUnderReview(HALF_DAY);
+
+		for (RequestView request : List.of(byHours, halfDay)) {
+			for (AnswersChange change : List.of(set(1, "hours", 5), new AnswersChange(1, null, List.of("hours")))) {
+				assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff,
+						request.id(), form(request.lockVersion(), change), "Fake reason")))
+					.isExactlyInstanceOf(SafeguardingAccessDeniedException.class);
+			}
+			RequestView shown = staffViewWithout(request.id());
+			assertThat(shown.form().answers().has("duration")).isFalse();
+			assertThat(shown.form().answers().has("hours")).isFalse();
+			assertThat(shown.form().withheldQuestions()).containsExactly("duration", "hours");
+		}
+		// The offer builder's answer changes are guarded alike.
+		assertThatThrownBy(() -> inEthiopia(() -> this.offers.create(this.fixtures.staff, halfDay.id(),
+				new OfferDraft("regular", this.fixtures.draft().agreementKind(), this.fixtures.visit(),
+						set(1, "hours", 5), java.util.Set.of(), ProviderArrangement.TO_BE_ASSIGNED, null))))
+			.isExactlyInstanceOf(SafeguardingAccessDeniedException.class);
+
+		RequestView allowed = inEthiopia(() -> this.requests.updateForStaff(this.fixtures.safeguardingStaff,
+				byHours.id(), form(byHours.lockVersion(), set(1, "hours", 5)), "Fake reason"));
+		assertThat(allowed.form().answers().get("hours").asInt()).isEqualTo(5);
+		assertThat(allowed.form().withheldQuestions()).isEmpty();
+	}
+
+	@Test
+	void everyWithheldQuestionIsListedAnsweredOrNot() {
+		this.fixtures.publishSafeguardedService();
+		RequestView unanswered = this.fixtures.requestUnderReview(BookingFixtures.ANSWERS);
+		RequestView answered = this.fixtures.requestUnderReview(BookingFixtures.ANSWERS_WITH_HOUSEHOLD);
+
+		assertThat(staffViewWithout(unanswered.id()).form().withheldQuestions()).containsExactly(PROTECTED_QUESTION);
+		assertThat(staffViewWithout(answered.id()).form().withheldQuestions()).containsExactly(PROTECTED_QUESTION);
+		assertThat(staffViewWithout(unanswered.id()).form().answers())
+			.isEqualTo(staffViewWithout(answered.id()).form().answers());
+	}
+
+	@Test
+	void staffWithoutThePermissionCannotMoveAnswersFromASafeguardedVersionToOneWithoutProtectedQuestions() {
+		this.fixtures.publishSafeguardedService();
+		RequestView request = this.fixtures.requestUnderReview(BookingFixtures.ANSWERS_WITH_HOUSEHOLD);
+		int unprotected = this.fixtures.publishFormVersion(BookingFixtures.seedForm());
+
+		assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+				form(request.lockVersion(), set(unprotected, "bedrooms", 3)), "Fake reason")))
+			.isExactlyInstanceOf(SafeguardingAccessDeniedException.class);
+		assertThat(ownAnswers(request.id()).get(PROTECTED_QUESTION).asInt()).isEqualTo(3);
+	}
+
+	@Test
+	void aQuestionAProtectedQuestionDependsOnThroughAnotherConditionIsRefused() {
+		// pet_details (protected) shows if has_pets; has_pets shows if property_type is villa.
+		JsonNode chained = BookingFixtures.formProtecting("pet_details");
+		for (JsonNode question : chained.get("questions")) {
+			if (question.get("id").asString().equals("has_pets")) {
+				((ObjectNode) question).putObject("showIf").put("question", "property_type").put("equals", "villa");
+			}
+		}
+		this.fixtures.publishService(chained);
+		RequestView request = this.fixtures.requestUnderReview();
+
+		assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+				form(request.lockVersion(), set(1, "property_type", "apartment")), "Fake reason")))
+			.isExactlyInstanceOf(SafeguardingAccessDeniedException.class);
+		assertThat(ownAnswers(request.id()).get("property_type").asString()).isEqualTo("villa");
+	}
+
+	@Test
+	void aProblemWithAWithheldAnswerOfAStaffDraftIsTheGeneric403WithoutThePermission() {
+		this.fixtures.publishSafeguardedService();
+		String invalid = BookingFixtures.ANSWERS.replace("\"bathrooms\": 2, ",
+				"\"bathrooms\": 2, \"household_size\": 99, ");
+		UUID started = inEthiopia(() -> BookingTestAccess.staffStartedDraft(this.context, this.fixtures.serviceCode,
+				this.fixtures.customerId, this.fixtures.staff.staffId(), invalid));
+		long lockVersion = staffView(started).lockVersion();
+
+		assertThatThrownBy(
+				() -> inEthiopia(() -> this.requests.submitOnBehalf(this.fixtures.staff, started, lockVersion)))
+			.isExactlyInstanceOf(SafeguardingAccessDeniedException.class);
+		assertThatThrownBy(() -> inEthiopia(
+				() -> this.requests.submitOnBehalf(this.fixtures.safeguardingStaff, started, lockVersion)))
+			.isInstanceOfSatisfying(InvalidBookingInputException.class, ex -> assertThat(ex.errors())
+				.extracting(InputError::pointer)
+				.contains("/form/answers/" + PROTECTED_QUESTION));
+	}
+
 	// submitRequestOnBehalf
 
 	@Test
@@ -376,6 +585,7 @@ class BookingOnBehalfIntegrationTest {
 		this.fixtures.publishService();
 		OfferView offer = this.fixtures.sentOffer();
 		RequestView offered = staffView(offer.requestId());
+		assertThat(timerStatuses(versionId(offer, 1))).containsExactly("SCHEDULED");
 
 		RequestView withdrawn = inEthiopia(() -> this.requests.withdrawOnBehalf(this.fixtures.staff, offered.id(),
 				offered.lockVersion(), "The customer called: no longer needed"));
@@ -388,8 +598,13 @@ class BookingOnBehalfIntegrationTest {
 		assertThat(transition).containsEntry("event", "WITHDRAW")
 			.containsEntry("actor_type", "STAFF")
 			.containsEntry("actor_id", this.fixtures.staff.staffId().toString())
-			.containsEntry("source", BookingRecords.STAFF_SOURCE)
-			.containsEntry("reason", "The customer called: no longer needed");
+			.containsEntry("source", BookingRecords.STAFF_SOURCE);
+		// The reason, which can be the customer's words, is an erasable note; the append-only
+		// history and audit log carry only its ID.
+		Map<String, Object> note = onlyNote(offered.id());
+		assertThat(note).containsEntry("kind", "WITHDRAWAL").containsEntry("text", "The customer called: no longer needed");
+		assertThat(transition.get("reason")).isEqualTo("staff-note:" + note.get("id"));
+		assertThat(timerStatuses(versionId(offer, 1))).containsExactly("CANCELLED");
 		// The customer's own reason field stays theirs.
 		assertThat(this.jdbc.sql("SELECT withdrawal_reason FROM service_requests WHERE id = :id")
 			.param("id", offered.id())
@@ -397,7 +612,8 @@ class BookingOnBehalfIntegrationTest {
 			.list()).containsExactly((String) null);
 		Map<String, Object> entry = onlyAudit(offered.id(), RequestService.WITHDRAWN_ON_BEHALF_ACTION);
 		assertThat(entry.get("actor_id")).isEqualTo(this.fixtures.staff.staffId().toString());
-		assertThat((String) entry.get("details")).contains("OFFERED");
+		assertThat((String) entry.get("details")).contains("OFFERED").contains(note.get("id").toString())
+			.doesNotContain("no longer needed");
 
 		assertThatThrownBy(() -> inEthiopia(() -> this.requests.withdrawOnBehalf(this.fixtures.staff, offered.id(),
 				withdrawn.lockVersion(), "Fake reason")))
@@ -405,14 +621,53 @@ class BookingOnBehalfIntegrationTest {
 	}
 
 	@Test
-	void aWithdrawalReasonWithANulCharacterIsRefused() {
+	void aWithdrawalReasonWithANulCharacterOrOnlySpacesIsRefused() {
 		this.fixtures.publishService();
 		RequestView submitted = submittedRequest();
 
-		assertThatThrownBy(() -> inEthiopia(() -> this.requests.withdrawOnBehalf(this.fixtures.staff, submitted.id(),
-				submitted.lockVersion(), "Fake\u0000reason")))
-			.isInstanceOf(StaffReasonInvalidException.class);
+		for (String reason : List.of("Fake\u0000reason", "   ")) {
+			assertThatThrownBy(() -> inEthiopia(() -> this.requests.withdrawOnBehalf(this.fixtures.staff,
+					submitted.id(), submitted.lockVersion(), reason)))
+				.isInstanceOf(StaffReasonInvalidException.class);
+		}
 		assertThat(staffView(submitted.id()).status()).isEqualTo(RequestStatus.SUBMITTED);
+		assertThat(notes(submitted.id())).isEmpty();
+	}
+
+	@Test
+	void aWithdrawalWithdrawsTheOffersOpenDraft() {
+		this.fixtures.publishService();
+		RequestView request = this.fixtures.requestUnderReview();
+		OfferView offer = inEthiopia(() -> this.offers.create(this.fixtures.staff, request.id(), this.fixtures.draft()));
+		RequestView current = staffView(request.id());
+
+		inEthiopia(() -> this.requests.withdrawOnBehalf(this.fixtures.staff, current.id(), current.lockVersion(),
+				"Fake reason"));
+
+		assertThat(inEthiopia(() -> this.offers.getForStaff(this.fixtures.safeguardingStaff, offer.id())).version(1)
+			.orElseThrow()
+			.status()).isEqualTo(OfferStatus.WITHDRAWN);
+	}
+
+	@Test
+	void aStaleLockVersionIsRefusedByEveryOperation() {
+		this.fixtures.publishService();
+		RequestView request = this.fixtures.requestUnderReview();
+		long stale = request.lockVersion() - 1;
+		UUID started = staffStartedDraft(true);
+		RequestView draft = staffView(started);
+
+		assertThatThrownBy(() -> inEthiopia(
+				() -> this.requests.withdrawOnBehalf(this.fixtures.staff, request.id(), stale, "Fake reason")))
+			.isInstanceOf(OptimisticLockingFailureException.class);
+		assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+				form(stale, set(1, "bedrooms", 4)), "Fake reason")))
+			.isInstanceOf(OptimisticLockingFailureException.class);
+		assertThatThrownBy(() -> inEthiopia(
+				() -> this.requests.submitOnBehalf(this.fixtures.staff, started, draft.lockVersion() + 1)))
+			.isInstanceOf(OptimisticLockingFailureException.class);
+		assertThat(staffView(request.id()).status()).isEqualTo(RequestStatus.UNDER_REVIEW);
+		assertThat(staffView(started).status()).isEqualTo(RequestStatus.DRAFT);
 	}
 
 	// Helpers
@@ -429,6 +684,42 @@ class BookingOnBehalfIntegrationTest {
 	private UUID staffStartedDraft(boolean complete) {
 		return inEthiopia(() -> BookingTestAccess.staffStartedDraft(this.context, this.fixtures.serviceCode,
 				this.fixtures.customerId, this.fixtures.staff.staffId(), complete));
+	}
+
+	/** The illustrative answers with a half-day visit, so the hours question is not shown. */
+	static final String HALF_DAY = BookingFixtures.ANSWERS.replace("\"duration\": \"hours\", \"hours\": 4, ",
+			"\"duration\": \"half_day\", ");
+
+	private RequestView staffViewWithout(UUID requestId) {
+		return inEthiopia(() -> this.requests.getForStaff(this.fixtures.staff, requestId));
+	}
+
+	private List<Map<String, Object>> notes(UUID requestId) {
+		return this.jdbc.sql("SELECT id, kind, text, staff_id FROM request_staff_notes WHERE request_id = :id")
+			.param("id", requestId)
+			.query()
+			.listOfRows();
+	}
+
+	private Map<String, Object> onlyNote(UUID requestId) {
+		List<Map<String, Object>> found = notes(requestId);
+		assertThat(found).hasSize(1);
+		return found.get(0);
+	}
+
+	private List<String> timerStatuses(UUID versionId) {
+		return this.jdbc.sql("SELECT status FROM shared_timer WHERE target_id = :id")
+			.param("id", versionId)
+			.query(String.class)
+			.list();
+	}
+
+	private UUID versionId(OfferView offer, int number) {
+		return this.jdbc.sql("SELECT id FROM offer_versions WHERE offer_id = :offer AND number = :number")
+			.param("offer", offer.id())
+			.param("number", number)
+			.query(UUID.class)
+			.single();
 	}
 
 	private RequestView staffView(UUID requestId) {

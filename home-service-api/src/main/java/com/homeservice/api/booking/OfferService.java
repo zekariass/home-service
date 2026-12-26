@@ -523,9 +523,16 @@ public class OfferService {
 			throw new InvalidBookingInputException("Answers are changed in the form version they were given to.",
 					new InputError("/answerChanges/formVersion", "unknown_version"));
 		}
-		if (!staff.safeguarding() && this.safeguarding.namesProtected(serviceCode, formNumber, changes.named())) {
-			throw new SafeguardingAccessDeniedException();
+		this.safeguarding.requireMayChange(staff, serviceCode, formNumber, changes);
+		if (this.safeguarding.namesUnknown(serviceCode, formNumber, changes.named())) {
+			// Refused before anything is applied, so the answers never hold more keys than the form
+			// has questions (Safeguarding#namesUnknown).
+			throw new InvalidBookingInputException("The change names a question the form does not have.",
+					new InputError("/answerChanges", "unknown_question"));
 		}
+		List<InputError> errors = new ArrayList<>();
+		NulCharacters.checkAnswers(changes.set(), "/answerChanges/set", errors);
+		RequestService.throwIfAny(errors);
 		return changes.applyTo(answers);
 	}
 
@@ -570,10 +577,8 @@ public class OfferService {
 			PriceSnapshotView price = this.pricing.getSnapshot(version.getPriceSnapshotId());
 			shown.add(BookingViews.version(version, form, price,
 					withhold && this.safeguarding.pricedFromProtectedAnswer(version.getServiceCode(), price)));
-			this.safeguarding.protectedQuestions(version.getServiceCode(), version.getFormNumber())
-				.stream()
-				.filter(version.getAnswers()::has)
-				.forEach(viewed::add);
+			viewed.addAll(this.safeguarding.answeredWithheld(version.getServiceCode(), version.getFormNumber(),
+					version.getAnswers()));
 		}
 		this.safeguarding.recordViewed(staff, BookingRecords.OFFER, offer.id(), viewed);
 		shown.sort(Comparator.comparingInt(OfferVersionView::number).reversed());
