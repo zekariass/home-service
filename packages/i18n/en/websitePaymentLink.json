@@ -21,7 +21,7 @@
   "problem.retry": "Try again",
   "problem.backToCheckout": "Back to the checkout",
   "checkout.changed.title": "This page was for a different payment link",
-  "checkout.changed.body": "You opened another payment link in this browser since. Nothing was sent. This is the payment of the link you opened last: check it before you pay.",
+  "checkout.changed.body": "You opened another payment link in this browser since. This request was not sent. This is the payment of the link you opened last: check it before you pay.",
   "problem.expiredPending.title": "This link has expired",
   "problem.expiredPending.body": "Your last payment request may still be waiting on your phone or with your payment provider. Check there before you pay again. To pay later, reply to the message this link came in to ask for a new link.",
   "problem.otherLink.title": "This page is for a different payment link",

@@ -63,7 +63,7 @@ describe("two links in one browser", () => {
     const html = page("link checkout changed");
     expect(html).toMatch(/role="alert"/);
     expect(text(html)).toContain("This page was for a different payment link");
-    expect(text(html)).toContain("Nothing was sent.");
+    expect(text(html)).toContain("This request was not sent.");
   });
 
   it("does not follow another link's payment on its attempt page", () => {
