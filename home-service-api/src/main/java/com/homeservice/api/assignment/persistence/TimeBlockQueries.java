@@ -265,6 +265,39 @@ public class TimeBlockQueries {
 	}
 
 	/**
+	 * Moves an ACTIVE hold's expiry, if its version is still {@code version}: an assignment's
+	 * candidate hold that becomes an offer is held until {@code respondBy}.
+	 * @return whether the row was changed
+	 */
+	public boolean extendHold(UUID id, long version, Instant expiresAt, Instant now) {
+		return this.jdbc.sql("""
+				update provider_time_blocks set expires_at = :expiresAt, version = version + 1, updated_at = :now
+				 where market_id = :marketId and id = :id and version = :version and hold_status = 'ACTIVE'""")
+			.param("marketId", MarketScope.require())
+			.param("id", id)
+			.param("version", version)
+			.param("expiresAt", at(expiresAt))
+			.param("now", at(now))
+			.update() == 1;
+	}
+
+	/**
+	 * Ends an active commitment (its assignment was released), recording when and why.
+	 * @return whether the row was changed
+	 */
+	public boolean endCommitment(UUID id, String reason, Instant now) {
+		return this.jdbc.sql("""
+				update provider_time_blocks
+				   set active = false, ended_at = :now, end_reason = :reason, version = version + 1, updated_at = :now
+				 where market_id = :marketId and id = :id and kind = 'COMMITMENT' and active""")
+			.param("marketId", MarketScope.require())
+			.param("id", id)
+			.param("reason", reason)
+			.param("now", at(now))
+			.update() == 1;
+	}
+
+	/**
 	 * The active blocks of these providers that overlap {@code [from, to)}, for the candidate search,
 	 * leaving out holds whose {@code expiresAt} has passed (they are expired lazily at the
 	 * provider's next block, and hold no time). Ordered by provider and start.

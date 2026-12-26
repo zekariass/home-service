@@ -48,11 +48,15 @@ import com.homeservice.api.assignment.CandidateSearchView.TargetType;
 import com.homeservice.api.assignment.CandidateSearchView.TimeBlockSpan;
 import com.homeservice.api.assignment.CandidateSearchView.Workload;
 import com.homeservice.api.assignment.ProviderRatingSource.RatingSummary;
+import com.homeservice.api.assignment.persistence.AssignmentQueries;
+import com.homeservice.api.assignment.persistence.AssignmentQueries.AssignmentRow;
 import com.homeservice.api.assignment.persistence.CandidateSearchLog;
 import com.homeservice.api.assignment.persistence.CandidateTargetQueries;
 import com.homeservice.api.assignment.persistence.CandidateTargetQueries.TargetRow;
 import com.homeservice.api.assignment.persistence.SearchPointQueries;
 import com.homeservice.api.assignment.persistence.SearchPointQueries.RoundedDistance;
+import com.homeservice.api.assignment.persistence.StaffingQueries;
+import com.homeservice.api.assignment.persistence.StaffingQueries.SlotRow;
 import com.homeservice.api.assignment.persistence.TimeBlockQueries;
 import com.homeservice.api.assignment.persistence.TimeBlockQueries.BlockRow;
 import com.homeservice.api.catalogue.CatalogueService;
@@ -103,8 +107,10 @@ import com.homeservice.api.shared.statemachine.Actor;
  * <li>only ACTIVE providers with the service's category activated are read
  * ({@link ProviderDirectory#findActiveInCategory}), so a SUSPENDED provider is in neither list.
  * </ul>
- * Continuity's previous visits and the ALREADY_ON_OCCURRENCE blocker and RESPONDED_BEFORE flag
- * need assignment records, which P1.C1b adds; until then they are zero and never apply.
+ * For an occurrence, a provider with a pending or ACCEPTED assignment on it has the
+ * ALREADY_ON_OCCURRENCE blocker, and one who declined, let an offer expire or was released from it
+ * has the RESPONDED_BEFORE flag. Continuity's previous visits need the occurrences' outcomes from
+ * scheduling, a P1.C1b-2 follow-up; until then they are zero.
  */
 @Service
 public class CandidateSearch {
@@ -147,6 +153,10 @@ public class CandidateSearch {
 
 	private final CandidateSearchLog log;
 
+	private final StaffingQueries staffing;
+
+	private final AssignmentQueries assignments;
+
 	private final AuditLog audit;
 
 	private final ObjectProvider<ProviderRatingSource> ratings;
@@ -170,7 +180,8 @@ public class CandidateSearch {
 	CandidateSearch(MarketSettings markets, ConfigVersions versions, AgreementService agreements,
 			CatalogueService catalogue, ProviderDirectory directory, ProviderEligibilityService eligibility,
 			ProviderAvailabilityQuery availability, TimeBlockQueries blocks, SearchPoints points,
-			SearchPointQueries pointQueries, CandidateTargetQueries targets, CandidateSearchLog log, AuditLog audit,
+			SearchPointQueries pointQueries, CandidateTargetQueries targets, CandidateSearchLog log,
+			StaffingQueries staffing, AssignmentQueries assignments, AuditLog audit,
 			ObjectProvider<ProviderRatingSource> ratings, ObjectProvider<HouseholdBlockSource> householdBlocks,
 			ObjectProvider<PreferredProviderSource> preferences, ProviderChecks checks, SearchAdmission admission,
 			PlatformTransactionManager transactionManager, Clock clock) {
@@ -186,6 +197,8 @@ public class CandidateSearch {
 		this.pointQueries = pointQueries;
 		this.targets = targets;
 		this.log = log;
+		this.staffing = staffing;
+		this.assignments = assignments;
 		this.audit = audit;
 		this.ratings = ratings;
 		this.householdBlocks = householdBlocks;
@@ -225,8 +238,10 @@ public class CandidateSearch {
 	 * their own ({@link SearchPoints}); the per-provider checks run on other connections
 	 * ({@link ProviderChecks}). The rest, with the AuditLog entry, runs in the caller's transaction,
 	 * or a new one. A caller in a transaction must not have appended to this market's AuditLog in it
-	 * yet: the checks of a caller with {@code provider.view-vetting-details} append to that chain on
-	 * other connections and would wait for the caller's commit.
+	 * yet: the checks of a caller with {@code provider.view-vetting-details}, and the cap of a search
+	 * point's redraws, append to that chain on other connections and would wait for the caller's
+	 * commit. Their lock waits are bounded, so such a search fails after
+	 * {@link SearchPoints#OWN_TRANSACTION_LOCK_WAIT} instead of waiting forever.
 	 * @throws CandidateSearchBusyException when {@code max-concurrent-searches} are running and none
 	 * ends within {@code search-admission-wait}
 	 * @throws CandidateSearchRateLimitedException above {@code candidateSearchesPerStaffPerHour}
@@ -234,6 +249,8 @@ public class CandidateSearch {
 	 * occurrence not in the market
 	 * @throws SlotNotFoundException for a slot that is not the occurrence's
 	 * @throws InvalidAssignmentInputException for a target or filter the records cannot answer
+	 * @throws org.springframework.dao.CannotAcquireLockException when a transaction the search starts
+	 * on another connection waits longer than {@link SearchPoints#OWN_TRANSACTION_LOCK_WAIT} for a lock
 	 */
 	public CandidateSearchView search(CandidateQuery query, Caller caller) {
 		MarketScope.require();
@@ -243,6 +260,90 @@ public class CandidateSearch {
 			this.ownTransaction.executeWithoutResult(status -> limitRate(caller.staffUserId(), now, market.settings()));
 			return Objects.requireNonNull(this.transaction.execute(status -> run(query, caller, now, market)));
 		}
+	}
+
+	/**
+	 * One provider as a slot's search would show them now, at the market's maximum radius: their
+	 * blockers, flags, whether they are RECOMMENDED and their rank, recomputed on the server whatever a
+	 * UI showed (OVERRIDES AND MAKER-CHECKER). Not a search: no rate limit, no admission, no
+	 * AuditLog entry. Runs in the caller's transaction, which holds the provider's lock so the time
+	 * blockers stand until it commits; the provider checks run on other connections, so the caller
+	 * must not have appended to the market's AuditLog yet.
+	 * @param ignoredAssignment an assignment whose own hold and presence on the occurrence are not
+	 * counted against it (a later step of that assignment), or null
+	 * @return the assessment, {@link SlotAssessment#found()} false when the provider is in neither
+	 * list (not ACTIVE in the category, no home location, beyond the maximum radius, or a search point
+	 * awaiting review)
+	 */
+	SlotAssessment assessForSlot(OccurrenceTarget target, UUID providerId, UUID staffUserId,
+			@Nullable UUID ignoredAssignment) {
+		MarketSettings.Current market = this.markets.current();
+		AssignmentProperties.Market settings = market.settings();
+		Instant now = this.clock.instant();
+		Resolved resolved = resolveOccurrence(target, true);
+		int radius = settings.roundUp(settings.candidateSearchMaxRadiusMeters());
+		int defaultRadius = settings.roundUp(settings.candidateSearchDefaultRadiusMeters());
+		RankingConfig.Active ranking = RankingConfig.activeAt(this.versions, now);
+		List<SkillDefinition> skills = relevantSkills(resolved);
+		List<ProviderCandidateView> active = Objects.requireNonNull(this.ownReadOnlyTransaction
+			.execute(status -> this.directory.findActiveInCategory(resolved.service().categoryCode())));
+		Map<UUID, ProviderCandidateView> providers = new HashMap<>();
+		active.forEach(provider -> providers.put(provider.id(), provider));
+		this.points.ensure(providers.keySet(), settings);
+		Map<UUID, Integer> distances = new LinkedHashMap<>();
+		for (RoundedDistance found : this.pointQueries.within(resolved.pin().latitude(), resolved.pin().longitude(),
+				radius, settings.candidateDistanceRoundingMeters())) {
+			if (providers.containsKey(found.providerId())) {
+				distances.put(found.providerId(), found.roundedMeters());
+			}
+		}
+		CandidateQuery query = new CandidateQuery(target, radius, List.of(), null, false, false, CandidateSort.SCORE,
+				CandidateQuery.MAX_LIMIT);
+		List<Assessed> assessed = assess(query, resolved, settings, ranking.content(), skills, providers, distances,
+				radius, defaultRadius, now, ignoredAssignment);
+		Optional<Assessed> mine = assessed.stream().filter(provider -> provider.id().equals(providerId)).findFirst();
+		if (mine.isEmpty()) {
+			return SlotAssessment.notFound(providerId, resolved.summary());
+		}
+		Walk walk = new Walk(resolved, settings, new Caller(staffUserId, false));
+		if (!walk.usable(providerId)) {
+			return SlotAssessment.notFound(providerId, resolved.summary());
+		}
+		List<CandidateBlockerCode> blockers = new ArrayList<>();
+		if (!walk.eligible(providerId)) {
+			blockers.add(CandidateBlockerCode.PROVIDER_NOT_ELIGIBLE);
+		}
+		mine.get().blockers().forEach(blocker -> blockers.add(blocker.code()));
+		Set<UUID> recommended = recommend(assessed, ranking.content().recommendedCandidateCount(), walk);
+		Integer rank = null;
+		if (blockers.isEmpty()) {
+			List<Assessed> listed = walkCandidates(assessed, query, walk);
+			for (int index = 0; index < listed.size(); index++) {
+				if (listed.get(index).id().equals(providerId)) {
+					rank = index + 1;
+				}
+			}
+		}
+		return new SlotAssessment(providerId, true, mine.get().provider().reference(),
+				mine.get().provider().firstName(), List.copyOf(blockers), List.copyOf(mine.get().flags()),
+				recommended.contains(providerId), rank, mine.get().distance(), mine.get().skills(), resolved.summary());
+	}
+
+	/**
+	 * A provider's standing for one slot ({@link #assessForSlot}).
+	 * @param distanceMeters the rounded distance from the provider's search point, or null when not found
+	 * @param skills the provider's skills of the service's category, with their levels
+	 */
+	record SlotAssessment(UUID providerId, boolean found, @Nullable String providerReference,
+			@Nullable String displayName, List<CandidateBlockerCode> blockers, List<CandidateFlagCode> flags,
+			boolean recommended, @Nullable Integer rank, @Nullable Integer distanceMeters,
+			List<CandidateSearchView.Skill> skills, TargetSummary target) {
+
+		static SlotAssessment notFound(UUID providerId, TargetSummary target) {
+			return new SlotAssessment(providerId, false, null, null, List.of(), List.of(), false, null, null, List.of(),
+					target);
+		}
+
 	}
 
 	private CandidateSearchView run(CandidateQuery query, Caller caller, Instant now, MarketSettings.Current market) {
@@ -280,7 +381,7 @@ public class CandidateSearch {
 			}
 		}
 		List<Assessed> assessed = assess(query, target, settings, ranking.content(), skills, providers, distances,
-				radius, defaultRadius, now);
+				radius, defaultRadius, now, null);
 
 		Walk walk = new Walk(target, settings, caller);
 		List<Assessed> listed = walkCandidates(assessed, query, walk);
@@ -336,19 +437,21 @@ public class CandidateSearch {
 
 	private Resolved resolve(CandidateQuery.Target target, MarketSettings.Current market) {
 		return switch (target) {
-			case OccurrenceTarget occurrence -> resolveOccurrence(occurrence);
+			case OccurrenceTarget occurrence -> resolveOccurrence(occurrence, false);
 			case RequestTarget request -> resolveRequest(request, market);
 		};
 	}
 
-	private Resolved resolveOccurrence(OccurrenceTarget target) {
+	/**
+	 * @param forAssignment whether a HELPER slot of a visit that has begun (ARRIVED, IN_PROGRESS) is
+	 * accepted too, as assignments to it are (STATUS DOMAINS); a search is for visits not yet begun
+	 */
+	private Resolved resolveOccurrence(OccurrenceTarget target, boolean forAssignment) {
 		OccurrenceView occurrence = this.agreements.occurrence(target.occurrenceId());
-		if (target.slotId() != null) {
-			// Staffing slots are P1.C1b's: until then an occurrence has only its implicit LEAD slot,
-			// which is asked for without a slot ID.
-			throw new SlotNotFoundException(target.occurrenceId(), target.slotId());
-		}
-		if (!OPEN_STATUSES.contains(occurrence.status())) {
+		SlotRow slot = slot(target);
+		boolean begunHelper = forAssignment && slot.role().equals(AssignmentRole.HELPER.name())
+				&& (occurrence.status() == OccurrenceStatus.ARRIVED || occurrence.status() == OccurrenceStatus.IN_PROGRESS);
+		if (!OPEN_STATUSES.contains(occurrence.status()) && !begunHelper) {
 			throw new InvalidAssignmentInputException("The occurrence is not open for assignment.",
 					"/target/occurrenceId", "occurrence_not_open");
 		}
@@ -360,10 +463,31 @@ public class CandidateSearch {
 		}
 		ServiceView service = activeService(agreed.get().serviceCode(), "/target/occurrenceId");
 		UUID customerId = this.agreements.get(occurrence.agreementId()).recipientCustomerId();
-		TargetSummary summary = new TargetSummary(TargetType.OCCURRENCE, occurrence.id(), null, null,
-				AssignmentRole.LEAD, null, service.code(), agreed.get().riskTierCode(), occurrence.startsAt(),
-				occurrence.endsAt(), occurrence.timeZone(), location.get().coverageZoneId());
+		if (slot.skillCode() != null && relevantSkills(service, slot.skillCode()).isEmpty()) {
+			throw new InvalidAssignmentInputException("The slot's skill is not one of the service's category.",
+					"/target/slotId", "unknown_skill");
+		}
+		TargetSummary summary = new TargetSummary(TargetType.OCCURRENCE, occurrence.id(), slot.id(), null,
+				AssignmentRole.valueOf(slot.role()), slot.skillCode(), service.code(), agreed.get().riskTierCode(),
+				occurrence.startsAt(), occurrence.endsAt(), occurrence.timeZone(), location.get().coverageZoneId());
 		return new Resolved(summary, service, location.get().pin(), customerId, List.of(), null);
+	}
+
+	/**
+	 * The slot a search or an assignment is for: the named one, which must be a current slot of the
+	 * occurrence's record, or without a name the record's LEAD. An occurrence without a stored record
+	 * has only its default LEAD slot, whose ID is the occurrence's (RECORDS).
+	 */
+	private SlotRow slot(OccurrenceTarget target) {
+		UUID occurrenceId = target.occurrenceId();
+		List<SlotRow> slots = this.staffing.find(occurrenceId).isPresent() ? this.staffing.slots(occurrenceId)
+				: List.of(new SlotRow(occurrenceId, occurrenceId, AssignmentRole.LEAD.name(), null, 0, null,
+						this.clock.instant()));
+		UUID wanted = target.slotId();
+		return slots.stream()
+			.filter(slot -> (wanted == null) ? slot.role().equals(AssignmentRole.LEAD.name()) : slot.id().equals(wanted))
+			.findFirst()
+			.orElseThrow(() -> new SlotNotFoundException(occurrenceId, (wanted != null) ? wanted : occurrenceId));
 	}
 
 	private Resolved resolveRequest(RequestTarget target, MarketSettings.Current market) {
@@ -404,6 +528,14 @@ public class CandidateSearch {
 			throw new InvalidAssignmentInputException("The service is not active in the market.", pointer,
 					"unknown_service");
 		}
+	}
+
+	/**
+	 * Whether a skill is one of the market's skills in the category of an active service (a team
+	 * slot's skill).
+	 */
+	boolean isSkillOfService(String serviceCode, String skillCode) {
+		return !relevantSkills(activeService(serviceCode, "/slots"), skillCode).isEmpty();
 	}
 
 	/** The skills the CERTIFICATION component and the minimum level look at. */
@@ -489,7 +621,7 @@ public class CandidateSearch {
 
 	private List<Assessed> assess(CandidateQuery query, Resolved target, AssignmentProperties.Market settings,
 			RankingConfig.Content ranking, List<SkillDefinition> skills, Map<UUID, ProviderCandidateView> providers,
-			Map<UUID, Integer> distances, int radius, int defaultRadius, Instant now) {
+			Map<UUID, Integer> distances, int radius, int defaultRadius, Instant now, @Nullable UUID ignoredAssignment) {
 		List<UUID> ids = List.copyOf(distances.keySet());
 		if (ids.isEmpty()) {
 			return List.of();
@@ -515,6 +647,10 @@ public class CandidateSearch {
 		}
 		Map<UUID, List<BlockRow>> blocksOf = new HashMap<>();
 		for (BlockRow block : this.blocks.findActive(ids, readFrom, readTo, now)) {
+			// An assignment re-checked at a later step does not conflict with its own hold.
+			if (block.ownerId().equals(ignoredAssignment)) {
+				continue;
+			}
 			blocksOf.computeIfAbsent(block.providerId(), id -> new ArrayList<>()).add(block);
 		}
 		Map<UUID, RatingSummary> ratingOf = new HashMap<>();
@@ -528,6 +664,21 @@ public class CandidateSearch {
 		}
 		// Fail-closed: the recorded tier (booking's, or the agreement's snapshot) and the catalogue's
 		// current tier for the service must both be exempt, or the visit needs a meet-and-greet.
+		Set<UUID> onOccurrence = new HashSet<>();
+		Set<UUID> respondedBefore = new HashSet<>();
+		if (target.summary().occurrenceId() != null) {
+			for (AssignmentRow assignment : this.assignments.forOccurrence(target.summary().occurrenceId())) {
+				if (assignment.id().equals(ignoredAssignment)) {
+					continue;
+				}
+				switch (AssignmentStatus.valueOf(assignment.status())) {
+					case CANDIDATE_IDENTIFIED, OFFERED, AWAITING_RESPONSE, ACCEPTED -> onOccurrence.add(assignment.providerId());
+					case DECLINED, EXPIRED, RELEASED -> respondedBefore.add(assignment.providerId());
+					case CANCELLED -> {
+					}
+				}
+			}
+		}
 		boolean enhanced = this.markets.needsMeetAndGreet(target.summary().riskTierCode(),
 				target.service().riskTier().code());
 		List<String> languages = query.languageCodes().isEmpty() ? target.recordedLanguages() : query.languageCodes();
@@ -552,6 +703,9 @@ public class CandidateSearch {
 			}
 			if (blocked.contains(id)) {
 				blockers.add(new Blocker(CandidateBlockerCode.HOUSEHOLD_BLOCK, List.of(), null));
+			}
+			if (onOccurrence.contains(id)) {
+				blockers.add(new Blocker(CandidateBlockerCode.ALREADY_ON_OCCURRENCE, List.of(), null));
 			}
 			if (enhanced) {
 				// OPEN-QUESTION (P1.C0-C, Q5; https://github.com/zekariass/home-service/pull/50): no
@@ -578,6 +732,9 @@ public class CandidateSearch {
 			}
 			if (languageMatch == CandidateLanguageMatch.NO_MATCH) {
 				flags.add(CandidateFlagCode.LANGUAGE_MISMATCH);
+			}
+			if (respondedBefore.contains(id)) {
+				flags.add(CandidateFlagCode.RESPONDED_BEFORE);
 			}
 
 			Instant targetDayStart = firstDay.atStartOfDay(marketZone).toInstant();

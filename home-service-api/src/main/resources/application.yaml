@@ -335,6 +335,14 @@ home-service:
     max-concurrent-searches: 3
     search-admission-wait: 2s
     illustrative-ranking-seed: true
+    # How long the outcome of a request with an Idempotency-Key is kept for its retries (API limit).
+    idempotency-key-retention: 24h
+    # The HMAC key of the fingerprints kept with Idempotency-Keys (OFFLINE AND RETRIES), Base64, at
+    # least 32 bytes, from the secrets manager. Local and test runs generate a throwaway one instead
+    # (generate-missing), which is refused in staging and prod.
+    secrets:
+      idempotency-fingerprint-key: ${ASSIGNMENT_IDEMPOTENCY_FINGERPRINT_KEY:}
+      generate-missing: false
     markets:
       ET:
         # Added after a hold or commitment's end before the provider's next work (Q11).
@@ -352,6 +360,18 @@ home-service:
         # Held and committed minutes per local day and per ISO week, in the market's time zone (Q5).
         max-assigned-minutes-per-day: 600
         max-assigned-minutes-per-week: 2880
+        # How assignments are made and offered (Q6, Q9; ILLUSTRATIVE except the response window,
+        # the owner's launch default, P1.C3-C Q1, which P1.C3 moves into the assignment settings).
+        offers:
+          candidate-hold: 30m
+          override-approval-hold: 240m
+          response-window: 30m
+          response-cutoff-before-start: 120m
+          # No offer is announced from 21:00 to 07:00 local; its window opens at 07:00.
+          quiet-hours-start: "21:00"
+          quiet-hours-end: "07:00"
+          pay-book-key: standard
+          max-team-size: 10
       UG:
         travel-buffer: 30m
         candidate-search-default-radius-meters: 10000
@@ -364,6 +384,15 @@ home-service:
         request-target-retention: 30d
         max-assigned-minutes-per-day: 600
         max-assigned-minutes-per-week: 2880
+        offers:
+          candidate-hold: 30m
+          override-approval-hold: 240m
+          response-window: 30m
+          response-cutoff-before-start: 120m
+          quiet-hours-start: "21:00"
+          quiet-hours-end: "07:00"
+          pay-book-key: standard
+          max-team-size: 10
   # Payments (billing module, Design §10.1, §10.2, §10.5). Every value here is required.
   # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): intent-lifetime and
   # max-attempts-per-intent are ILLUSTRATIVE; the design gives an intent an expiry (§10.1) and lets a
@@ -510,6 +539,10 @@ home-service:
     access-key: ${STORAGE_ACCESS_KEY:homeservice}
     secret-key: ${STORAGE_SECRET_KEY:homeservice-local-secret}
     server-side-encryption: aes256
+  assignment:
+    # A throwaway idempotency fingerprint key per start (never in staging or prod).
+    secrets:
+      generate-missing: true
   identity:
     generate-missing-secrets: true
     # Codes are kept in memory, never sent or logged. There is no way yet to read them in local
@@ -640,6 +673,10 @@ home-service:
     access-key: test
     secret-key: test-secret
     server-side-encryption: aes256
+  assignment:
+    # A throwaway idempotency fingerprint key per start (never in staging or prod).
+    secrets:
+      generate-missing: true
   identity:
     generate-missing-secrets: true
     otp:
