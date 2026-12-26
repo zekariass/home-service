@@ -1,7 +1,6 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { Breadcrumbs } from "@/components/ui/details";
 import { accountAccess } from "@/features/account/access";
@@ -10,7 +9,7 @@ import { AttemptUncheckedView, AttemptView } from "@/features/payments/AttemptVi
 import { methodNameOf } from "@/features/payments/model";
 import { attemptPath, checkoutPath, invoicePath, invoicesPath, receiptsPath } from "@/features/payments/paths";
 import { displayContext, requestTime } from "@/features/requests/display";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { getMyPaymentAttempt, paymentMethodsOf } from "@/lib/api/billing";
 import { isUuid } from "@/lib/api/ids";
 import { instantDateText, instantTimeText } from "@/lib/format/when";
@@ -23,11 +22,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function PaymentAttemptPage({ params, searchParams }: PageProps<"/[locale]/account/invoices/[invoiceId]/payments/[attemptId]">) {
   const locale = await pageLocale();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <PaymentAttempt locale={locale} params={params} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <PaymentAttempt locale={locale} params={params} searchParams={searchParams} />;
 }
 
 async function PaymentAttempt({
