@@ -5,8 +5,9 @@
 // - First launch: the welcome screen (language and city) until "Get started".
 // - Then the tabs, signed in or not: the catalogue is public, so a customer can look around
 //   before signing in. Tabs that need an account show the signed-out state with "Sign in".
-// - `sign-in` is for signed-out customers only, `account` for signed-in customers only (a sign-out
-//   or a refused session closes it); `city` is open to everyone.
+// - `sign-in` is for signed-out customers only; `account` and `(customer)` (orders, visits,
+//   invoices, receipts) for signed-in customers only (a sign-out or a refused session closes
+//   them); `city` is open to everyone.
 import { color } from '@home-service/design-tokens';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
@@ -111,6 +112,7 @@ function Navigator() {
       </Stack.Protected>
       <Stack.Protected guard={customer} redirectTo="(tabs)">
         <Stack.Screen name="account" />
+        <Stack.Screen name="(customer)" />
       </Stack.Protected>
       <Stack.Screen name="city" />
     </Stack>

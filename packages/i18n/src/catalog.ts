@@ -11,6 +11,7 @@ import enAdminShell from '../en/adminShell.json';
 import enCalendar from '../en/calendar.json';
 import enCommon from '../en/common.json';
 import enMobileAccount from '../en/mobileAccount.json';
+import enMobileOrders from '../en/mobileOrders.json';
 import enMobileShell from '../en/mobileShell.json';
 import enMobileSignIn from '../en/mobileSignIn.json';
 import enProviderJobs from '../en/providerJobs.json';
@@ -29,6 +30,7 @@ import amAdminShell from '../am/adminShell.json';
 import amCalendar from '../am/calendar.json';
 import amCommon from '../am/common.json';
 import amMobileAccount from '../am/mobileAccount.json';
+import amMobileOrders from '../am/mobileOrders.json';
 import amMobileShell from '../am/mobileShell.json';
 import amMobileSignIn from '../am/mobileSignIn.json';
 import amProviderJobs from '../am/providerJobs.json';
@@ -52,6 +54,7 @@ export const en = {
   calendar: enCalendar,
   common: enCommon,
   mobileAccount: enMobileAccount,
+  mobileOrders: enMobileOrders,
   mobileShell: enMobileShell,
   mobileSignIn: enMobileSignIn,
   providerJobs: enProviderJobs,
@@ -78,6 +81,7 @@ export const am = {
   calendar: amCalendar,
   common: amCommon,
   mobileAccount: amMobileAccount,
+  mobileOrders: amMobileOrders,
   mobileShell: amMobileShell,
   mobileSignIn: amMobileSignIn,
   providerJobs: amProviderJobs,
