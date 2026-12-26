@@ -21,6 +21,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.homeservice.api.assignment.persistence.LockWaits;
 import com.homeservice.api.assignment.persistence.SearchPointQueries;
 import com.homeservice.api.markets.GeoPoint;
 import com.homeservice.api.provider.ProviderAccess;
@@ -62,15 +63,18 @@ class ProviderChecks implements DisposableBean {
 
 	private final SearchPointQueries points;
 
+	private final LockWaits lockWaits;
+
 	private final TransactionTemplate transactions;
 
 	private final ExecutorService pool;
 
 	ProviderChecks(ProviderEligibilityService eligibility, ProviderDirectory directory, SearchPointQueries points,
-			PlatformTransactionManager transactionManager) {
+			LockWaits lockWaits, PlatformTransactionManager transactionManager) {
 		this.eligibility = eligibility;
 		this.directory = directory;
 		this.points = points;
+		this.lockWaits = lockWaits;
 		this.transactions = new TransactionTemplate(transactionManager);
 		this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 		AtomicInteger counter = new AtomicInteger();
@@ -106,8 +110,14 @@ class ProviderChecks implements DisposableBean {
 					MDC.setContextMap(context);
 				}
 				try {
-					return MarketScope.call(marketId, () -> this.transactions.execute(
-							status -> checkOne(providerId, serviceCode, access, viewer, minOffsetMeters, maxOffsetMeters)));
+					// A check of a vetting-details viewer appends to the market's AuditLog chain; if the
+					// caller's transaction holds it, the bounded wait fails the search instead of hanging.
+					return MarketScope.call(marketId, () -> LockWaits.translate("A provider check",
+							() -> this.transactions.execute(status -> {
+								this.lockWaits.bound(SearchPoints.OWN_TRANSACTION_LOCK_WAIT);
+								return checkOne(providerId, serviceCode, access, viewer, minOffsetMeters,
+										maxOffsetMeters);
+							})));
 				}
 				finally {
 					if (previous != null) {

@@ -4,10 +4,17 @@ import static com.homeservice.api.assignment.AssignmentTestData.BOLE_PIN;
 import static com.homeservice.api.assignment.AssignmentTestData.ETHIOPIA;
 import static com.homeservice.api.assignment.AssignmentTestData.cleaner;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,13 +23,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.administration.AuditLog;
+import com.homeservice.api.administration.AuditRecord;
 import com.homeservice.api.provider.ProviderStatus;
 import com.homeservice.api.provider.ProviderStatusChanged;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.time.TestClock;
 
 /**
@@ -52,6 +63,9 @@ class SearchPointsIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	AuditLog audit;
 
 	AssignmentTestData data;
 
@@ -120,6 +134,38 @@ class SearchPointsIntegrationTest {
 			.param("id", this.provider.toString())
 			.query(Integer.class)
 			.single()).isEqualTo(1);
+	}
+
+	/**
+	 * The cap appends to the market's AuditLog in a transaction of its own. A caller whose
+	 * transaction already holds that chain would wait for itself; the bounded lock wait fails the
+	 * reconcile instead, and the cap is not recorded.
+	 */
+	@Test
+	void theCapInsideATransactionHoldingTheMarketsAuditChainFailsInsteadOfWaitingForever() {
+		ensure();
+		moveHomeFromPoint(5000);
+		reconcile();
+		moveHomeFromPoint(5000);
+		reconcile();
+		moveHomeFromPoint(5000);
+		AssignmentProperties.Market settings = settings();
+		ExecutorService pool = Executors.newSingleThreadExecutor();
+		try {
+			Future<?> caller = pool.submit(() -> MarketScope.run(ETHIOPIA,
+					() -> this.transactions.executeWithoutResult(status -> {
+						this.audit.append(new AuditRecord(Actor.system("assignment-test"), "assignment.test-entry",
+								"assignment.test-target", UuidV7.next().toString(), ETHIOPIA, Map.of()));
+						this.points.reconcile(this.provider, settings);
+					})));
+
+			assertThatThrownBy(() -> caller.get(25, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+				.hasCauseInstanceOf(CannotAcquireLockException.class);
+		}
+		finally {
+			pool.shutdownNow();
+		}
+		assertThat(reviewRequired()).as("the cap rolled back with its AuditLog entry").isFalse();
 	}
 
 	@Test
