@@ -1,5 +1,7 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
+
 import { cookies } from "next/headers";
 
 import { isPaymentLinkToken } from "@/lib/api/payment-links";
@@ -36,4 +38,22 @@ export const paymentLinkCookieOptions = {
 export async function paymentLinkToken(): Promise<string | null> {
   const value = (await cookies()).get(PAYMENT_LINK_COOKIE)?.value;
   return isPaymentLinkToken(value) ? value : null;
+}
+
+/**
+ * A short, non-reversible fingerprint of a token (the first 8 bytes of its SHA-256, base64url: 11
+ * characters), so a page can name the link it was rendered for without containing the token. One
+ * browser keeps one link's cookie: when the customer opens a second link in another tab, the first
+ * tab's page no longer belongs to the cookie's token. The pay action and the attempt page compare
+ * the page's fingerprint with the cookie's token and never act on the other link's invoice.
+ */
+export function tokenFingerprint(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest().subarray(0, 8).toString("base64url");
+}
+
+/** billing.yaml-independent: the fingerprint's own form (11 base64url characters). */
+const FINGERPRINT = /^[A-Za-z0-9_-]{11}$/;
+
+export function isTokenFingerprint(value: unknown): value is string {
+  return typeof value === "string" && FINGERPRINT.test(value);
 }

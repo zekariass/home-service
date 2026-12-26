@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mainPages } from "./pages";
+import { LINK_FINGERPRINT, mainPages, UNCERTAIN_KEY } from "./pages";
 import { PAY_IDS } from "./payment-fixtures";
 
 /*
@@ -26,8 +26,9 @@ describe("the link's checkout", () => {
     expect(html).toContain('name="idempotencyKey" value="0195c0de-0000-7000-8000-00000000abce"');
   });
 
-  it("sends the market for the numbering plan, never a token, and prefills no phone number", () => {
+  it("sends the market for the numbering plan and the link's fingerprint, never a token, and prefills no phone number", () => {
     expect(html).toContain('name="market" value="ET"');
+    expect(html).toContain(`name="link" value="${LINK_FINGERPRINT}"`);
     expect(html).not.toMatch(/name="token"/);
     expect(html).not.toMatch(/name="phone"[^>]*value="[^"]/);
   });
@@ -41,25 +42,51 @@ describe("the link's checkout", () => {
   });
 
   it("keeps the earlier-attempt warning and the unknown-outcome lock of the signed-in checkout", () => {
-    const shown = text(page("link checkout unknown outcome"));
+    const locked = page("link checkout unknown outcome");
+    const shown = text(locked);
+    expect(locked).toContain(`name="idempotencyKey" value="${UNCERTAIN_KEY}"`);
+    expect(locked).toContain('name="uncertain" value="1"');
+    expect(locked).toContain(`name="link" value="${LINK_FINGERPRINT}"`);
     expect(shown).toContain("Try again");
     expect(shown).not.toMatch(/nothing (was|has been) (charged|changed)/i);
   });
 
   it("says when the invoice is paid, in progress or cannot be paid here", () => {
     expect(text(page("link checkout paid"))).toMatch(/paid/i);
-    expect(page("link checkout in progress")).toContain(`href="/pay/en/attempts/${PAY_IDS.attempt}"`);
+    expect(page("link checkout in progress")).toContain(`href="/pay/en/attempts/${PAY_IDS.attempt}?link=${LINK_FINGERPRINT}"`);
     expect(page("link checkout not payable")).not.toContain('name="idempotencyKey"');
   });
 });
 
+describe("two links in one browser", () => {
+  it("says the page posted was for another link, and shows the current one's checkout", () => {
+    const html = page("link checkout changed");
+    expect(html).toMatch(/role="alert"/);
+    expect(text(html)).toContain("This page was for a different payment link");
+    expect(text(html)).toContain("Nothing was sent.");
+  });
+
+  it("does not follow another link's payment on its attempt page", () => {
+    const shown = text(page("link other link"));
+    expect(shown).toContain("This page is for a different payment link");
+    expect(page("link other link")).toContain('href="/pay/en/checkout"');
+  });
+});
+
 describe("the waiting and result screens", () => {
+  it("keeps waiting, and reading again, when a read fails for a moment", () => {
+    const html = page("link payment unchecked");
+    expect(text(html)).toContain("We couldn't check your payment just now");
+    expect(html).toContain('<noscript><meta http-equiv="refresh" content="30"></noscript>');
+    expect(html).toMatch(/role="status" aria-live="polite"/);
+  });
+
   it("announces the waiting state to screen readers and refreshes without JavaScript too", () => {
     const html = page("link payment approve on phone");
     expect(html).toMatch(/role="status" aria-live="polite" aria-atomic="true"/);
     expect(html).toContain('role="timer"');
     expect(html).toMatch(/<noscript><meta http-equiv="refresh" content="\d+"/);
-    expect(html).toContain(`href="/pay/en/attempts/${PAY_IDS.attempt}?auto=off"`);
+    expect(html).toContain(`href="/pay/en/attempts/${PAY_IDS.attempt}?link=${LINK_FINGERPRINT}&amp;auto=off"`);
   });
 
   it("goes back to the link's checkout, never to the account, to try again or change method", () => {
@@ -89,6 +116,7 @@ describe("why a link cannot be shown", () => {
     ["link missing", "Open your payment link again"],
     ["link too many requests", "Please try again in 2 minutes."],
     ["link error", "Something went wrong"],
+    ["link expired pending", "Your last payment request may still be waiting"],
   ])("%s says so", (name, words) => {
     expect(text(page(name))).toContain(words);
   });

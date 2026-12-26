@@ -3,7 +3,7 @@ import { io } from "next/cache";
 
 import { LinkCheckoutView, LinkProblemView, LinkShell, type LinkProblem } from "@/features/payment-link/LinkViews";
 import { linkCheckoutPath } from "@/features/payment-link/paths";
-import { paymentLinkToken } from "@/features/payment-link/token";
+import { paymentLinkToken, tokenFingerprint } from "@/features/payment-link/token";
 import { reloadNoticeOf } from "@/features/payments/model";
 import { apiBaseUrl } from "@/lib/api/config";
 import { getPaymentLinkCheckout } from "@/lib/api/payment-links";
@@ -26,6 +26,7 @@ export default async function PaymentLinkCheckoutPage({ params, searchParams }: 
     </LinkShell>
   );
   if (!isLocale(slug) || query.link === "invalid") return problem("invalid");
+  if (query.link === "expiredPending") return problem("expiredPending");
   const token = await paymentLinkToken();
   if (token === null) return problem("missing");
   const baseUrl = apiBaseUrl();
@@ -34,8 +35,9 @@ export default async function PaymentLinkCheckoutPage({ params, searchParams }: 
   if (!result.ok) {
     const { status, retryAfterSeconds, correlationId } = result.problem;
     if (status === 410) return problem("expired");
-    if (status === 400 || status === 404) return problem("invalid");
+    if (status === 404) return problem("invalid");
     if (status === 429) return problem("tooManyRequests", { retryAfterSeconds });
+    // A 400 is a malformed body (the token's form is checked before the call): an error to quote.
     return problem("error", { reference: correlationId });
   }
   const markets = await activeMarkets();
@@ -52,6 +54,8 @@ export default async function PaymentLinkCheckoutPage({ params, searchParams }: 
         method={typeof query.method === "string" ? query.method : null}
         // One key per page shown: pressing twice, or sending again after a lost answer, starts one attempt.
         initialKey={crypto.randomUUID()}
+        fingerprint={tokenFingerprint(token)}
+        linkChanged={query.link === "changed"}
         validUntil={validUntil}
       />
     </LinkShell>

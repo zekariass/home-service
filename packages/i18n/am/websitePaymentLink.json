@@ -19,5 +19,11 @@
   "problem.attemptNotFound.title": "ይህን ክፍያ እዚህ ማሳየት አንችልም",
   "problem.attemptNotFound.body": "በሌላ ቦታ የተጀመረ ሊሆን ይችላል። የሚከፈለውን ለማየት ወደ ክፍያ ገጹ ይመለሱ።",
   "problem.retry": "እንደገና ሞክር",
-  "problem.backToCheckout": "ወደ ክፍያ ገጹ ተመለስ"
+  "problem.backToCheckout": "ወደ ክፍያ ገጹ ተመለስ",
+  "checkout.changed.title": "ይህ ገጽ ለሌላ የክፍያ ሊንክ ነበር",
+  "checkout.changed.body": "ከዚያ በኋላ በዚህ ብራውዘር ሌላ የክፍያ ሊንክ ከፍተዋል። ምንም አልተላከም። ይህ መጨረሻ የከፈቱት ሊንክ ክፍያ ነው፤ ከመክፈልዎ በፊት ያረጋግጡት።",
+  "problem.expiredPending.title": "ይህ ሊንክ ጊዜው አልፏል",
+  "problem.expiredPending.body": "የመጨረሻው የክፍያ ጥያቄዎ አሁንም በስልክዎ ወይም በክፍያ አቅራቢዎ ዘንድ እየጠበቀ ሊሆን ይችላል። እንደገና ከመክፈልዎ በፊት እዚያ ያረጋግጡ። በኋላ ለመክፈል አዲስ ሊንክ እንዲላክልዎ ይህ ሊንክ ለመጣበት መልዕክት ምላሽ ይስጡ።",
+  "problem.otherLink.title": "ይህ ገጽ ለሌላ የክፍያ ሊንክ ነው",
+  "problem.otherLink.body": "ከዚያ በኋላ በዚህ ብራውዘር ሌላ የክፍያ ሊንክ ከፍተዋል። ይህን ክፍያ ለመከታተል ሊንኩን ከመልዕክትዎ እንደገና ይክፈቱ።"
 }

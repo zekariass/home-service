@@ -15,6 +15,7 @@ vi.mock("next/headers", () => ({ headers: async () => store.headers, cookies: as
 
 const exchange = await import("@/app/pay/[slug]/route");
 const links = await import("@/lib/api/payment-links");
+const { isTokenFingerprint, tokenFingerprint } = await import("@/features/payment-link/token");
 const returned = await import("@/app/pay/return/[attemptId]/route");
 
 const ORIGIN = "https://www.shop.test";
@@ -107,7 +108,9 @@ describe("coming back from the gateway, GET /pay/return/<attemptId>", () => {
     const response = await returned.GET(request(`${path}?gatewayRef=example`, { cookie: `${COOKIE}=${TOKEN}; hs-locale=am` }), params({ attemptId: PAY_IDS.attempt }));
     expect(response.status).toBe(303);
     // The gateway's query is dropped.
-    expect(response.headers.get("location")).toBe(`/pay/am/attempts/${PAY_IDS.attempt}`);
+    // The page names the link by its token's fingerprint, never the token.
+    expect(response.headers.get("location")).toBe(`/pay/am/attempts/${PAY_IDS.attempt}?link=${tokenFingerprint(TOKEN)}`);
+    expect(response.headers.get("location")).not.toContain(TOKEN);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -122,7 +125,7 @@ describe("coming back from the gateway, GET /pay/return/<attemptId>", () => {
   it("still shows the waiting screen when the API does not answer, which reads the attempt as it is", async () => {
     fetch.mockImplementation(async () => json(503, { type: "about:blank", status: 503 }, { "retry-after": "5" })());
     const response = await returned.GET(request(path, { cookie: `${COOKIE}=${TOKEN}` }), params({ attemptId: PAY_IDS.attempt }));
-    expect(response.headers.get("location")).toBe(`/pay/en/attempts/${PAY_IDS.attempt}`);
+    expect(response.headers.get("location")).toBe(`/pay/en/attempts/${PAY_IDS.attempt}?link=${tokenFingerprint(TOKEN)}`);
   });
 
   it("calls nothing without the link's cookie, and refuses an attempt ID that is not one", async () => {
@@ -156,5 +159,17 @@ describe("the payment-link operations (lib/api/payment-links.ts)", () => {
     expect(links.isPaymentLinkToken(`${TOKEN}=`)).toBe(false);
     expect(links.isPaymentLinkToken("a".repeat(42))).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("the token's fingerprint (features/payment-link/token.ts)", () => {
+  it("is short, stable, different for another token, and does not contain the token", () => {
+    const fingerprint = tokenFingerprint(TOKEN);
+    expect(isTokenFingerprint(fingerprint)).toBe(true);
+    expect(fingerprint).toHaveLength(11);
+    expect(tokenFingerprint(TOKEN)).toBe(fingerprint);
+    expect(tokenFingerprint(`${TOKEN.slice(0, -1)}1`)).not.toBe(fingerprint);
+    expect(TOKEN).not.toContain(fingerprint);
+    expect(isTokenFingerprint(TOKEN)).toBe(false);
   });
 });

@@ -2,8 +2,8 @@ import { createTranslator, isLocale } from "@home-service/i18n";
 
 import { LinkProblemView, LinkShell, type LinkProblem } from "@/features/payment-link/LinkViews";
 import { linkAttemptPath, linkCheckoutPath } from "@/features/payment-link/paths";
-import { paymentLinkToken } from "@/features/payment-link/token";
-import { AttemptView } from "@/features/payments/AttemptView";
+import { isTokenFingerprint, paymentLinkToken, tokenFingerprint } from "@/features/payment-link/token";
+import { AttemptUncheckedView, AttemptView } from "@/features/payments/AttemptView";
 import { methodNameOf } from "@/features/payments/model";
 import { requestTime } from "@/features/requests/display";
 import { paymentMethodsOf, type PaymentMethod } from "@/lib/api/billing";
@@ -36,29 +36,42 @@ export default async function PaymentLinkAttemptPage({ params, searchParams }: P
   const [{ slug, attemptId }, query] = await Promise.all([params, searchParams]);
   const locale = isLocale(slug) ? slug : DEFAULT_LOCALE;
   const checkout = linkCheckoutPath(locale);
-  const path = isUuid(attemptId) ? linkAttemptPath(locale, attemptId) : checkout;
+  const pageLink = isTokenFingerprint(query.link) ? query.link : null;
+  const auto = query.auto !== "off";
+  const at = (options: { auto?: boolean } = {}) => linkAttemptPath(locale, attemptId, { link: pageLink, ...options });
+  const path = isUuid(attemptId) ? at() : checkout;
   const problem = (kind: LinkProblem, extra: { retryAfterSeconds?: number | null; reference?: string | null } = {}) => (
     <LinkShell locale={locale} path={path}>
-      <LinkProblemView locale={locale} problem={kind} retryHref={kind === "attemptNotFound" ? checkout : path} {...extra} />
+      <LinkProblemView locale={locale} problem={kind} retryHref={kind === "attemptNotFound" || kind === "otherLink" ? checkout : path} {...extra} />
     </LinkShell>
   );
   if (!isLocale(slug) || !isUuid(attemptId)) return problem("invalid");
   const token = await paymentLinkToken();
   if (token === null) return problem("missing");
+  // This page was opened for another link than the one this browser now keeps (a second link
+  // opened since): never show or follow that link's payment with this link's token.
+  if (pageLink !== null && pageLink !== tokenFingerprint(token)) return problem("otherLink");
   const baseUrl = apiBaseUrl();
   if (baseUrl === null) return problem("error");
   const [result, known] = await Promise.all([getPaymentLinkAttempt({ baseUrl }, token, attemptId), knownMethods()]);
+  const links = { self: at({ auto }), autoOff: at({ auto: false }), autoOn: at() };
   if (!result.ok) {
     const { status, retryAfterSeconds, correlationId } = result.problem;
     if (status === 410) return problem("expired");
     if (status === 404) return problem("attemptNotFound");
-    if (status === 400) return problem("invalid");
-    if (status === 429) return problem("tooManyRequests", { retryAfterSeconds });
+    // A read that failed for a moment does not change the payment: keep waiting and read again.
+    if (status === null || status === 429 || status >= 500) {
+      return (
+        <LinkShell locale={locale} path={path}>
+          <AttemptUncheckedView locale={locale} auto={auto} links={links} retryAfterSeconds={retryAfterSeconds} reference={correlationId} />
+        </LinkShell>
+      );
+    }
+    // A 400 is a malformed body (the token's form is checked before the call): an error to quote.
     return problem("error", { reference: correlationId });
   }
   const payments = createTranslator(locale, "websitePayments");
   const { attempt } = result.data;
-  const auto = query.auto !== "off";
   const now = await requestTime();
   const when = attempt.confirmedAt === undefined ? null : `${instantDateText(locale, attempt.confirmedAt, known.timeZone, DEFAULT_DISPLAY)} · ${instantTimeText(locale, attempt.confirmedAt, known.timeZone, DEFAULT_DISPLAY)}`;
   const paid = result.data.checkoutState === "PAID";
@@ -72,9 +85,7 @@ export default async function PaymentLinkAttemptPage({ params, searchParams }: P
         auto={auto}
         when={when}
         links={{
-          self: auto ? path : `${path}?auto=off`,
-          autoOff: `${path}?auto=off`,
-          autoOn: path,
+          ...links,
           resend: paid ? null : linkCheckoutPath(locale, { method: attempt.method }),
           checkout: paid ? null : checkout,
           done: { href: checkout, label: payments("attempt.seeInvoice") },

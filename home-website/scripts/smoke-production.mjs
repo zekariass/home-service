@@ -36,7 +36,7 @@
 // Usage, after `next build`: node home-website/scripts/smoke-production.mjs
 // Exit status 0 when every check passes, 1 otherwise. Every server is always stopped.
 import { spawn, spawnSync } from "node:child_process";
-import { webcrypto as crypto } from "node:crypto";
+import { createHash, webcrypto as crypto } from "node:crypto";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
@@ -65,6 +65,8 @@ const FAKE_CLIENT_IP = "192.0.2.10";
 const FAKE_GATEWAY_URL = "https://checkout.example.test/pay/fake-session";
 const FAKE_LINK_TOKEN = `pl_smoke_${"Fake0".repeat(8)}`;
 const LINK_COOKIE = "__Secure-hs-pay-link";
+// features/payment-link/token.ts tokenFingerprint: the first 8 bytes of the token's SHA-256.
+const FAKE_LINK_FINGERPRINT = createHash("sha256").update(FAKE_LINK_TOKEN, "utf8").digest().subarray(0, 8).toString("base64url");
 // The most JavaScript, gzipped, the payment-link checkout may load (P1.D3 "minimal JavaScript"):
 // measured at 209 KiB, React and the Next.js runtime plus the shared message catalogue, which every
 // client component of the website imports whole (follow-up: one catalogue per namespace).
@@ -195,7 +197,10 @@ async function startFakeApi() {
         })();
         if (request.method !== "POST" || linkBody.token !== FAKE_LINK_TOKEN) return send(404, { status: 404 });
         if (path === "/api/v1/payment-links/checkout") return send(200, { link: { expiresAt: "2099-01-01T00:00:00Z" }, checkout });
-        if (path === "/api/v1/payment-links/attempts") return send(201, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
+        if (path === "/api/v1/payment-links/attempts") {
+          const shown = linkBody.method === "fake-card" ? { ...attempt, method: "fake-card", customerAction: "REDIRECT", checkoutUrl: FAKE_GATEWAY_URL, phoneNumberMasked: undefined, customerActionExpiresAt: undefined } : attempt;
+          return send(201, { attempt: shown, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
+        }
         if (path === `/api/v1/payment-links/attempts/${FAKE_ATTEMPT_ID}/status` || path === `/api/v1/payment-links/attempts/${FAKE_ATTEMPT_ID}/return`) return send(200, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
       }
       if (path === "/api/v1/auth/sessions/current" && request.method === "DELETE") return (response.writeHead(204), response.end());
@@ -450,7 +455,7 @@ try {
       headers: { Origin: origin, Cookie: linkCookie, "Content-Type": linkBody.headers.get("content-type"), "Content-Length": linkBytes.length },
       body: linkBytes,
     });
-    const linkAttemptPath = `/pay/en/attempts/${FAKE_ATTEMPT_ID}`;
+    const linkAttemptPath = `/pay/en/attempts/${FAKE_ATTEMPT_ID}?link=${FAKE_LINK_FINGERPRINT}`;
     check(linkPaid.status === 303 && linkPaid.headers.location === linkAttemptPath, `the link's pay form posted without JavaScript starts the payment and shows the waiting screen (${linkPaid.status} ${linkPaid.headers.location})`);
     const linkStart = api.calls.findLast((call) => call.method === "POST" && call.path === "/api/v1/payment-links/attempts");
     const linkStartBody = linkStart === undefined ? {} : JSON.parse(linkStart.body || "{}");
@@ -458,6 +463,38 @@ try {
     const linkWaiting = await fetch(`${origin}${linkAttemptPath}`, { headers: { Cookie: linkCookie } });
     const linkWaitingHtml = await linkWaiting.text();
     check(linkWaiting.status === 200 && linkWaitingHtml.includes('<noscript><meta http-equiv="refresh" content="5"></noscript>') && /role="status" aria-live="polite"/.test(linkWaitingHtml) && !streamed(linkWaitingHtml), `the link's waiting screen arrives complete, is announced and refreshes itself without JavaScript (${linkWaiting.status})`);
+    check(linkFields?.some(([name, value]) => name === "link" && value === FAKE_LINK_FINGERPRINT) === true, "the link's pay form names the link by its token's fingerprint, never the token");
+    // The same form, posted from a page that was for another link of this browser.
+    const startsBefore = api.calls.filter((call) => call.path === "/api/v1/payment-links/attempts").length;
+    const otherForm = new FormData();
+    for (const [name, value] of linkFields ?? []) otherForm.append(name, name === "link" ? "fp_OTHERxx1" : value);
+    otherForm.append("method", "fake-wallet");
+    otherForm.append("phone", "0900 000 019");
+    const otherBody = new Response(otherForm);
+    const otherBytes = Buffer.from(await otherBody.arrayBuffer());
+    const other = await rawRequest(origin, {
+      method: "POST",
+      path: "/pay/en/checkout",
+      headers: { Origin: origin, Cookie: linkCookie, "Content-Type": otherBody.headers.get("content-type"), "Content-Length": otherBytes.length },
+      body: otherBytes,
+    });
+    check(
+      other.status === 303 && other.headers.location === "/pay/en/checkout?link=changed" && api.calls.filter((call) => call.path === "/api/v1/payment-links/attempts").length === startsBefore,
+      `a post from a page for another link of this browser pays nothing and shows the current link's checkout (${other.status} ${other.headers.location})`,
+    );
+    // A card (REDIRECT) post without JavaScript stays on this website (CSP form-action 'self').
+    const linkCardForm = new FormData();
+    for (const [name, value] of linkFields ?? []) linkCardForm.append(name, name === "idempotencyKey" ? crypto.randomUUID() : value);
+    linkCardForm.append("method", "fake-card");
+    const linkCardBody = new Response(linkCardForm);
+    const linkCardBytes = Buffer.from(await linkCardBody.arrayBuffer());
+    const linkCard = await rawRequest(origin, {
+      method: "POST",
+      path: "/pay/en/checkout",
+      headers: { Origin: origin, Cookie: linkCookie, "Content-Type": linkCardBody.headers.get("content-type"), "Content-Length": linkCardBytes.length },
+      body: linkCardBytes,
+    });
+    check(linkCard.status === 303 && linkCard.headers.location === linkAttemptPath, `a card payment through the link posted without JavaScript ends on this website's waiting screen, never a cross-origin Location (${linkCard.status} ${linkCard.headers.location})`);
     const back = await rawRequest(origin, { path: `/pay/return/${FAKE_ATTEMPT_ID}?gatewayRef=fake`, headers: { Cookie: linkCookie } });
     const returnCall = api.calls.findLast((call) => call.path === `/api/v1/payment-links/attempts/${FAKE_ATTEMPT_ID}/return`);
     check(back.status === 303 && back.headers.location === linkAttemptPath && JSON.parse(returnCall?.body || "{}").token === FAKE_LINK_TOKEN, `coming back from the gateway records the return and shows the waiting screen (${back.status} ${back.headers.location})`);

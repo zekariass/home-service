@@ -19,5 +19,11 @@
   "problem.attemptNotFound.title",
   "problem.attemptNotFound.body",
   "problem.retry",
-  "problem.backToCheckout"
+  "problem.backToCheckout",
+  "checkout.changed.title",
+  "checkout.changed.body",
+  "problem.expiredPending.title",
+  "problem.expiredPending.body",
+  "problem.otherLink.title",
+  "problem.otherLink.body"
 ]

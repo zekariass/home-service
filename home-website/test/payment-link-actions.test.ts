@@ -31,6 +31,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const { startLinkPayment } = await import("@/features/payment-link/actions");
+const { tokenFingerprint } = await import("@/features/payment-link/token");
 const { IDLE_PAY_FORM } = await import("@/features/payments/model");
 const { CrossOriginActionError } = await import("@/lib/security/server-action");
 
@@ -42,11 +43,13 @@ const GATEWAY = "https://checkout.example.test/pay/example-session-secret";
 const SERVICE_KEY = "test-website-service-key-not-a-secret-00001";
 const URN = (name: string) => `urn:home-service:problem:${name}`;
 const checkoutPage = "/pay/en/checkout";
-const attemptPage = `/pay/en/attempts/${PAY_IDS.attempt}`;
+const FINGERPRINT = tokenFingerprint(TOKEN);
+const attemptPage = `/pay/en/attempts/${PAY_IDS.attempt}?link=${FINGERPRINT}`;
 
 const values = {
   locale: "en",
   market: "ET",
+  link: FINGERPRINT,
   method: "fake-wallet",
   phone: PHONE,
   expectedAmount: "8370.00",
@@ -123,10 +126,10 @@ describe("paying through a payment link", () => {
     expect(sent().headers.get("x-client-ip")).toBe("192.0.2.10");
   });
 
-  it("goes to the gateway's https page for a redirect method", async () => {
+  it("shows this website's waiting screen for a redirect method too, never a redirect to the gateway (CSP form-action 'self')", async () => {
     const redirectAttempt = { ...attempt, method: "fake-card", customerAction: "REDIRECT", checkoutUrl: GATEWAY, phoneNumberMasked: undefined };
     store.fetch.mockImplementation(async () => json(201, { attempt: redirectAttempt, checkoutState: "IN_PROGRESS" })());
-    expect(await redirectOf(startLinkPayment(IDLE_PAY_FORM, form({ ...values, method: "fake-card" })))).toBe(GATEWAY);
+    expect(await redirectOf(startLinkPayment(IDLE_PAY_FORM, form({ ...values, method: "fake-card" })))).toBe(attemptPage);
     expect(sent().body).not.toHaveProperty("phoneNumber");
   });
 
@@ -142,6 +145,37 @@ describe("paying through a payment link", () => {
   ])("shows the checkout, which says why, when the link is %s", async (_name, answer) => {
     store.fetch.mockImplementation(async () => answer());
     expect(await redirectOf(startLinkPayment(IDLE_PAY_FORM, form(values)))).toBe(checkoutPage);
+  });
+
+  it.each([
+    ["for another link of this browser", { link: tokenFingerprint("pl_OTHERotherOTHERotherOTHERotherOTHERother000") }],
+    ["without the link's fingerprint", { link: "" }],
+  ])("never pays from a page %s: shows the current link's checkout, calling nothing", async (_name, change) => {
+    expect(await redirectOf(startLinkPayment(IDLE_PAY_FORM, form({ ...values, ...change })))).toBe("/pay/en/checkout?link=changed");
+    expect(store.fetch).not.toHaveBeenCalled();
+  });
+
+  it("says a payment may already be pending when the link expired after a lost answer", async () => {
+    store.fetch.mockImplementationOnce(async () => connectionReset()());
+    const lost = await startLinkPayment(IDLE_PAY_FORM, form(values));
+    expect(lost).toMatchObject({ error: "unknownOutcome", uncertain: true, idempotencyKey: KEY });
+    store.fetch.mockImplementationOnce(async () => json(410, { type: URN("payment-link-expired") })());
+    expect(await redirectOf(startLinkPayment(lost, form(values)))).toBe("/pay/en/checkout?link=expiredPending");
+    // The same after a post without JavaScript, from the locked form's hidden field.
+    store.fetch.mockImplementationOnce(async () => json(410, { type: URN("payment-link-expired") })());
+    expect(await redirectOf(startLinkPayment(IDLE_PAY_FORM, form({ ...values, uncertain: "1" })))).toBe("/pay/en/checkout?link=expiredPending");
+  });
+
+  it("reads a 400 (a malformed body) as an error with its reference, not as a link that isn't valid", async () => {
+    store.fetch.mockImplementation(async () => json(400, { type: "about:blank" }, { "x-correlation-id": "0b7c2d3e-example-correlation" })());
+    expect(await startLinkPayment(IDLE_PAY_FORM, form(values))).toMatchObject({ error: "generic", locked: false });
+  });
+
+  it("keeps the same locked request and key when the retry after a lost answer gets 429", async () => {
+    store.fetch.mockImplementationOnce(async () => connectionReset()());
+    const lost = await startLinkPayment(IDLE_PAY_FORM, form(values));
+    store.fetch.mockImplementationOnce(async () => json(429, { type: URN("rate-limited") }, { "retry-after": "60" })());
+    expect(await startLinkPayment(lost, form(values))).toMatchObject({ error: "tooManyRequests", locked: true, uncertain: true, idempotencyKey: KEY });
   });
 
   it("reads the checkout again with a notice when the amount changed", async () => {

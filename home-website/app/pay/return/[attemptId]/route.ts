@@ -1,7 +1,7 @@
 import { type NextRequest } from "next/server";
 
 import { linkAttemptPath, linkCheckoutPath } from "@/features/payment-link/paths";
-import { PAYMENT_LINK_COOKIE } from "@/features/payment-link/token";
+import { PAYMENT_LINK_COOKIE, tokenFingerprint } from "@/features/payment-link/token";
 import { apiBaseUrl } from "@/lib/api/config";
 import { isUuid } from "@/lib/api/ids";
 import { isPaymentLinkToken, recordPaymentLinkAttemptReturn } from "@/lib/api/payment-links";
@@ -28,5 +28,5 @@ export async function GET(request: NextRequest, { params }: RouteContext<"/pay/r
   const baseUrl = apiBaseUrl();
   // Whatever the answer, the waiting screen reads the attempt as it is now.
   if (isPaymentLinkToken(token) && baseUrl !== null) await recordPaymentLinkAttemptReturn({ baseUrl }, token, attemptId);
-  return seeOther(linkAttemptPath(locale, attemptId));
+  return seeOther(linkAttemptPath(locale, attemptId, { link: isPaymentLinkToken(token) ? tokenFingerprint(token) : null }));
 }
