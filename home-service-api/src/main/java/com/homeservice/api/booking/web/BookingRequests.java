@@ -45,8 +45,17 @@ final class BookingRequests {
 	record FormAnswersChange(@NotNull @Min(1) Integer formVersion, @Nullable ObjectNode set,
 			@Nullable List<String> remove) {
 
+		/**
+		 * The change; a question in both {@code set} and {@code remove}, or a {@code null} in
+		 * {@code remove}, is a 400.
+		 */
 		AnswersChange toChange() {
-			return new AnswersChange(this.formVersion, this.set, (this.remove != null) ? this.remove : List.of());
+			List<String> removed = (this.remove != null) ? this.remove : List.of();
+			if (removed.stream().anyMatch(java.util.Objects::isNull)
+					|| (this.set != null && removed.stream().anyMatch(this.set::has))) {
+				throw new InvalidAnswersChangeException();
+			}
+			return new AnswersChange(this.formVersion, this.set, removed);
 		}
 
 	}
@@ -90,6 +99,37 @@ final class BookingRequests {
 							: null,
 					(this.customerNotes != null) ? new RequestChanges.Replacement<>(this.customerNotes.orElse(null))
 							: null);
+		}
+
+	}
+
+	/**
+	 * AdminRequestChanges: RequestChanges with the staff reason, and a recipient that can also be a
+	 * customer account (AdminRecipient).
+	 */
+	record AdminRequestChangesInput(@NotNull @Min(0) Long lockVersion, @Nullable @Size(min = 1, max = 500) String reason,
+			@Nullable String variantCode, @Nullable ServiceModel model, @Nullable @Valid FormAnswersChange form,
+			@Nullable @Valid ServiceAddressInput serviceAddress, @Nullable @Valid ScheduleBody preferredSchedule,
+			@Nullable Optional<RecipientBodies.@Valid AdminView> recipient,
+			@Nullable Optional<@Size(max = 1000) String> customerNotes) {
+
+		RequestChanges toChanges() {
+			return new RequestChanges(this.lockVersion, this.variantCode, this.model,
+					(this.form != null) ? this.form.toChange() : null,
+					(this.serviceAddress != null) ? this.serviceAddress.values() : null,
+					(this.preferredSchedule != null) ? rule(this.preferredSchedule, "/preferredSchedule") : null,
+					(this.recipient != null)
+							? new RequestChanges.Replacement<>(this.recipient.map(RecipientBodies.AdminView::toRecipient)
+								.orElse(null))
+							: null,
+					(this.customerNotes != null) ? new RequestChanges.Replacement<>(this.customerNotes.orElse(null))
+							: null);
+		}
+
+		/** Without the details, which can be personal data. */
+		@Override
+		public String toString() {
+			return "AdminRequestChangesInput[lockVersion=" + this.lockVersion + "]";
 		}
 
 	}

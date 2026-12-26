@@ -262,6 +262,174 @@ class BookingContractIntegrationTest {
 	}
 
 	@Test
+	void theOnBehalfOperationsAnswerAsTheContractSays() {
+		String requestId = submittedRequest(this.service.code(), BookingTestAccess.ANSWERS);
+		String admin = "/api/v1/admin/requests/" + requestId;
+		String path = "/api/v1/admin/requests/{requestId}";
+		Map<String, Object> request = call(HttpMethod.GET, admin, path, null, "ET", this.staff, 200);
+		Object lockVersion = request.get("lockVersion");
+
+		// updateAdminRequest
+		call(HttpMethod.PATCH, admin, path, body("lockVersion", lockVersion, "customerNotes", "Fake note"), "ET",
+				this.staff, 400);
+		String viewer = this.identity.staffToken(this.identity.staffUser("test-booking-viewer-" + UuidV7.next(),
+				List.of("ET"), "booking.view-requests"), NOW);
+		Map<String, Object> noted = body("lockVersion", lockVersion, "reason", "Customer called with a note",
+				"customerNotes", "Fake note: ring twice", "recipient", null);
+		call(HttpMethod.PATCH, admin, path, noted, "ET", viewer, 403);
+		call(HttpMethod.PATCH, admin, path, noted, null, this.customer, 403);
+		call(HttpMethod.PATCH, admin, path, noted, null, this.staff, 400);
+		Map<String, Object> account = call(HttpMethod.PATCH, admin, path, body("lockVersion", lockVersion, "reason",
+				"Fake reason", "recipient", body("type", "CUSTOMER", "customerId", UuidV7.next().toString())), "ET",
+				this.staff, 422);
+		assertThat(account.get("errors")).isEqualTo(List.of(body("pointer", "/recipient/type", "code", "not_supported")));
+		Map<String, Object> changed = call(HttpMethod.PATCH, admin, path, noted, "ET", this.staff, 200);
+		assertThat(changed.get("customerNotes")).isEqualTo("Fake note: ring twice");
+		assertThat(changed).doesNotContainKey("recipient");
+		assertThat(changed.get("status")).isEqualTo("SUBMITTED");
+		call(HttpMethod.PATCH, admin, path, noted, "ET", this.staff, 409);
+		call(HttpMethod.PATCH, "/api/v1/admin/requests/" + UUID.randomUUID(), path, noted, "ET", this.staff, 404);
+
+		// submitRequestOnBehalf: the customer's own request is not staff's to submit.
+		String submission = "/api/v1/admin/requests/{requestId}/submission";
+		call(HttpMethod.POST, admin + "/submission", submission, body("lockVersion", changed.get("lockVersion")), "ET",
+				this.staff, 409);
+		UUID started = MarketScope.call(ETHIOPIA, () -> BookingTestAccess.staffStartedDraft(this.context,
+				this.service.code(), UuidV7.next(), UuidV7.next(), true));
+		Map<String, Object> draft = call(HttpMethod.GET, "/api/v1/admin/requests/" + started, path, null, "ET",
+				this.staff, 200);
+		assertThat(draft.get("source")).isEqualTo("PHONE");
+		Map<String, Object> submitted = call(HttpMethod.POST, "/api/v1/admin/requests/" + started + "/submission",
+				submission, body("lockVersion", draft.get("lockVersion")), "ET", this.staff, 200);
+		assertThat(submitted.get("status")).isEqualTo("SUBMITTED");
+		assertThat(submitted.get("createdByStaffId")).isNotNull();
+
+		// withdrawRequestOnBehalf
+		String withdrawal = "/api/v1/admin/requests/{requestId}/withdrawal";
+		call(HttpMethod.POST, admin + "/withdrawal", withdrawal,
+				body("lockVersion", changed.get("lockVersion"), "reason", "Fake\u0000reason"), "ET", this.staff, 400);
+		call(HttpMethod.POST, admin + "/withdrawal", withdrawal,
+				body("lockVersion", changed.get("lockVersion"), "reason", "Fake reason"), "ET", viewer, 403);
+		Map<String, Object> withdrawn = call(HttpMethod.POST, admin + "/withdrawal", withdrawal,
+				body("lockVersion", changed.get("lockVersion"), "reason", "The customer called: no longer needed"),
+				"ET", this.staff, 200);
+		assertThat(withdrawn.get("status")).isEqualTo("WITHDRAWN");
+		call(HttpMethod.POST, admin + "/withdrawal", withdrawal,
+				body("lockVersion", withdrawn.get("lockVersion"), "reason", "Fake reason"), "ET", this.staff, 409);
+		call(HttpMethod.POST, "/api/v1/admin/requests/" + UUID.randomUUID() + "/withdrawal", withdrawal,
+				body("lockVersion", 0, "reason", "Fake reason"), "ET", this.staff, 404);
+		Map<String, Object> mine = call(HttpMethod.GET, "/api/v1/requests/" + requestId, "/api/v1/requests/{requestId}",
+				null, null, this.customer, 200);
+		assertThat(mine.get("status")).isEqualTo("WITHDRAWN");
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void aStaffChangeOfSafeguardingAnswersAnswersAsTheContractSays() {
+		BookingTestAccess.Service guarded = BookingTestAccess.publishSafeguardedService(this.context);
+		try {
+			String requestId = submittedRequest(guarded.code(), BookingTestAccess.ANSWERS_WITH_HOUSEHOLD);
+			String admin = "/api/v1/admin/requests/" + requestId;
+			String path = "/api/v1/admin/requests/{requestId}";
+			Map<String, Object> request = call(HttpMethod.GET, admin, path, null, "ET", this.staff, 200);
+			String question = BookingTestAccess.PROTECTED_QUESTION;
+
+			Map<String, Object> refused = call(HttpMethod.PATCH, admin, path, body("lockVersion",
+					request.get("lockVersion"), "reason", "Fake reason", "form",
+					body("formVersion", 1, "set", body(question, 4))), "ET", this.staff, 403);
+			Map<String, Object> removing = call(HttpMethod.PATCH, admin, path, body("lockVersion",
+					request.get("lockVersion"), "reason", "Fake reason", "form",
+					body("formVersion", 1, "remove", List.of(question))), "ET", this.staff, 403);
+			assertThat(removing.get("detail")).isEqualTo(refused.get("detail"));
+
+			Map<String, Object> changed = call(HttpMethod.PATCH, admin, path, body("lockVersion",
+					request.get("lockVersion"), "reason", "Customer called about the bedrooms", "form",
+					body("formVersion", 1, "set", body("bedrooms", 4))), "ET", this.staff, 200);
+			Map<String, Object> form = (Map<String, Object>) changed.get("form");
+			assertThat((Map<String, Object>) form.get("answers")).doesNotContainKey(question)
+				.containsEntry("bedrooms", 4);
+			assertThat(form.get("withheldQuestions")).isEqualTo(List.of(question));
+		}
+		finally {
+			guarded.deleteCreated();
+		}
+	}
+
+	@Test
+	void everySafeguardingRefusalOfAStaffChangeIsTheSame403() {
+		// household_size is protected; pet_details (protected) shows only if has_pets is true, and
+		// hours shows only if duration (protected) is "hours".
+		String[] marked = { "pet_details", "duration", BookingTestAccess.PROTECTED_QUESTION };
+		BookingTestAccess.Service guarded = BookingTestAccess.publishServiceProtecting(this.context, marked);
+		try {
+			int second = guarded.publishFormVersion(marked);
+			String requestId = submittedRequest(guarded.code(), BookingTestAccess.ANSWERS_WITH_HOUSEHOLD);
+			String admin = "/api/v1/admin/requests/" + requestId;
+			String path = "/api/v1/admin/requests/{requestId}";
+			Object lockVersion = call(HttpMethod.GET, admin, path, null, "ET", this.staff, 200).get("lockVersion");
+			List<Map<String, Object>> changes = List.of(
+					body("formVersion", 1, "set", body(BookingTestAccess.PROTECTED_QUESTION, 4)),
+					body("formVersion", 1, "remove", List.of(BookingTestAccess.PROTECTED_QUESTION)),
+					body("formVersion", 1, "set", body("has_pets", true)),
+					body("formVersion", 1, "set", body("hours", 5)),
+					body("formVersion", second, "set", body("bedrooms", 3)));
+
+			List<Map<String, Object>> refusals = new java.util.ArrayList<>();
+			List<java.util.Set<String>> headers = new java.util.ArrayList<>();
+			for (Map<String, Object> change : changes) {
+				IdentityApi.Answer answer = this.api.exchange(HttpMethod.PATCH, admin,
+						body("lockVersion", lockVersion, "reason", "Fake reason", "form", change), "ET", this.staff);
+				assertThat(answer.status()).as(answer.body()).isEqualTo(403);
+				Map<String, Object> problem = new LinkedHashMap<>(answer.json());
+				problem.remove("correlationId");
+				refusals.add(problem);
+				headers.add(answer.headers().headerNames().stream().map(name -> name.toLowerCase(java.util.Locale.ROOT)).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new)));
+			}
+			assertThat(refusals).allSatisfy(problem -> assertThat(problem).isEqualTo(refusals.get(0)));
+			assertThat(headers).allSatisfy(names -> assertThat(names).isEqualTo(headers.get(0)));
+			call(HttpMethod.PATCH, admin, path, body("lockVersion", lockVersion, "reason", "Fake reason", "form",
+					body("formVersion", 1, "set", body(BookingTestAccess.PROTECTED_QUESTION, 4))), "ET", this.staff,
+					403);
+		}
+		finally {
+			guarded.deleteCreated();
+		}
+	}
+
+	@Test
+	void malformedChangesAndReasonsAnswerAsTheContractSays() {
+		String requestId = submittedRequest(this.service.code(), BookingTestAccess.ANSWERS);
+		String admin = "/api/v1/admin/requests/" + requestId;
+		String path = "/api/v1/admin/requests/{requestId}";
+		Object lockVersion = call(HttpMethod.GET, admin, path, null, "ET", this.staff, 200).get("lockVersion");
+		java.util.List<Object> withNull = new java.util.ArrayList<>();
+		withNull.add(null);
+
+		call(HttpMethod.PATCH, admin, path, body("lockVersion", lockVersion, "reason", "Fake reason", "form",
+				body("formVersion", 1, "set", body("bedrooms", 4), "remove", List.of("bedrooms"))), "ET", this.staff,
+				400);
+		call(HttpMethod.PATCH, admin, path, body("lockVersion", lockVersion, "reason", "Fake reason", "form",
+				body("formVersion", 1, "remove", withNull)), "ET", this.staff, 400);
+		Map<String, Object> blank = call(HttpMethod.PATCH, admin, path,
+				body("lockVersion", lockVersion, "reason", "   ", "customerNotes", "Fake note"), "ET", this.staff, 422);
+		assertThat(blank.get("errors")).isEqualTo(List.of(body("pointer", "/reason", "code", "invalid")));
+		Map<String, Object> nul = call(HttpMethod.PATCH, admin, path, body("lockVersion", lockVersion, "reason",
+				"Fake reason", "form", body("formVersion", 1, "set", body("access_notes", "Fake\u0000note"))), "ET",
+				this.staff, 422);
+		assertThat(nul.get("errors")).isEqualTo(List.of(body("pointer", "/form/set/access_notes", "code", "invalid")));
+		call(HttpMethod.POST, admin + "/withdrawal", "/api/v1/admin/requests/{requestId}/withdrawal",
+				body("lockVersion", lockVersion, "reason", "   "), "ET", this.staff, 400);
+		Map<String, Object> input = requestInput();
+		Map<String, String> values = new LinkedHashMap<>(BookingTestAccess.address());
+		values.put("landmark", "Fake\u0000landmark");
+		input.put("serviceAddress", body("values", values));
+		Map<String, Object> created = call(HttpMethod.POST, "/api/v1/requests", "/api/v1/requests", input, null,
+				this.customer, 422);
+		assertThat(created.get("errors"))
+			.isEqualTo(List.of(body("pointer", "/serviceAddress/values/landmark", "code", "invalid")));
+	}
+
+	@Test
 	void theDocumentedExamplesMatchTheirSchemas() {
 		for (String operation : this.contract.operations()) {
 			if (!operation.contains("/api/v1/requests") && !operation.contains("/api/v1/offers")

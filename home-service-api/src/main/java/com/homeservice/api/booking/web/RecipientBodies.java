@@ -76,11 +76,19 @@ final class RecipientBodies {
 			};
 		}
 
+		/** The recipient a staff change gives (AdminRequestChanges). */
+		static Recipient toRecipient(AdminView view) {
+			return switch (view) {
+				case Account account -> new Recipient.Account(account.customerId());
+				case Contact contact -> contact.toRecipient();
+			};
+		}
+
 	}
 
 	/** A customer account (RecipientCustomer). */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	record Account(String type, UUID customerId) implements AdminView {
+	record Account(@NotNull String type, @NotNull UUID customerId) implements AdminView {
 
 	}
 

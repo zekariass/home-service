@@ -146,6 +146,11 @@ final class BookingFixtures {
 		return publishService(safeguardedForm(), PRICE_BOOK);
 	}
 
+	/** As {@link #publishService()}, with this form (for example {@link #formProtecting}). */
+	BookingFixtures publishService(JsonNode form) {
+		return publishService(form, PRICE_BOOK);
+	}
+
 	private BookingFixtures publishService(JsonNode form, String priceBook) {
 		inEthiopia(() -> this.catalogue.createService(new NewService(this.serviceCode, "cleaning", "standard",
 				Set.of(ServiceModel.ONE_TIME_VISIT), 99, true, TEXTS), MAKER.actor()));
@@ -286,8 +291,20 @@ final class BookingFixtures {
 		this.jdbc.sql("""
 				DELETE FROM offers WHERE request_id IN (SELECT id FROM service_requests WHERE service_code = :service)
 				""").params(service).update();
+		this.jdbc.sql("""
+				DELETE FROM request_staff_notes WHERE request_id IN
+				  (SELECT id FROM service_requests WHERE service_code = :service)
+				""").params(service).update();
 		this.jdbc.sql("DELETE FROM service_requests WHERE service_code = :service").params(service).update();
 		this.jdbc.sql("DELETE FROM services WHERE code = :service").params(service).update();
+	}
+
+	/** Publishes another version of the service's form; returns its number. */
+	int publishFormVersion(JsonNode form) {
+		return inEthiopia(() -> {
+			ServiceFormView draft = this.forms.createDraft(this.serviceCode, form, "Test form", MAKER);
+			return this.forms.publish(this.serviceCode, draft.versionId(), null, MAKER);
+		}).number();
 	}
 
 	static JsonNode json(String text) {
@@ -296,9 +313,15 @@ final class BookingFixtures {
 
 	/** The seed form with {@code household_size} marked {@code child_or_elderly}. */
 	static JsonNode safeguardedForm() {
+		return formProtecting(PROTECTED_QUESTION);
+	}
+
+	/** The seed form with these questions marked {@code child_or_elderly}. */
+	static JsonNode formProtecting(String... questions) {
+		Set<String> marked = Set.of(questions);
 		JsonNode form = seedForm();
 		for (JsonNode question : form.get("questions")) {
-			if (PROTECTED_QUESTION.equals(question.get("id").asString())) {
+			if (marked.contains(question.get("id").asString())) {
 				((ObjectNode) question).put("sensitivity", "child_or_elderly");
 			}
 		}

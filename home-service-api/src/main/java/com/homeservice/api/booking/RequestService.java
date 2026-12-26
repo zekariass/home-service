@@ -18,12 +18,16 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.homeservice.api.administration.AuditLog;
+import com.homeservice.api.administration.AuditRecord;
 import com.homeservice.api.booking.persistence.OfferEntity;
 import com.homeservice.api.booking.persistence.OfferRepository;
 import com.homeservice.api.booking.persistence.OfferVersionRepository;
 import com.homeservice.api.booking.persistence.OffsetPage;
 import com.homeservice.api.booking.persistence.RequestEntity;
 import com.homeservice.api.booking.persistence.RequestRepository;
+import com.homeservice.api.booking.persistence.RequestStaffNoteEntity;
+import com.homeservice.api.booking.persistence.RequestStaffNoteRepository;
 import com.homeservice.api.catalogue.CatalogueService;
 import com.homeservice.api.catalogue.ServiceFormNotFoundException;
 import com.homeservice.api.catalogue.ServiceForms;
@@ -37,6 +41,7 @@ import com.homeservice.api.catalogue.forms.FormValidation;
 import com.homeservice.api.markets.BusinessCalendarService;
 import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.scheduling.agreement.ScheduleRule;
+import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.reference.ReferenceCodeFormat;
 import com.homeservice.api.shared.reference.ReferenceCodeGenerator;
 import com.homeservice.api.shared.statemachine.Actor;
@@ -62,6 +67,19 @@ public class RequestService {
 	static final Set<RequestStatus> QUEUE = Set.of(RequestStatus.SUBMITTED, RequestStatus.UNDER_REVIEW,
 			RequestStatus.CLARIFICATION_REQUIRED, RequestStatus.OFFERED);
 
+	/** The statuses in which staff may change a request's details (contract {@code updateAdminRequest}). */
+	static final Set<RequestStatus> STAFF_MAY_CHANGE = Set.of(RequestStatus.DRAFT, RequestStatus.SUBMITTED,
+			RequestStatus.UNDER_REVIEW, RequestStatus.CLARIFICATION_REQUIRED);
+
+	/** Audit action: staff changed a request's details on the customer's behalf. */
+	static final String CHANGED_ON_BEHALF_ACTION = "booking.request.changed-on-behalf";
+
+	/** Audit action: staff submitted a request they started on the customer's behalf. */
+	static final String SUBMITTED_ON_BEHALF_ACTION = "booking.request.submitted-on-behalf";
+
+	/** Audit action: staff withdrew a request at the customer's wish. */
+	static final String WITHDRAWN_ON_BEHALF_ACTION = "booking.request.withdrawn-on-behalf";
+
 	private final RequestRepository requests;
 
 	private final OfferRepository offers;
@@ -86,12 +104,17 @@ public class RequestService {
 
 	private final ReferenceCodeGenerator references;
 
+	private final AuditLog audit;
+
+	private final RequestStaffNoteRepository staffNotes;
+
 	private final Clock clock;
 
 	RequestService(RequestRepository requests, OfferRepository offers, OfferVersionRepository versions,
 			CatalogueService catalogue, ServiceForms forms, ServiceLocationCheck locations, MarketService markets,
 			BusinessCalendarService calendar, BookingProperties properties, BookingWorkflow workflow,
-			Safeguarding safeguarding, ReferenceCodeGenerator references, Clock clock) {
+			Safeguarding safeguarding, ReferenceCodeGenerator references, AuditLog audit, RequestStaffNoteRepository staffNotes,
+			Clock clock) {
 		this.requests = requests;
 		this.offers = offers;
 		this.versions = versions;
@@ -104,6 +127,8 @@ public class RequestService {
 		this.workflow = workflow;
 		this.safeguarding = safeguarding;
 		this.references = references;
+		this.audit = audit;
+		this.staffNotes = staffNotes;
 		this.clock = clock;
 	}
 
@@ -133,6 +158,10 @@ public class RequestService {
 					(details.form() != null) ? details.form().formVersion() : null, "/form/formVersion", errors);
 		}
 		checkNotes(details.customerNotes(), errors);
+		NulCharacters.checkAnswers((details.form() != null) ? details.form().answers() : null, "/form/answers",
+				errors);
+		NulCharacters.checkAddress(details.serviceAddress(), "/serviceAddress/values", errors);
+		NulCharacters.checkRecipient(details.recipient(), "/recipient", errors);
 		throwIfAny(errors);
 		String reference = this.references
 			.next(REFERENCE_FORMAT, code -> this.requests.existsByReference(code.value()))
@@ -181,7 +210,7 @@ public class RequestService {
 			throw new BookingStateConflictException("The request cannot be changed in its current status.",
 					"status " + request.getStatus());
 		}
-		change(request, changes);
+		change(request, changes, new ArrayList<>());
 		this.requests.saveAndFlush(request);
 		return view(request, null);
 	}
@@ -196,7 +225,7 @@ public class RequestService {
 		if (request.getStatus() != RequestStatus.DRAFT) {
 			throw new BookingStateConflictException("Only a draft can be submitted.", "status " + request.getStatus());
 		}
-		checkComplete(request);
+		checkComplete(request, Checks.ALL, Set.of());
 		Instant now = this.clock.instant();
 		request.submitted(now, this.calendar.businessDeadline(market().quoteSla()));
 		transition(request, RequestEvent.SUBMIT, Actor.customer(customerId.toString()),
@@ -290,6 +319,208 @@ public class RequestService {
 		return view(request, staff);
 	}
 
+	// Staff on the customer's behalf (assisted journeys, Design §6.2)
+
+	/**
+	 * Staff record what the customer said, for example on the phone (contract
+	 * {@code updateAdminRequest}): the fields sent change, the others are kept, and answers change
+	 * one by one. A submitted request stays complete: what the change touches is checked again as
+	 * at submission, and a new address has its coverage zone resolved again. Changing a request
+	 * never changes an offer version, which has its own copy of the terms.
+	 * <p>
+	 * Every change is recorded in the AuditLog ({@value #CHANGED_ON_BEHALF_ACTION}) with the names
+	 * of the fields and questions it changed, never their values. The reason, often the customer's
+	 * own words, is kept as an erasable staff note on the request ({@code request_staff_notes});
+	 * the audit entry only says that one was given, with the note's ID.
+	 * <p>
+	 * OPEN-QUESTION (P1.A1b, Q-A1b-1, https://github.com/zekariass/home-service/issues/72): the
+	 * design does not say how staff confirm that a caller is the customer, or whether the customer
+	 * confirms a change staff recorded for them. Placeholder: no verification step; the staff user
+	 * is the recorded actor, and a change reaches the customer's commercial terms only as a revised
+	 * offer they accept themselves. OPEN-QUESTION (P1.A1b, Q-A1b-2, same issue): whether the
+	 * customer is told that staff changed their request. Placeholder: a change publishes no event.
+	 * @param reason why staff changed it; required once the request is submitted
+	 * @throws RequestNotFoundException if the market has no request with this ID
+	 * @throws OptimisticLockingFailureException if {@code lockVersion} is not the current one
+	 * @throws BookingStateConflictException if the request is past review (OFFERED or later)
+	 * @throws StaffReasonRequiredException if the request is submitted and no reason is given
+	 * @throws SafeguardingAccessDeniedException if the change touches safeguarding answers and
+	 * staff lack the permission (contract FormAnswersChange, Q18; see
+	 * {@link Safeguarding#requireMayChange})
+	 * @throws InvalidBookingInputException with every problem found
+	 */
+	@Transactional
+	public RequestView updateForStaff(StaffAccess staff, UUID requestId, RequestChanges changes,
+			@Nullable String reason) {
+		RequestEntity request = lockForStaff(requestId, changes.lockVersion());
+		RequestStatus status = request.getStatus();
+		if (!STAFF_MAY_CHANGE.contains(status)) {
+			throw new BookingStateConflictException("The request cannot be changed in its current status.",
+					"status " + status);
+		}
+		if (status != RequestStatus.DRAFT && reason == null) {
+			throw new StaffReasonRequiredException();
+		}
+		AnswersChange form = changes.form();
+		if (form != null) {
+			this.safeguarding.requireMayChange(staff, request.getServiceCode(), request.getFormNumber(), form);
+		}
+		List<InputError> errors = new ArrayList<>();
+		if (reason != null && (NulCharacters.in(reason) || reason.isBlank())) {
+			errors.add(new InputError("/reason", "invalid"));
+		}
+		if (form != null && namesUnknown(request.getServiceCode(), form)) {
+			// Refused before anything is applied, so the stored answers never hold more keys than
+			// the form has questions (Safeguarding#namesUnknown).
+			errors.add(new InputError("/form", "unknown_question"));
+		}
+		if (changes.recipient() != null && changes.recipient().value() instanceof Recipient.Account) {
+			// OPEN-QUESTION (P1.A1b, Q-A1b-3, https://github.com/zekariass/home-service/issues/72):
+			// a recipient with their own account must be a customer of the market, and no module
+			// publishes a way to check that an account exists. Placeholder: refused.
+			errors.add(new InputError("/recipient/type", "not_supported"));
+		}
+		change(request, changes, errors);
+		if (status != RequestStatus.DRAFT) {
+			checkComplete(request, Checks.of(changes), masked(staff, request));
+		}
+		Map<String, Object> details = new java.util.LinkedHashMap<>();
+		details.put("status", status.name());
+		details.put("fields", changedFields(changes));
+		if (form != null) {
+			details.put("questions", form.named().stream().sorted().toList());
+		}
+		details.put("reasonRecorded", reason != null);
+		if (reason != null) {
+			details.put("staffNoteId", note(request, RequestStaffNoteEntity.Kind.CHANGE, reason, staff).toString());
+		}
+		this.audit.append(new AuditRecord(staff.actor(), CHANGED_ON_BEHALF_ACTION, BookingRecords.REQUEST,
+				request.id().toString(), MarketScope.require(), details));
+		this.requests.saveAndFlush(request);
+		return view(request, staff);
+	}
+
+	/**
+	 * Submits a complete DRAFT that staff started on the customer's behalf (contract
+	 * {@code submitRequestOnBehalf}), with the checks of the customer's own submission. A customer's
+	 * own draft is submitted only by the customer: refused with 409 before its completeness is
+	 * checked. For staff without the safeguarding permission, a problem with a withheld answer is
+	 * the generic 403, not a 422 that would point at it (Q18 (c)). Recorded in the AuditLog
+	 * ({@value #SUBMITTED_ON_BEHALF_ACTION}).
+	 * @throws BookingStateConflictException if the request is not a draft staff started
+	 * @throws InvalidBookingInputException with every problem, if it is not complete
+	 * @throws SafeguardingAccessDeniedException if a withheld answer has a problem and staff lack
+	 * the permission
+	 */
+	@Transactional
+	public RequestView submitOnBehalf(StaffAccess staff, UUID requestId, long lockVersion) {
+		RequestEntity request = lockForStaff(requestId, lockVersion);
+		if (request.getStatus() != RequestStatus.DRAFT) {
+			throw new BookingStateConflictException("Only a draft can be submitted.", "status " + request.getStatus());
+		}
+		RequestLifecycle.Context context = new RequestLifecycle.Context(request.getCreatedByStaffId() != null);
+		try {
+			// The table decides first (it changes nothing), so a customer's own draft is refused
+			// whatever it holds.
+			RequestLifecycle.TABLE.apply(request.getStatus(), RequestEvent.SUBMIT_ON_BEHALF, staff.actor(), context);
+		}
+		catch (TransitionRejectedException ex) {
+			throw conflict(ex);
+		}
+		checkComplete(request, Checks.ALL, masked(staff, request));
+		request.submitted(this.clock.instant(), this.calendar.businessDeadline(market().quoteSla()));
+		transition(request, RequestEvent.SUBMIT_ON_BEHALF, staff.actor(), context, BookingRecords.STAFF_SOURCE, null);
+		this.audit.append(new AuditRecord(staff.actor(), SUBMITTED_ON_BEHALF_ACTION, BookingRecords.REQUEST,
+				request.id().toString(), MarketScope.require(), Map.of()));
+		this.requests.saveAndFlush(request);
+		return view(request, staff);
+	}
+
+	/**
+	 * Withdraws a request at the customer's wish, for example said on the phone (contract
+	 * {@code withdrawRequestOnBehalf}): the transition of the customer's own withdrawal, with the
+	 * staff user as actor, and the offer's open versions withdrawn with it. The reason is kept as an
+	 * erasable staff note; the status history and the AuditLog entry
+	 * ({@value #WITHDRAWN_ON_BEHALF_ACTION}) carry only the note's ID. The verification and
+	 * notification questions of {@link #updateForStaff} (Q-A1b-1, Q-A1b-2) apply; like every
+	 * transition, it publishes {@link RequestStatusChanged}.
+	 * @param reason the internal reason, which can hold what the customer said
+	 * @throws StaffReasonInvalidException if the reason is blank or holds a NUL character
+	 */
+	@Transactional
+	public RequestView withdrawOnBehalf(StaffAccess staff, UUID requestId, long lockVersion, String reason) {
+		RequestEntity request = lockForStaff(requestId, lockVersion);
+		if (NulCharacters.in(reason) || reason.isBlank()) {
+			throw new StaffReasonInvalidException();
+		}
+		RequestStatus from = request.getStatus();
+		UUID noteId = note(request, RequestStaffNoteEntity.Kind.WITHDRAWAL, reason, staff);
+		transition(request, RequestEvent.WITHDRAW, staff.actor(), RequestLifecycle.Context.NONE,
+				BookingRecords.STAFF_SOURCE, BookingRecords.staffNoteReason(noteId));
+		this.audit.append(new AuditRecord(staff.actor(), WITHDRAWN_ON_BEHALF_ACTION, BookingRecords.REQUEST,
+				request.id().toString(), MarketScope.require(),
+				Map.of("from", from.name(), "reasonRecorded", true, "staffNoteId", noteId.toString())));
+		this.requests.saveAndFlush(request);
+		return view(request, staff);
+	}
+
+	/** Keeps a staff reason as an erasable note on the request; returns its ID. */
+	private UUID note(RequestEntity request, RequestStaffNoteEntity.Kind kind, String text, StaffAccess staff) {
+		return this.staffNotes.saveAndFlush(new RequestStaffNoteEntity(request.id(), kind, text, staff.staffId())).id();
+	}
+
+	/** Whether a staff change names a question its form version does not have. */
+	private boolean namesUnknown(String serviceCode, AnswersChange form) {
+		try {
+			return this.safeguarding.namesUnknown(serviceCode, form.formVersion(), form.named());
+		}
+		catch (ServiceFormNotFoundException ex) {
+			// Refused with unknown_version by the change's own checks.
+			return false;
+		}
+	}
+
+	/** The questions whose validation problems staff must not be told about (Q18 (c)). */
+	private Set<String> masked(StaffAccess staff, RequestEntity request) {
+		Integer formNumber = request.getFormNumber();
+		if (staff.safeguarding() || formNumber == null) {
+			return Set.of();
+		}
+		try {
+			return this.safeguarding.withheldQuestions(request.getServiceCode(), formNumber);
+		}
+		catch (ServiceFormNotFoundException ex) {
+			return Set.of();
+		}
+	}
+
+	/** The names of the fields a change sets or removes, never their values. */
+	private static List<String> changedFields(RequestChanges changes) {
+		List<String> fields = new ArrayList<>();
+		if (changes.variantCode() != null) {
+			fields.add("variantCode");
+		}
+		if (changes.model() != null) {
+			fields.add("model");
+		}
+		if (changes.form() != null) {
+			fields.add("form");
+		}
+		if (changes.serviceAddress() != null) {
+			fields.add("serviceAddress");
+		}
+		if (changes.preferredSchedule() != null) {
+			fields.add("preferredSchedule");
+		}
+		if (changes.recipient() != null) {
+			fields.add("recipient");
+		}
+		if (changes.customerNotes() != null) {
+			fields.add("customerNotes");
+		}
+		return List.copyOf(fields);
+	}
+
 	// Internals
 
 	private RequestEntity lockOwn(UUID customerId, UUID requestId, long lockVersion) {
@@ -332,8 +563,11 @@ public class RequestService {
 		return new BookingStateConflictException("Not allowed in the current state.", reason);
 	}
 
-	private void change(RequestEntity request, RequestChanges changes) {
-		List<InputError> errors = new ArrayList<>();
+	/**
+	 * Checks and applies a change.
+	 * @param errors problems the caller found already, thrown with the change's own
+	 */
+	private void change(RequestEntity request, RequestChanges changes, List<InputError> errors) {
 		ServiceView service = activeService(request.getServiceCode(), errors);
 		if (service != null) {
 			checkDraft(service, changes.variantCode(), changes.model(),
@@ -341,6 +575,13 @@ public class RequestService {
 		}
 		if (changes.customerNotes() != null) {
 			checkNotes(changes.customerNotes().value(), errors);
+		}
+		if (changes.form() != null) {
+			NulCharacters.checkAnswers(changes.form().set(), "/form/set", errors);
+		}
+		NulCharacters.checkAddress(changes.serviceAddress(), "/serviceAddress/values", errors);
+		if (changes.recipient() != null) {
+			NulCharacters.checkRecipient(changes.recipient().value(), "/recipient", errors);
 		}
 		throwIfAny(errors);
 		if (changes.variantCode() != null) {
@@ -414,10 +655,33 @@ public class RequestService {
 	}
 
 	/**
-	 * Checks that a request is complete (contract {@code submitMyRequest}) and stores the
-	 * normalised answers and the coverage zone of its address.
+	 * Which parts of a request {@link #checkComplete} checks: all of them at submission; after a
+	 * staff change of a submitted request, those the change touched.
 	 */
-	private void checkComplete(RequestEntity request) {
+	record Checks(boolean model, boolean form, boolean address, boolean schedule) {
+
+		static final Checks ALL = new Checks(true, true, true, true);
+
+		/**
+		 * The parts a change touched. Its variant and model were checked with the change; a new
+		 * model must still fit the schedule.
+		 */
+		static Checks of(RequestChanges changes) {
+			return new Checks(false, changes.form() != null, changes.serviceAddress() != null,
+					changes.preferredSchedule() != null || changes.model() != null);
+		}
+
+	}
+
+	/**
+	 * Checks that a request is complete (contract {@code submitMyRequest}), or the parts of it a
+	 * change touched, and stores the normalised answers and the coverage zone of its address.
+	 */
+	/**
+	 * @param masked questions whose problems are refused with the generic safeguarding 403 instead
+	 * of a 422 that would point at them (staff without the permission, Q18 (c))
+	 */
+	private void checkComplete(RequestEntity request, Checks checks, Set<String> masked) {
 		List<InputError> errors = new ArrayList<>();
 		ServiceView service = activeService(request.getServiceCode(), errors);
 		if (service == null) {
@@ -425,17 +689,19 @@ public class RequestService {
 			return;
 		}
 		ServiceModel model = request.getModel();
-		if (model == null) {
-			errors.add(new InputError("/model", "required"));
+		if (checks.model()) {
+			if (model == null) {
+				errors.add(new InputError("/model", "required"));
+			}
+			checkDraft(service, request.getVariantCode(), model, null, "/form/formVersion", errors);
 		}
-		checkDraft(service, request.getVariantCode(), model, null, "/form/formVersion", errors);
 		ObjectNode answers = request.getAnswers();
 		Integer formNumber = request.getFormNumber();
 		ObjectNode normalized = null;
-		if (answers == null || formNumber == null) {
+		if (checks.form() && (answers == null || formNumber == null)) {
 			errors.add(new InputError("/form", "required"));
 		}
-		else {
+		else if (checks.form() && answers != null && formNumber != null) {
 			try {
 				FormValidation validation = this.forms.check(service.code(), formNumber, answers);
 				for (AnswerError error : validation.errors()) {
@@ -452,21 +718,25 @@ public class RequestService {
 		}
 		Map<String, String> address = request.getServiceAddress();
 		ServiceLocationCheck.Result location = null;
-		if (address == null) {
+		if (checks.address() && address == null) {
 			errors.add(new InputError("/serviceAddress", "required"));
 		}
-		else {
+		else if (checks.address() && address != null) {
 			location = this.locations.check(address, service.zoneIds(), "/serviceAddress");
 			errors.addAll(location.errors());
 		}
 		ScheduleRule schedule = request.getPreferredSchedule();
-		if (schedule == null) {
+		if (checks.schedule() && schedule == null) {
 			errors.add(new InputError("/preferredSchedule", "required"));
 		}
-		else {
+		else if (checks.schedule() && schedule != null) {
 			ZoneId zone = (location != null && location.timeZone() != null) ? location.timeZone()
 					: this.markets.currentMarket().timeZone();
 			errors.addAll(checkSchedule(schedule, model, zone, "/preferredSchedule"));
+		}
+		if (errors.stream().anyMatch(error -> masked.stream()
+			.anyMatch(question -> error.pointer().equals("/form/answers/" + question)))) {
+			throw new SafeguardingAccessDeniedException();
 		}
 		throwIfAny(errors);
 		if (normalized != null && formNumber != null && request.getFormVersionId() != null) {
@@ -530,9 +800,8 @@ public class RequestService {
 			form = this.safeguarding.answers(request.getServiceCode(), request.getFormNumber(),
 					request.getFormVersionId(), request.getAnswers(), withhold);
 			if (staff != null) {
-				this.safeguarding.recordViewed(staff, BookingRecords.REQUEST, request.id(),
-						this.safeguarding.protectedQuestions(request.getServiceCode(), request.getFormNumber())
-							.stream().filter(request.getAnswers()::has).toList());
+				this.safeguarding.recordViewed(staff, BookingRecords.REQUEST, request.id(), this.safeguarding
+					.answeredWithheld(request.getServiceCode(), request.getFormNumber(), request.getAnswers()));
 			}
 		}
 		return BookingViews.request(request, form, (offer != null) ? offer.id() : null, sent);
