@@ -524,3 +524,54 @@ export function Skeleton({ height, width, circle = false }: { readonly height: n
     />
   );
 }
+
+const chipTones = {
+  neutral: { background: color.bg.subtle, text: color.text.secondary, icon: color.icon.secondary },
+  brand: { background: color.bg.brandSubtle, text: color.text.brand, icon: color.icon.brand },
+  success: { background: color.bg.successSubtle, text: color.text.success, icon: color.icon.success },
+  warning: { background: color.bg.warningSubtle, text: color.text.warning, icon: color.icon.warning },
+  danger: { background: color.bg.dangerSubtle, text: color.text.danger, icon: color.icon.danger },
+  info: { background: color.bg.infoSubtle, text: color.text.info, icon: color.text.info },
+} as const;
+
+/**
+ * Status chip (Figma 12:188): the status of one record, in words, so never by colour alone.
+ * Neutral = scheduled or draft, Brand = confirmed or active, Success = paid or completed,
+ * Warning = due or awaiting, Danger = failed, overdue or missed, Info = processing. The same as
+ * the provider app's (home-provider/src/ui/components.tsx).
+ */
+export function StatusChip({
+  label,
+  tone,
+  icon,
+  testID,
+}: {
+  readonly label: string;
+  readonly tone: keyof typeof chipTones;
+  readonly icon?: IconName;
+  readonly testID?: string;
+}) {
+  const colors = chipTones[tone];
+  return (
+    <View
+      testID={testID}
+      accessible
+      accessibilityLabel={label}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: space[4],
+        paddingLeft: icon === undefined ? componentSize.chipEndPadding : space[8],
+        paddingRight: componentSize.chipEndPadding,
+        paddingVertical: space[4],
+        borderRadius: radius.full,
+        backgroundColor: colors.background,
+      }}>
+      {icon !== undefined && <Icon name={icon} tint={colors.icon} />}
+      <AppText variant="labelS" color={colors.text}>
+        {label}
+      </AppText>
+    </View>
+  );
+}

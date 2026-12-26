@@ -12,6 +12,7 @@
 // (fulfilment.yaml `IdempotencyKey`): the same key and body get the first final answer again,
 // 4xx included; the same key with another body is 422 `idempotency-key-reused`; 5xx, 429 and
 // 409 `concurrent-change` are not kept. Every name, number and address here is fake.
+import type { FakeOrders } from './fake-orders';
 import { jsonResponse, testCategories, testCities, testMarket } from './test-services';
 
 export const FAKE_CODE = '424242';
@@ -104,6 +105,8 @@ export class FakeBackend {
   private counter = 0;
   profile: Record<string, unknown> | null = null;
   readonly addresses: Address[] = [];
+  /** The customer's orders, visits, invoices and receipts, when a test plugs them in (fake-orders.ts). */
+  orders: FakeOrders | undefined;
 
   constructor(private readonly now: () => Date) {}
 
@@ -336,6 +339,8 @@ export class FakeBackend {
       if (current === undefined) return this.problem(401);
       return this.customer(request, query, current.steppedUp);
     }
+    const orders = this.orders?.handle(request, query, this.session(headers) !== undefined);
+    if (orders !== undefined) return orders;
     return this.problem(404);
   }
 

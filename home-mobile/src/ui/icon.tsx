@@ -52,6 +52,16 @@ const icons = {
   navigation: { source: require('../../assets/icons/navigation.svg'), width: 14.6667, height: 14.6667, box: 16 },
   checkSmall: { source: require('../../assets/icons/check-small.svg'), width: 12.6667, height: 9.33333, box: 16 },
   alertCircleSmall: { source: require('../../assets/icons/alert-circle-small.svg'), width: 15.3333, height: 15.3333, box: 16 },
+  // P1.M4 orders, visits and payments (Figma "Status chip" 12:188, "Visit card" 16:851, "Check-in
+  // code" 15:696, "Rate the visit" 30:2933, "Payments / Invoices" 32:3852).
+  // Status chip, 14 px box.
+  clockSmall: { source: require('../../assets/icons/clock-small.svg'), width: 13.6667, height: 13.6667, box: 14 },
+  // Visit card meta and the check-in code's QR option, 16 px boxes.
+  qr: { source: require('../../assets/icons/qr.svg'), width: 14, height: 14, box: 16 },
+  // Support button and document rows, 20 px boxes.
+  fileText: { source: require('../../assets/icons/file-text.svg'), width: 15.3333, height: 18.6667, box: 20 },
+  // Rating stars, 24 px box.
+  star: { source: require('../../assets/icons/star.svg'), width: 22.0001, height: 21.02, box: 24 },
 } as const;
 
 export type IconName = keyof typeof icons;

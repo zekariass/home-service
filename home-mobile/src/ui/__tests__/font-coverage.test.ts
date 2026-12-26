@@ -10,7 +10,7 @@ import path from 'node:path';
 import { maskPhone } from '@/sign-in/phone';
 
 /** The message files of the namespaces this app shows (packages/i18n/<lang>/<namespace>.json). */
-const NAMESPACES = ['common', 'mobileShell', 'mobileSignIn', 'mobileAccount'] as const;
+const NAMESPACES = ['common', 'mobileShell', 'mobileSignIn', 'mobileAccount', 'mobileOrders'] as const;
 const MESSAGES_DIR = path.join(__dirname, '..', '..', '..', '..', 'packages', 'i18n');
 
 function messagesOf(lang: 'en' | 'am'): Record<string, string> {
