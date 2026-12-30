@@ -14,7 +14,10 @@
 //    - the visit page shows the check-in code to the signed-in customer only, and is sent with
 //      Cache-Control private, no-store (P1.W1b);
 //    - the account without a session redirects to sign-in with a real 307, which a browser follows
-//      without JavaScript;
+//      without JavaScript; an account record that does not exist says so in the page as sent;
+//    - sign-in without JavaScript: the phone and code steps arrive complete, a plain post of each
+//      signs in and returns to `next`, errors are in the page as sent, and sign-in's own redirects
+//      are real ones;
 //    - paying an invoice (P1.W1c): the checkout and the waiting screen arrive complete (nothing
 //      streamed in later, which only a script would show), as do the settings forms; the checkout
 //      is sent with no-store, the billing calls carry the
@@ -60,6 +63,11 @@ const encoder = new TextEncoder();
 
 const FAKE_NAME = "Fakename";
 const FAKE_PHONE = "+251900000001";
+// A sign-in without JavaScript: the code identity accepts, and the tokens it answers with (fake).
+const FAKE_OTP = "246810";
+const FAKE_CHALLENGE_ID = "01942a10-0000-7a00-8000-000000000901";
+const FAKE_SIGN_IN_ACCESS = "eyJ.smoke-sign-in-access";
+const FAKE_SIGN_IN_REFRESH = "hsrt_smoke-sign-in";
 const FAKE_VISIT_ID = "01942a10-0000-7a00-8000-000000000701";
 const FAKE_CHECK_IN_CODE = "4829";
 const FAKE_INVOICE_ID = "01942a10-0000-7a00-8000-000000000601";
@@ -208,6 +216,15 @@ async function startFakeApi() {
         if (path === `/api/v1/payment-links/attempts/${FAKE_ATTEMPT_ID}/status` || path === `/api/v1/payment-links/attempts/${FAKE_ATTEMPT_ID}/return`) return send(200, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
       }
       if (path === "/api/v1/auth/sessions/current" && request.method === "DELETE") return (response.writeHead(204), response.end());
+      if (path === "/api/v1/auth/otp/challenges" && request.method === "POST") {
+        const now = Date.now();
+        return send(201, { challengeId: FAKE_CHALLENGE_ID, codeLength: 6, expiresAt: new Date(now + 600_000).toISOString(), resendAvailableAt: new Date(now + 60_000).toISOString() });
+      }
+      if (path === "/api/v1/auth/otp/verifications" && request.method === "POST") {
+        const verification = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (verification.challengeId !== FAKE_CHALLENGE_ID || verification.code !== FAKE_OTP) return send(401, { status: 401 });
+        return send(200, { tokenType: "Bearer", accessToken: FAKE_SIGN_IN_ACCESS, expiresIn: 600, refreshToken: FAKE_SIGN_IN_REFRESH, refreshTokenExpiresAt: "2099-01-01T00:00:00Z", sessionId: "01942a10-0000-7a00-8000-000000000902", accountId: profile.id, accountType: "CUSTOMER" });
+      }
       send(404, { status: 404 });
     });
   });
@@ -364,10 +381,12 @@ try {
     // script moves it in. Without JavaScript it never shows, and a slow phone shows it only after
     // the scripts have run.
     const streamed = (html) => html.includes("<!--$?-->") || /<template id="B:/.test(html) || /<div hidden id="S:/.test(html);
-    // `marker` is in the page as sent, before any block streamed in later.
+    // `marker` is in the page as sent, before any block streamed in later, and not only in a
+    // script (the page's data for React repeats its text in <script> tags).
     const shownWithoutScript = (html, marker) => {
-      const at = html.indexOf(marker);
-      const hidden = html.search(/<div hidden id="S:/);
+      const page = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
+      const at = page.indexOf(marker);
+      const hidden = page.search(/<div hidden id="S:/);
       return at !== -1 && (hidden === -1 || at < hidden);
     };
     // P1.W1c: paying an invoice from the account, without JavaScript.
@@ -454,10 +473,27 @@ try {
       !streamed(waitingHtml) && shownWithoutScript(waitingHtml, 'role="timer"') && shownWithoutScript(waitingHtml, '<noscript><meta http-equiv="refresh" content="5"></noscript>'),
       "the account's waiting screen arrives complete: its status and its refresh are in the page as sent",
     );
-    // Control: the detector finds streaming where a page still streams (sign-in renders its form
-    // inside <Suspense>), so the checks above pass because the account's pages arrive complete.
-    const streamingSignIn = await (await fetch(`${origin}/en/sign-in`)).text();
-    check(streamed(streamingSignIn) && !shownWithoutScript(streamingSignIn, 'type="tel"'), "control: sign-in, which still streams inside <Suspense>, has its form in a hidden streamed block");
+    // A record named by something that is not an ID, or one the API does not know: the page says
+    // "Page not found" in the page as sent, not indexed (features/shell/NotFoundView.tsx). The
+    // status stays 200: with Cache Components a 404 comes only with notFound(), whose document has
+    // an empty body that a script fills in, blank without JavaScript. (Such a page is done before
+    // the header's market and account parts, which may then stream in later: their placeholders
+    // show until then, so only the page's own content is checked here.)
+    for (const [path, what] of [
+      ["/en/account/invoices/not-a-uuid", "an invoice address with no ID"],
+      [`/en/account/invoices/${FAKE_INVOICE_ID}/payments/not-an-id`, "an attempt address with no ID"],
+      ["/en/account/invoices/01942a10-0000-7a00-8000-0000000006ff", "an invoice the API does not know"],
+    ]) {
+      const missing = await rawRequest(origin, { path, headers: { Cookie: cookie } });
+      check(
+        missing.status === 200 && shownWithoutScript(missing.body, '<h1 class="text-title-l">Page not found</h1>') && /<meta name="robots" content="noindex/.test(missing.body),
+        `${what} shows "Page not found" in the page as sent, not indexed (${missing.status})`,
+      );
+    }
+    // Control: the detector finds streaming where it happens, so the checks above pass because the
+    // pages arrive complete. React's own markup for a boundary streamed in later (react-dom/server):
+    const streamedFixture = '<main><!--$?--><template id="B:0"></template><p>Loading</p><!--/$--></main><div hidden id="S:0"><form><input type="tel"/></form></div><script>$RC("B:0","S:0")</script>';
+    check(streamed(streamedFixture) && !shownWithoutScript(streamedFixture, 'type="tel"') && shownWithoutScript(streamedFixture, "Loading"), "control: a page streamed inside <Suspense> is detected, its content hidden and its fallback shown");
     check(!/(?:src|href|action)="(?:https?:)?\/\//.test(linkHtml), "the link's checkout loads nothing from another site");
     check(!linkHtml.includes(FAKE_LINK_TOKEN), "the link's checkout does not contain the token");
     const linkCheckoutCall = api.calls.findLast((call) => call.path === "/api/v1/payment-links/checkout");
@@ -553,6 +589,80 @@ try {
 
     const signIn = await (await fetch(`${origin}/en/sign-in`)).text();
     check(signIn.includes('type="tel"') && !signIn.includes("Sign-in is not set up on this website yet."), "sign-in offers the phone form on a configured server");
+
+    // Sign-in without JavaScript, from the account's checkout to the checkout signed in. Each page
+    // arrives complete (app/[locale]/sign-in/layout.tsx), and each form works as a plain post.
+    const signInNext = `/en/account/invoices/${FAKE_INVOICE_ID}/pay`;
+    const phonePage = await rawRequest(origin, { path: `/en/sign-in?next=${encodeURIComponent(signInNext)}` });
+    check(phonePage.status === 200 && !streamed(phonePage.body) && shownWithoutScript(phonePage.body, 'type="tel"'), `the phone step arrives complete: its form is in the page as sent (${phonePage.status})`);
+    const phoneFields = hiddenFieldsOf(phonePage.body, 'type="tel"') ?? [];
+    check(phoneFields.some(([name, value]) => name === "next" && value === signInNext), "and carries where the customer was going");
+    // A plain post answers a number the form cannot read with the page again (200), its error shown
+    // and nothing sent to identity. Before the page arrived complete, that answer, streamed inside
+    // <Suspense>, showed only the loading state: without JavaScript nothing seemed to happen.
+    const postSignIn = async (path, fields, values, cookie = "") => {
+      const form = new FormData();
+      for (const [name, value] of fields) form.append(name, value);
+      for (const [name, value] of Object.entries(values)) form.append(name, value);
+      const encoded = new Response(form);
+      const bytes = Buffer.from(await encoded.arrayBuffer());
+      return rawRequest(origin, { method: "POST", path, headers: { Origin: origin, Cookie: cookie, "Content-Type": encoded.headers.get("content-type"), "Content-Length": bytes.length }, body: bytes });
+    };
+    const challengesBeforeInvalid = api.calls.filter((call) => call.path === "/api/v1/auth/otp/challenges").length;
+    const unreadable = await postSignIn(`/en/sign-in?next=${encodeURIComponent(signInNext)}`, phoneFields, { phone: "12" });
+    check(
+      unreadable.status === 200 && shownWithoutScript(unreadable.body, "Enter a valid phone number.") && !streamed(unreadable.body) && api.calls.filter((call) => call.path === "/api/v1/auth/otp/challenges").length === challengesBeforeInvalid,
+      `a number the form cannot read answers 200 with its error in the page as sent, and asks identity for nothing (${unreadable.status})`,
+    );
+    const phoneForm = new FormData();
+    for (const [name, value] of phoneFields) phoneForm.append(name, value);
+    phoneForm.append("phone", "0900 000 019");
+    const phoneBody = new Response(phoneForm);
+    const phoneBytes = Buffer.from(await phoneBody.arrayBuffer());
+    const challengesBefore = api.calls.filter((call) => call.path === "/api/v1/auth/otp/challenges").length;
+    const phonePosted = await rawRequest(origin, {
+      method: "POST",
+      path: `/en/sign-in?next=${encodeURIComponent(signInNext)}`,
+      headers: { Origin: origin, "Content-Type": phoneBody.headers.get("content-type"), "Content-Length": phoneBytes.length },
+      body: phoneBytes,
+    });
+    const challengeCall = api.calls.filter((call) => call.path === "/api/v1/auth/otp/challenges").at(challengesBefore);
+    const signInCookie = [phonePosted.headers["set-cookie"] ?? []].flat().find((line) => line.startsWith(`${SIGN_IN_COOKIE}=`) && !line.startsWith(`${SIGN_IN_COOKIE}=;`))?.split(";")[0];
+    check(phonePosted.status === 303 && phonePosted.headers.location === "/en/sign-in/code" && signInCookie !== undefined, `the phone form posted without JavaScript asks for a code and shows the code step (${phonePosted.status} ${phonePosted.headers.location})`);
+    check(JSON.parse(challengeCall?.body || "{}").phoneNumber === "+251900000019", "it sends the number to identity in E.164");
+    const codePage = await rawRequest(origin, { path: "/en/sign-in/code", headers: { Cookie: signInCookie ?? "" } });
+    check(codePage.status === 200 && !streamed(codePage.body) && shownWithoutScript(codePage.body, 'name="code"'), `the code step arrives complete: its form is in the page as sent (${codePage.status})`);
+    const codeFields = hiddenFieldsOf(codePage.body, 'name="code"') ?? [];
+    const wrongCode = await postSignIn("/en/sign-in/code", codeFields, { code: "135799" }, signInCookie ?? "");
+    check(
+      wrongCode.status === 200 && shownWithoutScript(wrongCode.body, "That code did not work.") && !streamed(wrongCode.body) && ![wrongCode.headers["set-cookie"] ?? []].flat().some((line) => line.startsWith(`${SESSION_COOKIE}=`)),
+      `a wrong code answers 200 with its error in the page as sent, and starts no session (${wrongCode.status})`,
+    );
+    const codeForm = new FormData();
+    for (const [name, value] of codeFields) codeForm.append(name, value);
+    codeForm.append("code", FAKE_OTP);
+    const codeBody = new Response(codeForm);
+    const codeBytes = Buffer.from(await codeBody.arrayBuffer());
+    const codePosted = await rawRequest(origin, {
+      method: "POST",
+      path: "/en/sign-in/code",
+      headers: { Origin: origin, Cookie: signInCookie ?? "", "Content-Type": codeBody.headers.get("content-type"), "Content-Length": codeBytes.length },
+      body: codeBytes,
+    });
+    const codeCookies = [codePosted.headers["set-cookie"] ?? []].flat();
+    const newSession = codeCookies.find((line) => line.startsWith(`${SESSION_COOKIE}=`) && !line.startsWith(`${SESSION_COOKIE}=;`))?.split(";")[0];
+    check(codePosted.status === 303 && codePosted.headers.location === signInNext && newSession !== undefined, `the code posted without JavaScript starts the session and returns to the checkout (${codePosted.status} ${codePosted.headers.location})`);
+    check(codeCookies.some((line) => line.startsWith(`${SIGN_IN_COOKIE}=;`) && /Max-Age=0/i.test(line)), "and ends the sign-in step (its cookie is deleted)");
+    check(!codeCookies.join("").includes(FAKE_SIGN_IN_ACCESS) && !codeCookies.join("").includes(FAKE_SIGN_IN_REFRESH), "the browser gets neither token in clear");
+    // Sign-in's own redirects are real ones too (proxy.ts): a sign-in with a session goes where it
+    // was going, and the code step without a sign-in in progress back to the phone step.
+    const signedInSignIn = await rawRequest(origin, { path: `/en/sign-in?next=${encodeURIComponent(signInNext)}`, headers: { Cookie: newSession ?? "" } });
+    check(signedInSignIn.status === 307 && signedInSignIn.headers.location?.endsWith(signInNext) === true, `sign-in with a session redirects where it was going (${signedInSignIn.status} ${signedInSignIn.headers.location})`);
+    const codeWithout = await rawRequest(origin, { path: "/en/sign-in/code" });
+    check(codeWithout.status === 307 && codeWithout.headers.location?.endsWith("/en/sign-in?expired=1") === true, `the code step without a sign-in in progress redirects to the phone step (${codeWithout.status} ${codeWithout.headers.location})`);
+    const signedInPay = await rawRequest(origin, { path: signInNext, headers: { Cookie: newSession ?? "" } });
+    check(signedInPay.status === 200 && signedInPay.body.includes('name="expectedAmount" value="8370.00"'), `the new session opens the checkout (${signedInPay.status})`);
+    check(!a.output.join("").includes("900000019") && !a.output.join("").includes(FAKE_OTP) && !a.output.join("").includes(FAKE_SIGN_IN_ACCESS), "the website's log has no phone number, no code and no token");
     const developmentSealed = await fetch(`${origin}/en/account`, { redirect: "manual", headers: { Cookie: `${SESSION_COOKIE}=${await sealedSession(developmentKey)}` } });
     check(sendsToSignIn(developmentSealed, "/en/account") && !(await developmentSealed.text()).includes(FAKE_NAME), "a cookie sealed with another key does not open the account");
 

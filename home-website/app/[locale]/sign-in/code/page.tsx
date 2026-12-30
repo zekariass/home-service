@@ -2,9 +2,7 @@ import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { io } from "next/cache";
 import { notFound, redirect } from "next/navigation";
-import { Suspense } from "react";
 
-import { LoadingState } from "@/features/shell/States";
 import { CodeForm } from "@/features/sign-in/CodeForm";
 import { secondsUntil } from "@/features/sign-in/outcome";
 import { SignInCard } from "@/features/sign-in/SignInViews";
@@ -20,11 +18,7 @@ export async function generateMetadata({ params }: PageProps<"/[locale]/sign-in/
 export default async function SignInCodePage({ params, searchParams }: PageProps<"/[locale]/sign-in/code">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} rows={2} />}>
-      <CodeStep locale={locale} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <CodeStep locale={locale} searchParams={searchParams} />;
 }
 
 async function CodeStep({ locale, searchParams }: { locale: Locale; searchParams: Promise<Record<string, string | string[] | undefined>> }) {

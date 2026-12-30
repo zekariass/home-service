@@ -1,12 +1,12 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { checkInCodeState, hasCheckInCode, hasCompletion } from "@/features/orders/model";
 import { visitPageStatus, VisitView } from "@/features/orders/VisitView";
 import { displayContext } from "@/features/requests/display";
+import { NotFoundView } from "@/features/shell/NotFoundView";
 import { NotConfiguredState } from "@/features/shell/States";
 import { getMyCheckInCode, getMyVisit, getMyVisitCompletion } from "@/lib/api/fulfilment";
 import { isUuid } from "@/lib/api/ids";
@@ -31,13 +31,13 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/[l
 
 async function Visit({ locale, params, searchParams }: { locale: Locale; params: PageProps<"/[locale]/account/visits/[occurrenceId]">["params"]; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { occurrenceId } = await params;
-  if (!isUuid(occurrenceId)) notFound();
+  if (!isUuid(occurrenceId)) return <NotFoundView locale={locale} pageWidth={false} />;
   const path = `/${locale}/account/visits/${occurrenceId}`;
   const [query, access] = await Promise.all([searchParams, accountAccess(locale, path)]);
   if (access.kind === "not-configured") return <NotConfiguredState locale={locale} />;
   const [visit, context] = await Promise.all([getMyVisit(access.caller, occurrenceId), displayContext(access.caller)]);
   if (!visit.ok) {
-    if (visit.problem.status === 404) notFound();
+    if (visit.problem.status === 404) return <NotFoundView locale={locale} pageWidth={false} />;
     return <AccountProblem locale={locale} problem={visit.problem} returnTo={path} />;
   }
   const status = visit.data.occurrenceStatus;

@@ -1,7 +1,6 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { io } from "next/cache";
-import { notFound } from "next/navigation";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
@@ -9,6 +8,7 @@ import { InvoiceCheckoutView } from "@/features/payments/InvoiceCheckoutView";
 import { reloadNoticeOf } from "@/features/payments/model";
 import { checkoutPath } from "@/features/payments/paths";
 import { checkoutContext } from "@/features/payments/server";
+import { NotFoundView } from "@/features/shell/NotFoundView";
 import { NotConfiguredState } from "@/features/shell/States";
 import { getMyInvoiceCheckout } from "@/lib/api/billing";
 import { isUuid } from "@/lib/api/ids";
@@ -34,13 +34,13 @@ async function PayInvoice({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const [{ invoiceId }, query] = await Promise.all([params, searchParams]);
-  if (!isUuid(invoiceId)) notFound();
+  if (!isUuid(invoiceId)) return <NotFoundView locale={locale} pageWidth={false} />;
   const path = checkoutPath(locale, invoiceId);
   const access = await accountAccess(locale, path);
   if (access.kind === "not-configured") return <NotConfiguredState locale={locale} />;
   const [checkout, context] = await Promise.all([getMyInvoiceCheckout(access.caller, invoiceId), checkoutContext(access.caller)]);
   if (!checkout.ok) {
-    if (checkout.problem.status === 404) notFound();
+    if (checkout.problem.status === 404) return <NotFoundView locale={locale} pageWidth={false} />;
     return <AccountProblem locale={locale} problem={checkout.problem} returnTo={path} />;
   }
   await io();
