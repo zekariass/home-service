@@ -429,8 +429,7 @@ home-service:
     # Secrets come from the secrets manager in staging and prod; without them the API refuses to start.
     # PAYMENT_TOKEN_KEY (at least 32 random bytes, Base64) with its ID PAYMENT_TOKEN_KEY_ID; during a
     # rotation also PAYMENT_PREVIOUS_TOKEN_KEY and PAYMENT_PREVIOUS_TOKEN_KEY_ID. The website server's
-    # X-Service-Key is kept only as its SHA-256 (hex): PAYMENT_WEBSITE_SERVICE_KEY_HASH, and during a
-    # rotation PAYMENT_PREVIOUS_WEBSITE_SERVICE_KEY_HASH.
+    # X-Service-Key is configured under home-service.website-server below.
     # Rotating the token key: configure the new key with a new ID as PAYMENT_TOKEN_KEY(_ID) and move the
     # old one to PAYMENT_PREVIOUS_TOKEN_KEY(_ID). New links, idempotency fingerprints and pseudonyms use
     # the new key; values made with the old one are still found while it is configured. Keep the
@@ -444,9 +443,15 @@ home-service:
       token-key: ${PAYMENT_TOKEN_KEY:}
       previous-token-key-id: ${PAYMENT_PREVIOUS_TOKEN_KEY_ID:}
       previous-token-key: ${PAYMENT_PREVIOUS_TOKEN_KEY:}
-      website-service-key-hash: ${PAYMENT_WEBSITE_SERVICE_KEY_HASH:}
-      previous-website-service-key-hash: ${PAYMENT_PREVIOUS_WEBSITE_SERVICE_KEY_HASH:}
       generate-missing: false
+  # The website server's own credential (contract shared.yaml, websiteServer): with a valid
+  # X-Service-Key its X-Client-IP is trusted for the per-client limits of billing's payment links and
+  # identity's sign-in and step-up. Kept only as its SHA-256 (hex), from the secrets manager in staging
+  # and prod, where the API refuses to start without it: PAYMENT_WEBSITE_SERVICE_KEY_HASH, and during
+  # a rotation PAYMENT_PREVIOUS_WEBSITE_SERVICE_KEY_HASH (names kept from D1, which introduced it).
+  website-server:
+    service-key-hash: ${PAYMENT_WEBSITE_SERVICE_KEY_HASH:}
+    previous-service-key-hash: ${PAYMENT_PREVIOUS_WEBSITE_SERVICE_KEY_HASH:}
 
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by
@@ -550,10 +555,12 @@ home-service:
     links:
       website-base-url: http://localhost:3000
     secrets:
-      # A throwaway token key per start, and the hash of a well-known local website key (not a
-      # secret: local development only) so the website can send X-Service-Key locally.
-      website-service-key-hash: 59b4486d7480a1a68a3d3ec3c647ffa371a47a348daf83c8dc6dba896c9f05e3  # sha256(local-website-service-key-not-a-secret-0001)
+      # A throwaway token key per start.
       generate-missing: true
+  website-server:
+    # The hash of a well-known local website key (not a secret: local development only), so the
+    # website can send X-Service-Key locally.
+    service-key-hash: 59b4486d7480a1a68a3d3ec3c647ffa371a47a348daf83c8dc6dba896c9f05e3  # sha256(local-website-service-key-not-a-secret-0001)
 
 management:
   endpoint:
@@ -690,9 +697,11 @@ home-service:
       # unknown-token limit (100) answering first.
       requests-per-minute-per-client-ip: 40
     secrets:
-      # A throwaway token key per run, and the hash of a well-known test website key (not a secret).
-      website-service-key-hash: d3d6c6f88ceaf9d1dd73ff5fdc393b568486b5fa791da8070bab597339137e95  # sha256(test-website-service-key-not-a-secret-00001)
+      # A throwaway token key per run.
       generate-missing: true
+  website-server:
+    # The hash of a well-known test website key (not a secret).
+    service-key-hash: d3d6c6f88ceaf9d1dd73ff5fdc393b568486b5fa791da8070bab597339137e95  # sha256(test-website-service-key-not-a-secret-00001)
 
 management:
   endpoint:

@@ -14,16 +14,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param previousTokenKeyId during a rotation, the ID of the previous key
  * @param previousTokenKey during a rotation, the previous key: values computed with it are still
  * found
- * @param websiteServiceKeyHash the SHA-256 (lower-case hex) of the website server's
- * {@code X-Service-Key}; the key itself is never configured here
- * @param previousWebsiteServiceKeyHash during a rotation, the hash of the previous website key
  * @param generateMissing whether a missing token key may be generated at start-up (local
  * development and tests only; refused with the staging or prod profile)
  */
 @ConfigurationProperties("home-service.payments.secrets")
 public record PaymentSecretsProperties(@Nullable String tokenKeyId, @Nullable String tokenKey,
-		@Nullable String previousTokenKeyId, @Nullable String previousTokenKey, @Nullable String websiteServiceKeyHash,
-		@Nullable String previousWebsiteServiceKeyHash, boolean generateMissing) {
+		@Nullable String previousTokenKeyId, @Nullable String previousTokenKey, boolean generateMissing) {
 
 	@Override
 	public String toString() {

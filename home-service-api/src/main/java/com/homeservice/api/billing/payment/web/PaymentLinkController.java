@@ -21,6 +21,7 @@ import com.homeservice.api.billing.payment.web.CheckoutRequests.PaymentLinkAttem
 import com.homeservice.api.billing.payment.web.CheckoutRequests.PaymentLinkTokenInput;
 import com.homeservice.api.billing.payment.web.CheckoutResponses.PaymentAttemptProgressResponse;
 import com.homeservice.api.billing.payment.web.CheckoutResponses.PaymentLinkCheckoutResponse;
+import com.homeservice.api.shared.client.ClientAddresses;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 

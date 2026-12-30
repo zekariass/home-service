@@ -6,6 +6,7 @@ import java.util.Objects;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,6 +26,7 @@ import com.homeservice.api.identity.MarketPermissions;
 import com.homeservice.api.identity.Permission;
 import com.homeservice.api.identity.session.SessionService;
 import com.homeservice.api.identity.session.SignInService;
+import com.homeservice.api.shared.client.ClientAddresses;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -35,6 +38,10 @@ import com.homeservice.api.shared.market.MarketScope;
  * Every answer that carries a token is sent with {@code Cache-Control: no-store} and
  * {@code Pragma: no-cache} (RFC 6749 §5.1), so no browser, proxy or HTTP cache keeps it. Set here,
  * they replace Spring Security's default cache headers for these answers.
+ * <p>
+ * Sending and verifying codes are limited per client (contract identity.yaml, "PER-CLIENT
+ * LIMITS"). The client is the connection's address, or the address the website's server forwards
+ * in {@code X-Client-IP} when its {@code X-Service-Key} is valid ({@link ClientAddresses}).
  */
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -46,27 +53,33 @@ class AuthController {
 
 	private final MarketPermissions permissions;
 
-	AuthController(SignInService signIn, SessionService sessions, MarketPermissions permissions) {
+	private final ClientAddresses clientAddresses;
+
+	AuthController(SignInService signIn, SessionService sessions, MarketPermissions permissions,
+			ClientAddresses clientAddresses) {
 		this.signIn = signIn;
 		this.sessions = sessions;
 		this.permissions = permissions;
+		this.clientAddresses = clientAddresses;
 	}
 
 	@PostMapping("/otp/challenges")
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	AuthResponses.OtpChallenge requestSignInChallenge(@Valid @RequestBody AuthRequests.SignInChallenge body,
-			HttpServletRequest request) {
+			HttpServletRequest request,
+			@RequestHeader(name = ClientAddresses.CLIENT_IP, required = false) @Nullable String clientIp) {
 		requireMarket();
-		return AuthResponses.OtpChallenge.from(
-				signIn.requestSignIn(body.phoneNumber(), body.accountType(), body.language(), request.getRemoteAddr()));
+		return AuthResponses.OtpChallenge.from(signIn.requestSignIn(body.phoneNumber(), body.accountType(),
+				body.language(), clientAddresses.of(request, clientIp)));
 	}
 
 	@PostMapping("/otp/verifications")
 	ResponseEntity<AuthResponses.SessionTokens> verifySignInChallenge(
-			@Valid @RequestBody AuthRequests.SignInVerification body, HttpServletRequest request) {
+			@Valid @RequestBody AuthRequests.SignInVerification body, HttpServletRequest request,
+			@RequestHeader(name = ClientAddresses.CLIENT_IP, required = false) @Nullable String clientIp) {
 		requireMarket();
-		return withToken(AuthResponses.SessionTokens.from(
-				signIn.verifySignIn(body.challengeId(), body.code(), body.deviceId(), request.getRemoteAddr())));
+		return withToken(AuthResponses.SessionTokens.from(signIn.verifySignIn(body.challengeId(), body.code(),
+				body.deviceId(), clientAddresses.of(request, clientIp))));
 	}
 
 	@PostMapping("/tokens/refresh")
@@ -92,17 +105,19 @@ class AuthController {
 
 	@PostMapping("/step-up/challenges")
 	@ResponseStatus(HttpStatus.ACCEPTED)
-	AuthResponses.OtpChallenge requestStepUpChallenge(HttpServletRequest request) {
+	AuthResponses.OtpChallenge requestStepUpChallenge(HttpServletRequest request,
+			@RequestHeader(name = ClientAddresses.CLIENT_IP, required = false) @Nullable String clientIp) {
 		AuthenticatedUser user = CurrentUser.requireAccountHolder();
-		return AuthResponses.OtpChallenge.from(signIn.requestStepUp(user, request.getRemoteAddr()));
+		return AuthResponses.OtpChallenge.from(signIn.requestStepUp(user, clientAddresses.of(request, clientIp)));
 	}
 
 	@PostMapping("/step-up/verifications")
 	ResponseEntity<AuthResponses.AccessToken> verifyStepUpChallenge(
-			@Valid @RequestBody AuthRequests.StepUpVerification body, HttpServletRequest request) {
+			@Valid @RequestBody AuthRequests.StepUpVerification body, HttpServletRequest request,
+			@RequestHeader(name = ClientAddresses.CLIENT_IP, required = false) @Nullable String clientIp) {
 		AuthenticatedUser user = CurrentUser.requireAccountHolder();
 		return withToken(AuthResponses.AccessToken.from(
-				signIn.verifyStepUp(user, body.challengeId(), body.code(), request.getRemoteAddr())));
+				signIn.verifyStepUp(user, body.challengeId(), body.code(), clientAddresses.of(request, clientIp))));
 	}
 
 	/** A 200 answer carrying a token: never stored by a cache (RFC 6749 §5.1). */

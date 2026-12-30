@@ -38,7 +38,7 @@ class PaymentRateLimiterTests {
 			PaymentProperties properties = new PaymentProperties(Duration.ofHours(24), 10, Duration.ofMinutes(5),
 					DataSize.ofKilobytes(64), Map.of(), PaymentPropertiesTests.CHECKOUT, PaymentPropertiesTests.LINKS);
 			PaymentSecrets secrets = PaymentSecrets.load(
-					new PaymentSecretsProperties(null, null, null, null, null, null, true), properties, false);
+					new PaymentSecretsProperties(null, null, null, null, true), properties, false);
 			PaymentRateLimiter limiter = new PaymentRateLimiter(new StringRedisTemplate(unreachable), secrets,
 					properties, Clock.systemUTC());
 

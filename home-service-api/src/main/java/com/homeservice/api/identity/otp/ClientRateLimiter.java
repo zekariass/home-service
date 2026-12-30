@@ -24,10 +24,13 @@ import com.homeservice.api.identity.config.IdentityProperties;
  * fixed-window counter in Redis. The window comes from the application {@code Clock}, so tests
  * control it; Redis expiry only cleans up old counters.
  * <p>
- * The client is the TCP peer address ({@code server.forward-headers-strategy} decides whether a
- * trusted proxy's {@code X-Forwarded-For} replaces it). An IPv6 client is counted by its /64
- * prefix, the block one subscriber usually gets. The key holds a keyed pseudonym of that, never
- * the address.
+ * The client is the address the controller resolves with {@code shared.client.ClientAddresses}
+ * (contract identity.yaml, "PER-CLIENT LIMITS"): the TCP peer address, or the visitor's address the
+ * website's server forwards in {@code X-Client-IP} with a valid {@code X-Service-Key}
+ * ({@code server.forward-headers-strategy} decides whether a trusted proxy's
+ * {@code X-Forwarded-For} replaces the peer address; it is off by default). An IPv6 client is
+ * counted by its /64 prefix, the block one subscriber usually gets. The key holds a keyed
+ * pseudonym of that, never the address.
  * <p>
  * If Redis is unreachable the request is refused with 503 rather than let through unlimited, and
  * the {@value #UNAVAILABLE_METRIC} counter goes up.
