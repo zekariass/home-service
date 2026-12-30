@@ -485,6 +485,18 @@ class BookingOnBehalfIntegrationTest {
 	}
 
 	@Test
+	void staffWithoutThePermissionCannotMoveAnswersFromAVersionWithoutProtectedQuestionsToASafeguardedOne() {
+		this.fixtures.publishService(BookingFixtures.seedForm());
+		RequestView request = this.fixtures.requestUnderReview(BookingFixtures.ANSWERS_WITH_HOUSEHOLD);
+		int safeguarded = this.fixtures.publishFormVersion(BookingFixtures.safeguardedForm());
+
+		assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+				form(request.lockVersion(), set(safeguarded, "bedrooms", 3)), "Fake reason")))
+			.isExactlyInstanceOf(SafeguardingAccessDeniedException.class);
+		assertThat(staffView(request.id()).form().formVersion()).isEqualTo(1);
+	}
+
+	@Test
 	void aQuestionAProtectedQuestionDependsOnThroughAnotherConditionIsRefused() {
 		// pet_details (protected) shows if has_pets; has_pets shows if property_type is villa.
 		JsonNode chained = BookingFixtures.formProtecting("pet_details");
