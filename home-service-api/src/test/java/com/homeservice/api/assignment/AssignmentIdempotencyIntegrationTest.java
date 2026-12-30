@@ -241,6 +241,11 @@ class AssignmentIdempotencyIntegrationTest {
 		assertThat(AssignmentIdempotency.keptRefusal(new OptimisticLockingFailureException("example"))).isEmpty();
 		assertThat(AssignmentIdempotency.keptRefusal(new CandidateSearchBusyException(Duration.ofSeconds(1)))).isEmpty();
 		assertThat(AssignmentIdempotency.keptRefusal(new IllegalStateException("example"))).isEmpty();
+		assertThat(AssignmentIdempotency.keptRefusal(new IdempotencyRequestInProgressException())).as("a transient 409")
+			.isEmpty();
+		assertThat(AssignmentIdempotency.keptRefusal(new CandidateSearchRateLimitedException(Duration.ofSeconds(1))))
+			.as("a 429")
+			.isEmpty();
 		assertThat(AssignmentIdempotency.keptRefusal(new IdempotentRefusalReplayException(409,
 				AssignmentStateConflictException.TYPE, "Conflict", List.of()))).isEmpty();
 

@@ -111,14 +111,12 @@ class AssignmentPay {
 	}
 
 	/**
-	 * An amount as it may be stored: in the market's currency and aligned to its exponent.
+	 * An amount as it may be stored: in the market's currency and aligned to its exponent
+	 * ({@link Money#requireAligned} checks both).
 	 * @throws CurrencyMismatchException in another currency
 	 * @throws ArithmeticException with more decimal places than the currency has
 	 */
 	private static Money stored(Money amount, CurrencyDefinition currency) {
-		if (!amount.currency().equals(currency.code())) {
-			throw new CurrencyMismatchException(currency.code(), amount.currency());
-		}
 		return amount.requireAligned(currency);
 	}
 
