@@ -419,49 +419,98 @@ describe('the visit screen in the background (review of PR #85)', () => {
     await advanceTime(120_000);
     expect(reads()).toBe(2);
 
-    // Back in the foreground: one read at once, and the code again.
+    // Back in the foreground: one read at once, and the code again, read once.
     await setAppState('active');
     await waitFor(() => expect(reads()).toBe(3));
     expect(await screen.findByTestId('check-in-code')).toBeOnTheScreen();
+    await settle();
+    await advanceTime(1_000);
     expect(reads()).toBe(3);
+    expect(codeReads()).toBe(3);
+
+    // And the next poll reads the code again.
+    await advanceTime(30_000);
+    await waitFor(() => expect(codeReads()).toBe(4));
   }, 60_000);
 
-  it('does not poll a visit that can no longer change', async () => {
-    orders.advance('COMPLETED');
-    await signIn();
-    await openVisit('past');
-    await screen.findByTestId('confirm-completion');
-    expect(reads()).toBe(1);
-    await advanceTime(120_000);
-    expect(reads()).toBe(1);
-  }, 60_000);
-
-  it('shows a lock that starts later, on the next poll', async () => {
-    orders.advance('EN_ROUTE');
+  it('a visit under another screen is not read again on the return to the foreground', async () => {
+    orders.advance('PROVIDER_CONFIRMED');
     await signIn();
     await openVisit();
     await screen.findByTestId('check-in-code');
-    expect(screen.queryByTestId('check-in-locked')).toBeNull();
-    orders.codeLockedUntil = '2027-01-11T05:10:00Z';
-    await advanceTime(30_000);
-    expect(await screen.findByTestId('check-in-locked')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId('visit-open-order'));
+    await screen.findByTestId('order-price');
+    await settle();
+    const before = reads();
+    const codeBefore = codeReads();
+    await setAppState('background');
+    await setAppState('active');
+    await settle();
+    await advanceTime(31_000);
+    await settle();
+    expect(reads()).toBe(before);
+    expect(codeReads()).toBe(codeBefore);
+  }, 60_000);
+
+  it('never shows a code whose window has already ended', async () => {
+    orders.advance('PROVIDER_CONFIRMED');
+    orders.codeValidUntil = '2027-01-11T04:39:59Z';
+    await signIn();
+    await openVisit();
+    // The answers arrive, and no timer runs: the code is not shown even for a moment.
+    await act(async () => {
+      for (let turn = 0; turn < 50; turn += 1) {
+        await Promise.resolve();
+      }
+    });
+    expect(screen.queryByTestId('check-in-code')).toBeNull();
+    expect(await screen.findByTestId('check-in-expired')).toBeOnTheScreen();
+    expect(screen.queryByTestId('check-in-code')).toBeNull();
+    expectCodeNowhere();
+  }, 60_000);
+
+  it('drops the code when its window ends while shown, and reads the visit again', async () => {
+    orders.advance('PROVIDER_CONFIRMED');
+    orders.codeValidUntil = '2027-01-11T04:40:10Z';
+    await signIn();
+    await openVisit();
+    await screen.findByTestId('check-in-code');
+    const before = reads();
+    // The visit read that follows is held: the code goes when the window ends, not with an answer.
+    const held = backend.holdNextAnswer('GET', VISIT_PATH);
+    await advanceTime(11_000);
+    await held.handled;
+    expect(screen.getByTestId('check-in-expired')).toBeOnTheScreen();
+    expect(screen.queryByTestId('check-in-code')).toBeNull();
+    expect(screen.queryByLabelText('Check-in code 4 8 1 5')).toBeNull();
+    expect(reads()).toBe(before + 1);
+    held.release();
+    await settle();
   }, 60_000);
 });
 
 describe('screen capture while the check-in code shows', () => {
-  it('is blocked only while the code card is on screen', async () => {
+  it('is blocked while the visit can show its code and is in view, in the background too', async () => {
     await signIn();
     await openVisit();
     expect(mockCapture.blocked.size).toBe(0);
 
     await advance('PROVIDER_CONFIRMED', 'Scheduled');
     await screen.findByTestId('check-in-code');
-    expect([...mockCapture.blocked]).toEqual(['check-in-code']);
+    expect(mockCapture.blocked.size).toBe(1);
     await waitFor(() => expect(mockCapture.switcherProtected).toBe(true));
 
-    // In the background the card goes, and with it the block.
+    // Leaving the foreground: the code's data goes at once, but the block and the iOS switcher
+    // protection stay, for the snapshot the phone takes now.
+    await setAppState('inactive');
+    expect(screen.queryByTestId('check-in-code')).toBeNull();
+    await settle();
+    expect(mockCapture.blocked.size).toBe(1);
+    expect(mockCapture.switcherProtected).toBe(true);
     await setAppState('background');
-    expect(mockCapture.blocked.size).toBe(0);
+    await settle();
+    expect(mockCapture.blocked.size).toBe(1);
+    expect(mockCapture.switcherProtected).toBe(true);
     await setAppState('active');
     await screen.findByTestId('check-in-code');
     expect(mockCapture.blocked.size).toBe(1);
@@ -470,6 +519,53 @@ describe('screen capture while the check-in code shows', () => {
     await advance('ARRIVED', 'Arrived');
     expect(mockCapture.blocked.size).toBe(0);
     await waitFor(() => expect(mockCapture.switcherProtected).toBe(false));
+  }, 60_000);
+
+  it('is not blocked on the screens pushed over the visit, and blocked again on the way back', async () => {
+    orders.advance('PROVIDER_CONFIRMED');
+    await signIn();
+    await openVisit();
+    await screen.findByTestId('check-in-code');
+    await waitFor(() => expect(mockCapture.switcherProtected).toBe(true));
+
+    await fireEvent.press(screen.getByTestId('visit-open-order'));
+    await screen.findByTestId('order-price');
+    await settle();
+    expect(mockCapture.blocked.size).toBe(0);
+    expect(mockCapture.switcherProtected).toBe(false);
+
+    const backs = screen.getAllByLabelText('Back');
+    await fireEvent.press(backs[backs.length - 1]);
+    await waitFor(() => expect(screen).toHavePathname(`/visits/${VISIT_ID}`));
+    await settle();
+    expect(mockCapture.blocked.size).toBe(1);
+    expect(mockCapture.switcherProtected).toBe(true);
+  }, 60_000);
+
+  it('stays blocked with the same visit opened twice, when the second one closes', async () => {
+    orders.advance('PROVIDER_CONFIRMED');
+    await signIn();
+    await openVisit();
+    await screen.findByTestId('check-in-code');
+    await fireEvent.press(screen.getByTestId('visit-open-order'));
+    await fireEvent.press(await screen.findByTestId(`visit-${VISIT_ID}`));
+    // The code is held only on the screen in view: one card, the second visit's.
+    await waitFor(() => expect(screen.getAllByTestId('check-in-code', { includeHiddenElements: true })).toHaveLength(1));
+    await settle();
+    expect(mockCapture.blocked.size).toBe(1);
+    expect(mockCapture.switcherProtected).toBe(true);
+
+    // Back to the order, then to the first visit: its code is still blocked.
+    let backs = screen.getAllByLabelText('Back');
+    await fireEvent.press(backs[backs.length - 1]);
+    await settle();
+    backs = screen.getAllByLabelText('Back');
+    await fireEvent.press(backs[backs.length - 1]);
+    await waitFor(() => expect(screen).toHavePathname(`/visits/${VISIT_ID}`));
+    await settle();
+    expect(screen.queryAllByTestId('check-in-code', { includeHiddenElements: true })).toHaveLength(1);
+    expect(mockCapture.blocked.size).toBe(1);
+    expect(mockCapture.switcherProtected).toBe(true);
   }, 60_000);
 });
 

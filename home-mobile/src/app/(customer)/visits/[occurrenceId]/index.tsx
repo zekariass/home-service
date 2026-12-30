@@ -8,14 +8,14 @@
 // message buttons, the provider's verification badges, "Report a problem", tips and "ask for the
 // same provider again".
 import { color, space } from '@home-service/design-tokens';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, View } from 'react-native';
 
 import { ApiError } from '@/api/client';
 import { useLocale, useT } from '@/i18n/locale';
 import { serviceName, useServicesCatalogue } from '@/markets/reference-data';
-import { ProviderRow, Status } from '@/orders/components';
+import { CheckInCaptureProtection, ProviderRow, Status } from '@/orders/components';
 import { useLiveResource, type Loader } from '@/orders/live-resource';
 import { hasCheckInCode, isLive, OCCURRENCE_CHIP } from '@/orders/model';
 import { getMyAgreement, getMyVisit, idParam, type CustomerAgreement, type CustomerVisit } from '@/orders/orders-api';
@@ -57,6 +57,7 @@ export default function VisitScreen() {
   const { state, reload, replace } = useLiveResource(occurrenceId === undefined ? null : load);
   const services = useServicesCatalogue().state;
   const active = useAppActive();
+  const focused = useIsFocused();
 
   const visit = state.status === 'ready' ? state.data : null;
   const status = visit?.occurrenceStatus;
@@ -100,14 +101,15 @@ export default function VisitScreen() {
       return () => clearInterval(timer);
     }, [live, active, reload]),
   );
-  // Back in the foreground: read the live visit again at once.
+  // Back in the foreground: read the live visit again at once, if the screen is in view (a
+  // screen under another reads again when it comes back into view).
   const wasActive = useRef(active);
   useEffect(() => {
-    if (active && !wasActive.current && live) {
+    if (active && !wasActive.current && live && focused) {
       reload();
     }
     wasActive.current = active;
-  }, [active, live, reload]);
+  }, [active, live, focused, reload]);
 
   const appBar = <BackAppBar title={t('visit.title')} backLabel={shell('actions.back')} onBack={() => router.back()} />;
   if (occurrenceId === undefined || (state.status === 'error' && isNotFound(state.error))) {
@@ -146,7 +148,11 @@ export default function VisitScreen() {
               {t('checkIn.later')}
             </AppText>
           )}
-          {hasCheckInCode(visit.occurrenceStatus) && active && <CheckInSection key={visit.occurrenceId} visit={visit} onVisitChanged={reload} />}
+          {/* Capture stays blocked in the background, for the switcher's snapshot; the code itself is held only in the foreground, on the screen in view. */}
+          {hasCheckInCode(visit.occurrenceStatus) && focused && <CheckInCaptureProtection />}
+          {hasCheckInCode(visit.occurrenceStatus) && active && focused && (
+            <CheckInSection key={visit.occurrenceId} visit={visit} refreshing={state.refreshing} onVisitChanged={reload} />
+          )}
           <Providers visit={visit} />
           <CompletionSection visit={visit} onUpdated={replace} onReload={reload} />
           {live && (

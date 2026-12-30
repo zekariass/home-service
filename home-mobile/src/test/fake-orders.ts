@@ -156,6 +156,8 @@ export class FakeOrders {
   /** Answer the check-in code with 403, as for a gift's payer. */
   codeForbidden = false;
   codeLockedUntil: string | undefined;
+  /** The end of the code's window. */
+  codeValidUntil = '2027-01-11T06:00:00Z';
   /** Next answers to give instead of handling the request, by method and path. */
   private readonly failures: { readonly method: string; readonly path: string; readonly status: number; readonly type?: string }[] = [];
   private readonly ratingKeys = new Map<string, { readonly fingerprint: string; readonly status: number; readonly body: unknown }>();
@@ -239,7 +241,7 @@ export class FakeOrders {
         code: FAKE_CHECK_IN_CODE,
         qrValue: FAKE_QR_VALUE,
         validFrom: '2027-01-11T04:30:00Z',
-        validUntil: '2027-01-11T06:00:00Z',
+        validUntil: this.codeValidUntil,
         ...(this.codeLockedUntil === undefined ? {} : { lockedUntil: this.codeLockedUntil }),
       };
       return wire(200, code, { 'Cache-Control': 'no-store' });

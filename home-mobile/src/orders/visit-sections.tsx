@@ -126,12 +126,21 @@ export function VisitSteps({ visit }: { readonly visit: CustomerVisit }) {
 /**
  * The check-in code (fulfilment.yaml getMyCheckInCode), only while the provider is confirmed or
  * on the way; the screen mounts this section only then, and only while the app is in the
- * foreground. The code is a secret: it is held in the inner component's state only, never
+ * foreground and the screen is in view. The code is a secret: it is held in the inner component's state only, never
  * logged, cached or put in a URL, and dropped when the section closes or the code's window ends
  * (the inner component unmounts). A 403 means only the person receiving the service gets it (a
  * gift's payer, Design §6.9); a 409 that the visit moved on (the screen reloads).
  */
-export function CheckInSection({ visit, onVisitChanged }: { readonly visit: CustomerVisit; readonly onVisitChanged: () => void }) {
+export function CheckInSection({
+  visit,
+  refreshing,
+  onVisitChanged,
+}: {
+  readonly visit: CustomerVisit;
+  /** True while the screen reads the visit again. */
+  readonly refreshing: boolean;
+  readonly onVisitChanged: () => void;
+}) {
   const t = useT('mobileOrders');
   // The visit answer at which the code's window was found closed: the next answer (a poll, the
   // return to the foreground) asks for the code again.
@@ -140,15 +149,17 @@ export function CheckInSection({ visit, onVisitChanged }: { readonly visit: Cust
   if (closedAt === visit) {
     return <Banner tone="info" icon="info" title={t('checkIn.expired')} testID="check-in-expired" />;
   }
-  return <CheckInCode visit={visit} onVisitChanged={onVisitChanged} onClosed={close} />;
+  return <CheckInCode visit={visit} refreshing={refreshing} onVisitChanged={onVisitChanged} onClosed={close} />;
 }
 
 function CheckInCode({
   visit,
+  refreshing,
   onVisitChanged,
   onClosed,
 }: {
   readonly visit: CustomerVisit;
+  readonly refreshing: boolean;
   readonly onVisitChanged: () => void;
   readonly onClosed: () => void;
 }) {
@@ -160,14 +171,28 @@ function CheckInCode({
   const { state, reload } = useLiveResource(load);
 
   // Each new answer for the visit (the 30 s poll, the return to the foreground) reads the code
-  // again, so a lock that started or ended, or code check-in turned off, shows.
+  // again, so a lock that started or ended, or code check-in turned off, shows. Not an answer
+  // whose read started while the code was being read (the return to the foreground mounts this
+  // and reads the visit at once): the code being read is as new as that answer.
+  const codeLoading = state.status === 'loading' || (state.status === 'ready' && state.refreshing);
+  const readTogether = useRef(false);
   const seen = useRef(visit);
   useEffect(() => {
     if (seen.current !== visit) {
       seen.current = visit;
-      reload();
+      if (!readTogether.current) {
+        reload();
+      }
+      readTogether.current = false;
     }
   }, [visit, reload]);
+  useEffect(() => {
+    if (refreshing && codeLoading) {
+      readTogether.current = true;
+    } else if (!refreshing) {
+      readTogether.current = false;
+    }
+  }, [refreshing, codeLoading]);
 
   const validUntil = state.status === 'ready' ? state.data.validUntil : undefined;
   useEffect(() => {
@@ -219,6 +244,11 @@ function CheckInCode({
   const code = state.data;
   if (code.disabled === true) {
     return <Banner tone="info" icon="info" title={t('checkIn.disabled')} testID="check-in-disabled" />;
+  }
+  // A code whose window has already ended is never shown, not even until the timer above runs.
+  const endsAt = Date.parse(code.validUntil);
+  if (Number.isFinite(endsAt) && endsAt <= now().getTime()) {
+    return <Banner tone="info" icon="info" title={t('checkIn.expired')} testID="check-in-expired" />;
   }
   const lockedUntil = code.lockedUntil === undefined ? null : (formatInstant(locale, code.lockedUntil, visit.timeZone)?.time ?? null);
   const until = formatInstant(locale, code.validUntil, visit.timeZone)?.time ?? null;

@@ -6,7 +6,7 @@ import { color, radius, size, space } from '@home-service/design-tokens';
 import type { DayOfWeek } from '@home-service/i18n';
 import { Image } from 'expo-image';
 import { disableAppSwitcherProtectionAsync, enableAppSwitcherProtectionAsync, usePreventScreenCapture } from 'expo-screen-capture';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
 import { useT } from '@/i18n/locale';
@@ -238,33 +238,48 @@ function QrCode({ value, label }: { readonly value: string; readonly label: stri
   );
 }
 
-/** The key of the screen-capture block the check-in code holds while it is shown. */
-export const CHECK_IN_CAPTURE_KEY = 'check-in-code';
+/**
+ * The iOS app-switcher protection is one switch for the whole app, not counted by the library:
+ * it is turned on by the first holder and off by the last. The calls run one after another, so a
+ * late "off" never overtakes a newer "on".
+ */
+let switcherHolders = 0;
+let switcherCalls: Promise<void> = Promise.resolve();
+
+function holdAppSwitcherProtection(): () => void {
+  switcherHolders += 1;
+  if (switcherHolders === 1) {
+    switcherCalls = switcherCalls.then(() => enableAppSwitcherProtectionAsync()).catch(() => undefined);
+  }
+  return () => {
+    switcherHolders -= 1;
+    if (switcherHolders === 0) {
+      switcherCalls = switcherCalls.then(() => disableAppSwitcherProtectionAsync()).catch(() => undefined);
+    }
+  };
+}
 
 /**
- * While the check-in code is on screen, the phone may not capture it (expo-screen-capture): no
- * screenshots or recordings, and a blank Recents preview on Android (FLAG_SECURE); a blurred
- * app-switcher snapshot on iOS. Only while this card is mounted: every other screen stays
- * capturable. A decision the owner can reverse (PR #85): it also blocks screenshots the customer
- * takes on purpose.
+ * While a check-in code can show, the phone may not capture the screen (expo-screen-capture): no
+ * screenshots or recordings, a blank Recents preview on Android (FLAG_SECURE) and a blurred
+ * app-switcher snapshot on iOS. The visit screen mounts this while the visit has a code and the
+ * screen is in view, whether the app is in the foreground or not: the code itself goes with the
+ * foreground, but the protection must stay while the phone takes its snapshot for the switcher.
+ * Every other screen, including those pushed over the visit, stays capturable. Each holder has
+ * its own key, as the library allows capture again once no key is held. A decision the owner can
+ * reverse (PR #85): it also blocks screenshots the customer takes on purpose.
  */
-function useCheckInCaptureProtection(): void {
-  usePreventScreenCapture(CHECK_IN_CAPTURE_KEY);
-  useEffect(() => {
-    if (Platform.OS !== 'ios') {
-      return;
-    }
-    void enableAppSwitcherProtectionAsync().catch(() => undefined);
-    return () => {
-      void disableAppSwitcherProtectionAsync().catch(() => undefined);
-    };
-  }, []);
+export function CheckInCaptureProtection(): null {
+  usePreventScreenCapture(`check-in-code-${useId()}`);
+  useEffect(() => (Platform.OS === 'ios' ? holdAppSwitcherProtection() : undefined), []);
+  return null;
 }
 
 /**
  * Figma "Check-in code" (15:696): the four digits in white boxes on the brand colour, the
  * instruction, and the QR alternative. The code is a secret (fulfilment.yaml): it is shown here
- * only, never logged or captured, and the screen drops it when it closes.
+ * only, never logged, and the screen drops it when it closes; the visit screen blocks capture
+ * while it can show (`CheckInCaptureProtection`).
  */
 export function CheckInCodeCard({
   code,
@@ -278,7 +293,6 @@ export function CheckInCodeCard({
   readonly validUntil: string | null;
 }) {
   const t = useT('mobileOrders');
-  useCheckInCaptureProtection();
   const [showQr, setShowQr] = useState(false);
   const digits = codeDigits(code);
   return (
