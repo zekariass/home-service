@@ -2,14 +2,13 @@ import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { io } from "next/cache";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AddressPageFrame } from "@/features/addresses/AddressPageFrame";
 import { AddressForm } from "@/features/addresses/AddressForm";
 import { addressFormModel } from "@/features/addresses/model";
 import { addressReference } from "@/features/addresses/reference";
-import { ErrorState, LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { ErrorState, NotConfiguredState } from "@/features/shell/States";
 
 export async function generateMetadata({ params }: PageProps<"/[locale]/account/addresses/new">): Promise<Metadata> {
   const { locale } = await params;
@@ -22,9 +21,7 @@ export default async function NewAddressPage({ params }: PageProps<"/[locale]/ac
   if (!isLocale(locale)) notFound();
   return (
     <AddressPageFrame locale={locale} title={createTranslator(locale, "websiteAccount")("addresses.newTitle")}>
-      <Suspense fallback={<LoadingState locale={locale} />}>
-        <NewAddress locale={locale} />
-      </Suspense>
+      <NewAddress locale={locale} />
     </AddressPageFrame>
   );
 }

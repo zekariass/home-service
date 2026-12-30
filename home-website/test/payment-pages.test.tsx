@@ -1,5 +1,5 @@
 import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { isValidElement, type ReactElement, type ReactNode } from "react";
+import { isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -61,12 +61,11 @@ async function linkPage(query: Record<string, string>): Promise<string> {
   return html(page);
 }
 
-/** The account page renders its content inside <Suspense>: render the content's own component. */
+/** The account page returns its content's own (async) component, without <Suspense>: render it. */
 async function accountPage(): Promise<string> {
-  const outer = (await AccountAttemptPage({ params: Promise.resolve({ locale: "en", invoiceId: PAY_IDS.invoice, attemptId: PAY_IDS.attempt }), searchParams: Promise.resolve({}) } as never)) as ReactElement<{ children: ReactNode }>;
-  const inner = outer.props.children;
-  if (!isValidElement(inner) || typeof inner.type !== "function") throw new Error("expected the page's content component");
-  return html(await (inner.type as (props: unknown) => Promise<ReactNode>)(inner.props));
+  const content = (await AccountAttemptPage({ params: Promise.resolve({ locale: "en", invoiceId: PAY_IDS.invoice, attemptId: PAY_IDS.attempt }), searchParams: Promise.resolve({}) } as never)) as ReactNode;
+  if (!isValidElement(content) || typeof content.type !== "function") throw new Error("expected the page's content component");
+  return html(await (content.type as (props: unknown) => Promise<ReactNode>)(content.props));
 }
 
 beforeEach(() => {

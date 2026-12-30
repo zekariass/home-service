@@ -1,14 +1,13 @@
 import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { addressListStatus, AddressListView } from "@/features/addresses/AddressListView";
 import { addressFormModel } from "@/features/addresses/model";
 import { addressReference } from "@/features/addresses/reference";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { listMyAddresses } from "@/lib/api/customer";
 
 export async function generateMetadata({ params }: PageProps<"/[locale]/account/addresses">): Promise<Metadata> {
@@ -20,11 +19,7 @@ export async function generateMetadata({ params }: PageProps<"/[locale]/account/
 export default async function AddressesPage({ params, searchParams }: PageProps<"/[locale]/account/addresses">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <Addresses locale={locale} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <Addresses locale={locale} searchParams={searchParams} />;
 }
 
 async function Addresses({ locale, searchParams }: { locale: Locale; searchParams: Promise<Record<string, string | string[] | undefined>> }) {

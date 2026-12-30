@@ -13,12 +13,16 @@
 //      included, and runs no action; the same post from the website's origin does run it;
 //    - the visit page shows the check-in code to the signed-in customer only, and is sent with
 //      Cache-Control private, no-store (P1.W1b);
-//    - paying an invoice (P1.W1c): the checkout is sent with no-store, the billing calls carry the
+//    - the account without a session redirects to sign-in with a real 307, which a browser follows
+//      without JavaScript;
+//    - paying an invoice (P1.W1c): the checkout and the waiting screen arrive complete (nothing
+//      streamed in later, which only a script would show), as do the settings forms; the checkout
+//      is sent with no-store, the billing calls carry the
 //      website's service key and the customer's address, the pay form works without JavaScript
 //      (a plain post starts the attempt with the page's Idempotency-Key and the number in E.164),
 //      the waiting page refreshes itself without JavaScript, a card post without JavaScript ends
 //      on this website (never a cross-origin redirect, which form-action 'self' would block), and
-//      no phone number reaches the log;
+//      no phone number reaches the log; the gateway's return answers with no-referrer;
 //    - the payment-link checkout (P1.D3): opening `/pay/<token>` only moves the token into an
 //      HttpOnly, Secure, SameSite=Lax cookie for /pay and answers 303 to a page without it, calling
 //      no API operation; the checkout arrives complete (nothing streamed), loads nothing from
@@ -184,7 +188,7 @@ async function startFakeApi() {
         const shown = started.method === "fake-card" ? { ...attempt, method: "fake-card", customerAction: "REDIRECT", checkoutUrl: FAKE_GATEWAY_URL, phoneNumberMasked: undefined, customerActionExpiresAt: undefined } : attempt;
         return send(201, { attempt: shown, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
       }
-      if (path === `/api/v1/payment-attempts/${FAKE_ATTEMPT_ID}`) return send(200, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
+      if (path === `/api/v1/payment-attempts/${FAKE_ATTEMPT_ID}` || (path === `/api/v1/payment-attempts/${FAKE_ATTEMPT_ID}/return` && request.method === "POST")) return send(200, { attempt, checkoutState: "IN_PROGRESS", pollAfterSeconds: 5 });
       if (path === "/api/v1/markets/ET/payment-methods") return send(200, { items: [wallet] });
       // P1.D3: the same invoice through a payment link; the token must arrive in the body.
       if (path.startsWith("/api/v1/payment-links/")) {
@@ -339,8 +343,11 @@ try {
     }
     const signedInHome = await (await fetch(`${origin}/en`, { headers: { Cookie: cookie } })).text();
     check(signedInHome.includes("My account") && !englishHtml.includes("My account"), "the header shows the account to a signed-in customer only");
-    const signedOut = await (await fetch(`${origin}/en/account`, { redirect: "manual" })).text();
-    check(!signedOut.includes(FAKE_NAME) && signedOut.includes("/en/sign-in?next="), "the account without a session sends to sign-in");
+    // A real redirect, which a browser follows without JavaScript (proxy.ts). A redirect thrown while
+    // the page renders comes after the response has begun: a 200 that only a script redirects.
+    const sendsToSignIn = (response, path) => response.status === 307 && response.headers.get("location")?.endsWith(`/en/sign-in?next=${encodeURIComponent(path)}`) === true;
+    const signedOut = await fetch(`${origin}/en/account`, { redirect: "manual" });
+    check(sendsToSignIn(signedOut, "/en/account") && !(await signedOut.text()).includes(FAKE_NAME), `the account without a session redirects to sign-in, returning to it (${signedOut.status} ${signedOut.headers.get("location")})`);
     // The check-in code (P1.W1b) is the signed-in customer's only, and its page is never stored by a cache.
     const visitPath = `/en/account/visits/${FAKE_VISIT_ID}`;
     const visitPage = await fetch(`${origin}${visitPath}`, { redirect: "manual", headers: { Cookie: cookie } });
@@ -348,8 +355,21 @@ try {
     const visitCache = visitPage.headers.get("cache-control") ?? "";
     check(visitPage.status === 200 && visitHtml.includes(FAKE_CHECK_IN_CODE.split("").join(" ")), `GET ${visitPath} with a session shows the check-in code (${visitPage.status})`);
     check(/\bno-store\b/.test(visitCache) && /\bprivate\b/.test(visitCache), `the visit page with the check-in code is sent with Cache-Control private, no-store (${visitCache})`);
-    const visitSignedOut = await (await fetch(`${origin}${visitPath}`, { redirect: "manual" })).text();
-    check(!visitSignedOut.includes(FAKE_CHECK_IN_CODE.split("").join(" ")) && visitSignedOut.includes("/en/sign-in?next="), "the visit page without a session sends to sign-in and shows no code");
+    const visitSignedOut = await fetch(`${origin}${visitPath}`, { redirect: "manual" });
+    check(sendsToSignIn(visitSignedOut, visitPath) && !(await visitSignedOut.text()).includes(FAKE_CHECK_IN_CODE.split("").join(" ")), `the visit page without a session redirects to sign-in and shows no code (${visitSignedOut.status})`);
+    const paySignedOut = await fetch(`${origin}/en/account/invoices/${FAKE_INVOICE_ID}/pay`, { redirect: "manual" });
+    check(sendsToSignIn(paySignedOut, `/en/account/invoices/${FAKE_INVOICE_ID}/pay`), `the checkout without a session redirects to sign-in, returning to it (${paySignedOut.status})`);
+    // Content of a <Suspense> boundary that was not ready when the page began is sent later, hidden:
+    // <template id="B:…"> marks its place, <div hidden id="S:…"> after the page holds it, and only a
+    // script moves it in. Without JavaScript it never shows, and a slow phone shows it only after
+    // the scripts have run.
+    const streamed = (html) => html.includes("<!--$?-->") || /<template id="B:/.test(html) || /<div hidden id="S:/.test(html);
+    // `marker` is in the page as sent, before any block streamed in later.
+    const shownWithoutScript = (html, marker) => {
+      const at = html.indexOf(marker);
+      const hidden = html.search(/<div hidden id="S:/);
+      return at !== -1 && (hidden === -1 || at < hidden);
+    };
     // P1.W1c: paying an invoice from the account, without JavaScript.
     const payPath = `/en/account/invoices/${FAKE_INVOICE_ID}/pay`;
     const payPage = await fetch(`${origin}${payPath}`, { headers: { Cookie: cookie, "x-real-ip": FAKE_CLIENT_IP } });
@@ -384,6 +404,12 @@ try {
     check(waiting.headers.get("referrer-policy") === "same-origin", "the waiting screen is sent with Referrer-Policy same-origin");
     check(waiting.status === 200 && waitingHtml.includes('<noscript><meta http-equiv="refresh" content="5"></noscript>') && waitingHtml.includes('role="timer"'), `the waiting screen counts down and refreshes itself without JavaScript (${waiting.status})`);
     check(/\bno-store\b/.test(waiting.headers.get("cache-control") ?? ""), "the waiting screen is sent with no-store");
+    // Coming back from the gateway's page: the return route records the return and shows the
+    // waiting screen, with no-referrer (next.config.ts), so the gateway's address goes nowhere.
+    const accountBack = await rawRequest(origin, { path: `${attemptPath}/return?gatewayRef=fake`, headers: { Cookie: cookie } });
+    const accountReturnCall = api.calls.findLast((call) => call.method === "POST" && call.path === `/api/v1/payment-attempts/${FAKE_ATTEMPT_ID}/return`);
+    check(accountBack.status === 303 && accountBack.headers.location === attemptPath && accountReturnCall !== undefined, `coming back from the gateway to the account records the return and shows the waiting screen (${accountBack.status} ${accountBack.headers.location})`);
+    check(accountBack.headers["referrer-policy"] === "no-referrer" && /\bno-store\b/.test(accountBack.headers["cache-control"] ?? ""), `and answers with Referrer-Policy no-referrer and no-store (${accountBack.headers["referrer-policy"]})`);
     check(!a.output.join("").includes("900000019") && !a.output.join("").includes(FAKE_SERVICE_KEY), "the website's log has no phone number and no service key");
     // A card (REDIRECT) post without JavaScript: the CSP's form-action 'self' also covers the
     // redirects after a form post, so the answer must stay on this website (its waiting screen
@@ -421,9 +447,17 @@ try {
     check(linkPage.status === 200 && linkHtml.includes('name="expectedAmount" value="8370.00"'), `GET /pay/en/checkout with the link's cookie shows the pay form with the API's amount (${linkPage.status})`);
     check(/\bno-store\b/.test(linkCache) && linkPage.headers.get("referrer-policy") === "same-origin", `the link's checkout is sent with no-store and Referrer-Policy same-origin (${linkCache})`);
     check(!/<meta name="referrer" content="(?!same-origin")/.test(linkHtml), "and no <meta name=\"referrer\"> on it asks for less (a browser would send Origin: null with its form)");
-    const streamed = (html) => html.includes("<!--$?-->") || /<template id="B:/.test(html) || /<div hidden id="S:/.test(html);
-    check(streamed(payHtml), "control: the account's checkout, which streams inside <Suspense>, has the streaming markers");
     check(!streamed(linkHtml), "the link's checkout arrives complete, with nothing streamed in later (it works without JavaScript)");
+    // The same for the account's checkout and waiting screen (app/[locale]/account/layout.tsx).
+    check(!streamed(payHtml) && shownWithoutScript(payHtml, 'name="expectedAmount" value="8370.00"'), "the account's checkout arrives complete: its pay form is in the page as sent, not in a hidden block streamed in later");
+    check(
+      !streamed(waitingHtml) && shownWithoutScript(waitingHtml, 'role="timer"') && shownWithoutScript(waitingHtml, '<noscript><meta http-equiv="refresh" content="5"></noscript>'),
+      "the account's waiting screen arrives complete: its status and its refresh are in the page as sent",
+    );
+    // Control: the detector finds streaming where a page still streams (sign-in renders its form
+    // inside <Suspense>), so the checks above pass because the account's pages arrive complete.
+    const streamingSignIn = await (await fetch(`${origin}/en/sign-in`)).text();
+    check(streamed(streamingSignIn) && !shownWithoutScript(streamingSignIn, 'type="tel"'), "control: sign-in, which still streams inside <Suspense>, has its form in a hidden streamed block");
     check(!/(?:src|href|action)="(?:https?:)?\/\//.test(linkHtml), "the link's checkout loads nothing from another site");
     check(!linkHtml.includes(FAKE_LINK_TOKEN), "the link's checkout does not contain the token");
     const linkCheckoutCall = api.calls.findLast((call) => call.path === "/api/v1/payment-links/checkout");
@@ -519,8 +553,8 @@ try {
 
     const signIn = await (await fetch(`${origin}/en/sign-in`)).text();
     check(signIn.includes('type="tel"') && !signIn.includes("Sign-in is not set up on this website yet."), "sign-in offers the phone form on a configured server");
-    const developmentSealed = await (await fetch(`${origin}/en/account`, { redirect: "manual", headers: { Cookie: `${SESSION_COOKIE}=${await sealedSession(developmentKey)}` } })).text();
-    check(!developmentSealed.includes(FAKE_NAME) && developmentSealed.includes("/en/sign-in?next="), "a cookie sealed with another key does not open the account");
+    const developmentSealed = await fetch(`${origin}/en/account`, { redirect: "manual", headers: { Cookie: `${SESSION_COOKIE}=${await sealedSession(developmentKey)}` } });
+    check(sendsToSignIn(developmentSealed, "/en/account") && !(await developmentSealed.text()).includes(FAKE_NAME), "a cookie sealed with another key does not open the account");
 
     // 4. CSRF on every path. The market switcher's action (a visitor's) sets hs-market when it runs.
     const marketAction = actionFieldOf(englishHtml, 'name="market"');
@@ -542,6 +576,7 @@ try {
     const settings = await (await fetch(`${origin}/en/account/settings`, { headers: { Cookie: cookie } })).text();
     const signOutAction = actionFieldOf(settings, "Sign out");
     check(signOutAction !== null, "the settings page has the sign-out form");
+    check(!streamed(settings) && shownWithoutScript(settings, 'aria-labelledby="preferences-title"') && shownWithoutScript(settings, "Sign out"), "the settings page arrives complete: its language and sign-out forms are in the page as sent");
     const signOutForm = await actionForm(signOutAction ?? "$ACTION_ID_0", { locale: "en" });
     const before = api.calls.length;
     const refused = await rawRequest(origin, {
@@ -584,7 +619,7 @@ try {
     check(signIn.includes("Sign-in is not set up on this website yet.") && !signIn.includes('type="tel"'), "development key configured: sign-in is not set up");
     const account = await fetch(`${b.origin}/en/account`, { redirect: "manual", headers: { Cookie: `${SESSION_COOKIE}=${await sealedSession(developmentKey)}` } });
     const html = await account.text();
-    check(!html.includes(FAKE_NAME) && html.includes("/en/sign-in?next="), "development key configured: a cookie sealed with it does not open the account");
+    check(account.status === 307 && account.headers.get("location")?.endsWith("/en/sign-in?next=%2Fen%2Faccount") === true && !html.includes(FAKE_NAME), `development key configured: a cookie sealed with it does not open the account (${account.status})`);
   } finally {
     b.stop();
   }

@@ -23,6 +23,14 @@ import { needsRefresh, refreshSession } from "@/lib/session/refresh";
  *    Set-Cookie and to this request's render in its Cookie header. A refused refresh token, or a
  *    refresh whose answer was lost, ends the session (the cookie is dropped). lib/session/refresh.ts
  *    makes concurrent refreshes share one and never sends a refresh token twice.
+ * 4. The account without a session. A GET of an account page without a session that opens is
+ *    redirected to sign-in (307), returning to the page, as requireSession does in the page
+ *    (lib/session/server.ts). The account's pages render without <Suspense> (app/[locale]/account/
+ *    layout.tsx), and with Cache Components a redirect thrown while one renders comes after the
+ *    response has begun: the browser gets a 200 and only a script follows the redirect, so without
+ *    JavaScript the page stayed blank. Here it is a real redirect. The gateway's return route
+ *    answers for itself (its own 303 to sign-in), and posts are server actions, which check the
+ *    session themselves.
  */
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -37,6 +45,12 @@ export function isStaticPath(pathname: string): boolean {
 /** `/pay/…`: the payment-link checkout (app/pay). `/pay` alone is not one of its pages. */
 export function isPaymentLinkPath(pathname: string): boolean {
   return pathname.startsWith("/pay/");
+}
+
+/** `/<locale>/account` and its pages, not the gateway's return route (a route handler). */
+export function isAccountPagePath(pathname: string): boolean {
+  const [, locale, area, ...rest] = pathname.split("/");
+  return isLocale(locale) && area === "account" && rest.at(-1) !== "return";
 }
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
@@ -66,9 +80,11 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const now = Date.now();
   const setCookies: Array<(response: NextResponse) => void> = [];
   const sealed = request.cookies.get(SESSION_COOKIE)?.value;
+  let signedIn = false;
   if (sealed !== undefined) {
     const keys = await sessionKeys();
     const session = keys === null ? null : await openSession(keys, sealed, now);
+    signedIn = session !== null;
     if (keys === null) {
       // Not configured: sessions are not read anywhere; leave the cookie alone.
     } else if (session === null) {
@@ -85,10 +101,21 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         );
       } else if (outcome.kind === "rejected" || outcome.kind === "lost") {
         // Refused, or rotated without the website getting the new tokens: the session is over.
+        signedIn = false;
         request.cookies.delete(SESSION_COOKIE);
         setCookies.push((response) => response.cookies.set(SESSION_COOKIE, "", expiredCookieOptions));
       }
     }
+  }
+
+  if (!signedIn && (request.method === "GET" || request.method === "HEAD") && isAccountPagePath(pathname)) {
+    const target = request.nextUrl.clone();
+    // As signInPath(locale, returnTo) in lib/session/server.ts; the pages return to their path alone.
+    target.pathname = `/${first}/sign-in`;
+    target.search = `?next=${encodeURIComponent(pathname)}`;
+    const redirect = NextResponse.redirect(target, 307);
+    for (const set of setCookies) set(redirect);
+    return redirect;
   }
 
   const response = NextResponse.next({ request: { headers: request.headers } });

@@ -1,13 +1,12 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { AgreementView } from "@/features/orders/AgreementView";
 import { displayContext, locationSummarizer } from "@/features/requests/display";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { listMyVisits } from "@/lib/api/fulfilment";
 import { isUuid } from "@/lib/api/ids";
 import { pageLocale } from "@/lib/i18n/server";
@@ -20,13 +19,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function AgreementPage({ params }: PageProps<"/[locale]/account/orders/[agreementId]">) {
-  // The ID is known only at request time: it is read inside <Suspense>.
   const locale = await pageLocale();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <Agreement locale={locale} params={params} />
-    </Suspense>
-  );
+  return <Agreement locale={locale} params={params} />;
 }
 
 async function Agreement({ locale, params }: { locale: Locale; params: PageProps<"/[locale]/account/orders/[agreementId]">["params"] }) {

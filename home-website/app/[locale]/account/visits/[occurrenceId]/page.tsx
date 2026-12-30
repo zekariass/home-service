@@ -1,14 +1,13 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { checkInCodeState, hasCheckInCode, hasCompletion } from "@/features/orders/model";
 import { visitPageStatus, VisitView } from "@/features/orders/VisitView";
 import { displayContext } from "@/features/requests/display";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { getMyCheckInCode, getMyVisit, getMyVisitCompletion } from "@/lib/api/fulfilment";
 import { isUuid } from "@/lib/api/ids";
 import { pageLocale } from "@/lib/i18n/server";
@@ -26,13 +25,8 @@ export async function generateMetadata(): Promise<Metadata> {
  * no-store (scripts/smoke-production.mjs checks it), never into a URL or a log.
  */
 export default async function VisitPage({ params, searchParams }: PageProps<"/[locale]/account/visits/[occurrenceId]">) {
-  // The ID is known only at request time: it is read inside <Suspense>.
   const locale = await pageLocale();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <Visit locale={locale} params={params} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <Visit locale={locale} params={params} searchParams={searchParams} />;
 }
 
 async function Visit({ locale, params, searchParams }: { locale: Locale; params: PageProps<"/[locale]/account/visits/[occurrenceId]">["params"]; searchParams: Promise<Record<string, string | string[] | undefined>> }) {

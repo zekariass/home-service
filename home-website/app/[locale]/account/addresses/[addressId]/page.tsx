@@ -1,7 +1,6 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
@@ -9,7 +8,7 @@ import { AddressForm } from "@/features/addresses/AddressForm";
 import { AddressPageFrame } from "@/features/addresses/AddressPageFrame";
 import { addressFormModel } from "@/features/addresses/model";
 import { addressReference } from "@/features/addresses/reference";
-import { ErrorState, LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { ErrorState, NotConfiguredState } from "@/features/shell/States";
 import { getMyAddress } from "@/lib/api/customer";
 import { pageLocale } from "@/lib/i18n/server";
 
@@ -21,13 +20,10 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function EditAddressPage({ params }: PageProps<"/[locale]/account/addresses/[addressId]">) {
-  // The address ID is known only at request time: it is read inside <Suspense>.
   const locale = await pageLocale();
   return (
     <AddressPageFrame locale={locale} title={createTranslator(locale, "websiteAccount")("addresses.editTitle")}>
-      <Suspense fallback={<LoadingState locale={locale} />}>
-        <EditAddress locale={locale} params={params} />
-      </Suspense>
+      <EditAddress locale={locale} params={params} />
     </AddressPageFrame>
   );
 }

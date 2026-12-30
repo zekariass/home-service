@@ -1,13 +1,12 @@
 import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { invoiceFilterOf, InvoiceListView } from "@/features/payments/InvoicesView";
 import { displayContext } from "@/features/requests/display";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { INVOICE_STATUSES_TO_PAY, listMyInvoices } from "@/lib/api/billing";
 import { cursorOf } from "@/lib/api/ids";
 
@@ -20,11 +19,7 @@ export async function generateMetadata({ params }: PageProps<"/[locale]/account/
 export default async function InvoicesPage({ params, searchParams }: PageProps<"/[locale]/account/invoices">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <Invoices locale={locale} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <Invoices locale={locale} searchParams={searchParams} />;
 }
 
 async function Invoices({ locale, searchParams }: { locale: Locale; searchParams: Promise<Record<string, string | string[] | undefined>> }) {

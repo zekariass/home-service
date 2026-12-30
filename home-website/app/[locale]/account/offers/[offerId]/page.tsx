@@ -1,14 +1,13 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { displayContext, locationSummarizer, requestTime } from "@/features/requests/display";
 import { OfferView } from "@/features/requests/OfferView";
 import { requestPageStatus } from "@/features/requests/outcome";
-import { LoadingState, NotConfiguredState } from "@/features/shell/States";
+import { NotConfiguredState } from "@/features/shell/States";
 import { getMyOffer, getMyRequest } from "@/lib/api/booking";
 import { isUuid } from "@/lib/api/ids";
 import { pageLocale } from "@/lib/i18n/server";
@@ -20,13 +19,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function OfferPage({ params, searchParams }: PageProps<"/[locale]/account/offers/[offerId]">) {
-  // The ID is known only at request time: it is read inside <Suspense>.
   const locale = await pageLocale();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} />}>
-      <Offer locale={locale} params={params} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <Offer locale={locale} params={params} searchParams={searchParams} />;
 }
 
 async function Offer({ locale, params, searchParams }: { locale: Locale; params: PageProps<"/[locale]/account/offers/[offerId]">["params"]; searchParams: Promise<Record<string, string | string[] | undefined>> }) {

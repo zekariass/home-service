@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSession, sealSession, SESSION_COOKIE } from "@/lib/session/cookies";
 import { sessionKeys } from "@/lib/session/keys";
 import { forgetRefreshes } from "@/lib/session/refresh";
-import { isPaymentLinkPath, isStaticPath, proxy } from "@/proxy";
+import { isAccountPagePath, isPaymentLinkPath, isStaticPath, proxy } from "@/proxy";
 
 import { connectionReset, session, tokens } from "./fixtures";
 
@@ -179,5 +179,72 @@ describe("payment-link checkout (P1.D3)", () => {
     expect(isPaymentLinkPath("/pay")).toBe(false);
     expect(isPaymentLinkPath("/payments")).toBe(false);
     expect(isPaymentLinkPath("/en/account/invoices")).toBe(false);
+  });
+});
+
+describe("the account without a session", () => {
+  const PAY = "/en/account/invoices/0195c0de-0000-7000-8000-00000000a601/pay";
+  const SIGN_IN = `http://shop.test/en/sign-in?next=${encodeURIComponent(PAY)}`;
+
+  async function sealed(expiresInMs: number) {
+    const keys = await sessionKeys();
+    return sealSession(keys!, { ...session, accessTokenExpiresAt: Date.now() + expiresInMs, refreshTokenExpiresAt: Date.now() + 86_400_000 });
+  }
+
+  // Without JavaScript a redirect thrown while the page renders never happens (the page has begun
+  // with a 200): the proxy answers with a real one.
+  it("redirects a GET of an account page without a session to sign-in, returning to the page", async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await proxy(request(PAY, { method }));
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(SIGN_IN);
+    }
+    expect((await proxy(request("/am/account"))).headers.get("location")).toBe(`http://shop.test/am/sign-in?next=${encodeURIComponent("/am/account")}`);
+  });
+
+  it("returns to the path alone, never the query", async () => {
+    const response = await proxy(request(`${PAY}?method=fake-wallet&next=//evil.test`));
+    expect(response.headers.get("location")).toBe(SIGN_IN);
+  });
+
+  it("lets an account page with a session through", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const response = await proxy(request(PAY, { headers: { cookie: `${SESSION_COOKIE}=${await sealed(600_000)}` } }));
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect(response.headers.get("location")).toBeNull();
+  });
+
+  it("redirects, and drops the cookie, when the session does not open or its refresh is refused", async () => {
+    const forged = await proxy(request(PAY, { headers: { cookie: `${SESSION_COOKIE}=forged` } }));
+    expect(forged.headers.get("location")).toBe(SIGN_IN);
+    expectSessionDeleted(forged);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: 401 }), { status: 401, headers: { "content-type": "application/problem+json" } })));
+    const refused = await proxy(request(PAY, { headers: { cookie: `${SESSION_COOKIE}=${await sealed(10_000)}` } }));
+    expect(refused.headers.get("location")).toBe(SIGN_IN);
+    expectSessionDeleted(refused);
+  });
+
+  it("redirects when sessions are not configured, as the page does (sign-in then says so)", async () => {
+    vi.stubEnv("HOME_WEBSITE_SESSION_KEYS", "");
+    expect((await proxy(request(PAY))).headers.get("location")).toBe(SIGN_IN);
+  });
+
+  it("leaves posts, the gateway's return route and the other pages alone", async () => {
+    const post = await proxy(request(PAY, { method: "POST", headers: { origin: ORIGIN } }));
+    expect(post.headers.get("x-middleware-next")).toBe("1");
+    for (const path of ["/en/account/invoices/0195c0de-0000-7000-8000-00000000a601/payments/0195c0de-0000-7000-8000-00000000a801/return", "/en", "/en/sign-in", "/en/accounts"]) {
+      const response = await proxy(request(path));
+      expect(response.headers.get("location")).toBeNull();
+    }
+  });
+
+  it("matches the account's pages only", () => {
+    expect(isAccountPagePath("/en/account")).toBe(true);
+    expect(isAccountPagePath("/am/account/settings")).toBe(true);
+    expect(isAccountPagePath("/en/account/invoices/x/payments/y")).toBe(true);
+    expect(isAccountPagePath("/en/account/invoices/x/payments/y/return")).toBe(false);
+    expect(isAccountPagePath("/fr/account")).toBe(false);
+    expect(isAccountPagePath("/en/accounts")).toBe(false);
+    expect(isAccountPagePath("/account")).toBe(false);
   });
 });
