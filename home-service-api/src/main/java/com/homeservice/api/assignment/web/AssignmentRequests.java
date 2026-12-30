@@ -51,6 +51,11 @@ final class AssignmentRequests {
 	/** Contract schema {@code AdminOverrideInput}. */
 	record OverrideInput(@NotNull OverrideReasonCode reasonCode, @Nullable @Size(min = 1, max = 500) String note) {
 
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
 		NewAssignment.OverrideInput toInput() {
 			if (this.reasonCode == OverrideReasonCode.OTHER && this.note == null) {
 				throw new InvalidSearchRequestException();
@@ -80,11 +85,16 @@ final class AssignmentRequests {
 	/** Contract schema {@code AdminRecordedAcceptance}. */
 	record RecordedAcceptanceInput(@NotNull StaffResponseChannel channel, @NotNull Instant respondedAt) {
 
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
 	}
 
 	/**
 	 * Refuses a field the body's schema does not have ({@code additionalProperties: false}): Jackson
-	 * ignores unknown fields by default, so a mode's record calls this from its any-setter.
+	 * ignores unknown fields by default, so each body's record calls this from its any-setter.
 	 */
 	private static void refuseUnknown() {
 		throw new InvalidSearchRequestException();
@@ -173,12 +183,22 @@ final class AssignmentRequests {
 	/** Contract schema {@code AdminAssignmentOfferInput}. */
 	record OfferInput(@NotNull @Min(0) Long lockVersion, @Nullable Boolean alsoSms) {
 
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
 	}
 
 	/** Contract schema {@code AdminAssignmentResponseInput}. */
 	record ResponseInput(@NotNull @Min(0) Long lockVersion, @NotNull RecordedResponse response,
 			@NotNull StaffResponseChannel channel, @NotNull Instant respondedAt,
 			@Nullable JobDeclineReasonCode declineReasonCode, @Nullable @Size(min = 1, max = 500) String note) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
 
 		AssignmentAnswer toAnswer() {
 			if (this.declineReasonCode != null && this.response != RecordedResponse.DECLINED) {
@@ -194,6 +214,11 @@ final class AssignmentRequests {
 	record EndInput(@NotNull @Min(0) Long lockVersion, @NotNull StaffEndReasonCode reasonCode,
 			@Nullable @Size(min = 1, max = 500) String note) {
 
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
 		AssignmentEnding toEnding() {
 			if (this.reasonCode == StaffEndReasonCode.OTHER && this.note == null) {
 				throw new InvalidSearchRequestException();
@@ -206,10 +231,20 @@ final class AssignmentRequests {
 	/** Contract schema {@code AdminStaffingSlotInput}. */
 	record SlotInput(@Nullable UUID slotId, @NotNull AssignmentRole role, @Nullable String skillCode) {
 
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
 	}
 
 	/** Contract schema {@code AdminStaffingSlotsInput}. */
 	record SlotsInput(@NotNull @Min(0) Long lockVersion, @NotNull @Size(min = 1, max = 10) List<@Valid @NotNull SlotInput> slots) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
 
 		StaffingSlotsChange toChange() {
 			return new StaffingSlotsChange(this.lockVersion, this.slots.stream()

@@ -198,6 +198,9 @@ final class StaffingTestData {
 			this.jdbc.sql("DELETE FROM assignment_staffing_records WHERE id IN (:ids)").params(ids).update();
 		}
 		this.jdbc.sql("DELETE FROM assignment_idempotency_keys WHERE assignment_id IS NULL").update();
+		this.jdbc.sql("DELETE FROM shared_timer WHERE action = :action")
+			.param("action", AssignmentIdempotency.PURGE_ACTION)
+			.update();
 		for (UUID agreementId : this.agreementIds) {
 			Map<String, Object> ids = Map.of("agreement", agreementId);
 			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id = :agreement OR target_id IN "

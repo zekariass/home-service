@@ -23,22 +23,26 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * meet-and-greet (Design §3.2, §12.4; Q5). Fail-closed: every other tier code (enhanced-safeguarding,
  * any tier added later, any code the backend does not know) needs one, and a visit needs one when
  * either its recorded tier or the catalogue's current tier for the service needs one
- * @param maxConcurrentSearches candidate searches that may run at once in this instance; each uses
- * its own connection plus, briefly, a second one, and they share the {@link ProviderChecks} pool's
+ * @param maxConcurrentSearches candidate searches, and the slot assessments of assignment steps
+ * ({@link CandidateSearch#assessForSlot}), that may run at once in this instance; each uses its own
+ * connection plus, briefly, a second one, and they share the {@link ProviderChecks} pool's
  * connections, so this times two plus {@link ProviderChecks#THREADS} must leave room in the
  * connection pool ({@code spring.datasource.hikari.maximum-pool-size}), which start-up checks
- * @param searchAdmissionWait how long a search beyond {@code maxConcurrentSearches} waits for a turn
- * before it is answered with 503
+ * @param searchAdmissionWait how long a search or assessment beyond {@code maxConcurrentSearches}
+ * waits for a turn before it is answered with 503
  * @param illustrativeRankingSeed whether start-up publishes the contract's ILLUSTRATIVE ranking
  * weights as version 1 for every active market that has no ranking version yet
  * @param idempotencyKeyRetention how long the outcome of a request with an Idempotency-Key is kept
  * for its retries ({@code idempotencyKeyRetentionHours}, an API limit, fulfilment's)
+ * @param idempotencyInProgressLease how long a key stays IN_PROGRESS for its first request before a
+ * retry may take it over (a request that never finished, for example its instance stopped);
+ * ILLUSTRATIVE, an engineering value well above a step's lock waits
  * @param markets the settings of each market, by market code
  */
 @ConfigurationProperties("home-service.assignment")
 record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int maxConcurrentSearches,
 		Duration searchAdmissionWait, boolean illustrativeRankingSeed, Duration idempotencyKeyRetention,
-		Map<String, Market> markets) {
+		Duration idempotencyInProgressLease, Map<String, Market> markets) {
 
 	AssignmentProperties {
 		meetAndGreetExemptRiskTierCodes = Set.copyOf(Objects.requireNonNull(meetAndGreetExemptRiskTierCodes,
@@ -50,6 +54,11 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 		Objects.requireNonNull(idempotencyKeyRetention, "home-service.assignment.idempotency-key-retention");
 		if (!idempotencyKeyRetention.isPositive()) {
 			throw new IllegalArgumentException("home-service.assignment.idempotency-key-retention must be positive");
+		}
+		Objects.requireNonNull(idempotencyInProgressLease, "home-service.assignment.idempotency-in-progress-lease");
+		if (!idempotencyInProgressLease.isPositive() || idempotencyInProgressLease.compareTo(idempotencyKeyRetention) >= 0) {
+			throw new IllegalArgumentException(
+					"home-service.assignment.idempotency-in-progress-lease must be positive and below the retention");
 		}
 		markets = Map.copyOf(Objects.requireNonNull(markets, "home-service.assignment.markets"));
 	}

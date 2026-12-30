@@ -108,12 +108,6 @@ class ProviderTime {
 	}
 
 	/**
-	 * Ends an ACTIVE hold through its transition table, with its history and a
-	 * {@link ProviderHoldEnded} event. The caller holds the provider's lock.
-	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the table
-	 * refuses it (for example EXPIRE before {@code expiresAt})
-	 */
-	/**
 	 * Commits a provider's time to an ACCEPTED assignment (a COMMITMENT block, which has no status
 	 * of its own), under the provider's lock.
 	 * @throws ProviderHoldConflictException if another active block overlaps it
@@ -132,6 +126,12 @@ class ProviderTime {
 		}
 	}
 
+	/**
+	 * Ends an ACTIVE hold through its transition table, with its history and a
+	 * {@link ProviderHoldEnded} event. The caller holds the provider's lock.
+	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the table
+	 * refuses it (for example EXPIRE before {@code expiresAt})
+	 */
 	TransitionResult<ProviderHoldStatus, HoldEvent> end(BlockRow hold, HoldEvent event, @Nullable String reason,
 			String source) {
 		return end(hold, event, SYSTEM, reason, source);

@@ -29,6 +29,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.administration.AuditLog;
@@ -265,17 +266,37 @@ public class CandidateSearch {
 	/**
 	 * One provider as a slot's search would show them now, at the market's maximum radius: their
 	 * blockers, flags, whether they are RECOMMENDED and their rank, recomputed on the server whatever a
-	 * UI showed (OVERRIDES AND MAKER-CHECKER). Not a search: no rate limit, no admission, no
-	 * AuditLog entry. Runs in the caller's transaction, which holds the provider's lock so the time
-	 * blockers stand until it commits; the provider checks run on other connections, so the caller
-	 * must not have appended to the market's AuditLog yet.
+	 * UI showed (OVERRIDES AND MAKER-CHECKER). Not a search: no rate limit and no AuditLog entry, but
+	 * it takes a turn of {@link SearchAdmission} as a search does, because it uses the same
+	 * connections (its own transaction, the search-point draws and the {@link ProviderChecks}
+	 * threads), so the connection pool's budget covers it ({@link AssignmentConfiguration}).
+	 * <p>
+	 * Runs before the assignment step's transaction, never inside one (that would hold a third
+	 * connection, and the step's locks, for the whole assessment). What can change before the step
+	 * commits, the provider's time, the step checks again under the provider's work lock
+	 * ({@link #timeBlockers}).
 	 * @param ignoredAssignment an assignment whose own hold and presence on the occurrence are not
 	 * counted against it (a later step of that assignment), or null
 	 * @return the assessment, {@link SlotAssessment#found()} false when the provider is in neither
 	 * list (not ACTIVE in the category, no home location, beyond the maximum radius, or a search point
 	 * awaiting review)
+	 * @throws CandidateSearchBusyException when {@code max-concurrent-searches} searches and
+	 * assessments are running and none ends within {@code search-admission-wait}
+	 * @throws IllegalStateException inside a transaction
 	 */
 	SlotAssessment assessForSlot(OccurrenceTarget target, UUID providerId, UUID staffUserId,
+			@Nullable UUID ignoredAssignment) {
+		MarketScope.require();
+		if (TransactionSynchronizationManager.isActualTransactionActive()) {
+			throw new IllegalStateException("A slot assessment runs before the assignment step's transaction");
+		}
+		try (SearchAdmission.Turn turn = this.admission.enter()) {
+			return Objects.requireNonNull(this.transaction
+				.execute(status -> assess(target, providerId, staffUserId, ignoredAssignment)));
+		}
+	}
+
+	private SlotAssessment assess(OccurrenceTarget target, UUID providerId, UUID staffUserId,
 			@Nullable UUID ignoredAssignment) {
 		MarketSettings.Current market = this.markets.current();
 		AssignmentProperties.Market settings = market.settings();
@@ -342,6 +363,68 @@ public class CandidateSearch {
 		static SlotAssessment notFound(UUID providerId, TargetSummary target) {
 			return new SlotAssessment(providerId, false, null, null, List.of(), List.of(), false, null, null, List.of(),
 					target);
+		}
+
+		/** The same assessment with these blockers. */
+		SlotAssessment withBlockers(List<CandidateBlockerCode> newBlockers) {
+			return new SlotAssessment(this.providerId, this.found, this.providerReference, this.displayName,
+					List.copyOf(newBlockers), this.flags, this.recommended, this.rank, this.distanceMeters, this.skills,
+					this.target);
+		}
+
+	}
+
+	/**
+	 * The blockers of a provider's time for an occurrence as they are now, in the caller's
+	 * transaction and on its connection only: TIME_CONFLICT and WORK_LIMIT from their active holds and
+	 * commitments, ALREADY_ON_OCCURRENCE from the occurrence's assignments. An assignment step calls it
+	 * after the provider's work lock and the staffing record's lock, so what it finds stands until the
+	 * step commits; the rest of the assessment ({@link #assessForSlot}) was made before the step's
+	 * transaction.
+	 * @param ignoredAssignment the assignment whose own blocks and presence are not counted, or null
+	 */
+	List<CandidateBlockerCode> timeBlockers(UUID providerId, UUID occurrenceId, Instant startsAt, Instant endsAt,
+			@Nullable UUID ignoredAssignment) {
+		AssignmentProperties.Market settings = this.markets.current().settings();
+		ZoneId zone = this.markets.current().timeZone();
+		Instant now = this.clock.instant();
+		Window window = Window.of(startsAt, endsAt, zone, settings);
+		List<BlockRow> theirs = this.blocks.findActive(List.of(providerId), window.readFrom(), window.readTo(), now)
+			.stream()
+			.filter(block -> !block.ownerId().equals(ignoredAssignment))
+			.toList();
+		List<CandidateBlockerCode> blockers = new ArrayList<>();
+		if (theirs.stream()
+			.anyMatch(block -> block.startsAt().isBefore(window.conflictUntil()) && block.blockedUntil().isAfter(startsAt))) {
+			blockers.add(CandidateBlockerCode.TIME_CONFLICT);
+		}
+		if (overWorkLimit(theirs, startsAt, endsAt, window.firstDay(), window.lastDay(), window.firstWeek(),
+				window.lastWeek(), zone, settings)) {
+			blockers.add(CandidateBlockerCode.WORK_LIMIT);
+		}
+		boolean onOccurrence = this.assignments.forOccurrence(occurrenceId)
+			.stream()
+			.anyMatch(assignment -> assignment.providerId().equals(providerId) && !assignment.id().equals(ignoredAssignment)
+					&& AssignmentStatus.valueOf(assignment.status()).holdsSlot());
+		if (onOccurrence) {
+			blockers.add(CandidateBlockerCode.ALREADY_ON_OCCURRENCE);
+		}
+		return List.copyOf(blockers);
+	}
+
+	/** The local days and ISO weeks (in the market's zone) a time touches, and the blocks to read for them. */
+	private record Window(Instant conflictUntil, LocalDate firstDay, LocalDate lastDay, LocalDate firstWeek,
+			LocalDate lastWeek, Instant readFrom, Instant readTo) {
+
+		static Window of(Instant startsAt, Instant endsAt, ZoneId zone, AssignmentProperties.Market settings) {
+			Instant conflictUntil = endsAt.plus(settings.travelBuffer());
+			LocalDate firstDay = startsAt.atZone(zone).toLocalDate();
+			LocalDate lastDay = endsAt.minusNanos(1).atZone(zone).toLocalDate();
+			LocalDate firstWeek = firstDay.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+			LocalDate lastWeek = lastDay.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+			Instant readFrom = min(firstWeek.atStartOfDay(zone).toInstant(), startsAt);
+			Instant readTo = max(lastWeek.plusWeeks(1).atStartOfDay(zone).toInstant(), conflictUntil);
+			return new Window(conflictUntil, firstDay, lastDay, firstWeek, lastWeek, readFrom, readTo);
 		}
 
 	}
@@ -672,7 +755,8 @@ public class CandidateSearch {
 					continue;
 				}
 				switch (AssignmentStatus.valueOf(assignment.status())) {
-					case CANDIDATE_IDENTIFIED, OFFERED, AWAITING_RESPONSE, ACCEPTED -> onOccurrence.add(assignment.providerId());
+					case CANDIDATE_IDENTIFIED, OFFERED, AWAITING_RESPONSE, ACCEPTED ->
+						onOccurrence.add(assignment.providerId());
 					case DECLINED, EXPIRED, RELEASED -> respondedBefore.add(assignment.providerId());
 					case CANCELLED -> {
 					}

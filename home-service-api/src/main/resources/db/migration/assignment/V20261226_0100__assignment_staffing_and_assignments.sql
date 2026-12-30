@@ -142,8 +142,11 @@ CREATE TABLE assignment_pay_lines (
 
 -- Idempotency keys of staff creates and provider actions (OFFLINE AND RETRIES): the caller, the
 -- operation and the key name one intended action; the fingerprint is an HMAC of the method, path and
--- body, never the body itself. Only the outcome is kept (the status code, the assignment, the problem
--- type of a refusal), never a response body. IN_PROGRESS while the first request runs.
+-- body, never the body itself. Only the outcome is kept: the status code and the assignment of a
+-- success, or the status, problem type, title and input-error codes (JSON pointers and codes, no
+-- values) of a refusal, never a response body. IN_PROGRESS while the first request runs, under
+-- `attempt`: a request that left its key IN_PROGRESS longer than the lease is taken over by its
+-- retry with a new attempt, and the old attempt can then no longer complete it.
 CREATE TABLE assignment_idempotency_keys (
     id              uuid         PRIMARY KEY,
     market_id       uuid         NOT NULL REFERENCES markets (id),
@@ -152,12 +155,22 @@ CREATE TABLE assignment_idempotency_keys (
     idempotency_key varchar(64)  NOT NULL,
     fingerprint     char(64)     NOT NULL,
     state           varchar(16)  NOT NULL CHECK (state IN ('IN_PROGRESS', 'DONE')),
+    attempt         uuid         NOT NULL,
     response_status integer,
     assignment_id   uuid,
     problem_type    varchar(200),
+    problem_title   varchar(200),
+    problem_errors  jsonb,
     expires_at      timestamptz  NOT NULL,
     created_at      timestamptz  NOT NULL,
     updated_at      timestamptz  NOT NULL,
     UNIQUE (market_id, caller_id, operation, idempotency_key),
-    CONSTRAINT assignment_idempotency_keys_done CHECK ((state = 'DONE') = (response_status IS NOT NULL))
+    CONSTRAINT assignment_idempotency_keys_done CHECK ((state = 'DONE') = (response_status IS NOT NULL)),
+    CONSTRAINT assignment_idempotency_keys_outcome CHECK (
+        state = 'IN_PROGRESS'
+        OR (response_status < 300 AND assignment_id IS NOT NULL AND problem_type IS NULL)
+        OR (response_status >= 400 AND assignment_id IS NULL AND problem_type IS NOT NULL))
 );
+
+-- The purge of expired keys reads by market and expiry.
+CREATE INDEX assignment_idempotency_keys_expiry ON assignment_idempotency_keys (market_id, expires_at);

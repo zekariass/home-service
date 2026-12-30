@@ -73,7 +73,7 @@ public class StaffingQueries {
 		int inserted = this.jdbc.sql("""
 				insert into assignment_staffing_records (id, market_id, agreement_id, version, created_at, updated_at)
 				values (:id, :marketId, :agreementId, 0, :now, :now)
-				on conflict (id) do nothing""")
+				on conflict do nothing""")
 			.param("id", occurrenceId)
 			.param("marketId", marketId)
 			.param("agreementId", agreementId)

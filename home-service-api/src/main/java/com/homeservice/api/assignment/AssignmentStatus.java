@@ -18,4 +18,9 @@ public enum AssignmentStatus {
 		return this == OFFERED || this == AWAITING_RESPONSE;
 	}
 
+	/** Pending or ACCEPTED: the assignment holds its slot and its provider is on the occurrence. */
+	public boolean holdsSlot() {
+		return pending() || this == ACCEPTED;
+	}
+
 }

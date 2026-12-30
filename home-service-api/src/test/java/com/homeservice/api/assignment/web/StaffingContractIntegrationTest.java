@@ -191,6 +191,45 @@ class StaffingContractIntegrationTest {
 		assertThat(taken).containsEntry("type", "urn:home-service:problem:assignment-state-conflict");
 		call(HttpMethod.POST, "/api/v1/admin/assignments/" + offered.get("id") + "/cancellation",
 				ASSIGNMENT + "/cancellation", body("lockVersion", 0, "reasonCode", "OTHER"), this.staff, 400);
+
+		// Fields a body's schema does not have (additionalProperties: false) are refused.
+		String assignment = "/api/v1/admin/assignments/" + offered.get("id");
+		String staffing = "/api/v1/admin/occurrence-staffing/" + this.occurrence;
+		call(HttpMethod.POST, assignment + "/offer", ASSIGNMENT + "/offer", body("lockVersion", 0, "extra", true),
+				this.staff, 400);
+		call(HttpMethod.POST, assignment + "/response", ASSIGNMENT + "/response", body("lockVersion", 0, "response",
+				"ACCEPTED", "channel", "PHONE", "respondedAt", NOW.toString(), "extra", 1), this.staff, 400);
+		call(HttpMethod.POST, assignment + "/release", ASSIGNMENT + "/release",
+				body("lockVersion", 0, "reasonCode", "STAFFING_CHANGED", "extra", 1), this.staff, 400);
+		call(HttpMethod.POST, assignment + "/cancellation", ASSIGNMENT + "/cancellation",
+				body("lockVersion", 0, "reasonCode", "PROVIDER_UNREACHABLE", "extra", 1), this.staff, 400);
+		call(HttpMethod.PUT, staffing + "/slots", SLOTS,
+				body("lockVersion", 1, "slots", List.of(body("slotId", this.occurrence, "role", "LEAD")), "extra", 1),
+				this.staff, 400);
+		call(HttpMethod.PUT, staffing + "/slots", SLOTS,
+				body("lockVersion", 1, "slots", List.of(body("slotId", this.occurrence, "role", "LEAD", "extra", 1))),
+				this.staff, 400);
+		create(body("lockVersion", 1, "slotId", this.occurrence, "providerId", this.provider, "mode", "OFFER",
+				"override", body("reasonCode", "TEAM_COMPOSITION", "extra", 1)), this.staff, 400);
+
+		// An answer from before the offer was sent.
+		Map<String, Object> early = call(HttpMethod.POST, assignment + "/response", ASSIGNMENT + "/response",
+				body("lockVersion", 0, "response", "ACCEPTED", "channel", "PHONE", "respondedAt",
+						NOW.minusSeconds(1).toString()),
+				this.staff, 422);
+		assertThat(early.get("errors")).isEqualTo(List.of(body("pointer", "/respondedAt", "code", "before_offer")));
+
+		// A final refusal is answered again for its Idempotency-Key.
+		UUID other = this.data.cleanerForOccurrences("Other", 200, NOW);
+		Map<String, String> key = Map.of("Idempotency-Key", "test-key-" + UuidV7.next());
+		Map<String, Object> second = body("lockVersion", 1, "slotId", this.occurrence, "providerId", other, "mode",
+				"IDENTIFY_CANDIDATE", "override", body("reasonCode", "TEAM_COMPOSITION"));
+		Map<String, Object> refused = call(HttpMethod.POST, path, CREATE, second, this.staff, 409, key);
+		Map<String, Object> replayed = call(HttpMethod.POST, path, CREATE, second, this.staff, 409, key);
+		assertThat(replayed).containsEntry("type", refused.get("type"))
+			.containsEntry("title", refused.get("title"))
+			.containsKey("correlationId");
+		assertThat((String) replayed.get("detail")).contains("answer again");
 	}
 
 	private Map<String, Object> create(Map<String, Object> body, String token, int status) {

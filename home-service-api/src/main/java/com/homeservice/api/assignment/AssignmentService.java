@@ -2,6 +2,7 @@ package com.homeservice.api.assignment;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +10,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
@@ -47,7 +49,6 @@ import com.homeservice.api.scheduling.agreement.AgreedServiceView;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementStatus;
 import com.homeservice.api.scheduling.agreement.AgreementView;
-import com.homeservice.api.scheduling.agreement.LockReason;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.shared.id.UuidV7;
@@ -71,13 +72,20 @@ import com.homeservice.api.shared.timers.Timers;
  * Every write takes its locks in one order, so two writes cannot deadlock on them: (0) the
  * assignment's timers (cancelled first), (1) the occurrence's staffing record, (2) the assignment,
  * (3) the provider's work lock (which also expires the provider's stale holds), (4) the provider's
- * time blocks, (5) the occurrence row (scheduling's assignment lock), and last (6) the StatusHistory
- * and the market's AuditLog. A deadlock or a lock wait that was given up anyway is answered as a
- * concurrent change: the caller reloads and retries.
+ * time blocks, (5) the occurrence row ({@link AgreementService#lockForStaffing}, and its ASSIGNED
+ * lock written and flushed there, {@link AgreementService#markAssigned}), and last (6) the
+ * StatusHistory and the market's AuditLog. Every step that decides on the occurrence's status reads
+ * it at (5), under that lock, and passes it to the table's guards; the reads before it are only a
+ * pre-check. A deadlock or a lock wait that was given up anyway is answered as a concurrent change:
+ * the caller reloads and retries.
  * <p>
  * The provider's blockers, flags and rank are recomputed on the server for every step that makes
  * or keeps an offer, whatever a UI showed. An override is needed for a provider with flags or who is
- * not RECOMMENDED, and later steps accept only the flags it covered.
+ * not RECOMMENDED, and later steps accept only the flags it covered. That assessment
+ * ({@link CandidateSearch#assessForSlot}) runs before the step's transaction, under the search
+ * admission limit, so a step never holds its connection and its locks while it runs; inside the
+ * transaction, under the staffing record's and the provider's locks, the step checks again what
+ * can have changed meanwhile, the provider's time ({@link CandidateSearch#timeBlockers}).
  * <p>
  * OPEN-QUESTION (assignment.yaml Q5; https://github.com/zekariass/home-service/pull/50): an
  * override on an enhanced-safeguarding service is maker-checker (P1.C1b-2). It cannot be reached
@@ -108,6 +116,10 @@ public class AssignmentService {
 	private static final Set<OccurrenceStatus> HELPER_STATUSES = Set.of(OccurrenceStatus.SCHEDULED,
 			OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceStatus.EN_ROUTE, OccurrenceStatus.ARRIVED,
 			OccurrenceStatus.IN_PROGRESS);
+
+	/** The blockers of the provider's time, which a step checks again under the provider's lock. */
+	private static final Set<CandidateBlockerCode> TIME_BLOCKERS = EnumSet.of(CandidateBlockerCode.TIME_CONFLICT,
+			CandidateBlockerCode.WORK_LIMIT, CandidateBlockerCode.ALREADY_ON_OCCURRENCE);
 
 	private final StaffingQueries staffing;
 
@@ -170,8 +182,8 @@ public class AssignmentService {
 
 	/**
 	 * Assigns a provider to a team slot ({@code createAdminAssignment}). A retry with the same
-	 * Idempotency-Key and the same request answers the assignment the first request created, as it
-	 * is now.
+	 * Idempotency-Key and the same request answers as the first request did: the assignment it
+	 * created, as it is now, or its final refusal again ({@link AssignmentIdempotency}).
 	 * @param idempotencyKey the request's Idempotency-Key, scoped to the staff user
 	 * @param path the request path, part of the key's fingerprint
 	 * @throws com.homeservice.api.scheduling.agreement.OccurrenceNotFoundException if the market has no
@@ -185,24 +197,51 @@ public class AssignmentService {
 	 * @throws InvalidAssignmentInputException for the 422 cases of the contract
 	 * @throws IdempotencyRequestInProgressException while the first request with the key runs
 	 * @throws IdempotencyKeyReusedException if the key was used with another path or body
+	 * @throws IdempotentRefusalReplayException if the first request with the key was refused
+	 * @throws CandidateSearchBusyException when the search admission limit has no turn for the
+	 * provider's assessment
 	 */
 	public AssignmentView create(NewAssignment input, UUID staffUserId, String idempotencyKey, String path) {
 		AssignmentIdempotency.Start start = this.idempotency.start(new AssignmentIdempotency.Request(staffUserId,
-				CREATE_OPERATION, idempotencyKey, "POST", path, input.toString()));
+				CREATE_OPERATION, idempotencyKey, "POST", path, fingerprinted(input)));
 		if (start instanceof Replay replay) {
-			return get(replay.assignmentId());
+			IdempotentRefusalReplayException refusal = replay.refusal();
+			if (refusal != null) {
+				throw refusal;
+			}
+			return get(Objects.requireNonNull(replay.assignmentId()));
 		}
 		Run run = (Run) start;
 		UUID created;
 		try {
-			created = concurrent(() -> this.transaction.execute(status -> createIn(input, staffUserId)));
+			Prepared prepared = prepare(input, staffUserId);
+			created = concurrent(
+					() -> this.transaction.execute(status -> createIn(input, staffUserId, prepared, run)));
 		}
 		catch (RuntimeException ex) {
-			this.idempotency.abandon(run);
+			this.idempotency.settle(run, ex);
 			throw ex;
 		}
-		this.idempotency.complete(run, 201, created);
 		return get(created);
+	}
+
+	/** The fields of a create its Idempotency-Key's fingerprint covers, in a fixed order. */
+	private static List<@Nullable String> fingerprinted(NewAssignment input) {
+		NewAssignment.OverrideInput override = input.override();
+		NewAssignment.RecordedAcceptance response = input.response();
+		List<@Nullable String> fields = new ArrayList<>();
+		fields.add(input.occurrenceId().toString());
+		fields.add(Long.toString(input.lockVersion()));
+		fields.add(input.slotId().toString());
+		fields.add(input.providerId().toString());
+		fields.add(input.mode().name());
+		fields.add((override != null) ? override.reasonCode().name() : null);
+		fields.add((override != null) ? override.note() : null);
+		fields.add(input.note());
+		fields.add(Boolean.toString(input.alsoSms()));
+		fields.add((response != null) ? response.channel().name() : null);
+		fields.add((response != null) ? response.respondedAt().toString() : null);
+		return fields;
 	}
 
 	/**
@@ -219,12 +258,29 @@ public class AssignmentService {
 	 * refused with 409.
 	 */
 	public AssignmentView offer(UUID assignmentId, long lockVersion, boolean alsoSms, UUID staffUserId) {
-		return step(assignmentId, () -> offerIn(assignmentId, lockVersion, alsoSms, staffUserId));
+		SlotAssessment assessment = assessBefore(assignmentId, staffUserId, row -> {
+			requireVersion(row.version(), lockVersion, "Assignment " + assignmentId);
+			if (AssignmentStatus.valueOf(row.status()) != AssignmentStatus.CANDIDATE_IDENTIFIED) {
+				throw new AssignmentStateConflictException();
+			}
+		});
+		return step(assignmentId, () -> offerIn(assignmentId, lockVersion, alsoSms, staffUserId, assessment));
 	}
 
 	/** Records the provider's answer given outside the app ({@code recordAdminAssignmentResponse}). */
 	public AssignmentView recordResponse(UUID assignmentId, AssignmentAnswer answer, UUID staffUserId) {
-		return step(assignmentId, () -> respondIn(assignmentId, answer, staffUserId));
+		SlotAssessment assessment = null;
+		if (answer.response() == RecordedResponse.ACCEPTED) {
+			assessment = assessBefore(assignmentId, staffUserId, row -> {
+				requireVersion(row.version(), answer.lockVersion(), "Assignment " + assignmentId);
+				requireAnswerTime(row, answer, this.time.now());
+				if (!AssignmentStatus.valueOf(row.status()).pending()) {
+					throw new AssignmentStateConflictException();
+				}
+			});
+		}
+		SlotAssessment assessed = assessment;
+		return step(assignmentId, () -> respondIn(assignmentId, answer, staffUserId, assessed));
 	}
 
 	/** Withdraws a candidate or an open offer ({@code cancelAdminAssignment}). */
@@ -255,7 +311,7 @@ public class AssignmentService {
 			return;
 		}
 		this.time.lock(row.providerId());
-		if (holdActive(row)) {
+		if (holdActive(row, this.time.now())) {
 			return;
 		}
 		end(row, AssignmentEvent.LAPSE, ProviderTime.SYSTEM, AssignmentEndReason.CANDIDATE_HOLD_LAPSED, null, null,
@@ -305,50 +361,73 @@ public class AssignmentService {
 
 	// ---- Create ----
 
-	private UUID createIn(NewAssignment input, UUID staffUserId) {
+	/** What a create read and assessed before its transaction. */
+	private record Prepared(OccurrenceView occurrence, SlotAssessment assessment) {
+
+	}
+
+	/**
+	 * The create's checks on what it read without locks, in the order its transaction makes them,
+	 * then the provider's assessment, before the transaction and outside it (S1: a create holds no
+	 * connection and no lock while the assessment runs). The transaction checks again under its
+	 * locks.
+	 */
+	private Prepared prepare(NewAssignment input, UUID staffUserId) {
+		UUID occurrenceId = input.occurrenceId();
+		OccurrenceView occurrence = Objects.requireNonNull(this.readOnly.execute(status -> {
+			Instant now = this.time.now();
+			OccurrenceView seen = this.agreements.occurrence(occurrenceId);
+			Optional<RecordRow> record = this.staffing.find(occurrenceId);
+			if (record.isEmpty() && !seen.status().isOpen()) {
+				throw new StaffingNotFoundException(occurrenceId);
+			}
+			requireVersion(record.map(RecordRow::version).orElse(0L), input.lockVersion(),
+					"Staffing record " + occurrenceId);
+			this.automaticRuns.requireNone(occurrenceId, input.slotId());
+			SlotRow slot = record.isPresent() ? slot(input)
+					: defaultSlot(input).orElseThrow(() -> unknownSlot());
+			requireSlotFree(seen, slot, now);
+			requireAgreementActive(seen);
+			if (this.providers.find(input.providerId()).isEmpty()) {
+				throw new ProviderNotFoundException(input.providerId());
+			}
+			return seen;
+		}));
+		SlotAssessment assessment = this.search.assessForSlot(new OccurrenceTarget(occurrenceId, input.slotId()),
+				input.providerId(), staffUserId, null);
+		requireAssignable(assessment);
+		override(assessment, input.override(), staffUserId, this.time.now());
+		return new Prepared(occurrence, assessment);
+	}
+
+	private UUID createIn(NewAssignment input, UUID staffUserId, Prepared prepared, Run run) {
 		Instant now = this.time.now();
 		UUID occurrenceId = input.occurrenceId();
-		OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
-		RecordRow record = lockOrCreateRecord(occurrence, input.lockVersion(), now);
+		OccurrenceView seen = prepared.occurrence();
+		RecordRow record = lockOrCreateRecord(seen, input.lockVersion(), now);
 		requireVersion(record.version(), input.lockVersion(), "Staffing record " + occurrenceId);
 		this.automaticRuns.requireNone(occurrenceId, input.slotId());
-		SlotRow slot = this.staffing.slot(input.slotId())
-			.filter(found -> found.occurrenceId().equals(occurrenceId) && found.removedAt() == null)
-			.orElseThrow(() -> new InvalidAssignmentInputException("The occurrence has no such slot.", "/slotId",
-					"unknown_slot"));
+		SlotRow slot = slot(input);
 		AssignmentRole role = AssignmentRole.valueOf(slot.role());
-		if (!occurrenceAllows(occurrence, role, now)) {
-			throw new AssignmentStateConflictException();
-		}
-		List<AssignmentRow> onOccurrence = this.assignments.forOccurrence(occurrenceId);
-		boolean taken = onOccurrence.stream()
-			.anyMatch(other -> other.slotId().equals(slot.id())
-					&& (AssignmentStatus.valueOf(other.status()).pending() || other.status().equals("ACCEPTED")));
-		if (taken) {
-			throw new AssignmentStateConflictException();
-		}
-		requireAgreementActive(occurrence);
-		if (this.providers.find(input.providerId()).isEmpty()) {
-			throw new ProviderNotFoundException(input.providerId());
-		}
+		requireSlotFree(seen, slot, now);
+		requireAgreementActive(seen);
 
 		UUID assignmentId = UuidV7.next();
 		this.time.lock(input.providerId());
-		SlotAssessment assessment = this.search.assessForSlot(new OccurrenceTarget(occurrenceId, slot.id()),
-				input.providerId(), staffUserId, null);
+		SlotAssessment assessment = withTimeNow(prepared.assessment(), input.providerId(), seen, null);
 		requireAssignable(assessment);
 		Override override = override(assessment, input.override(), staffUserId, now);
 		AssignmentProperties.Market settings = this.markets.current().settings();
 		AssignmentProperties.Offers offers = settings.offers();
-		AgreedServiceView agreed = this.agreements.agreedService(occurrence.agreementId()).orElseThrow();
+		AgreedServiceView agreed = this.agreements.agreedService(seen.agreementId()).orElseThrow();
+		String skill = skill(slot, assessment);
 		AssignmentPay.Evaluated evaluated = this.pay.evaluate(offers.payBookKey(), assignmentId, occurrenceId,
-				agreed.serviceCode() + "." + agreed.variantCode(), skill(slot, assessment),
-				level(skill(slot, assessment), assessment), occurrence.startsAt(), occurrence.endsAt(),
-				occurrence.timeZone(), now);
+				agreed.serviceCode() + "." + agreed.variantCode(), skill, level(skill, assessment), seen.startsAt(),
+				seen.endsAt(), seen.timeZone(), now);
 
 		OfferTiming timing = null;
 		if (input.mode() == AssignmentMode.OFFER) {
-			timing = OfferTiming.at(now, occurrence.startsAt(), occurrence.timeZone(), offers);
+			timing = OfferTiming.at(now, seen.startsAt(), seen.timeZone(), offers);
 			if (!timing.usable()) {
 				throw new InvalidAssignmentInputException("It is too late to offer this job; record the answer instead.",
 						"/mode", "too_late_to_offer");
@@ -361,36 +440,41 @@ public class AssignmentService {
 		}
 		Instant holdExpires = (timing != null) ? timing.respondBy() : now.plus(offers.candidateHold());
 		BlockRow hold = this.time.placeHold(new NewBlock(input.providerId(), ProviderTime.HOLD_KIND,
-				ProviderHoldOwnerType.ASSIGNMENT.name(), assignmentId, null, occurrence.startsAt(),
-				occurrence.endsAt(), settings.travelBufferMinutes(), ProviderHoldStatus.ACTIVE.name(), holdExpires),
-				SOURCE);
+				ProviderHoldOwnerType.ASSIGNMENT.name(), assignmentId, null, seen.startsAt(), seen.endsAt(),
+				settings.travelBufferMinutes(), ProviderHoldStatus.ACTIVE.name(), holdExpires), SOURCE);
+		boolean held = holdActive(hold, now);
+		UUID commitmentId = null;
+		if (input.mode() == AssignmentMode.RECORD_ACCEPTANCE) {
+			this.time.end(hold, HoldEvent.CONVERT, null, SOURCE);
+			commitmentId = this.time.commit(input.providerId(), assignmentId, seen.startsAt(), seen.endsAt(),
+					hold.bufferMinutes()).id();
+		}
 
+		// Lock-order step 5: the occurrence's status, under its lock, decides.
+		OccurrenceView occurrence = lockOccurrence(seen);
+		boolean allows = occurrenceAllows(occurrence, role, now);
 		Actor staff = Actor.staff(staffUserId.toString());
-		UUID marketId = MarketScope.require();
-		this.history.recordTransition(StatusChange.created(AssignmentLifecycle.RECORD_TYPE, assignmentId, marketId,
-				AssignmentStatus.CANDIDATE_IDENTIFIED, input.mode().name(), staff, SOURCE, null, now));
 		AssignmentStatus status = AssignmentStatus.CANDIDATE_IDENTIFIED;
 		TransitionResult<AssignmentStatus, AssignmentEvent> result = null;
 		Offer offer = null;
 		Response response = null;
-		UUID commitmentId = null;
-		boolean allows = occurrenceAllows(occurrence, role, now);
 		switch (input.mode()) {
 			case IDENTIFY_CANDIDATE -> {
+				// No transition, so no guard: the occurrence's status is checked here.
+				if (!allows) {
+					throw new AssignmentStateConflictException();
+				}
 			}
 			case OFFER -> {
 				OfferTiming offered = Objects.requireNonNull(timing);
 				result = apply(status, offered.quiet() ? AssignmentEvent.OFFER_DEFERRED : AssignmentEvent.OFFER, staff,
-						new AssignmentLifecycle.Context(true, true, offered.quiet(), true, allows));
+						new AssignmentLifecycle.Context(held, approvalSettled(override), offered.quiet(), true, allows));
 				offer = new Offer(now, offered.windowOpensAt(), offered.respondBy(), input.alsoSms());
 			}
 			case RECORD_ACCEPTANCE -> {
 				NewAssignment.RecordedAcceptance answer = Objects.requireNonNull(accepted);
-				result = apply(status, AssignmentEvent.RECORD_ACCEPTANCE, staff,
-						new AssignmentLifecycle.Context(true, true, false, true, allows));
-				this.time.end(hold, HoldEvent.CONVERT, null, SOURCE);
-				commitmentId = this.time.commit(input.providerId(), assignmentId, occurrence.startsAt(),
-						occurrence.endsAt(), hold.bufferMinutes()).id();
+				result = apply(status, AssignmentEvent.RECORD_ACCEPTANCE, staff, new AssignmentLifecycle.Context(held,
+						approvalSettled(override), false, beforeRespondBy(staff, null, now), allows));
 				response = new Response(RecordedResponse.ACCEPTED.name(), answer.channel().name(),
 						answer.respondedAt(), now, staffUserId, null);
 			}
@@ -407,13 +491,19 @@ public class AssignmentService {
 			this.assignments.insert(row, evaluated.lines(), now);
 		}
 		catch (SlotTakenException ex) {
+			// Defence in depth: under the staffing record's lock requireSlotFree has already refused a
+			// taken slot; the unique index is the backstop for a path that would not take that lock.
 			throw new AssignmentStateConflictException();
 		}
 		if (status == AssignmentStatus.ACCEPTED) {
-			this.agreements.lock(occurrenceId, LockReason.ASSIGNED);
+			this.agreements.markAssigned(occurrenceId, true);
 		}
+		this.idempotency.complete(run, 201, assignmentId);
 		scheduleTimers(row, hold);
 		this.staffing.touch(occurrenceId, now);
+		UUID marketId = MarketScope.require();
+		this.history.recordTransition(StatusChange.created(AssignmentLifecycle.RECORD_TYPE, assignmentId, marketId,
+				AssignmentStatus.CANDIDATE_IDENTIFIED, input.mode().name(), staff, SOURCE, null, now));
 		if (result != null) {
 			this.history.recordTransition(AssignmentLifecycle.RECORD_TYPE, assignmentId, marketId, result, SOURCE, null,
 					now);
@@ -427,6 +517,39 @@ public class AssignmentService {
 			teamChanged(occurrenceId);
 		}
 		return assignmentId;
+	}
+
+	/** The create's slot: a current slot of the occurrence's stored record. */
+	private SlotRow slot(NewAssignment input) {
+		return this.staffing.slot(input.slotId())
+			.filter(found -> found.occurrenceId().equals(input.occurrenceId()) && found.removedAt() == null)
+			.orElseThrow(AssignmentService::unknownSlot);
+	}
+
+	/** Without a stored record, the occurrence has only its default LEAD slot, whose ID is its own. */
+	private Optional<SlotRow> defaultSlot(NewAssignment input) {
+		if (!input.slotId().equals(input.occurrenceId())) {
+			return Optional.empty();
+		}
+		return Optional.of(new SlotRow(input.occurrenceId(), input.occurrenceId(), AssignmentRole.LEAD.name(), null, 0,
+				null, this.time.now()));
+	}
+
+	private static InvalidAssignmentInputException unknownSlot() {
+		return new InvalidAssignmentInputException("The occurrence has no such slot.", "/slotId", "unknown_slot");
+	}
+
+	/** The slot's role may be staffed on the occurrence as read, and no live assignment holds the slot. */
+	private void requireSlotFree(OccurrenceView occurrence, SlotRow slot, Instant now) {
+		if (!occurrenceAllows(occurrence, AssignmentRole.valueOf(slot.role()), now)) {
+			throw new AssignmentStateConflictException();
+		}
+		boolean taken = this.assignments.forOccurrence(occurrence.id())
+			.stream()
+			.anyMatch(other -> other.slotId().equals(slot.id()) && AssignmentStatus.valueOf(other.status()).holdsSlot());
+		if (taken) {
+			throw new AssignmentStateConflictException();
+		}
 	}
 
 	// ---- Steps ----
@@ -452,7 +575,27 @@ public class AssignmentService {
 		return get(assignmentId);
 	}
 
-	private Outcome offerIn(UUID assignmentId, long lockVersion, boolean alsoSms, UUID staffUserId) {
+	/**
+	 * Before a step that makes or keeps an offer, and outside its transaction: the step's own checks
+	 * on the assignment as read without locks, the occurrence's status for its role, and then the
+	 * provider's assessment, which the transaction judges under its locks ({@link #recheck}).
+	 */
+	private SlotAssessment assessBefore(UUID assignmentId, UUID staffUserId, Consumer<AssignmentRow> checks) {
+		AssignmentRow row = Objects.requireNonNull(this.readOnly.execute(status -> {
+			AssignmentRow found = row(assignmentId);
+			checks.accept(found);
+			OccurrenceView occurrence = this.agreements.occurrence(found.occurrenceId());
+			if (!occurrenceAllows(occurrence, AssignmentRole.valueOf(found.role()), this.time.now())) {
+				throw new AssignmentStateConflictException();
+			}
+			return found;
+		}));
+		return this.search.assessForSlot(new OccurrenceTarget(row.occurrenceId(), row.slotId()), row.providerId(),
+				staffUserId, row.id());
+	}
+
+	private Outcome offerIn(UUID assignmentId, long lockVersion, boolean alsoSms, UUID staffUserId,
+			SlotAssessment assessment) {
 		AssignmentRow seen = row(assignmentId);
 		TimerTarget target = TimerTarget.of(AssignmentLifecycle.RECORD_TYPE, assignmentId);
 		this.timers.cancel(target, CANDIDATE_HOLD_ACTION);
@@ -465,17 +608,15 @@ public class AssignmentService {
 		Instant now = this.time.now();
 		OccurrenceView occurrence = this.agreements.occurrence(row.occurrenceId());
 		AssignmentRole role = AssignmentRole.valueOf(row.role());
-		if (!occurrenceAllows(occurrence, role, now)) {
-			throw new AssignmentStateConflictException();
-		}
 		this.time.lock(row.providerId());
-		if (!holdActive(row)) {
+		boolean held = holdActive(row, now);
+		if (!held) {
 			end(row, AssignmentEvent.LAPSE, ProviderTime.SYSTEM, AssignmentEndReason.CANDIDATE_HOLD_LAPSED, null, null,
 					null, SOURCE);
 			return new Lapsed();
 		}
 		requireAgreementActive(occurrence);
-		recheck(row, staffUserId);
+		recheck(row, assessment, occurrence);
 		OfferTiming timing = OfferTiming.at(now, occurrence.startsAt(), occurrence.timeZone(),
 				this.markets.current().settings().offers());
 		if (!timing.usable()) {
@@ -487,24 +628,25 @@ public class AssignmentService {
 		if (!this.blocks.extendHold(hold.id(), hold.version(), timing.respondBy(), now)) {
 			throw new OptimisticLockingFailureException("Hold " + hold.id() + " changed meanwhile");
 		}
+		boolean allows = occurrenceAllows(lockOccurrence(occurrence), role, now);
 		AssignmentRow updated = change(row.withOffer(new Offer(now, timing.windowOpensAt(), timing.respondBy(), alsoSms)),
 				timing.quiet() ? AssignmentEvent.OFFER_DEFERRED : AssignmentEvent.OFFER, staff,
-				new AssignmentLifecycle.Context(true, true, timing.quiet(), true, true), SOURCE, null);
+				new AssignmentLifecycle.Context(held, approvalSettled(row.override()), timing.quiet(), true, allows),
+				SOURCE, null);
 		scheduleTimers(updated, hold);
 		appendAudit(staff, "assignment.offer", updated, details(updated));
 		return new Done();
 	}
 
-	private Outcome respondIn(UUID assignmentId, AssignmentAnswer answer, UUID staffUserId) {
+	private Outcome respondIn(UUID assignmentId, AssignmentAnswer answer, UUID staffUserId,
+			@Nullable SlotAssessment assessment) {
 		AssignmentRow seen = row(assignmentId);
 		cancelTimers(assignmentId);
 		lockRecord(seen.occurrenceId());
 		AssignmentRow row = lockRow(assignmentId);
 		requireVersion(row.version(), answer.lockVersion(), "Assignment " + assignmentId);
 		Instant now = this.time.now();
-		if (answer.respondedAt().isAfter(now)) {
-			throw new InvalidAssignmentInputException("The time is in the future.", "/respondedAt", "in_future");
-		}
+		requireAnswerTime(row, answer, now);
 		AssignmentStatus status = AssignmentStatus.valueOf(row.status());
 		Actor staff = Actor.staff(staffUserId.toString());
 		Response response = new Response(answer.response().name(), answer.channel().name(), answer.respondedAt(), now,
@@ -541,11 +683,9 @@ public class AssignmentService {
 		}
 		OccurrenceView occurrence = this.agreements.occurrence(row.occurrenceId());
 		AssignmentRole role = AssignmentRole.valueOf(row.role());
-		if (!occurrenceAllows(occurrence, role, now)) {
-			throw new AssignmentStateConflictException();
-		}
 		this.time.lock(row.providerId());
-		if (!holdActive(row)) {
+		boolean held = holdActive(row, now);
+		if (!held) {
 			end(row, (status == AssignmentStatus.CANDIDATE_IDENTIFIED) ? AssignmentEvent.LAPSE : AssignmentEvent.EXPIRE,
 					ProviderTime.SYSTEM,
 					(status == AssignmentStatus.CANDIDATE_IDENTIFIED) ? AssignmentEndReason.CANDIDATE_HOLD_LAPSED
@@ -554,19 +694,39 @@ public class AssignmentService {
 			return new Lapsed();
 		}
 		requireAgreementActive(occurrence);
-		recheck(row, staffUserId);
+		recheck(row, Objects.requireNonNull(assessment), occurrence);
 		BlockRow hold = this.blocks.find(Objects.requireNonNull(row.holdId())).orElseThrow();
 		this.time.end(hold, HoldEvent.CONVERT, null, SOURCE);
 		UUID commitmentId = this.time.commit(row.providerId(), row.id(), occurrence.startsAt(), occurrence.endsAt(),
 				hold.bufferMinutes()).id();
-		AssignmentRow updated = change(answered.withCommitment(commitmentId),
-				(status == AssignmentStatus.CANDIDATE_IDENTIFIED) ? AssignmentEvent.RECORD_ACCEPTANCE
-						: AssignmentEvent.ACCEPT,
-				staff, new AssignmentLifecycle.Context(true, true, false, true, true), SOURCE, null);
-		this.agreements.lock(row.occurrenceId(), LockReason.ASSIGNED);
+		// Lock-order step 5: the occurrence's status, under its lock, decides, and its ASSIGNED lock is
+		// written there, before the history and the AuditLog.
+		boolean allows = occurrenceAllows(lockOccurrence(occurrence), role, now);
+		AssignmentLifecycle.Context context = new AssignmentLifecycle.Context(held, approvalSettled(row.override()),
+				false, beforeRespondBy(staff, row.offer(), now), allows);
+		AssignmentEvent event = (status == AssignmentStatus.CANDIDATE_IDENTIFIED) ? AssignmentEvent.RECORD_ACCEPTANCE
+				: AssignmentEvent.ACCEPT;
+		apply(status, event, staff, context);
+		this.agreements.markAssigned(row.occurrenceId(), true);
+		AssignmentRow updated = change(answered.withCommitment(commitmentId), event, staff, context, SOURCE, null);
 		appendAudit(staff, "assignment.record-response", updated, details(updated));
 		teamChanged(row.occurrenceId());
 		return new Done();
+	}
+
+	/**
+	 * A recorded answer's time: not in the future, and not before the offer it answers
+	 * (assignment.yaml AdminAssignmentResponse {@code respondedAt}).
+	 */
+	private static void requireAnswerTime(AssignmentRow row, AssignmentAnswer answer, Instant now) {
+		if (answer.respondedAt().isAfter(now)) {
+			throw new InvalidAssignmentInputException("The time is in the future.", "/respondedAt", "in_future");
+		}
+		Offer offer = row.offer();
+		if (offer != null && answer.respondedAt().isBefore(offer.offeredAt())) {
+			throw new InvalidAssignmentInputException("The time is before the offer was sent.", "/respondedAt",
+					"before_offer");
+		}
 	}
 
 	private Outcome cancelIn(UUID assignmentId, AssignmentEnding ending, UUID staffUserId) {
@@ -595,24 +755,28 @@ public class AssignmentService {
 			throw new AssignmentStateConflictException();
 		}
 		Instant now = this.time.now();
-		OccurrenceView occurrence = this.agreements.occurrence(row.occurrenceId());
-		boolean allows = occurrenceAllows(occurrence, AssignmentRole.valueOf(row.role()), now);
-		Actor staff = Actor.staff(staffUserId.toString());
-		AssignmentRow updated = change(row.withNote(noteOf(row, ending.note()))
-			.withEnd(new End(now, AssignmentEndReason.RELEASED_BY_STAFF.name(), ending.reasonCode().name(), null,
-					staffUserId)),
-				AssignmentEvent.RELEASE, staff, new AssignmentLifecycle.Context(false, true, false, true, allows), SOURCE,
-				ending.reasonCode().name());
 		this.time.lock(row.providerId());
 		if (row.commitmentId() != null) {
 			this.blocks.endCommitment(row.commitmentId(), AssignmentEndReason.RELEASED_BY_STAFF.name(), now);
 		}
+		// Lock-order step 5: the occurrence's status, under its lock, decides whether the provider can
+		// be released, and its ASSIGNED lock is cleared there once nobody else is ACCEPTED.
+		OccurrenceView occurrence = this.agreements.lockForStaffing(row.occurrenceId());
+		boolean allows = occurrenceAllows(occurrence, AssignmentRole.valueOf(row.role()), now);
+		Actor staff = Actor.staff(staffUserId.toString());
+		AssignmentLifecycle.Context context = new AssignmentLifecycle.Context(false, approvalSettled(row.override()),
+				false, true, allows);
+		apply(AssignmentStatus.ACCEPTED, AssignmentEvent.RELEASE, staff, context);
 		boolean stillAssigned = this.assignments.forOccurrence(row.occurrenceId())
 			.stream()
-			.anyMatch(other -> other.status().equals(AssignmentStatus.ACCEPTED.name()));
+			.anyMatch(other -> !other.id().equals(row.id()) && other.status().equals(AssignmentStatus.ACCEPTED.name()));
 		if (!stillAssigned) {
-			this.agreements.unlock(row.occurrenceId(), LockReason.ASSIGNED);
+			this.agreements.markAssigned(row.occurrenceId(), false);
 		}
+		AssignmentRow updated = change(row.withNote(noteOf(row, ending.note()))
+			.withEnd(new End(now, AssignmentEndReason.RELEASED_BY_STAFF.name(), ending.reasonCode().name(), null,
+					staffUserId)),
+				AssignmentEvent.RELEASE, staff, context, SOURCE, ending.reasonCode().name());
 		appendAudit(staff, "assignment.release", updated, details(updated));
 		teamChanged(row.occurrenceId());
 		return new Done();
@@ -622,22 +786,23 @@ public class AssignmentService {
 
 	/**
 	 * Ends a pending assignment (DECLINED, EXPIRED or CANCELLED) through the table, releasing its hold
-	 * if it is still ACTIVE; the caller holds the provider's lock.
+	 * first if it is still ACTIVE (lock-order step 4 before the history, step 6); the caller holds the
+	 * provider's lock. These rows have no guard, so the context is {@link AssignmentLifecycle.Context#NONE}.
 	 */
 	private AssignmentRow end(AssignmentRow row, AssignmentEvent event, Actor actor, AssignmentEndReason reason,
 			@Nullable StaffEndReasonCode staffReason, @Nullable UUID endedBy, @Nullable String withdrawal,
 			String source) {
 		Instant now = this.time.now();
-		AssignmentRow updated = change(row.withEnd(new End(now, reason.name(),
-				(staffReason != null) ? staffReason.name() : null, withdrawal, endedBy)), event, actor,
-				AssignmentLifecycle.Context.NONE, source, (staffReason != null) ? staffReason.name() : reason.name());
+		apply(AssignmentStatus.valueOf(row.status()), event, actor, AssignmentLifecycle.Context.NONE);
 		if (row.holdId() != null) {
 			Optional<BlockRow> hold = this.blocks.find(row.holdId());
 			if (hold.isPresent() && hold.get().active()) {
 				this.time.end(hold.get(), HoldEvent.RELEASE, reason.name(), source);
 			}
 		}
-		return updated;
+		return change(row.withEnd(new End(now, reason.name(), (staffReason != null) ? staffReason.name() : null,
+				withdrawal, endedBy)), event, actor, AssignmentLifecycle.Context.NONE, source,
+				(staffReason != null) ? staffReason.name() : reason.name());
 	}
 
 	/**
@@ -659,6 +824,10 @@ public class AssignmentService {
 			updated = this.assignments.update(row.withStatus(result.to().name()), now);
 		}
 		catch (SlotTakenException ex) {
+			// Defence in depth, unreachable through this service: a create refuses a slot that has a
+			// pending or an ACCEPTED assignment (requireSlotFree), so a slot never has both and an
+			// acceptance cannot meet another ACCEPTED one; replacements, which can, come with P1.C1b-2.
+			// The unique indexes stay the backstop.
 			throw new AssignmentStateConflictException();
 		}
 		finish(updated, result, source, reason, now);
@@ -734,12 +903,12 @@ public class AssignmentService {
 	}
 
 	/**
-	 * The blockers and flags again, for a later step: any blocker refuses it, and so does a flag the
-	 * override did not cover (or any flag, without an override).
+	 * The blockers and flags again, for a later step, from the assessment made before its transaction
+	 * with the provider's time checked again now, under the provider's lock: any blocker refuses it,
+	 * and so does a flag the override did not cover (or any flag, without an override).
 	 */
-	private void recheck(AssignmentRow row, UUID staffUserId) {
-		SlotAssessment assessment = this.search.assessForSlot(new OccurrenceTarget(row.occurrenceId(), row.slotId()),
-				row.providerId(), staffUserId, row.id());
+	private void recheck(AssignmentRow row, SlotAssessment before, OccurrenceView occurrence) {
+		SlotAssessment assessment = withTimeNow(before, row.providerId(), occurrence, row.id());
 		requireAssignable(assessment);
 		List<String> covered = (row.override() != null) ? row.override().flags() : List.of();
 		boolean uncovered = assessment.flags().stream().anyMatch(flag -> !covered.contains(flag.name()));
@@ -747,6 +916,23 @@ public class AssignmentService {
 			throw new InvalidAssignmentInputException("The override does not cover the provider's flags now.",
 					"/override", "override_not_covering");
 		}
+	}
+
+	/**
+	 * An assessment made before the step's transaction, with the blockers of the provider's time
+	 * replaced by what they are now ({@link CandidateSearch#timeBlockers}). The caller holds the
+	 * staffing record's and the provider's locks, so these stand until it commits.
+	 */
+	private SlotAssessment withTimeNow(SlotAssessment assessment, UUID providerId, OccurrenceView occurrence,
+			@Nullable UUID ignoredAssignment) {
+		if (!assessment.found()) {
+			return assessment;
+		}
+		EnumSet<CandidateBlockerCode> blockers = EnumSet.noneOf(CandidateBlockerCode.class);
+		assessment.blockers().stream().filter(blocker -> !TIME_BLOCKERS.contains(blocker)).forEach(blockers::add);
+		blockers.addAll(this.search.timeBlockers(providerId, occurrence.id(), occurrence.startsAt(),
+				occurrence.endsAt(), ignoredAssignment));
+		return assessment.withBlockers(List.copyOf(blockers));
 	}
 
 	private void requireAssignable(SlotAssessment assessment) {
@@ -798,6 +984,8 @@ public class AssignmentService {
 					"/slotId", "slot_skill_required");
 		}
 		if (skills.isEmpty()) {
+			// Defence in depth: a provider without a skill of the category is not found by the
+			// assessment (requireAssignable refuses it first); kept so pay is never evaluated without one.
 			throw new InvalidAssignmentInputException("No pay can be shown for this job.", "/providerId",
 					"pay_not_available");
 		}
@@ -813,11 +1001,49 @@ public class AssignmentService {
 			.orElse(null);
 	}
 
-	private boolean holdActive(AssignmentRow row) {
+	/** The guards' {@code holdActive}: the assignment's hold is ACTIVE and before its {@code expiresAt}. */
+	private boolean holdActive(AssignmentRow row, Instant now) {
 		if (row.holdId() == null) {
 			return false;
 		}
-		return this.blocks.find(row.holdId()).map(BlockRow::active).orElse(false);
+		return this.blocks.find(row.holdId()).map(hold -> holdActive(hold, now)).orElse(false);
+	}
+
+	private static boolean holdActive(BlockRow hold, Instant now) {
+		return hold.active() && ProviderHoldStatus.ACTIVE.name().equals(hold.holdStatus()) && hold.expiresAt() != null
+				&& hold.expiresAt().isAfter(now);
+	}
+
+	/**
+	 * The guards' {@code approvalSettled}: no override approval waits or was refused. An override that
+	 * names an approval is never settled yet (fail-closed): maker-checker approvals, and reading their
+	 * outcome, come with P1.C1b-2 (Q5).
+	 */
+	private static boolean approvalSettled(@Nullable Override override) {
+		return override == null || override.approvalId() == null;
+	}
+
+	/**
+	 * The guards' {@code beforeRespondBy}: {@code respondBy} has not passed, or there is no offer, or
+	 * staff record an answer the provider gave them (assignment.yaml recordAdminAssignmentResponse: a
+	 * staff-recorded answer is not refused for the window having passed; the hold still has to be
+	 * ACTIVE).
+	 */
+	private static boolean beforeRespondBy(Actor actor, @Nullable Offer offer, Instant now) {
+		return actor.type() == ActorType.STAFF || offer == null || now.isBefore(offer.respondBy());
+	}
+
+	/**
+	 * Lock-order step 5: the occurrence under its lock, as it is now. A step that read it moved
+	 * (another start or end) is refused as a concurrent change, since its hold and pay were for the
+	 * times it read.
+	 */
+	private OccurrenceView lockOccurrence(OccurrenceView seen) {
+		OccurrenceView locked = this.agreements.lockForStaffing(seen.id());
+		if (!locked.startsAt().equals(seen.startsAt()) || !locked.endsAt().equals(seen.endsAt())) {
+			throw new OptimisticLockingFailureException("Occurrence " + seen.id() + " moved meanwhile");
+		}
+		return locked;
 	}
 
 	/**

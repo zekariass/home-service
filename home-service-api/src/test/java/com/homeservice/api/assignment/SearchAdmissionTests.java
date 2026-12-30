@@ -19,6 +19,7 @@ class SearchAdmissionTests {
 	void aSearchBeyondTheBoundWaitsBrieflyAndIsThenRefusedWith503() {
 		SearchAdmission admission = new SearchAdmission(
 				new AssignmentProperties(Set.of("standard"), 2, Duration.ofMillis(200), false, Duration.ofHours(24),
+						Duration.ofMinutes(2),
 						Map.of()));
 		SearchAdmission.Turn first = admission.enter();
 		SearchAdmission.Turn second = admission.enter();

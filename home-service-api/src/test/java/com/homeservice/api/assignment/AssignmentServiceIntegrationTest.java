@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -20,11 +21,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.AuditEntry;
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.assignment.InvalidAssignmentInputException.InputError;
+import com.homeservice.api.assignment.persistence.AssignmentQueries;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.Money;
@@ -75,6 +78,12 @@ class AssignmentServiceIntegrationTest {
 
 	@Autowired
 	JdbcClient jdbc;
+
+	@Autowired
+	AssignmentQueries queries;
+
+	@Autowired
+	TransactionTemplate transactions;
 
 	@Autowired
 	TestClock clock;
@@ -174,7 +183,8 @@ class AssignmentServiceIntegrationTest {
 
 		assertThat(candidate.status()).isEqualTo(AssignmentStatus.CANDIDATE_IDENTIFIED);
 		assertThat(candidate.respondBy()).isNull();
-		assertThat(candidate.hold().expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(30)));
+		// The test profile's candidate hold (45 minutes) differs from its response window (30 minutes).
+		assertThat(candidate.hold().expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(45)));
 		assertThat(timer(candidate.id(), AssignmentService.CANDIDATE_HOLD_ACTION).status())
 			.isEqualTo(TimerStatus.SCHEDULED);
 
@@ -189,12 +199,18 @@ class AssignmentServiceIntegrationTest {
 		assertThat(timer(candidate.id(), AssignmentService.CANDIDATE_HOLD_ACTION).status())
 			.isEqualTo(TimerStatus.CANCELLED);
 		assertThat(offered.lockVersion()).isEqualTo(1);
+		List<AuditEntry> entries = MarketScope.call(ETHIOPIA,
+				() -> this.audit.entriesFor(ETHIOPIA, AssignmentLifecycle.RECORD_TYPE, candidate.id().toString()));
+		assertThat(entries).extracting(AuditEntry::action).containsExactly("assignment.create", "assignment.offer");
+		assertThat(entries.getLast().actor().id()).isEqualTo(this.staff.toString());
+		assertThat(entries.getLast().details()).contains("\"status\":\"AWAITING_RESPONSE\"")
+			.contains("\"providerId\":\"" + this.provider + "\"");
 	}
 
 	@Test
 	void aCandidateWhoseHoldEndedLapsesAndItsOfferIsRefused() {
 		AssignmentView candidate = create(AssignmentMode.IDENTIFY_CANDIDATE, this.provider, null, null);
-		this.clock.fixAt(NOW.plus(Duration.ofMinutes(31)));
+		this.clock.fixAt(NOW.plus(Duration.ofMinutes(46)));
 
 		assertThatExceptionOfType(AssignmentStateConflictException.class).isThrownBy(() -> MarketScope.call(ETHIOPIA,
 				() -> this.assignments.offer(candidate.id(), candidate.lockVersion(), false, this.staff)));
@@ -212,8 +228,14 @@ class AssignmentServiceIntegrationTest {
 	@Test
 	void theCandidateHoldTimerLapsesACandidate() {
 		AssignmentView candidate = create(AssignmentMode.IDENTIFY_CANDIDATE, this.provider, null, null);
-		this.clock.fixAt(NOW.plus(Duration.ofMinutes(30)));
+		assertThat(timer(candidate.id(), AssignmentService.CANDIDATE_HOLD_ACTION).dueAt())
+			.isEqualTo(NOW.plus(Duration.ofMinutes(45)));
+		this.clock.fixAt(NOW.plus(Duration.ofMinutes(44)));
+		MarketScope.run(ETHIOPIA, () -> this.assignments.candidateHoldDue(candidate.id()));
+		assertThat(get(candidate.id()).status()).as("before the hold ends")
+			.isEqualTo(AssignmentStatus.CANDIDATE_IDENTIFIED);
 
+		this.clock.fixAt(NOW.plus(Duration.ofMinutes(45)));
 		MarketScope.run(ETHIOPIA, () -> this.assignments.candidateHoldDue(candidate.id()));
 
 		assertThat(get(candidate.id()).status()).isEqualTo(AssignmentStatus.EXPIRED);
@@ -394,6 +416,100 @@ class AssignmentServiceIntegrationTest {
 		assertThat(staffing().lockVersion()).as("nothing was stored").isZero();
 	}
 
+	@Test
+	void anAcceptanceAfterTheHoldEndedLapsesTheAssignmentAndIsRefused() {
+		AssignmentView candidate = create(AssignmentMode.IDENTIFY_CANDIDATE, this.provider, null, null);
+		AssignmentView offered = create(this.data.occurrence(VISIT_DAY, LocalTime.of(14, 0), Duration.ofHours(2)), 0,
+				AssignmentMode.OFFER, this.data.cleaner("Other", 200, NOW),
+				new NewAssignment.OverrideInput(OverrideReasonCode.RECOMMENDED_UNREACHABLE, null), null);
+		// Past the offer's respondBy (30 minutes) but not the candidate hold (45 minutes): a staff-recorded
+		// acceptance is not refused for the window, only for the hold, which ended with it.
+		this.clock.fixAt(NOW.plus(Duration.ofMinutes(31)));
+		assertThatExceptionOfType(AssignmentStateConflictException.class)
+			.isThrownBy(() -> accept(offered.id(), offered.lockVersion(), NOW.plus(Duration.ofMinutes(20))));
+		AssignmentView expired = get(offered.id());
+		assertThat(expired.status()).isEqualTo(AssignmentStatus.EXPIRED);
+		assertThat(expired.ended().reason()).isEqualTo(AssignmentEndReason.RESPONSE_WINDOW_PASSED);
+		assertThat(commitments(offered.id())).isZero();
+		assertThat(accept(candidate.id(), candidate.lockVersion(), NOW).status()).as("its hold is still active")
+			.isEqualTo(AssignmentStatus.ACCEPTED);
+	}
+
+	@Test
+	void anAnswerFromBeforeTheOfferIsRefused() {
+		AssignmentView offered = create(AssignmentMode.OFFER, this.provider, null, null);
+		this.clock.fixAt(NOW.plus(Duration.ofMinutes(5)));
+
+		assertThat(invalid(() -> accept(offered.id(), offered.lockVersion(), NOW.minusSeconds(1))))
+			.containsExactly(new InputError("/respondedAt", "before_offer"));
+		assertThat(invalid(() -> MarketScope.call(ETHIOPIA, () -> this.assignments.recordResponse(offered.id(),
+				new AssignmentAnswer(offered.lockVersion(), RecordedResponse.DECLINED, ResponseChannel.PHONE,
+						NOW.minusSeconds(1), null, null),
+				this.staff))))
+			.containsExactly(new InputError("/respondedAt", "before_offer"));
+		assertThat(accept(offered.id(), offered.lockVersion(), NOW).status()).as("at the offer")
+			.isEqualTo(AssignmentStatus.ACCEPTED);
+	}
+
+	@Test
+	void aReleaseKeepsTheOccurrencesAssignedLockWhileAnotherProviderIsAccepted() {
+		UUID helper = helperSlots(1).getFirst();
+		UUID other = this.data.cleaner("Other", 200, NOW);
+		AssignmentView lead = create(AssignmentMode.RECORD_ACCEPTANCE, this.provider, null,
+				new NewAssignment.RecordedAcceptance(ResponseChannel.PHONE, NOW));
+		AssignmentView second = createIn(helper, AssignmentMode.RECORD_ACCEPTANCE, other,
+				new NewAssignment.RecordedAcceptance(ResponseChannel.PHONE, NOW));
+
+		release(second);
+		assertThat(this.data.assignedLock(this.occurrence)).as("the LEAD is still ACCEPTED").isTrue();
+		release(lead);
+		assertThat(this.data.assignedLock(this.occurrence)).isFalse();
+	}
+
+	@Test
+	void aHelperIsAssignedToAVisitInProgressOnlyBeforeItsEnd() {
+		List<UUID> helpers = helperSlots(2);
+		this.data.occurrenceStatus(this.occurrence, com.homeservice.api.scheduling.agreement.OccurrenceStatus.IN_PROGRESS);
+		Instant ends = STARTS.plus(Duration.ofHours(2));
+		this.clock.fixAt(ends.minusSeconds(60));
+		assertThat(createIn(helpers.get(0), AssignmentMode.IDENTIFY_CANDIDATE, this.provider, null).status())
+			.isEqualTo(AssignmentStatus.CANDIDATE_IDENTIFIED);
+
+		this.clock.fixAt(ends);
+		UUID other = this.data.cleaner("Other", 200, ends);
+		assertThatExceptionOfType(AssignmentStateConflictException.class)
+			.isThrownBy(() -> createIn(helpers.get(1), AssignmentMode.IDENTIFY_CANDIDATE, other, null));
+	}
+
+	@Test
+	void aProviderAlreadyOnTheOccurrenceIsRefusedForItsOtherSlots() {
+		UUID helper = helperSlots(1).getFirst();
+		create(AssignmentMode.IDENTIFY_CANDIDATE, this.provider, null, null);
+
+		assertThat(invalid(() -> createIn(helper, AssignmentMode.IDENTIFY_CANDIDATE, this.provider, null)))
+			.contains(new InputError("/providerId", "provider_not_assignable"),
+					new InputError("/providerId", "already_on_occurrence"));
+	}
+
+	@Test
+	void anotherMarketSeesNoneOfTheAssignments() {
+		AssignmentView offered = create(AssignmentMode.OFFER, this.provider, null, null);
+		UUID uganda = AssignmentTestData.UGANDA;
+
+		assertThatExceptionOfType(AssignmentNotFoundException.class)
+			.isThrownBy(() -> MarketScope.call(uganda, () -> this.assignments.get(offered.id())));
+		assertThatExceptionOfType(AssignmentNotFoundException.class)
+			.isThrownBy(() -> MarketScope.call(uganda, () -> this.assignments.cancel(offered.id(),
+					new AssignmentEnding(offered.lockVersion(), StaffEndReasonCode.ENTERED_IN_ERROR, null), this.staff)));
+		assertThat(MarketScope.call(uganda, () -> this.queries.find(offered.id()))).isEmpty();
+		assertThat(MarketScope.call(uganda, () -> this.queries.forOccurrence(this.occurrence))).isEmpty();
+		Optional<AssignmentQueries.AssignmentRow> locked = MarketScope.call(uganda,
+				() -> this.transactions.execute(status -> this.queries.lock(offered.id())));
+		assertThat(locked).isEmpty();
+		assertThat(MarketScope.call(ETHIOPIA, () -> this.queries.find(offered.id()))).isPresent();
+		assertThat(get(offered.id()).status()).isEqualTo(AssignmentStatus.AWAITING_RESPONSE);
+	}
+
 	// ---- Idempotency ----
 
 	@Test
@@ -407,15 +523,6 @@ class AssignmentServiceIntegrationTest {
 		NewAssignment other = input(this.occurrence, 0, AssignmentMode.IDENTIFY_CANDIDATE, this.provider, null, null);
 		assertThatExceptionOfType(IdempotencyKeyReusedException.class)
 			.isThrownBy(() -> MarketScope.call(ETHIOPIA, () -> this.assignments.create(other, this.staff, key, PATH)));
-		// A refusal is not kept: the key of a refused first request can be used again.
-		String refusedKey = "test-key-" + UuidV7.next();
-		assertThatExceptionOfType(AssignmentStateConflictException.class).isThrownBy(() -> MarketScope.call(ETHIOPIA,
-				() -> this.assignments.create(input(this.occurrence, 1, AssignmentMode.OFFER, this.provider, null, null),
-						this.staff, refusedKey, PATH)));
-		assertThat(this.jdbc.sql("SELECT count(*) FROM assignment_idempotency_keys WHERE idempotency_key = :key")
-			.param("key", refusedKey)
-			.query(Long.class)
-			.single()).isZero();
 	}
 
 	// ---- Slots ----
@@ -453,6 +560,39 @@ class AssignmentServiceIntegrationTest {
 	}
 
 	// ---- Helpers ----
+
+	/** Adds {@code count} HELPER slots to the occurrence's LEAD, and returns their IDs. */
+	private List<UUID> helperSlots(int count) {
+		List<StaffingSlotsChange.Slot> slots = new java.util.ArrayList<>();
+		slots.add(new StaffingSlotsChange.Slot(this.occurrence, AssignmentRole.LEAD, null));
+		for (int index = 0; index < count; index++) {
+			slots.add(new StaffingSlotsChange.Slot(null, AssignmentRole.HELPER, null));
+		}
+		StaffingView team = replace(staffing().lockVersion(), slots.toArray(StaffingSlotsChange.Slot[]::new));
+		return team.slots().stream().filter(slot -> slot.role() == AssignmentRole.HELPER)
+			.map(StaffingView.Slot::slotId).toList();
+	}
+
+	/** A create for a slot of the occurrence, with an override in case the provider needs one. */
+	private AssignmentView createIn(UUID slotId, AssignmentMode mode, UUID providerId,
+			NewAssignment.@Nullable RecordedAcceptance response) {
+		return MarketScope.call(ETHIOPIA, () -> this.assignments.create(new NewAssignment(this.occurrence,
+				staffing().lockVersion(), slotId, providerId, mode,
+				new NewAssignment.OverrideInput(OverrideReasonCode.RECOMMENDED_UNREACHABLE, null), null, false, response),
+				this.staff, "test-key-" + UuidV7.next(), PATH));
+	}
+
+	private AssignmentView accept(UUID assignmentId, long lockVersion, Instant respondedAt) {
+		return MarketScope.call(ETHIOPIA, () -> this.assignments.recordResponse(assignmentId,
+				new AssignmentAnswer(lockVersion, RecordedResponse.ACCEPTED, ResponseChannel.PHONE, respondedAt, null,
+						null),
+				this.staff));
+	}
+
+	private AssignmentView release(AssignmentView accepted) {
+		return MarketScope.call(ETHIOPIA, () -> this.assignments.release(accepted.id(),
+				new AssignmentEnding(accepted.lockVersion(), StaffEndReasonCode.STAFFING_CHANGED, null), this.staff));
+	}
 
 	private AssignmentView create(AssignmentMode mode, UUID providerId,
 			NewAssignment.@Nullable OverrideInput override, NewAssignment.@Nullable RecordedAcceptance response) {
