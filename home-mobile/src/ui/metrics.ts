@@ -51,7 +51,25 @@ export const componentSize = {
   illustrationHeight: 160,
   /** Field border when focused or in error: 2. */
   emphasisBorder: 2,
-
+  /** Status chip: 10 at the end (8 at the icon side). No variable of that value in the file. */
+  chipEndPadding: 10,
+  /** Visit row date tile: 52 square, corner 10. No variables of those values in the file. */
+  dateTile: 52,
+  dateTileRadius: 10,
+  /** Avatar, Medium: 40. */
+  avatarMedium: space[40],
+  /** Check-in code digit box: 56 wide, 64 high. No variable for 56 in the file. */
+  codeDigitWidth: 56,
+  codeDigitHeight: space[64],
+  /** Tab indicator: 3 high, corner 2. No variables of those values in the file. */
+  tabIndicator: 3,
+  tabIndicatorRadius: 2,
+  /** The check-in QR code's side, quiet zone included. Large enough for a provider's phone camera at arm's length. */
+  qrSide: 232,
+  /** Visit-day step marker: 20. No variable in the file. */
+  stepDot: space[20],
+  /** Completion photo thumbnail: 96. No variable in the file. */
+  completionPhoto: 96,
 } as const;
 
 /** Skeletons are drawn at 70 % opacity on the disabled background. */
