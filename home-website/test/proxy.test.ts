@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { openSession, sealSession, SESSION_COOKIE } from "@/lib/session/cookies";
+import { openSession, sealSession, sealSignInState, SESSION_COOKIE, SIGN_IN_COOKIE } from "@/lib/session/cookies";
 import { sessionKeys } from "@/lib/session/keys";
 import { forgetRefreshes } from "@/lib/session/refresh";
 import { isAccountPagePath, isPaymentLinkPath, isStaticPath, proxy } from "@/proxy";
@@ -224,9 +224,14 @@ describe("the account without a session", () => {
     expectSessionDeleted(refused);
   });
 
-  it("redirects when sessions are not configured, as the page does (sign-in then says so)", async () => {
+  it("redirects when sessions are not configured, as the page does (sign-in then says so), whatever cookie the browser sends", async () => {
+    const cookie = `${SESSION_COOKIE}=${await sealed(600_000)}`;
     vi.stubEnv("HOME_WEBSITE_SESSION_KEYS", "");
     expect((await proxy(request(PAY))).headers.get("location")).toBe(SIGN_IN);
+    // A cookie sealed while keys were configured opens nothing now: still not signed in.
+    const withCookie = await proxy(request(PAY, { headers: { cookie } }));
+    expect(withCookie.status).toBe(307);
+    expect(withCookie.headers.get("location")).toBe(SIGN_IN);
   });
 
   it("leaves posts, the gateway's return route and the other pages alone", async () => {
@@ -246,5 +251,57 @@ describe("the account without a session", () => {
     expect(isAccountPagePath("/fr/account")).toBe(false);
     expect(isAccountPagePath("/en/accounts")).toBe(false);
     expect(isAccountPagePath("/account")).toBe(false);
+  });
+});
+
+describe("sign-in's redirects", () => {
+  async function sealed() {
+    const keys = await sessionKeys();
+    return sealSession(keys!, { ...session, accessTokenExpiresAt: Date.now() + 600_000, refreshTokenExpiresAt: Date.now() + 86_400_000 });
+  }
+  async function signInCookie(expiresInMs = 600_000) {
+    const keys = await sessionKeys();
+    const now = Date.now();
+    return sealSignInState(keys!, { challengeId: "0195c0de-0000-7000-8000-00000000a901", phoneNumber: "+251900000019", market: "ET", codeLength: 6, expiresAt: now + expiresInMs, resendAvailableAt: now + 60_000, next: "/en/account" });
+  }
+
+  it("sends a signed-in visitor on from the phone step, to `next` as the page checks it", async () => {
+    const cookie = `${SESSION_COOKIE}=${await sealed()}`;
+    const to = async (query: string) => (await proxy(request(`/en/sign-in${query}`, { headers: { cookie } }))).headers.get("location");
+    expect(await to(`?next=${encodeURIComponent("/en/account/invoices")}`)).toBe("http://shop.test/en/account/invoices");
+    expect(await to("")).toBe("http://shop.test/en/account");
+    expect(await to(`?next=${encodeURIComponent("//evil.test/x")}`)).toBe("http://shop.test/en/account");
+    expect(await to(`?next=${encodeURIComponent("https://evil.test/")}`)).toBe("http://shop.test/en/account");
+    expect(await to(`?next=${encodeURIComponent("/en/sign-in/code")}`)).toBe("http://shop.test/en/account");
+    expect(await to("?next=%2Fen%2Forders&next=%2Fen%2Faccount%2Fsettings")).toBe("http://shop.test/en/account");
+  });
+
+  it("leaves the phone step to a visitor without a session", async () => {
+    const response = await proxy(request("/en/sign-in?next=%2Fen%2Faccount"));
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+  });
+
+  it("sends the code step to the account with a session, and back to the phone step without a sign-in in progress", async () => {
+    const signedIn = await proxy(request("/en/sign-in/code", { headers: { cookie: `${SESSION_COOKIE}=${await sealed()}; ${SIGN_IN_COOKIE}=${await signInCookie()}` } }));
+    expect(signedIn.status).toBe(307);
+    expect(signedIn.headers.get("location")).toBe("http://shop.test/en/account");
+    for (const cookie of ["", `${SIGN_IN_COOKIE}=forged`, `${SIGN_IN_COOKIE}=${await signInCookie(-1_000)}`]) {
+      const response = await proxy(request("/am/sign-in/code", { headers: { cookie } }));
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe("http://shop.test/am/sign-in?expired=1");
+    }
+  });
+
+  it("leaves the code step to a sign-in in progress, and the locked page and posts alone", async () => {
+    const cookie = `${SIGN_IN_COOKIE}=${await signInCookie()}`;
+    expect((await proxy(request("/en/sign-in/code", { headers: { cookie } }))).headers.get("x-middleware-next")).toBe("1");
+    expect((await proxy(request("/en/sign-in/locked"))).headers.get("x-middleware-next")).toBe("1");
+    expect((await proxy(request("/en/sign-in/code", { method: "POST", headers: { origin: ORIGIN } }))).headers.get("x-middleware-next")).toBe("1");
+  });
+
+  it("does not open the sign-in step when sessions are not configured (the page sends to the phone step)", async () => {
+    const cookie = `${SIGN_IN_COOKIE}=${await signInCookie()}`;
+    vi.stubEnv("HOME_WEBSITE_SESSION_KEYS", "");
+    expect((await proxy(request("/en/sign-in/code", { headers: { cookie } }))).headers.get("location")).toBe("http://shop.test/en/sign-in?expired=1");
   });
 });

@@ -1,9 +1,11 @@
+import type { Locale } from "@home-service/i18n";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { returnPath } from "@/features/sign-in/outcome";
 import { apiBaseUrl } from "@/lib/api/config";
 import { isLocale, LOCALE_COOKIE, preferredLocale } from "@/lib/i18n/locale";
 import { isSameOriginRequest, originPolicy } from "@/lib/security/origin";
-import { cookieDefaults, expiredCookieOptions, openSession, sealSession, SESSION_COOKIE, sessionCookieMaxAge } from "@/lib/session/cookies";
+import { cookieDefaults, expiredCookieOptions, openSession, openSignInState, sealSession, SESSION_COOKIE, sessionCookieMaxAge, SIGN_IN_COOKIE } from "@/lib/session/cookies";
 import { sessionKeys } from "@/lib/session/keys";
 import { needsRefresh, refreshSession } from "@/lib/session/refresh";
 
@@ -31,6 +33,11 @@ import { needsRefresh, refreshSession } from "@/lib/session/refresh";
  *    JavaScript the page stayed blank. Here it is a real redirect. The gateway's return route
  *    answers for itself (its own 303 to sign-in), and posts are server actions, which check the
  *    session themselves.
+ * 5. Sign-in's redirects, for the same reason (its pages render without <Suspense> too,
+ *    app/[locale]/sign-in/layout.tsx): with a session, the phone step goes where the visitor was
+ *    going (returnPath, the same check of `next` the page makes) and the code step to the account;
+ *    the code step without a sign-in in progress goes back to the phone step (?expired=1). The
+ *    pages keep their own checks.
  */
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -118,6 +125,13 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     return redirect;
   }
 
+  const signInRedirect = request.method === "GET" || request.method === "HEAD" ? await signInRedirectOf(request, first, signedIn, now) : null;
+  if (signInRedirect !== null) {
+    const redirect = NextResponse.redirect(signInRedirect, 307);
+    for (const set of setCookies) set(redirect);
+    return redirect;
+  }
+
   const response = NextResponse.next({ request: { headers: request.headers } });
   for (const set of setCookies) set(response);
   // Only a page the visitor opens counts as a choice, never a prefetch of the other language's link.
@@ -126,6 +140,23 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     response.cookies.set(LOCALE_COOKIE, first, { ...cookieDefaults, maxAge: 60 * 60 * 24 * 365 });
   }
   return response;
+}
+
+/** Where sign-in's page at this path would redirect to, as the sign-in pages do (app/[locale]/sign-in); null if nowhere. */
+async function signInRedirectOf(request: NextRequest, locale: Locale, signedIn: boolean, now: number): Promise<URL | null> {
+  const { pathname, searchParams } = request.nextUrl;
+  const at = (path: string) => new URL(path, request.url);
+  if (pathname === `/${locale}/sign-in`) {
+    if (!signedIn) return null;
+    // As the page reads `next` from its query: a string once, an array if repeated (returnPath refuses it).
+    const next = searchParams.getAll("next");
+    return at(returnPath(next.length <= 1 ? next[0] : next, locale));
+  }
+  if (pathname !== `/${locale}/sign-in/code`) return null;
+  if (signedIn) return at(`/${locale}/account`);
+  const keys = await sessionKeys();
+  const state = keys === null ? null : await openSignInState(keys, request.cookies.get(SIGN_IN_COOKIE)?.value, now);
+  return state === null ? at(`/${locale}/sign-in?expired=1`) : null;
 }
 
 export const config = {

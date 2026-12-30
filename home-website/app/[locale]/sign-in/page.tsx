@@ -1,9 +1,7 @@
 import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { Suspense } from "react";
 
-import { LoadingState } from "@/features/shell/States";
 import { returnPath } from "@/features/sign-in/outcome";
 import { PhoneForm } from "@/features/sign-in/PhoneForm";
 import { SignInCard, SignInNotConfigured } from "@/features/sign-in/SignInViews";
@@ -20,11 +18,7 @@ export async function generateMetadata({ params }: PageProps<"/[locale]/sign-in"
 export default async function SignInPage({ params, searchParams }: PageProps<"/[locale]/sign-in">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} rows={2} />}>
-      <PhoneStep locale={locale} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <PhoneStep locale={locale} searchParams={searchParams} />;
 }
 
 // OPEN-QUESTION (P1.W1, legal documents): whether sign-up must show and record acceptance of the

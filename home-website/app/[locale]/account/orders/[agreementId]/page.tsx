@@ -1,11 +1,11 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { AgreementView } from "@/features/orders/AgreementView";
 import { displayContext, locationSummarizer } from "@/features/requests/display";
+import { NotFoundView } from "@/features/shell/NotFoundView";
 import { NotConfiguredState } from "@/features/shell/States";
 import { listMyVisits } from "@/lib/api/fulfilment";
 import { isUuid } from "@/lib/api/ids";
@@ -25,7 +25,7 @@ export default async function AgreementPage({ params }: PageProps<"/[locale]/acc
 
 async function Agreement({ locale, params }: { locale: Locale; params: PageProps<"/[locale]/account/orders/[agreementId]">["params"] }) {
   const { agreementId } = await params;
-  if (!isUuid(agreementId)) notFound();
+  if (!isUuid(agreementId)) return <NotFoundView locale={locale} pageWidth={false} />;
   const path = `/${locale}/account/orders/${agreementId}`;
   const access = await accountAccess(locale, path);
   if (access.kind === "not-configured") return <NotConfiguredState locale={locale} />;
@@ -36,7 +36,7 @@ async function Agreement({ locale, params }: { locale: Locale; params: PageProps
     locationSummarizer(locale, access.session.market),
   ]);
   if (!agreement.ok) {
-    if (agreement.problem.status === 404) notFound();
+    if (agreement.problem.status === 404) return <NotFoundView locale={locale} pageWidth={false} />;
     return <AccountProblem locale={locale} problem={agreement.problem} returnTo={path} />;
   }
   const names = await loadCatalogueNames(locale, access.session.market, [agreement.data.serviceCode]);

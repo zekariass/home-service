@@ -1,9 +1,7 @@
 import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
 
-import { LoadingState } from "@/features/shell/States";
 import { LockedView } from "@/features/sign-in/SignInViews";
 
 export async function generateMetadata({ params }: PageProps<"/[locale]/sign-in/locked">): Promise<Metadata> {
@@ -15,11 +13,7 @@ export async function generateMetadata({ params }: PageProps<"/[locale]/sign-in/
 export default async function LockedPage({ params, searchParams }: PageProps<"/[locale]/sign-in/locked">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
-  return (
-    <Suspense fallback={<LoadingState locale={locale} rows={2} />}>
-      <Locked locale={locale} searchParams={searchParams} />
-    </Suspense>
-  );
+  return <Locked locale={locale} searchParams={searchParams} />;
 }
 
 async function Locked({ locale, searchParams }: { locale: Locale; searchParams: Promise<Record<string, string | string[] | undefined>> }) {

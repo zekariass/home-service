@@ -1,12 +1,12 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 
 import { accountAccess } from "@/features/account/access";
 import { AccountProblem } from "@/features/account/AccountStates";
 import { displayContext, locationSummarizer, requestTime } from "@/features/requests/display";
 import { OfferView } from "@/features/requests/OfferView";
 import { requestPageStatus } from "@/features/requests/outcome";
+import { NotFoundView } from "@/features/shell/NotFoundView";
 import { NotConfiguredState } from "@/features/shell/States";
 import { getMyOffer, getMyRequest } from "@/lib/api/booking";
 import { isUuid } from "@/lib/api/ids";
@@ -25,13 +25,13 @@ export default async function OfferPage({ params, searchParams }: PageProps<"/[l
 
 async function Offer({ locale, params, searchParams }: { locale: Locale; params: PageProps<"/[locale]/account/offers/[offerId]">["params"]; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { offerId } = await params;
-  if (!isUuid(offerId)) notFound();
+  if (!isUuid(offerId)) return <NotFoundView locale={locale} pageWidth={false} />;
   const path = `/${locale}/account/offers/${offerId}`;
   const [query, access] = await Promise.all([searchParams, accountAccess(locale, path)]);
   if (access.kind === "not-configured") return <NotConfiguredState locale={locale} />;
   const [offer, context, summarize] = await Promise.all([getMyOffer(access.caller, offerId), displayContext(access.caller), locationSummarizer(locale, access.session.market)]);
   if (!offer.ok) {
-    if (offer.problem.status === 404) notFound();
+    if (offer.problem.status === 404) return <NotFoundView locale={locale} pageWidth={false} />;
     return <AccountProblem locale={locale} problem={offer.problem} returnTo={path} />;
   }
   // The request gives the reference for the breadcrumbs and the service location; the offer shows without it.

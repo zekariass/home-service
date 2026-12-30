@@ -1,6 +1,5 @@
 import { createTranslator, type Locale } from "@home-service/i18n";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 
 import { Breadcrumbs } from "@/components/ui/details";
 import { accountAccess } from "@/features/account/access";
@@ -9,6 +8,7 @@ import { AttemptUncheckedView, AttemptView } from "@/features/payments/AttemptVi
 import { methodNameOf } from "@/features/payments/model";
 import { attemptPath, checkoutPath, invoicePath, invoicesPath, receiptsPath } from "@/features/payments/paths";
 import { displayContext, requestTime } from "@/features/requests/display";
+import { NotFoundView } from "@/features/shell/NotFoundView";
 import { NotConfiguredState } from "@/features/shell/States";
 import { getMyPaymentAttempt, paymentMethodsOf } from "@/lib/api/billing";
 import { isUuid } from "@/lib/api/ids";
@@ -35,7 +35,7 @@ async function PaymentAttempt({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const [{ invoiceId, attemptId }, query] = await Promise.all([params, searchParams]);
-  if (!isUuid(invoiceId) || !isUuid(attemptId)) notFound();
+  if (!isUuid(invoiceId) || !isUuid(attemptId)) return <NotFoundView locale={locale} pageWidth={false} />;
   const path = attemptPath(locale, invoiceId, attemptId);
   const access = await accountAccess(locale, path);
   if (access.kind === "not-configured") return <NotConfiguredState locale={locale} />;
@@ -43,7 +43,7 @@ async function PaymentAttempt({
   const auto = query.auto !== "off";
   if (!progress.ok) {
     const { status, retryAfterSeconds, correlationId } = progress.problem;
-    if (status === 404) notFound();
+    if (status === 404) return <NotFoundView locale={locale} pageWidth={false} />;
     // A read that failed for a moment does not change the payment: keep waiting and read again.
     if (status === null || status === 429 || status >= 500) {
       return <AttemptUncheckedView locale={locale} auto={auto} links={{ self: auto ? path : `${path}?auto=off`, autoOff: `${path}?auto=off`, autoOn: path }} retryAfterSeconds={retryAfterSeconds} reference={correlationId} />;
