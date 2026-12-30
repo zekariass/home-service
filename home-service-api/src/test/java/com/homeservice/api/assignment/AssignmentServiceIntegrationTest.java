@@ -210,6 +210,7 @@ class AssignmentServiceIntegrationTest {
 	@Test
 	void aCandidateWhoseHoldEndedLapsesAndItsOfferIsRefused() {
 		AssignmentView candidate = create(AssignmentMode.IDENTIFY_CANDIDATE, this.provider, null, null);
+		stopTimers(candidate.id());
 		this.clock.fixAt(NOW.plus(Duration.ofMinutes(46)));
 
 		assertThatExceptionOfType(AssignmentStateConflictException.class).isThrownBy(() -> MarketScope.call(ETHIOPIA,
@@ -424,6 +425,7 @@ class AssignmentServiceIntegrationTest {
 				new NewAssignment.OverrideInput(OverrideReasonCode.RECOMMENDED_UNREACHABLE, null), null);
 		// Past the offer's respondBy (30 minutes) but not the candidate hold (45 minutes): a staff-recorded
 		// acceptance is not refused for the window, only for the hold, which ended with it.
+		stopTimers(offered.id());
 		this.clock.fixAt(NOW.plus(Duration.ofMinutes(31)));
 		assertThatExceptionOfType(AssignmentStateConflictException.class)
 			.isThrownBy(() -> accept(offered.id(), offered.lockVersion(), NOW.plus(Duration.ofMinutes(20))));
@@ -627,6 +629,17 @@ class AssignmentServiceIntegrationTest {
 
 	private StaffingView staffing(UUID occurrenceId) {
 		return MarketScope.call(ETHIOPIA, () -> this.staffing.get(occurrenceId));
+	}
+
+	/**
+	 * Cancels the assignment's timers, so that the timer runner, which reads the same test clock, cannot reach the
+	 * record before the step under test does once the clock passes their due time.
+	 */
+	private void stopTimers(UUID assignmentId) {
+		TimerTarget target = TimerTarget.of(AssignmentLifecycle.RECORD_TYPE, assignmentId);
+		MarketScope.run(ETHIOPIA, () -> List.of(AssignmentService.CANDIDATE_HOLD_ACTION,
+				AssignmentService.WINDOW_OPEN_ACTION, AssignmentService.RESPONSE_ACTION)
+			.forEach(action -> this.timers.cancel(target, action)));
 	}
 
 	private Timer timer(UUID assignmentId, String action) {

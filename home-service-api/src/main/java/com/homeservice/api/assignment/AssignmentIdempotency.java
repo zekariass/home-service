@@ -258,7 +258,7 @@ class AssignmentIdempotency {
 		if (failure instanceof ErrorResponse response) {
 			int status = response.getStatusCode().value();
 			ProblemDetail body = response.getBody();
-			String type = body.getType().toString();
+			String type = (body.getType() != null) ? body.getType().toString() : "about:blank";
 			if (!kept(status) || (status == HttpStatus.CONFLICT.value() && TRANSIENT_CONFLICTS.contains(type))) {
 				return Optional.empty();
 			}
