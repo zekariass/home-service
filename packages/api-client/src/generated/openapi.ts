@@ -225,7 +225,7 @@ export interface paths {
         put?: never;
         /**
          * Send a sign-in code to a phone
-         * @description Sends a one-time code by SMS to the phone number and returns the challenge to verify it against. The answer is the same whether or not an account exists for the number; the account is created when the code is verified. Requesting a new code makes earlier codes for the same phone invalid. Sending is rate-limited per phone and per client, and a phone locked after too many wrong codes gets no new code until the lock ends (429 with `Retry-After`). Requires the `X-Market` header. The number must be valid by the market's numbering plan and of a kind that can receive the code (400 otherwise).
+         * @description Sends a one-time code by SMS to the phone number and returns the challenge to verify it against. The answer is the same whether or not an account exists for the number; the account is created when the code is verified. Requesting a new code makes earlier codes for the same phone invalid. Sending is rate-limited per phone and per client, and a phone locked after too many wrong codes gets no new code until the lock ends (429 with `Retry-After`). The client is the connection's address, or the website server's `X-Client-IP` with a valid `X-Service-Key` (file header, "PER-CLIENT LIMITS"). Requires the `X-Market` header. The number must be valid by the market's numbering plan and of a kind that can receive the code (400 otherwise).
          */
         post: operations["requestSignInChallenge"];
         delete?: never;
@@ -245,7 +245,7 @@ export interface paths {
         put?: never;
         /**
          * Verify a sign-in code and start a session
-         * @description Checks the code against the challenge. On success the phone's account is found or created, a session bound to the device starts, and the response carries an access token and a refresh token. A wrong, expired or already used code is answered with 401, without saying which. Each challenge accepts a limited number of attempts, after which even the right code fails. Repeated failures lock the phone for a while, and each client may try only a limited number of codes per window, across all phones (429 with `Retry-After`). Requires the `X-Market` header naming the market the challenge was requested in.
+         * @description Checks the code against the challenge. On success the phone's account is found or created, a session bound to the device starts, and the response carries an access token and a refresh token. A wrong, expired or already used code is answered with 401, without saying which. Each challenge accepts a limited number of attempts, after which even the right code fails. Repeated failures lock the phone for a while, and each client may try only a limited number of codes per window, across all phones (429 with `Retry-After`); the client is counted as for `requestSignInChallenge`. Requires the `X-Market` header naming the market the challenge was requested in.
          */
         post: operations["verifySignInChallenge"];
         delete?: never;
@@ -325,7 +325,7 @@ export interface paths {
         put?: never;
         /**
          * Send a code to re-verify before a sensitive action
-         * @description Sends a one-time code to the signed-in customer's or provider's own phone. Sensitive actions (for example changing the payout account or the phone number) answer 401 with the problem type `urn:home-service:problem:step-up-required` until the user has verified a code recently. The same rate limits and lockout as sign-in apply. Staff re-verify through their identity provider and are answered with 403.
+         * @description Sends a one-time code to the signed-in customer's or provider's own phone. Sensitive actions (for example changing the payout account or the phone number) answer 401 with the problem type `urn:home-service:problem:step-up-required` until the user has verified a code recently. The same rate limits and lockout as sign-in apply, the client counted as for `requestSignInChallenge`. Staff re-verify through their identity provider and are answered with 403.
          */
         post: operations["requestStepUpChallenge"];
         delete?: never;
@@ -11139,6 +11139,11 @@ export interface components {
          * @example ET
          */
         MarketCode: string;
+        /**
+         * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
+         * @example 192.0.2.10
+         */
+        ClientIp: string | unknown | unknown;
         ApprovalId: string;
         /**
          * @description The service's code.
@@ -11268,11 +11273,6 @@ export interface components {
         AutomaticRunOccurrenceFilter: string;
         /** @example 0194a1b2-3c00-7d00-8e00-000000000a01 */
         AutomaticRunId: string;
-        /**
-         * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
-         * @example 192.0.2.10
-         */
-        ClientIp: string | unknown | unknown;
         /**
          * @description ID of the payment attempt (also the merchant reference the gateway knows it by).
          * @example 01941f6e-8000-7a00-8b00-0c0d0e0f8088
@@ -11820,6 +11820,11 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
                 "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
             };
             path?: never;
             cookie?: never;
@@ -11868,6 +11873,11 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
                 "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
             };
             path?: never;
             cookie?: never;
@@ -12043,6 +12053,11 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
                 "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
             };
             path?: never;
             cookie?: never;
@@ -12081,6 +12096,11 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
                 "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
+                 * @example 192.0.2.10
+                 */
+                "X-Client-IP"?: components["parameters"]["ClientIp"];
             };
             path?: never;
             cookie?: never;
@@ -21215,7 +21235,7 @@ export interface operations {
                 /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /**
-                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
                  * @example 192.0.2.10
                  */
                 "X-Client-IP"?: components["parameters"]["ClientIp"];
@@ -21258,7 +21278,7 @@ export interface operations {
                 /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /**
-                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
                  * @example 192.0.2.10
                  */
                 "X-Client-IP"?: components["parameters"]["ClientIp"];
@@ -21313,7 +21333,7 @@ export interface operations {
                 /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /**
-                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
                  * @example 192.0.2.10
                  */
                 "X-Client-IP"?: components["parameters"]["ClientIp"];
@@ -21356,7 +21376,7 @@ export interface operations {
                 /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /**
-                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
                  * @example 192.0.2.10
                  */
                 "X-Client-IP"?: components["parameters"]["ClientIp"];
@@ -21399,7 +21419,7 @@ export interface operations {
                 /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /**
-                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
                  * @example 192.0.2.10
                  */
                 "X-Client-IP"?: components["parameters"]["ClientIp"];
@@ -21443,7 +21463,7 @@ export interface operations {
                 /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /**
-                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
                  * @example 192.0.2.10
                  */
                 "X-Client-IP"?: components["parameters"]["ClientIp"];
@@ -21501,7 +21521,7 @@ export interface operations {
                 /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /**
-                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
                  * @example 192.0.2.10
                  */
                 "X-Client-IP"?: components["parameters"]["ClientIp"];
@@ -21551,7 +21571,7 @@ export interface operations {
                 /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
                 /**
-                 * @description The customer's IP address as the website's server received it, for the per-IP rate limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged with the token.
+                 * @description The visitor's IP address as the website's server received it, for the per-client rate limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`); otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are never trusted. Never logged.
                  * @example 192.0.2.10
                  */
                 "X-Client-IP"?: components["parameters"]["ClientIp"];

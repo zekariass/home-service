@@ -460,4 +460,4 @@ components:
     bearerAuth:
       $ref: './modules/identity.yaml#/components/securitySchemes/bearerAuth'
     websiteServer:
-      $ref: './modules/billing.yaml#/components/securitySchemes/websiteServer'
+      $ref: './modules/shared.yaml#/components/securitySchemes/websiteServer'

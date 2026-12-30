@@ -107,8 +107,8 @@
 #   from the environment's secret store (never committed). The link operations accept either no
 #   credential or this one (`security: [{}, {websiteServer: []}]`): without it a request is still
 #   served, limited by the connection's address. Issuing and rotating the key belongs with identity's
-#   service credentials (P0.12); the scheme is declared in this file while billing is its only user
-#   (Follow-ups: P1.D1, P1.D3, identity). Limits, each answered 429 with
+#   service credentials (P0.12). The scheme and the `ClientIp` parameter are declared in shared.yaml,
+#   since identity's sign-in operations use them too (H-6). Limits, each answered 429 with
 #   Retry-After: per client IP (set high: many customers share one address behind carrier-grade NAT,
 #   so it is not the main defence), per link, and one GLOBAL limit on lookups of unknown tokens
 #   (`unknownPaymentLinkLookupsPerMinute`), which caps guessing whatever addresses it comes from. The
@@ -985,7 +985,7 @@ paths:
           websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - $ref: '#/components/parameters/ClientIp'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
         - $ref: './shared.yaml#/components/parameters/Market'
       responses:
         '200':
@@ -1065,7 +1065,7 @@ paths:
           websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - $ref: '#/components/parameters/ClientIp'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
         - $ref: './shared.yaml#/components/parameters/Market'
         - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1159,7 +1159,7 @@ paths:
           websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - $ref: '#/components/parameters/ClientIp'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
         - $ref: './shared.yaml#/components/parameters/Market'
       responses:
         '200':
@@ -1216,7 +1216,7 @@ paths:
           websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - $ref: '#/components/parameters/ClientIp'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
         - $ref: './shared.yaml#/components/parameters/Market'
       responses:
         '200':
@@ -1270,7 +1270,7 @@ paths:
         - websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - $ref: '#/components/parameters/ClientIp'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
       requestBody:
         required: true
         content:
@@ -1387,7 +1387,7 @@ paths:
         - websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - $ref: '#/components/parameters/ClientIp'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
         - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
@@ -1458,7 +1458,7 @@ paths:
         - websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - $ref: '#/components/parameters/ClientIp'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
       requestBody:
         required: true
         content:
@@ -1519,7 +1519,7 @@ paths:
         - websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - $ref: '#/components/parameters/ClientIp'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
       requestBody:
         required: true
         content:
@@ -1815,36 +1815,7 @@ paths:
         '409':
           $ref: '#/components/responses/PaymentConflict'
 components:
-  securitySchemes:
-    websiteServer:
-      type: apiKey
-      in: header
-      name: X-Service-Key
-      description: >-
-        The website's server's own credential (file header, "PAYMENT-LINK TOKEN"): a high-entropy
-        secret per environment, held only by the website's server, never by a browser or the app.
-        It is not a user's credential and grants no access by itself; it only lets the API trust
-        the `X-Client-IP` header for rate limiting. An API key in its own header rather than a
-        bearer token, because on signed-in operations `Authorization` already carries the
-        customer's access token. The API keeps only a hash, compares in constant time and accepts
-        two keys during rotation; identity issues and rotates it (P0.12, Follow-ups).
   parameters:
-    ClientIp:
-      name: X-Client-IP
-      in: header
-      required: false
-      description: >-
-        The customer's IP address as the website's server received it, for the per-IP rate
-        limits. Trusted only on a request with a valid `X-Service-Key` (`websiteServer`);
-        otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are
-        never trusted. Never logged with the token.
-      schema:
-        type: string
-        maxLength: 45
-        anyOf:
-          - format: ipv4
-          - format: ipv6
-      example: 192.0.2.10
     AttemptId:
       name: attemptId
       in: path

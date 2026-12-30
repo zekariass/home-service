@@ -6,6 +6,20 @@ info:
   version: 0.1.0
 paths: {}
 components:
+  securitySchemes:
+    websiteServer:
+      type: apiKey
+      in: header
+      name: X-Service-Key
+      description: >-
+        The website's server's own credential (billing.yaml, file header "PAYMENT-LINK TOKEN"; used by
+        billing and by identity's sign-in operations): a high-entropy
+        secret per environment, held only by the website's server, never by a browser or the app.
+        It is not a user's credential and grants no access by itself; it only lets the API trust
+        the `X-Client-IP` header for rate limiting. An API key in its own header rather than a
+        bearer token, because on signed-in operations `Authorization` already carries the
+        customer's access token. The API keeps only a hash, compares in constant time and accepts
+        two keys during rotation; identity issues and rotates it (P0.12, Follow-ups).
   headers:
     CorrelationId:
       description: >-
@@ -16,6 +30,22 @@ components:
         pattern: '^[A-Za-z0-9-]{1,64}$'
       example: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
   parameters:
+    ClientIp:
+      name: X-Client-IP
+      in: header
+      required: false
+      description: >-
+        The visitor's IP address as the website's server received it, for the per-client rate
+        limits (billing's payment links and checkout, identity's sign-in and step-up). Trusted only on a request with a valid `X-Service-Key` (`websiteServer`);
+        otherwise ignored, and the connection's address is used. X-Forwarded-For and Forwarded are
+        never trusted. Never logged.
+      schema:
+        type: string
+        maxLength: 45
+        anyOf:
+          - format: ipv4
+          - format: ipv6
+      example: 192.0.2.10
     CorrelationId:
       name: X-Correlation-Id
       in: header
