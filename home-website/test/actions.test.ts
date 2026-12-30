@@ -1,3 +1,5 @@
+import { format } from "node:util";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CustomerCaller } from "@/lib/api/customer";
@@ -49,7 +51,7 @@ vi.mock("@/lib/session/server", () => ({
   signInPath: (locale: string, next: string) => `/${locale}/sign-in?next=${encodeURIComponent(next)}`,
 }));
 
-const { requestCode, verifyCode } = await import("@/features/sign-in/actions");
+const { requestCode, resendCode, verifyCode } = await import("@/features/sign-in/actions");
 const { withStepUp } = await import("@/features/settings/step-up");
 const { IDLE } = await import("@/features/sign-in/outcome");
 const { CrossOriginActionError } = await import("@/lib/security/server-action");
@@ -175,5 +177,94 @@ describe("step-up", () => {
     const outcome = await withStepUp(session, caller, form({ stepUpChallengeId: challenge.challengeId, stepUpCodeLength: "6", stepUpCode: "000000" }), {}, attempt);
     expect(outcome).toEqual({ kind: "form", state: expect.objectContaining({ stepUpError: "codeWrong", stepUp: { challengeId: challenge.challengeId, codeLength: 6 } }) });
     expect(attempt).not.toHaveBeenCalled();
+  });
+});
+
+describe("the website server's credential on identity's code calls (identity.yaml, PER-CLIENT LIMITS)", () => {
+  const SERVICE_KEY = "test-website-service-key-not-a-secret-00009";
+  const VISITOR = "192.0.2.44";
+  const caller: CustomerCaller = { connection: { baseUrl: "http://api.test", fetch: store.fetch }, market: "ET", accessToken: session.accessToken };
+  const signInState = (): SignInState => ({ ...challenge, phoneNumber: "+251900000001", market: "ET", expiresAt: NOW + 300_000, resendAvailableAt: NOW, next: "/en/account" });
+  const stepUpRequired = async () => ({ ok: false as const, problem: { status: 401, type: "urn:home-service:problem:step-up-required", correlationId: null, retryAfterSeconds: null, errors: [] } });
+
+  beforeEach(() => {
+    store.headers = new Headers({ origin: ORIGIN, host: "www.shop.test", "x-real-ip": VISITOR });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Sends a code, resends it, verifies it, and asks for and verifies a step-up code. */
+  async function everyCodeCall(answer: () => Response): Promise<void> {
+    store.fetch.mockImplementation(async () => answer());
+    await redirectOf(requestCode(IDLE, form({ locale: "en", phone: "0900 000 001" }))).catch(() => undefined);
+    store.signIn = signInState();
+    await redirectOf(resendCode(IDLE, form({ locale: "en" }))).catch(() => undefined);
+    store.signIn = signInState();
+    await redirectOf(verifyCode(IDLE, form({ locale: "en", code: "123456" }))).catch(() => undefined);
+    await withStepUp(session, caller, form({}), {}, stepUpRequired);
+    await withStepUp(session, caller, form({ stepUpChallengeId: challenge.challengeId, stepUpCodeLength: "6", stepUpCode: "654321" }), {}, stepUpRequired);
+  }
+
+  function sentPaths(): string[] {
+    return store.fetch.mock.calls.map(([url]) => String(url).replace("http://api.test", ""));
+  }
+
+  it("sends the key and the visitor's address on sign-in, resend, verification and step-up", async () => {
+    vi.stubEnv("HOME_WEBSITE_SERVICE_KEY", SERVICE_KEY);
+    vi.stubEnv("HOME_WEBSITE_CLIENT_IP_HEADER", "x-real-ip");
+    await everyCodeCall(json(202, challenge));
+    // The sign-in code, its resend, the verification, the step-up code and its verification (after
+    // which the faked change asks for a step-up again).
+    expect(sentPaths().slice(0, 5)).toEqual([
+      "/api/v1/auth/otp/challenges",
+      "/api/v1/auth/otp/challenges",
+      "/api/v1/auth/otp/verifications",
+      "/api/v1/auth/step-up/challenges",
+      "/api/v1/auth/step-up/verifications",
+    ]);
+    for (const [, init] of store.fetch.mock.calls) {
+      const sent = new Headers(init!.headers);
+      expect(sent.get("x-service-key")).toBe(SERVICE_KEY);
+      expect(sent.get("x-client-ip")).toBe(VISITOR);
+    }
+  });
+
+  it("sends neither without a configured key (development), and no address the proxy header does not give", async () => {
+    await everyCodeCall(json(202, challenge));
+    expect(new Set(sentPaths())).toEqual(new Set(["/api/v1/auth/otp/challenges", "/api/v1/auth/otp/verifications", "/api/v1/auth/step-up/challenges", "/api/v1/auth/step-up/verifications"]));
+    for (const [, init] of store.fetch.mock.calls) {
+      expect(new Headers(init!.headers).has("x-service-key")).toBe(false);
+      expect(new Headers(init!.headers).has("x-client-ip")).toBe(false);
+    }
+
+    store.fetch.mockReset();
+    vi.stubEnv("HOME_WEBSITE_SERVICE_KEY", SERVICE_KEY);
+    vi.stubEnv("HOME_WEBSITE_CLIENT_IP_HEADER", "x-real-ip");
+    store.headers = new Headers({ origin: ORIGIN, host: "www.shop.test", "x-real-ip": "not-an-address" });
+    await everyCodeCall(json(202, challenge));
+    for (const [, init] of store.fetch.mock.calls) {
+      expect(new Headers(init!.headers).get("x-service-key")).toBe(SERVICE_KEY);
+      expect(new Headers(init!.headers).has("x-client-ip")).toBe(false);
+    }
+  });
+
+  it("never logs the key or the visitor's address, whatever identity answers", async () => {
+    vi.stubEnv("HOME_WEBSITE_SERVICE_KEY", SERVICE_KEY);
+    vi.stubEnv("HOME_WEBSITE_CLIENT_IP_HEADER", "x-real-ip");
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
+    await everyCodeCall(json(500, { status: 500, detail: `${SERVICE_KEY} ${VISITOR}` }));
+    await everyCodeCall(json(429, { status: 429 }, { "retry-after": "60" }));
+    store.fetch.mockImplementation(async () => {
+      throw new Error(`connect ECONNREFUSED ${VISITOR}`);
+    });
+    await redirectOf(requestCode(IDLE, form({ locale: "en", phone: "0900 000 001" }))).catch(() => undefined);
+
+    // As the console prints them, objects included.
+    const logged = spies.flatMap((spy) => spy.mock.calls.map((args) => format(...args))).join("\n");
+    expect(logged).toContain("requestSignInChallenge");
+    expect(logged).not.toContain(SERVICE_KEY);
+    expect(logged).not.toContain(VISITOR);
   });
 });

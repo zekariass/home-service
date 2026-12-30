@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { clientIpFrom, serviceKey } from "./service-key";
 
 /*
- * When the billing calls carry the website server's credential (lib/api/service-key.ts explains the
+ * When the payment and sign-in calls carry the website server's credential (lib/api/service-key.ts explains the
  * two variables): read on the server for each call, never at build time, never logged.
  */
 

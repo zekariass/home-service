@@ -292,10 +292,52 @@ describe("sign-in's redirects", () => {
     }
   });
 
+  it("deletes a sign-in cookie that does not open on the way back to the phone step, with the cookie's own attributes", async () => {
+    for (const cookie of [`${SIGN_IN_COOKIE}=forged`, `${SIGN_IN_COOKIE}=${await signInCookie(-1_000)}`]) {
+      const response = await proxy(request("/en/sign-in/code", { headers: { cookie } }));
+      expect(response.headers.get("location")).toBe("http://shop.test/en/sign-in?expired=1");
+      const deleted = response.headers.getSetCookie().find((line) => line.startsWith(`${SIGN_IN_COOKIE}=;`));
+      expect(deleted).toBeDefined();
+      expect(deleted).toMatch(/;\s*Path=\//);
+      expect(deleted).toMatch(/;\s*Max-Age=0/);
+      expect(deleted).toMatch(/;\s*HttpOnly/i);
+    }
+    // No cookie, nothing to delete.
+    expect((await proxy(request("/en/sign-in/code"))).headers.getSetCookie()).toEqual([]);
+    // Not configured: cookies are not read, and so not deleted.
+    vi.stubEnv("HOME_WEBSITE_SESSION_KEYS", "");
+    expect((await proxy(request("/en/sign-in/code", { headers: { cookie: `${SIGN_IN_COOKIE}=forged` } }))).headers.getSetCookie()).toEqual([]);
+  });
+
+  it("sends the refreshed session's cookie with its redirect, whether the refresh rotated it or was refused", async () => {
+    const keys = await sessionKeys();
+    const expiring = `${SESSION_COOKIE}=${await sealSession(keys!, { ...session, accessTokenExpiresAt: Date.now() + 10_000, refreshTokenExpiresAt: Date.now() + 86_400_000 })}`;
+    // Rotated: the phone step sends the signed-in visitor on, carrying the new sealed session.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(tokens), { status: 200, headers: { "content-type": "application/json" } })));
+    const rotated = await proxy(request("/en/sign-in?next=%2Fen%2Faccount%2Finvoices", { headers: { cookie: expiring } }));
+    expect(rotated.status).toBe(307);
+    expect(rotated.headers.get("location")).toBe("http://shop.test/en/account/invoices");
+    const sent = rotated.headers.getSetCookie().find((line) => line.startsWith(`${SESSION_COOKIE}=`) && !line.startsWith(`${SESSION_COOKIE}=;`));
+    const opened = await openSession(keys!, sent?.split(";")[0]?.slice(SESSION_COOKIE.length + 1), Date.now());
+    expect(opened?.refreshToken).toBe(tokens.refreshToken);
+    expect(sent).not.toContain(tokens.refreshToken);
+    forgetRefreshes();
+    // Refused: no longer signed in, so the code step goes back to the phone step, deleting the session.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: 401 }), { status: 401, headers: { "content-type": "application/problem+json" } })));
+    const refused = await proxy(request("/en/sign-in/code", { headers: { cookie: expiring } }));
+    expect(refused.status).toBe(307);
+    expect(refused.headers.get("location")).toBe("http://shop.test/en/sign-in?expired=1");
+    expectSessionDeleted(refused);
+  });
+
   it("leaves the code step to a sign-in in progress, and the locked page and posts alone", async () => {
     const cookie = `${SIGN_IN_COOKIE}=${await signInCookie()}`;
     expect((await proxy(request("/en/sign-in/code", { headers: { cookie } }))).headers.get("x-middleware-next")).toBe("1");
     expect((await proxy(request("/en/sign-in/locked"))).headers.get("x-middleware-next")).toBe("1");
+    // With a session too: the locked page is not one sign-in sends on.
+    const locked = await proxy(request("/en/sign-in/locked?minutes=10", { headers: { cookie: `${SESSION_COOKIE}=${await sealed()}` } }));
+    expect(locked.headers.get("x-middleware-next")).toBe("1");
+    expect(locked.headers.get("location")).toBeNull();
     expect((await proxy(request("/en/sign-in/code", { method: "POST", headers: { origin: ORIGIN } }))).headers.get("x-middleware-next")).toBe("1");
   });
 
