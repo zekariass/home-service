@@ -317,6 +317,15 @@ class BookingOnBehalfIntegrationTest {
 							new InputError("/form/answers/access_notes", "invalid"),
 							new InputError("/serviceAddress/values/landmark", "invalid"),
 							new InputError("/recipient/name", "invalid")));
+
+		// The offer builder's answer changes.
+		RequestView underReview = this.fixtures.requestUnderReview();
+		assertThatThrownBy(() -> inEthiopia(() -> this.offers.create(this.fixtures.staff, underReview.id(),
+				new OfferDraft("regular", this.fixtures.draft().agreementKind(), this.fixtures.visit(),
+						set(1, "access_notes", "Fake\u0000note"), java.util.Set.of(),
+						ProviderArrangement.TO_BE_ASSIGNED, null))))
+			.isInstanceOfSatisfying(InvalidBookingInputException.class, ex -> assertThat(ex.errors())
+				.containsExactly(new InputError("/answerChanges/set/access_notes", "invalid")));
 	}
 
 	@Test
@@ -335,6 +344,13 @@ class BookingOnBehalfIntegrationTest {
 					form(request.lockVersion(), new AnswersChange(1, null, List.of("zz1"))), "Fake reason")))
 				.isInstanceOfSatisfying(InvalidBookingInputException.class,
 						ex -> assertThat(ex.errors()).containsExactly(new InputError("/form", "unknown_question")));
+			// The offer builder's answer changes are refused alike, before anything is applied.
+			assertThatThrownBy(() -> inEthiopia(() -> this.offers.create(this.fixtures.staff, request.id(),
+					new OfferDraft("regular", this.fixtures.draft().agreementKind(), this.fixtures.visit(),
+							new AnswersChange(1, unknown, List.of()), java.util.Set.of(),
+							ProviderArrangement.TO_BE_ASSIGNED, null))))
+				.isInstanceOfSatisfying(InvalidBookingInputException.class, ex -> assertThat(ex.errors())
+					.containsExactly(new InputError("/answerChanges", "unknown_question")));
 		}
 	}
 
@@ -512,6 +528,27 @@ class BookingOnBehalfIntegrationTest {
 				form(request.lockVersion(), set(1, "property_type", "apartment")), "Fake reason")))
 			.isExactlyInstanceOf(SafeguardingAccessDeniedException.class);
 		assertThat(ownAnswers(request.id()).get("property_type").asString()).isEqualTo("villa");
+	}
+
+	@Test
+	void aQuestionShownThroughAnotherQuestionThatAProtectedAnswerShowsIsWithheldAndRefused() {
+		// property_type (protected) shows has_pets if villa; has_pets shows pet_details.
+		JsonNode chained = BookingFixtures.formProtecting("property_type");
+		for (JsonNode question : chained.get("questions")) {
+			if (question.get("id").asString().equals("has_pets")) {
+				((ObjectNode) question).putObject("showIf").put("question", "property_type").put("equals", "villa");
+			}
+		}
+		this.fixtures.publishService(chained);
+		RequestView request = this.fixtures.requestUnderReview();
+
+		assertThat(staffViewWithout(request.id()).form().withheldQuestions()).containsExactly("has_pets",
+				"pet_details", "property_type");
+		assertThat(staffViewWithout(request.id()).form().answers().has("has_pets")).isFalse();
+		assertThatThrownBy(() -> inEthiopia(() -> this.requests.updateForStaff(this.fixtures.staff, request.id(),
+				form(request.lockVersion(), set(1, "pet_details", "Fake pet text")), "Fake reason")))
+			.isExactlyInstanceOf(SafeguardingAccessDeniedException.class);
+		assertThat(ownAnswers(request.id()).has("pet_details")).isFalse();
 	}
 
 	@Test
