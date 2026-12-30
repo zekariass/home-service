@@ -3,11 +3,19 @@
 | | |
 |---|---|
 | **Document purpose** | A design and engineering brief for the UX flows, screen designs, interactive prototype and platform architecture of home-service. |
-| **Version** | 2.2 (December 2026). Replaces v2.1. |
+| **Version** | 2.3 (December 2026). Replaces v2.2. |
 | **Status** | Draft for product review. Section 19 lists the open decisions. |
 | **Product type** | An independent, multi-platform, **managed** home-services platform. It has a customer mobile app, a customer website, a provider app, its own Admin console and its own backend. |
 | **Launch market** | Ethiopia, starting in Addis Ababa. |
-| **First expansion market** | Uganda, starting in Kampala. Other East African markets (for example Kenya, Rwanda and Tanzania) follow, and each new country is added by configuration rather than by rewriting the product. |
+| **Further markets** | Any country, set up and taken live in Admin through its Market Pack (Sections 13.4 and 13.5), with its own currency, languages, payment methods and rules. The product is not built for particular countries. Uganda, starting in Kampala, is the first one planned and serves as the worked example in this document. |
+
+### What changed in v2.3
+
+v2.3 records an owner decision of 2026-12-30: "I will not be specific to countries. I should be able to deploy in any countries I want with their payment methods and country settings."
+
+- **Any country by configuration.** New Section 13.5 says what adding a market takes, and that no product code is specific to a country. Admin sets up a market and takes it live through its Market Pack checklist (Sections 9.1 and 13.4).
+- **The roadmap is no longer tied to named countries.** Stage 2 is "Further markets", repeated for each country, with Uganda as the first planned example (Section 17). Sections 10.4 and 13.3 are kept as that example.
+- **New open decision 19:** who signs off a Market Pack and takes a market live (Section 19).
 
 ### What changed in v2.2
 
@@ -715,11 +723,11 @@ The backend has a **payment provider abstraction**. Each gateway is an adapter t
 
 The exact list of methods, fees, settlement times, refund support and payout APIs must be confirmed from each gateway's current documentation and contract before the build. Designs must not hardcode a list of methods. Checkout renders whatever methods the backend returns for the market.
 
-### 10.4 Uganda configuration (expansion)
+### 10.4 Uganda configuration (example of a further market)
 
 | Option | Methods |
 |---|---|
-| Aggregator (for example Flutterwave, Pesapal or DPO, chosen in Phase 3) | MTN Mobile Money, Airtel Money, Visa/Mastercard, bank |
+| Aggregator (for example Flutterwave, Pesapal or DPO, chosen when the Uganda market is planned) | MTN Mobile Money, Airtel Money, Visa/Mastercard, bank |
 | Direct telco APIs (later option) | MTN MoMo API, Airtel Money API |
 
 Collections and payouts in Uganda are dominated by mobile money. Provider payouts should default to MTN or Airtel wallets.
@@ -872,7 +880,7 @@ The app shows the **active market** wherever it affects availability, price or p
 | Holidays and seasons | Public holidays (for example Enkutatash, Meskel, Genna, Timket, Fasika, Eid al-Fitr, Eid al-Adha) are configurable for availability and surcharges. Fasting seasons affect cooking menus. |
 | Housing | Apartments, condominiums, villas, compounds, G+ buildings, guards and gates are all intake options. |
 
-### 13.3 Uganda specifics (first expansion)
+### 13.3 Uganda specifics (example of a further market)
 
 | Topic | Requirement |
 |---|---|
@@ -902,6 +910,18 @@ A country can go live when its Market Pack is complete in Admin and has been sig
 12. Terms, privacy notice and provider agreement localised and legally reviewed. Data-protection registration completed where required.
 13. Holidays, business hours and SLAs configured.
 14. Support phone line and ops team ready.
+
+### 13.5 Adding a market
+
+The product is not built for particular countries. Ethiopia is the first market and Uganda the first one planned after it, but neither is a special case in the code.
+
+- **Configuration, not code.** Everything in Section 13.1 is market configuration. A super admin creates the market in Admin, and staff complete its Market Pack there: currency and rounding, languages, time zone and calendar display, cities and coverage zones drawn on the map, address schema, phone format, ID types, holidays and business hours, taxes and invoice numbering, legal documents, payment methods with their gateway routing, payout channels, and messaging senders and templates. Changes are versioned (Section 5.6) and audited.
+- **No country in the code.** Production code never names a country, currency, city, phone prefix, time zone or gateway as a special case. A rule that differs between countries is a setting that every market has. If a new country needs a rule that configuration cannot express, the configuration model is extended for every market, never special-cased for one.
+- **Code only for new integrations.** A new country needs code only when it uses an outside service that no adapter supports yet: a payment gateway or payout channel (Section 10.2), an SMS or messaging provider (Section 11), an identity-verification service or a maps provider. Each adapter is written once, behind the common interface, and is then available to every market. A second country on a supported gateway needs only its settings and its own credentials in the secrets manager.
+- **Translations are content.** A new language needs its translations of every client message and template, reviewed by a native speaker; it needs no code change.
+- **The checklist gates go-live.** A market stays in draft until its Market Pack is complete. Admin checks what it can: every enabled language fully translated, at least one coverage zone, every enabled payment method routed to an available adapter with credentials present, a test payment and refund reconciled, a template for every critical notification in every language, taxes and invoice numbering set, holidays for the current year, and legal documents published. Staff record the rest (legal entity, licences, advisor approvals) with evidence. Customers cannot book or pay in a market that is not live. Who signs off and takes a market live is open decision 19 (Section 19).
+- **Clients carry no market.** A release of the website or an app is not built for one market. The market comes from the signed-in user's account, from the user's own choice, or from the markets the backend lists, and switching market rebuilds the catalogue and checkout (Section 13.1). Currency, number, date and phone formats come from the market.
+- **Isolation stays.** Every record belongs to one market (Section 15.9), so a new market adds data, not schema, and can later move to its own deployment if a data-residency law requires it.
 
 ## 14. Platform Architecture Handoff
 
@@ -1109,9 +1129,9 @@ The order of work, the tasks and the rules for building with parallel AI agents 
 | Stage | Scope |
 |---|---|
 | **0. Foundations** | Monorepo, CI, environments, identity, market configuration (Ethiopia), versioned catalogue and form engine, pricing and pay rules, agreement model, outbox and durable timers, payment layer with the Chapa adapter, Admin skeleton (Section 15.12) |
-| **1. Launch: the complete product (Ethiopia, Addis Ababa)** | Everything in Sections 3 to 16 for the Ethiopia market. **Services:** all seven initial categories (Section 3.1), including childcare and elderly assistance with enhanced safeguarding (Section 12.4). **Models:** one-time visits, recurring plans and placements (shortlist, meet-and-greet, trial, monthly billing, attendance, replacement guarantee). **Prices:** quote, estimate and binding instant price with capacity-checked holds (Section 5.3). **Customers:** website, payment-link checkout and customer app with the same journeys; self-service reschedule, skip and pause within policy; preferred provider; overtime approval; ratings and tips; referrals, promo codes and credits; gifting and diaspora purchases; business accounts. **Providers:** provider app with onboarding, documents, training academy, job offers, visit day, extension requests, SOS and earnings. **Operations:** the complete Admin console (Section 9), with manual and automatic assignment configurable per market and service (Section 8.2) and supply planning (Section 8.6). **Payments:** Chapa and ArifPay with routing and failover, payouts and reconciliation. **Channels:** SMS, push, WhatsApp and Telegram. **Languages:** Amharic, English and Afaan Oromo. |
-| **2. Uganda (Kampala)** | Uganda Market Pack, UGX, aggregator adapter for MTN and Airtel, English, mobile-money payouts, local legal and tax configuration |
-| **3. Scale** | More cities and countries through Market Packs, binding instant prices for more services, direct telco integrations, Tigrinya, deeper analytics |
+| **1. Launch: the complete product (Ethiopia, Addis Ababa)** | Everything in Sections 3 to 16 for the Ethiopia market. **Services:** all seven initial categories (Section 3.1), including childcare and elderly assistance with enhanced safeguarding (Section 12.4). **Models:** one-time visits, recurring plans and placements (shortlist, meet-and-greet, trial, monthly billing, attendance, replacement guarantee). **Prices:** quote, estimate and binding instant price with capacity-checked holds (Section 5.3). **Customers:** website, payment-link checkout and customer app with the same journeys; self-service reschedule, skip and pause within policy; preferred provider; overtime approval; ratings and tips; referrals, promo codes and credits; gifting and diaspora purchases; business accounts. **Providers:** provider app with onboarding, documents, training academy, job offers, visit day, extension requests, SOS and earnings. **Markets:** market set-up and go-live in Admin, so that further countries need configuration and no code change (Section 13.5). **Operations:** the complete Admin console (Section 9), with manual and automatic assignment configurable per market and service (Section 8.2) and supply planning (Section 8.6). **Payments:** Chapa and ArifPay with routing and failover, payouts and reconciliation. **Channels:** SMS, push, WhatsApp and Telegram. **Languages:** Amharic, English and Afaan Oromo. |
+| **2. Further markets (repeated for each country)** | A new country set up and taken live in Admin through its Market Pack (Sections 13.4 and 13.5), plus adapters for any gateway, payout channel or messaging provider not yet supported. Uganda (Kampala) is the first planned: Uganda Market Pack, UGX, an aggregator adapter for MTN and Airtel Money, English, mobile-money payouts, and local legal and tax configuration (Sections 10.4 and 13.3). |
+| **3. Scale** | More cities in existing markets, binding instant prices for more services, direct telco integrations, Tigrinya, deeper analytics, and a market moved to its own deployment if a data-residency law requires it |
 
 **One launch (owner decision of 2026-12-24).** The owner decided that there is no intermediate launch: "There is no middle launch. I need the complete system." v2.1 split Phase 1 into an ops-assisted launch (1a) and a self-service phase (1b), with depth and trust features in Phase 2. That split is withdrawn, and all of it ships at the Ethiopia launch.
 
@@ -1164,6 +1184,7 @@ These need business, legal or technical decisions. Designs must use configurable
 16. **Hire-direct terms:** whether customers may employ a provider directly for a conversion fee, how the fee is set, and whether non-solicitation terms can be enforced in each market (Section 1.4).
 17. **Early access to earned pay:** whether it can be offered to providers in each market without a lending licence (Section 7.5).
 18. **Automatic assignment for the enhanced-safeguarding tier:** whether childcare and elderly-assistance services may use automatic assignment, and if so with which extra checks (for example a supervisor confirming each automatic acceptance). Until decided, these services are manual only (Section 8.2).
+19. **Market go-live sign-off:** who signs off a market's Market Pack and takes the market live, and whether that is a maker-checker action (Section 9.2). Recommendation: a super admin, approved by a second super admin. Until decided, no market other than the launch market is taken live (Section 13.5).
 
 ## 20. Design Deliverables
 
@@ -1194,7 +1215,7 @@ All sample content and prices must be labelled **illustrative**. Create an origi
 
 ## 21. Scope Boundaries
 
-- This brief covers product design and architecture direction. The product launches complete in Ethiopia, and Uganda and further markets follow (Section 17).
+- This brief covers product design and architecture direction. The product launches complete in Ethiopia, and further markets, starting with Uganda, follow by configuration (Sections 13.5 and 17).
 - No plumbing, electrical or other trades in the initial scope, and no unmanaged provider directory.
 - Customers do not pick providers from a directory or negotiate with them. They may mark a provider as preferred, and choose between shortlisted candidates only in placements.
 - No payment is taken at request submission in quote or estimate mode. Payment follows the customer's acceptance of the offer.
