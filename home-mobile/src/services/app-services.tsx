@@ -6,6 +6,7 @@ import type { ApiClient } from '@/api/client';
 import type { OfflineCache } from '@/cache/offline-cache';
 import type { ApiConfigResult } from '@/config/api-config';
 import type { DeviceLocation } from '@/location/device-location';
+import type { PaymentBrowser } from '@/payments/browser';
 import type { PreferenceStore } from '@/preferences/preferences';
 import type { AccessTokens } from '@/session/access-tokens';
 import type { AuthorizedApi } from '@/session/authorized-api';
@@ -34,6 +35,8 @@ export interface AppServices {
   /** `__DEV__`: a development build. Release builds show no developer detail and no placeholder sign-in. */
   /** The phone's position, for the address pin. */
   readonly location: DeviceLocation;
+  /** The in-app browser for a gateway's hosted payment page (src/payments/browser.ts). */
+  readonly browser: PaymentBrowser;
   /** A new random UUID, for example an Idempotency-Key. */
   readonly newId: () => string;
   readonly isDevelopment: boolean;

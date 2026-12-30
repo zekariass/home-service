@@ -70,6 +70,17 @@ export const componentSize = {
   stepDot: space[20],
   /** Completion photo thumbnail: 96. No variable in the file. */
   completionPhoto: 96,
+  /** Mobile-money prompt countdown ring (Figma 15:631): 112 across, a 4 px border. No variables of those values in the file. */
+  countdownRing: 112,
+  countdownRingBorder: space[4],
+  /** Checkout state illustration placeholder (Figma 27:2066): 150 high, as the welcome one. No variable in the file. */
+  stateIllustrationHeight: 150,
+  /** Payment method row (Figma 15:629): 64 minimum height, a 40 logo slot. */
+  methodRowMinHeight: space[64],
+  methodLogo: space[40],
+  /** Bottom sheet handle (Figma 27:2013): 40 wide, 4 high. */
+  sheetHandleWidth: space[40],
+  sheetHandleHeight: space[4],
 } as const;
 
 /** Skeletons are drawn at 70 % opacity on the disabled background. */

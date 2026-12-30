@@ -1,7 +1,8 @@
 // One invoice (Figma "Invoice detail / Paid", 32:3999; billing.yaml getMyInvoice): its total,
 // credits, payments and what is left, its lines, its credit notes and the receipts of the
-// payments allocated to it. Every amount is shown as the API sent it, never computed here. Paying
-// is the checkout's (P1.M3). Nothing of it is kept on the phone.
+// payments allocated to it. Every amount is shown as the API sent it, never computed here. "Pay"
+// opens the checkout (P1.M3, src/payments/) while the invoice owes. Nothing of it is kept on the
+// phone.
 import { color, space } from '@home-service/design-tokens';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback } from 'react';
@@ -16,6 +17,8 @@ import { LabelValue, Status } from '@/orders/components';
 import { useLiveResource, type Loader } from '@/orders/live-resource';
 import { INVOICE_CHIP } from '@/orders/model';
 import { getMyInvoice, idParam, type CustomerInvoice } from '@/orders/orders-api';
+import { checkoutHref } from '@/payments/links';
+import { canPayInvoice } from '@/payments/model';
 import { ReceiptListRow } from '@/orders/rows';
 import { instantText } from '@/orders/texts';
 import { LoadError, OfflineNotice } from '@/shell/states';
@@ -53,6 +56,7 @@ export default function InvoiceScreen() {
 
 function InvoiceDetail({ invoice }: { readonly invoice: CustomerInvoice }) {
   const t = useT('mobileOrders');
+  const payments = useT('mobilePayments');
   const { locale } = useLocale();
   const router = useRouter();
   const market = useMarket().state;
@@ -85,6 +89,14 @@ function InvoiceDetail({ invoice }: { readonly invoice: CustomerInvoice }) {
           <LabelValue label={t('invoice.paid')} value={formatMoney(invoice.paid)} />
           <LabelValue label={t('invoice.balance')} value={formatMoney(invoice.balance)} strong testID="invoice-balance" />
         </View>
+        {canPayInvoice(invoice) && (
+          <Button
+            label={payments('invoice.pay')}
+            onPress={() => router.push(checkoutHref(invoice.id))}
+            fullWidth
+            testID="invoice-pay"
+          />
+        )}
         <Button
           kind="tertiary"
           size="small"

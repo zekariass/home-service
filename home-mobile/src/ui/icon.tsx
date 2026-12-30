@@ -62,6 +62,16 @@ const icons = {
   fileText: { source: require('../../assets/icons/file-text.svg'), width: 15.3333, height: 18.6667, box: 20 },
   // Rating stars, 24 px box.
   star: { source: require('../../assets/icons/star.svg'), width: 22.0001, height: 21.02, box: 24 },
+  // P1.M3 checkout (Figma "Mobile-money prompt" 15:695, "11 Checkout / Pending" 27:2066,
+  // "Success" 27:2104, "Failed" 27:2160, "Expired" 27:2219).
+  // The prompt's countdown ring, 28 px box.
+  phoneLarge: { source: require('../../assets/icons/phone-large.svg'), width: 25.2035, height: 25.2496, box: 28 },
+  // The state illustrations, 24 px boxes.
+  clockLarge: { source: require('../../assets/icons/clock-large.svg'), width: 22, height: 22, box: 24 },
+  checkLarge: { source: require('../../assets/icons/check-large.svg'), width: 18, height: 13, box: 24 },
+  alertCircleLarge: { source: require('../../assets/icons/alert-circle-large.svg'), width: 22, height: 22, box: 24 },
+  // The security note, 14 px box.
+  lockSmall: { source: require('../../assets/icons/lock-small.svg'), width: 12.5, height: 13.6667, box: 14 },
 } as const;
 
 export type IconName = keyof typeof icons;
