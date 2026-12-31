@@ -9108,6 +9108,895 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/market-directory/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This cell's entries for the market directory
+         * @description Public: every LIVE market of this cell as a market-directory entry (Design §15.9): code, names, languages, the default language and the phone numbering regions with their country calling codes, ordered by code. It holds no personal data and no business records. P1.Y4 merges the entries of every cell, adds each cell's address and publishes the signed file that release builds of the clients read; this operation is its source, and lets development builds work without the file. A client at first sign-in matches the phone number's calling code against `phone.callingCodes` (Design §13.5); two live markets sharing a calling code are told apart by `phone.numberingRegions`. A DRAFT market is never listed. It may be cached for a short time.
+         */
+        get: operations["listMarketDirectoryEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/markets/{code}/locale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * How a live market's clients format and display
+         * @description Public: what a client needs to show a LIVE market without anything built in (Design §10.6, §13.1, §13.5, P1.Y3): its languages and the default one, its currency with its exponent and how to display it, the calendars it offers and whether Gregorian dates are shown alongside, the time-of-day conventions and clock, the time zone, and its phone numbering regions with their calling codes. Clients format numbers, dates and money with the BCP 47 locale `<language>-<code>` (for example `am-ET`) and `currencyDisplay`, never with a market list of their own. From the version of the `general` and `phone` sections in effect. A code that is not a LIVE market's is answered with 404, except that a DRAFT market is served to a signed-in caller of it: a provider token whose market it is, or staff holding `markets.view-setup` there, or the owner account (placeholder, Q17; file header, AUDIENCES AND PATHS). The token is optional; without one only LIVE markets are served, and an invalid or expired token is treated as no token (never 401), so a stale token sees exactly what an anonymous caller sees. Caching: every answer carries `Vary: Authorization`; a 404 carries `Cache-Control: no-store`, so a cached anonymous 404 is never served to the market's own provider; a DRAFT market's answer carries `Cache-Control: private, no-store`; a LIVE market's may be cached for a short time.
+         */
+        get: operations["getMarketLocale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reference/currencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the currencies a market can use (staff)
+         * @description Platform reference data (Design §15.9): every currency this cell knows, with its exponent, ordered by code, for the market creation form. The same in every cell, from the platform migrations; a currency that is missing needs a platform migration, never a market setting (Follow-ups). Any signed-in staff user; customer and provider tokens are answered with 403.
+         */
+        get: operations["listAdminCurrencies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reference/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the languages a market can use (staff)
+         * @description Platform reference data (Design §15.9): every language this cell knows, with its script, ordered by code, for the market's `general` section. A missing language needs a platform migration (Follow-ups). Any signed-in staff user; customer and provider tokens are answered with 403.
+         */
+        get: operations["listAdminLanguages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the markets of this cell, in every status (staff)
+         * @description The markets this cell holds (Design §15.9: per cell; Admin merges the cells), DRAFT and LIVE, ordered by code, each with its status, a pending go-live request as a badge, and the Market Pack summary of its last evaluation. Lists the markets in which the caller holds `markets.view-setup`, or every market of the cell for a holder of `markets.create-markets` and for the owner account. An empty list when there are none. Customer and provider tokens are answered with 403.
+         */
+        get: operations["listAdminMarkets"];
+        put?: never;
+        /**
+         * Create a market, in DRAFT (staff)
+         * @description Creates a DRAFT market in this cell (Design §13.5: "A super admin creates the market in Admin"), with version 1 of its `general` section PUBLISHED at once, so the market has its currency, languages and time zone from the start; every other section starts empty and every Market Pack item undone. Nothing is served to customers until it goes live. The code is the market's ISO 3166-1 alpha-2 code and never changes. 422 with one code per problem: `code_taken` at `/code` (a market of this cell has it; uniqueness across cells is P1.Y4's, Follow-ups), `unknown_currency`, `unknown_language`, `unknown_time_zone`, `default_language_not_enabled`, `rounding_not_aligned` (an increment that is not a multiple of the currency's minor unit), `section_mismatch`, `invalid`. Audited (`markets.market.created`); publishes `MarketCreated`. Idempotency-Key required. Staff: `markets.create-markets` (a permission of no market, Q1).
+         */
+        post: operations["createAdminMarket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a market of this cell, in any status (staff)
+         * @description One market of this cell, DRAFT or LIVE, with its status, its `general` settings in effect, a pending go-live request and the Market Pack summary of its last evaluation. A code that names no market of this cell is answered with 404. Staff: `markets.view-setup` in the market. Owner account: also while the market has a PENDING go-live request (read only; file header, GO-LIVE).
+         */
+        get: operations["getAdminMarket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The market's settings sections and their versions (staff)
+         * @description Every settings section of the market (the markets module's and the module sections), in the order Admin shows them, each with its owning module, whether go-live requires it, whether a publication needs approval now (`approvalRequired`, Q4), the version in effect, the open version (a draft or one awaiting approval), and published versions not yet in effect. A module section also carries `contentSchema`, the JSON Schema its owning module validates `values` against, for Admin's form. Staff: `markets.view-setup` in the market. Owner account: also while the market has a PENDING go-live request (read only; file header, GO-LIVE).
+         */
+        get: operations["getAdminMarketSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/settings/{section}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The version history of one settings section (staff)
+         * @description Every version of the section, newest first, in every status, without content (Design §5.6: "old versions stay readable for good"). Admin compares two versions by reading both. Staff: `markets.view-setup` in the market. Owner account: also while the market has a PENDING go-live request (read only; file header, GO-LIVE).
+         */
+        get: operations["listAdminMarketSettingsVersions"];
+        put?: never;
+        /**
+         * Start the next version of a settings section as a draft (staff)
+         * @description Starts the next version of the section as a DRAFT with its whole content (usually the version in effect, edited). The content's `section` must be the path's (422 `section_mismatch`). The backend validates it against the market and the platform reference data, a module section against its owning module (422, each problem with its pointer, for example `unknown_currency`, `unknown_language`, `unknown_time_zone`, `unknown_numbering_region`, `unknown_adapter` (no adapter of that code in this cell), `adapter_kind_mismatch`, `unknown_gateway` (a route naming no gateway of the section), `duplicate_code`, `currency_mismatch` (an amount not in the market's currency), `rounding_not_aligned`, `language_not_enabled` (a text in a language the market does not have), `invalid_rule` (a holiday rule naming no day), `overlapping_hours`, `not_supported` (Q11), `fixed_when_live` and `fixed_when_issued` (Q3)). Missing translations and unset secrets are not refused here: the Market Pack shows them. The section has at most one open version: another is 409 `config-version-conflict`. Nothing changes until a version is published. Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup` in the market.
+         */
+        post: operations["createAdminMarketSettingsDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one version of a settings section (staff)
+         * @description One version, in any status, with its content and `references`: for every adapter and secret the content names, whether it is available in this cell now (never a secret's value). A version that is not one of this section's is answered with 404. Staff: `markets.view-setup` in the market. Owner account: also while the market has a PENDING go-live request (read only; file header, GO-LIVE).
+         */
+        get: operations["getAdminMarketSettingsVersion"];
+        /**
+         * Replace the content of a draft settings version (staff)
+         * @description Replaces the whole content (and the change summary) of a DRAFT version, with the `lockVersion` the editor read: a stale one is 409 `concurrent-change`, so two editors never overwrite each other. A version that is not a DRAFT is 409 `config-version-state-conflict`. The same 422 codes as `createAdminMarketSettingsDraft`. Staff: `markets.manage-setup` and `markets.view-setup` in the market; the editor becomes one of its makers.
+         */
+        put: operations["updateAdminMarketSettingsDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/publication": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a draft settings version (staff)
+         * @description DRAFT -publish-> PUBLISHED, with the `lockVersion` the publisher read, in effect from `effectiveFrom` (in the future) or from now if it is left out (Design §5.6). For a section whose `approvalRequired` is true (a LIVE market, Q4) it is refused with 409 `config-approval-required`: submit it instead. The content is validated again (422 as `createAdminMarketSettingsDraft`), and an `effectiveFrom` in the past, or before a version already scheduled, is 422 `in_past` or `before_scheduled` (cancel that one first). A published version never changes again; the one it supersedes stays readable. Recorded in the status history and the AuditLog (`config.version.published`, with the contentHash). A stale `lockVersion` is 409 `concurrent-change`, a version that is not a DRAFT 409 `config-version-state-conflict`. Idempotency-Key required. Staff: `markets.publish-settings` and `markets.view-setup` in the market.
+         */
+        post: operations["publishAdminMarketSettingsVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a draft settings version for approval (staff, maker)
+         * @description DRAFT -submit-> PENDING_APPROVAL, for a section whose `approvalRequired` is true (a LIVE market, Q4); on any other section it is 409 `config-version-state-conflict` (publish it directly). Freezes the content, validated again (422 as `createAdminMarketSettingsDraft`), with the requested `effectiveFrom` (in the future, or at the approval if left out). In the status history and the AuditLog. A stale `lockVersion` is 409 `concurrent-change`. Idempotency-Key required. Staff: `markets.publish-settings` and `markets.view-setup` in the market; the submitter becomes one of its makers.
+         */
+        post: operations["submitAdminMarketSettingsVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject a settings version awaiting approval (staff, checker)
+         * @description The checker's decision on a PENDING_APPROVAL version, with the `lockVersion` they reviewed (409 `concurrent-change` if it changed). APPROVE publishes it, in effect from the requested `effectiveFrom` or now if none was requested; an approval after the requested time is 422 `effective-time-passed` (the maker submits again), and content no longer valid is 422 as `createAdminMarketSettingsDraft`. REJECT needs a `reason` and leaves it REJECTED. The checker holds `markets.approve-settings` and `markets.view-setup` in the market and is not a maker of the version (its creator, an editor or its submitter): 403 otherwise. A version that is not PENDING_APPROVAL is 409 `config-version-state-conflict`. In the status history and the AuditLog. Idempotency-Key required.
+         */
+        post: operations["decideAdminMarketSettingsVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abandon a draft settings version (staff)
+         * @description DRAFT -discard-> DISCARDED, with the `lockVersion` the editor read; it stays readable, and a new draft can be started. In the status history and the AuditLog. A stale `lockVersion` is 409 `concurrent-change`, a version that is not a DRAFT 409 `config-version-state-conflict`. Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup` in the market.
+         */
+        post: operations["discardAdminMarketSettingsDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a published settings version before it takes effect (staff)
+         * @description PUBLISHED -cancel-> ARCHIVED for a version whose `effectiveFrom` has not come yet, with a reason; the version in effect stays in effect. A version already in effect (or in effect before) cannot be cancelled: 409 `config-version-state-conflict`, publish a new one instead. In the status history and the AuditLog. A stale `lockVersion` is 409 `concurrent-change`. Idempotency-Key required. Staff: `markets.publish-settings` and `markets.view-setup` in the market.
+         */
+        post: operations["cancelAdminMarketSettingsVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/cities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the market's cities, active or not (staff)
+         * @description Every city of the market, active and inactive, ordered by name, with every translation and its review flag. Staff: `markets.view-setup` in the market. Owner account: also while the market has a PENDING go-live request (read only; file header, GO-LIVE).
+         */
+        get: operations["listAdminCities"];
+        put?: never;
+        /**
+         * Add a city to the market (staff)
+         * @description Adds a city (Design §13.5: "cities and coverage zones"). 422: `name_taken` (a city of the market has the English name), `unknown_time_zone`, `language_not_enabled`. In the status history and the AuditLog (`markets.city.created`). Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup` in the market.
+         */
+        post: operations["createAdminCity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/cities/{cityId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a city of the market, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000c001
+                 */
+                cityId: components["parameters"]["AdminCityId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change or deactivate a city (staff)
+         * @description Replaces the city's names, time zone and `active` flag, with the `lockVersion` read (409 `concurrent-change` when stale). A city is never deleted; an inactive one is not served publicly and takes no new addresses, while records that name it keep it (Q12). The same 422 codes as `createAdminCity`. In the status history (when `active` changes) and the AuditLog (`markets.city.updated`). Staff: `markets.manage-setup` and `markets.view-setup` in the market.
+         */
+        put: operations["updateAdminCity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/cities/{cityId}/sub-cities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a city of the market, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000c001
+                 */
+                cityId: components["parameters"]["AdminCityId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a city's sub-cities, active or not (staff)
+         * @description Every sub-city of the city (the level below the city in the address, for example a kifle ketema or a division), active and inactive, ordered by name. A city that is not the market's is answered with 404. Staff: `markets.view-setup` in the market. Owner account: also while the market has a PENDING go-live request (read only; file header, GO-LIVE).
+         */
+        get: operations["listAdminSubCities"];
+        put?: never;
+        /**
+         * Add a sub-city to a city (staff)
+         * @description Adds a sub-city to a city of the market. 422: `name_taken` (in the city), `language_not_enabled`. In the status history and the AuditLog (`markets.sub-city.created`). Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup` in the market.
+         */
+        post: operations["createAdminSubCity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/cities/{cityId}/sub-cities/{subCityId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a city of the market, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000c001
+                 */
+                cityId: components["parameters"]["AdminCityId"];
+                /**
+                 * @description The ID of a sub-city of the city, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000c101
+                 */
+                subCityId: components["parameters"]["AdminSubCityId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change or deactivate a sub-city (staff)
+         * @description Replaces the sub-city's names and `active` flag, with the `lockVersion` read (409 `concurrent-change` when stale). Never deleted. The same 422 codes as `createAdminSubCity`. In the status history (when `active` changes) and the AuditLog (`markets.sub-city.updated`). Staff: `markets.manage-setup` and `markets.view-setup` in the market.
+         */
+        put: operations["updateAdminSubCity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/coverage-zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the market's coverage zones with their boundaries (staff)
+         * @description Every coverage zone of the market (or of one city), active and inactive, ordered by city and name, each with its boundary as a GeoJSON MultiPolygon for the map. A `cityId` that is not the market's is answered with 404. Staff: `markets.view-setup` in the market. Owner account: also while the market has a PENDING go-live request (read only; file header, GO-LIVE).
+         */
+        get: operations["listAdminCoverageZones"];
+        put?: never;
+        /**
+         * Draw a coverage zone (staff)
+         * @description Adds a coverage zone to a city of the market, drawn on the map (Design §13.4 item 5, §13.5): a GeoJSON Polygon or MultiPolygon (RFC 7946: WGS 84, longitude then latitude, each ring closed, the outer ring first), stored as a MultiPolygon. Its edges are straight lines in longitude and latitude, as drawn, and a point on the boundary is covered (`getCoverage`). 422: `unknown_city`, `name_taken` (in the city), `invalid_geometry` (not valid as an OGC simple-features geometry, PostGIS `ST_IsValid`: not closed, fewer than four positions, self-intersecting, a hole outside its outer ring, coordinates out of range; the pointer and the reason say where), `crosses_antimeridian` (a ring crosses longitude 180: draw it as a MultiPolygon split there), `too_many_positions` (more than 10000, an API limit, ILLUSTRATIVE until load-tested). Either winding order is accepted (RFC 7946 §3.1.6); the backend stores and returns the rings in right-hand order. Also `language_not_enabled`. Overlapping zones are allowed (`getCoverage` lists every zone that covers a point). `illustrative` marks a placeholder zone that is not a real operating area; an illustrative zone does not count for COVERAGE_ZONES, and while any ACTIVE zone is illustrative COVERAGE_ZONES fails (`zone_illustrative`), because `getCoverage` would serve it after go-live: deactivate it, or redraw it as a real zone. In the status history and the AuditLog (`markets.coverage-zone.created`, with the boundary's hash). Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup` in the market.
+         */
+        post: operations["createAdminCoverageZone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/coverage-zones/{zoneId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a coverage zone of the market, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000d001
+                 */
+                zoneId: components["parameters"]["AdminCoverageZoneId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Redraw, rename or deactivate a coverage zone (staff)
+         * @description Replaces the zone's names, boundary, `illustrative` and `active` flags (its city never changes), with the `lockVersion` read (409 `concurrent-change` when stale). Takes effect at once, on a live market too (placeholder, Q12): coverage checks from then on use the new boundary; requests and agreements already made keep the address they were made with. A zone is never deleted. The same 422 codes as `createAdminCoverageZone`. In the status history (when `active` changes) and the AuditLog (`markets.coverage-zone.updated`, with the old and new boundary hashes); publishes `CoverageZoneChanged`. Staff: `markets.manage-setup` and `markets.view-setup` in the market.
+         */
+        put: operations["updateAdminCoverageZone"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/integration-adapters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the integration adapters this cell can route to (staff)
+         * @description The adapters of this cell's release and environment that a market's `payments`, `payouts` and `messaging` sections can name (Design §13.5: "Code only for new integrations"): payment gateways, payout channels and messaging providers, each with its capabilities. Each module that owns adapters reports them through the markets module's SPI (billing, ledger, communications; Follow-ups). An adapter for tests and development only (the fake gateway and fake SMS) has `testOnly` and is not offered in production. Never lists credentials. Staff: `markets.view-setup` in the market. Owner account: also while the market has a PENDING go-live request (read only; file header, GO-LIVE).
+         */
+        get: operations["listAdminIntegrationAdapters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Translation status per language (staff)
+         * @description For every language of the `general` section in effect, how many texts of each area exist, are missing and still need a native speaker's review (Design §13.5: "every enabled language fully translated"; "reviewed by a native speaker"), evaluated now. Areas: MARKET_SETTINGS (the names and labels of every settings section, cities, sub-cities and zones), LEGAL_DOCUMENTS, CATALOGUE (catalogue texts and forms), NOTIFICATION_TEMPLATES, TRAINING (training content), CLIENT_MESSAGES (Q9). An area whose source cannot answer has `available` false and counts as not complete. The Market Pack's TRANSLATIONS_COMPLETE item is this, every language `complete`. Staff: `markets.view-setup` in the market. Owner account: also while the market has a PENDING go-live request (read only; file header, GO-LIVE).
+         */
+        get: operations["getAdminMarketTranslationStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/pack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The Market Pack checklist with each item's status (staff)
+         * @description Every Market Pack item of the market (file header, MARKET PACK), evaluated now: each automatic check PASSED or FAILED with its failures, each evidence item MISSING, RECORDED or NOT_APPLICABLE with who recorded it and when; whether the pack is `complete`; and its `fingerprint`, which a go-live request records and the owner's decision repeats. Staff: `markets.view-setup` in the market; the owner account may read it too, in any market of the cell, to review a go-live request.
+         */
+        get: operations["getAdminMarketPack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/pack/items/{item}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The Market Pack item.
+                 * @example TAX_ADVISOR_APPROVED
+                 */
+                item: components["parameters"]["MarketPackItem"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record staff evidence for a Market Pack item (staff)
+         * @description Records the evidence of an EVIDENCE item (Design §13.5: "Staff record the rest ... with evidence"): RECORDED with where the proof is kept, or NOT_APPLICABLE with the reason, only for an item whose `notApplicableAllowed` is true (422 `not_applicable_not_allowed`; Q10). Replaces earlier evidence, which stays in the item's history. `lockVersion` is the item's current evidence's (409 `concurrent-change` when stale); leave it out when the item is MISSING. An AUTOMATIC item is answered with 422 `automatic_item`. In the status history and the AuditLog (`markets.pack-evidence.recorded`: item, outcome, reference; never the note). The note and reference never hold personal data. Staff: `markets.record-pack-evidence` and `markets.view-setup` in the market.
+         */
+        put: operations["recordAdminMarketPackEvidence"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/pack/items/{item}/evidence/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The Market Pack item.
+                 * @example TAX_ADVISOR_APPROVED
+                 */
+                item: components["parameters"]["MarketPackItem"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw the evidence of a Market Pack item (staff)
+         * @description RECORDED or NOT_APPLICABLE -withdraw-> MISSING, with the evidence's `lockVersion` (409 `concurrent-change` when stale) and a reason, for example when a licence lapsed. The withdrawn evidence stays in the item's history. An item that is MISSING or AUTOMATIC is 409 `market-state-conflict` or 422 `automatic_item`. On a LIVE market it gates nothing but is recorded. In the status history and the AuditLog (`markets.pack-evidence.withdrawn`). Idempotency-Key required. Staff: `markets.record-pack-evidence` and `markets.view-setup` in the market.
+         */
+        post: operations["withdrawAdminMarketPackEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/go-live-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the go-live requests of this cell (staff, owner)
+         * @description The go-live requests of the markets of this cell (Design §15.9: per cell), newest first, PENDING ones by default. The owner account sees every market's of the cell, which is how the owner finds what to decide (the approval is not in identity's approval queue, which lists requests by permission, and this one has none); other staff see those of markets in which they hold `markets.view-setup`. `callerCanDecide` is true only for the owner account on a PENDING request it did not make. Customer and provider tokens are answered with 403.
+         */
+        get: operations["listAdminGoLiveRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/go-live-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request that a draft market goes live (staff, super admin)
+         * @description Creates a PENDING go-live request for a DRAFT market (Design §13.5: "a super admin requests it"), recording the Market Pack's fingerprint, after evaluating the whole Market Pack in this transaction: any automatic item FAILED or evidence item MISSING is refused with 409 `market-pack-incomplete`, listing the items (a settings version published but not yet in effect fails NO_SCHEDULED_SETTINGS_VERSIONS). A LIVE market is 409 `market-state-conflict`; a market with a PENDING request is 409 `go-live-request-pending`. The owner account is refused with 403 `go-live-own-request`, because the owner can never approve their own request (D16); that refusal is audited as `markets.go-live.request-refused` in a transaction of its own. The recorded `packFingerprint` is the state the owner may approve; any later change makes the request stale (`decideAdminGoLiveRequest`). It takes the market row FOR UPDATE before evaluating (file header, LOCK ORDER). Nothing goes live until the owner approves. In the status history and the AuditLog (`markets.go-live.requested`); publishes `GoLiveRequestStatusChanged`. Idempotency-Key required. Staff: `markets.request-go-live` and `markets.view-setup` in the market.
+         */
+        post: operations["createAdminGoLiveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/go-live-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a go-live request of the market.
+                 * @example 01a2d5a0-0000-7000-8000-00000000e001
+                 */
+                requestId: components["parameters"]["GoLiveRequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a go-live request (staff, owner)
+         * @description One go-live request of the market, in any status, with who requested and decided it and when, and the fingerprint it recorded. Staff: `markets.view-setup` in the market, or the owner account.
+         */
+        get: operations["getAdminGoLiveRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/go-live-requests/{requestId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a go-live request of the market.
+                 * @example 01a2d5a0-0000-7000-8000-00000000e001
+                 */
+                requestId: components["parameters"]["GoLiveRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a pending go-live request (staff, super admin)
+         * @description PENDING -withdraw-> WITHDRAWN, with the request's `lockVersion` (409 `concurrent-change` when stale) and a reason; the market stays DRAFT and a new request can be made. By the requester or any other holder of `markets.request-go-live` in the market (placeholder, Q15). A request that is not PENDING is 409 `go-live-request-state-conflict`. In the status history and the AuditLog (`markets.go-live.withdrawn`). Idempotency-Key required. Staff: `markets.request-go-live` and `markets.view-setup` in the market.
+         */
+        post: operations["withdrawAdminGoLiveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/markets/{code}/go-live-requests/{requestId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a go-live request of the market.
+                 * @example 01a2d5a0-0000-7000-8000-00000000e001
+                 */
+                requestId: components["parameters"]["GoLiveRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject a go-live request (the owner account only)
+         * @description The owner's decision (Design §9.2, §13.5, §19 item 19; Plan D16). Only the OWNER ACCOUNT may call it: any other caller is 403 `go-live-owner-only`, whatever their roles or permissions (there is no permission for it), and the owner on a request the owner account made is 403 `go-live-own-request`. The owner's sign-in must be recent and with MFA (placeholder, Q2: 401 `step-up-required` otherwise). `lockVersion` is the request's (409 `concurrent-change`); a request that is not PENDING is 409 `go-live-request-state-conflict`. APPROVE needs `reviewedFingerprint`, the Market Pack fingerprint the owner reviewed: the backend evaluates the Market Pack again in this transaction, refuses with 409 `market-pack-incomplete` while any automatic item fails or evidence is missing (NO_SCHEDULED_SETTINGS_VERSIONS included; the request stays PENDING), and with 409 `go-live-request-stale` unless `reviewedFingerprint` equals both the request's `packFingerprint` and the fingerprint evaluated now. A stale request cannot be approved: the owner rejects it or leaves it, and the super admin withdraws it and requests again, so the owner only ever approves the state a super admin requested. Otherwise the request is APPROVED and the market goes LIVE at once (`liveSince`), in the same transaction. REJECT needs a `reason`; the market stays DRAFT. In the status history and the AuditLog (`markets.go-live.approved` or `.rejected` and `markets.market.went-live`, with the requester, the owner account and the fingerprint); publishes `GoLiveRequestStatusChanged` and `MarketWentLive`. A call refused with 403 `go-live-owner-only` or `go-live-own-request` is a security event: it is audited as `markets.go-live.decision-refused` (caller, request, problem type) in a transaction of its own, since this one rolls back. It takes the market row FOR UPDATE before evaluating anything, so no set-up write can commit between the evaluation and LIVE (file header, LOCK ORDER). Idempotency-Key required.
+         */
+        post: operations["decideAdminGoLiveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -19771,6 +20660,870 @@ export interface components {
             reason?: string;
             lockVersion: components["schemas"]["LockVersion"];
         };
+        /** @description The market's phone format (Design §13.1, §13.5): the numbering regions whose numbers are the market's own (validated with the phone numbering metadata, libphonenumber), and their country calling codes. Which phone codes belong to which market is market configuration. */
+        MarketPhone: {
+            numberingRegions: string[];
+            callingCodes: string[];
+        };
+        /** @description One live market as the market directory lists it (Design §15.9), without the cell address, which P1.Y4 adds. Names are in every language translated, ordered by language. */
+        MarketDirectoryEntry: {
+            code: string;
+            names: components["schemas"]["LocalizedNames"];
+            /** @description The market's languages, the default first. */
+            languages: components["schemas"]["Language"][];
+            defaultLanguage: string;
+            phone: components["schemas"]["MarketPhone"];
+            /** Format: date-time */
+            liveSince: string;
+            /**
+             * Format: date-time
+             * @description When anything in the entry last changed.
+             */
+            updatedAt: string;
+        };
+        MarketDirectoryEntryList: {
+            /** Format: date-time */
+            generatedAt: string;
+            items: components["schemas"]["MarketDirectoryEntry"][];
+        };
+        /**
+         * @description How amounts show the currency, as `Intl.NumberFormat`'s `currencyDisplay` (Design §10.6: "symbol or code"): CODE (`ETB 1,250.00`), SYMBOL or NARROW_SYMBOL (the locale's symbol). Decimals always follow the currency's exponent.
+         * @enum {string}
+         */
+        CurrencyDisplay: "CODE" | "SYMBOL" | "NARROW_SYMBOL";
+        /** @description The calendars a user may choose to display dates in (Design §13.1, §13.2), the first being the default. Everything is stored in the Gregorian calendar and UTC. `gregorianAlongside`: key screens (offers, receipts, schedules) and notifications show the Gregorian date next to a date in another calendar. */
+        MarketCalendarDisplay: {
+            calendars: components["schemas"]["CalendarDisplay"][];
+            gregorianAlongside: boolean;
+        };
+        /** @description The time-of-day conventions shown (Design §13.2): INTERNATIONAL, and ETHIOPIAN local time (the 12-hour clock starting at 06:00 international time). With two, booking screens show both, the first first, for example "8:00 AM (2:00 local time)". `clock`: 12 or 24 hours. */
+        MarketTimeOfDay: {
+            conventions: ("INTERNATIONAL" | "ETHIOPIAN")[];
+            /** @enum {string} */
+            clock: "H12" | "H24";
+        };
+        /** @description How a live market's clients display (getMarketLocale). */
+        MarketLocale: {
+            code: string;
+            defaultLanguage: string;
+            /** @description The market's languages, the default first. */
+            languages: components["schemas"]["Language"][];
+            currency: components["schemas"]["Currency"];
+            currencyDisplay: components["schemas"]["CurrencyDisplay"];
+            /** @description The market's IANA time zone; a city may have its own (`listCities`). */
+            timeZone: string;
+            calendarDisplay: components["schemas"]["MarketCalendarDisplay"];
+            timeOfDay: components["schemas"]["MarketTimeOfDay"];
+            phone: components["schemas"]["MarketPhone"];
+        };
+        CurrencyList: {
+            items: components["schemas"]["Currency"][];
+        };
+        LanguageList: {
+            items: components["schemas"]["Language"][];
+        };
+        /**
+         * @description A market's own lifecycle (file header, MARKET STATUS). DRAFT: being set up; customers cannot book or pay, and public operations answer 404. LIVE: served to customers since `liveSince`. A pending go-live request is a badge, not a status.
+         * @enum {string}
+         */
+        MarketStatus: "DRAFT" | "LIVE";
+        /** @description The Market Pack at its last evaluation (`getAdminMarketPack` evaluates it now). */
+        AdminMarketPackSummary: {
+            complete: boolean;
+            itemsDone: number;
+            itemsTotal: number;
+            /** Format: date-time */
+            evaluatedAt: string;
+        };
+        /** @description A market of this cell as staff see it, with the `general` settings in effect. Its configuration is in its settings sections, cities and zones; this record has no editable fields of its own (the code never changes). */
+        AdminMarket: {
+            /** Format: uuid */
+            id: string;
+            code: string;
+            /** @description English reference name. */
+            name: string;
+            status: components["schemas"]["MarketStatus"];
+            defaultCurrency: string;
+            languages: string[];
+            defaultLanguage: string;
+            timeZone: string;
+            /**
+             * Format: date-time
+             * @description When it went LIVE. Absent while DRAFT.
+             */
+            liveSince?: string;
+            /**
+             * Format: uuid
+             * @description The PENDING go-live request, if any (a badge).
+             */
+            pendingGoLiveRequestId?: string;
+            pack?: components["schemas"]["AdminMarketPackSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user who created it; absent for a market seeded by a migration.
+             */
+            createdBy?: string;
+        };
+        AdminMarketList: {
+            items: components["schemas"]["AdminMarket"][];
+        };
+        /**
+         * @description BCP 47 language tag of a language in the platform reference data (`listAdminLanguages`).
+         * @example en
+         */
+        MarketLanguageCode: string;
+        /** @description A text in one language as staff edit it. `needsReview` is true for an AI-written or unchecked translation until a native speaker has checked it (AGENTS.md, Design §13.5); it never reaches customers, and TRANSLATIONS_COMPLETE counts it as not done (Q8). */
+        AdminMarketText: {
+            language: components["schemas"]["MarketLanguageCode"];
+            text: string;
+            needsReview: boolean;
+        };
+        /** @description A text in each language it has, at most one per language, each a language of the market's `general` section (422 `language_not_enabled`). A language of the market without an entry is a missing translation, shown by the Market Pack, not refused. */
+        AdminMarketTexts: components["schemas"]["AdminMarketText"][];
+        /** @description Customer-facing rounding (Design §10.6: "for example to the nearest 1 ETB or 100 UGX"), applied by the backend and stored in each price snapshot. `increment` is in major units and a multiple of the currency's minor unit (422 `rounding_not_aligned`). No default: there is no default rounding mode (Q5). */
+        CustomerRounding: {
+            /** @enum {string} */
+            mode: "UP" | "DOWN" | "HALF_UP" | "HALF_EVEN";
+            /** @example 1 */
+            increment: string;
+        };
+        /** @description The `general` section: the market's names, currency and rounding, languages, time zone and display conventions (Design §13.1). Once LIVE, `defaultCurrency` and `timeZone` are fixed and no language is removed (placeholder, Q3). */
+        GeneralSettingsContent: {
+            /** @enum {string} */
+            section: "general";
+            /** @description English reference name. */
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            /** @description ISO 4217 code of a currency of the platform reference data (`listAdminCurrencies`). */
+            defaultCurrency: string;
+            customerRounding: components["schemas"]["CustomerRounding"];
+            currencyDisplay: components["schemas"]["CurrencyDisplay"];
+            /** @description The market's languages (platform reference data), in display order. */
+            languages: components["schemas"]["MarketLanguageCode"][];
+            defaultLanguage: components["schemas"]["MarketLanguageCode"];
+            /** @description IANA time zone; cities may have their own. */
+            timeZone: string;
+            calendarDisplay: components["schemas"]["MarketCalendarDisplay"];
+            timeOfDay: components["schemas"]["MarketTimeOfDay"];
+        };
+        AdminMarketInput: {
+            /** @description The ISO 3166-1 alpha-2 code. Never changes. */
+            code: string;
+            general: components["schemas"]["GeneralSettingsContent"];
+        };
+        /**
+         * @description A settings section's code in a response (a `SettingsSectionCode`; clients show a section they do not know by its code and its `names`).
+         * @example payments
+         */
+        SettingsSectionName: string;
+        /** @description One version of a settings section, without its content. `lockVersion` changes with every change; send it with the next one. */
+        AdminMarketSettingsVersionSummary: {
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+            section: components["schemas"]["SettingsSectionName"];
+            /**
+             * @description P0.20's reference, `<config type>/<key>/<version>`, which dependent records keep.
+             * @example markets.payments/default/2
+             */
+            ref: string;
+            status: components["schemas"]["AdminConfigVersionStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Whether this is the version in effect now. */
+            inEffect: boolean;
+            /**
+             * Format: date-time
+             * @description When a published version takes, or took, effect (UTC). Absent before publication.
+             */
+            effectiveFrom?: string;
+            /**
+             * Format: date-time
+             * @description The time a submission asked for. Absent unless submitted with one.
+             */
+            requestedEffectiveFrom?: string;
+            /** @description The maker's note on what changed. Never personal data. */
+            changeSummary?: string;
+            /** @description SHA-256 of the canonical content, which the AuditLog and dependent records keep. */
+            contentHash: string;
+            /**
+             * Format: uuid
+             * @description The staff user who started it; absent for a version seeded by a migration.
+             */
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: uuid */
+            submittedBy?: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            /**
+             * Format: uuid
+             * @description The publisher or approving checker; absent for a seeded version and before publication.
+             */
+            publishedBy?: string;
+            /** Format: date-time */
+            publishedAt?: string;
+            /** @description The checker's or canceller's reason, when there is one. */
+            decisionReason?: string;
+        };
+        /** @description One settings section of the market: who owns it, whether go-live requires it, whether a publication needs approval now (Q4), and its versions. */
+        AdminMarketSettingsSection: {
+            section: components["schemas"]["SettingsSectionName"];
+            /** @description The backend module that owns it (Design §15.2), for example `markets` or `booking`. */
+            ownerModule: string;
+            /** @description Whether a Market Pack item needs a version of it in effect. */
+            requiredForGoLive: boolean;
+            /** @description Whether a version is published through submission and a checker's decision now (false in a DRAFT market). */
+            approvalRequired: boolean;
+            inEffect?: components["schemas"]["AdminMarketSettingsVersionSummary"];
+            open?: components["schemas"]["AdminMarketSettingsVersionSummary"];
+            /** @description Published versions that take effect later, soonest first. */
+            scheduled: components["schemas"]["AdminMarketSettingsVersionSummary"][];
+            /** @description For a module section: the JSON Schema (2020-12) of its `values`, from the owning module. Absent for the markets module's sections, whose schemas are in this contract. */
+            contentSchema?: {
+                [key: string]: unknown;
+            };
+        };
+        AdminMarketSettings: {
+            marketCode: string;
+            marketStatus: components["schemas"]["MarketStatus"];
+            sections: components["schemas"]["AdminMarketSettingsSection"][];
+        };
+        /**
+         * @description A settings section (file header, SETTINGS SECTIONS AND VERSIONS, MODULE SECTIONS). An OPEN set, not a closed list: the markets module's `general`, `phone`, `address`, `id-types`, `calendar`, `tax`, `invoice-numbering`, `legal-terms`, `legal-privacy-notice`, `legal-provider-agreement`, `payments`, `payouts` and `messaging`, plus every module section registered through the SPI (`getAdminMarketSettings` lists the sections that exist; proposed today: `booking`, `assignment`, `fulfilment`, `provider`, `training`, `ledger`, `promotions`, `billing`, `customer`, `scheduling`, `support`, `communications`). A code no section has is 404. A module adds a section without a change to this contract.
+         * @example payments
+         */
+        SettingsSectionCode: string;
+        AdminMarketSettingsVersionList: {
+            items: components["schemas"]["AdminMarketSettingsVersionSummary"][];
+        };
+        /** @description The `phone` section (Design §13.1 "Phone number format and validation"): the numbering regions whose numbers are the market's own, the first giving the national form. Validation, mobile prefixes and formats come from the phone numbering metadata for these regions, never from code. A region the metadata does not know is 422 `unknown_numbering_region`. */
+        PhoneSettingsContent: {
+            /** @enum {string} */
+            section: "phone";
+            numberingRegions: string[];
+        };
+        /** @description One field of the address form, as `AddressField` but edited by staff: `maxLength` is required for TEXT and absent otherwise. */
+        AdminAddressField: {
+            key: string;
+            /** @enum {string} */
+            inputType: "LOCATION" | "CITY" | "SUB_CITY" | "TEXT";
+            required: boolean;
+            maxLength?: number;
+            labels: components["schemas"]["AdminMarketTexts"];
+        };
+        /** @description The `address` section (Design §13.1, §13.2, §13.3): the address fields in display order. The map pin is the primary input; a market without postcodes has no postcode field. */
+        AddressSettingsContent: {
+            /** @enum {string} */
+            section: "address";
+            fields: components["schemas"]["AdminAddressField"][];
+        };
+        AdminIdType: {
+            code: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            active: boolean;
+        };
+        /** @description The `id-types` section (Design §13.1 "National ID types"): the identity documents the market accepts, in display order. Verification methods per type (for example eKYC where permitted) are the provider module's. */
+        IdTypesSettingsContent: {
+            /** @enum {string} */
+            section: "id-types";
+            types: components["schemas"]["AdminIdType"][];
+        };
+        /** @description A public holiday (Design §13.1, §13.2). `dateRule`: GREGORIAN_FIXED (the same Gregorian `month` and `day` every year), ETHIOPIAN_FIXED (the same Ethiopian-calendar `month` 1 to 13 and `day`), ANNOUNCED (dates that move or are announced: `announcedDates`, entered each year). A holiday closes the whole local day for business time. Surcharges are pricing's. */
+        AdminPublicHoliday: {
+            code: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            /** @enum {string} */
+            dateRule: "GREGORIAN_FIXED" | "ETHIOPIAN_FIXED" | "ANNOUNCED";
+            /** @description For a fixed rule; absent for ANNOUNCED. */
+            month?: number;
+            /** @description For a fixed rule; absent for ANNOUNCED. */
+            day?: number;
+            /** @description For ANNOUNCED; empty or absent otherwise. */
+            announcedDates?: string[];
+            active: boolean;
+            /** @description A placeholder holiday, not confirmed for the market. */
+            illustrative: boolean;
+        };
+        /** @description One opening interval, in the market's time zone. `dayOfWeek` is ISO 8601 (1 Monday to 7 Sunday); a day may have several intervals, which must not overlap (422 `overlapping_hours`); a day without one is closed; intervals end before midnight. */
+        AdminBusinessHoursInterval: {
+            dayOfWeek: number;
+            opensAt: string;
+            closesAt: string;
+        };
+        /** @description The `calendar` section (Design §13.1 "Public holidays, business hours"; §8.3: SLAs run in business time): the public holidays and the weekly business hours. */
+        CalendarSettingsContent: {
+            /** @enum {string} */
+            section: "calendar";
+            holidays: components["schemas"]["AdminPublicHoliday"][];
+            businessHours: components["schemas"]["AdminBusinessHoursInterval"][];
+            /** @description The hours are a placeholder, not the operations team's confirmed hours. */
+            businessHoursIllustrative: boolean;
+        };
+        /** @description The platform's legal entity in the market, as receipts show it (Design §10.5: business name, tax registration number). A business's details, never a person's. */
+        TaxSeller: {
+            legalName: string;
+            taxRegistrationNumber?: string;
+        };
+        /** @description One tax of the market (Design §13.1, §13.2; OPEN-QUESTION Q6, D6). `ratePercent` is a decimal string, greater than 0 and at most 100; 0, or a value above 100, is 422 `rate_out_of_range` (whether a zero rate is a tax is Q6). `appliesTo` CUSTOMER_CHARGES: charged on invoices, `includedInPrice` saying whether prices already include it; PROVIDER_PAYOUTS: withheld from provider earnings (Design §10.8), the ledger's withholding (it replaces `homeservice.ledger.markets.*.withholdingRate` and `.withholdingRounding`). `roundingMode` rounds the tax amount to the currency's minor unit; it is required for PROVIDER_PAYOUTS (422 `rounding_required`), and for CUSTOMER_CHARGES pricing's TAX rule rounds (Q6). No default mode (AGENTS.md). Pricing's TAX rule names a tax by `code` (Follow-ups). */
+        AdminTax: {
+            code: string;
+            /** @enum {string} */
+            kind: "VAT" | "WITHHOLDING" | "OTHER";
+            names: components["schemas"]["AdminMarketTexts"];
+            ratePercent: string;
+            /** @enum {string} */
+            appliesTo: "CUSTOMER_CHARGES" | "PROVIDER_PAYOUTS";
+            /** @description For CUSTOMER_CHARGES; false for PROVIDER_PAYOUTS. */
+            includedInPrice: boolean;
+            /**
+             * @description Required for PROVIDER_PAYOUTS; to the currency's minor unit.
+             * @enum {string}
+             */
+            roundingMode?: "UP" | "DOWN" | "HALF_UP" | "HALF_EVEN";
+            active: boolean;
+        };
+        /** @description The `tax` section (Design §13.1 "Taxes (VAT and others), fees and receipt or invoice requirements"; OPEN-QUESTION Q6). `illustrative` is true until a local advisor has confirmed the values (Market Pack item TAX_ADVISOR_APPROVED). An empty `taxes` list is allowed: a market may charge none. */
+        TaxSettingsContent: {
+            /** @enum {string} */
+            section: "tax";
+            illustrative: boolean;
+            seller: components["schemas"]["TaxSeller"];
+            taxes: components["schemas"]["AdminTax"][];
+        };
+        /** @description One document number series (Design §10.11; OPEN-QUESTION Q7, D6): a number is the prefix and the sequence padded to `minimumDigits`, taken only when a document is issued, with no gaps (as billing does on main; a placeholder, the gap rules are Q7). `firstNumber` is where a new series starts and is fixed once a document of the series is issued (422 `fixed_when_issued`); billing keeps the counters, which never move back. */
+        AdminNumberSeries: {
+            /** @enum {string} */
+            series: "INVOICE" | "CREDIT_NOTE";
+            prefix: string;
+            minimumDigits: number;
+            firstNumber: number;
+        };
+        /** @description The `invoice-numbering` section: exactly one INVOICE and one CREDIT_NOTE series. A new version changes the format of documents issued after its `effectiveFrom`; issued numbers are never renumbered. `illustrative` is true until D6 confirms the format. */
+        InvoiceNumberingSettingsContent: {
+            /** @enum {string} */
+            section: "invoice-numbering";
+            illustrative: boolean;
+            series: components["schemas"]["AdminNumberSeries"][];
+        };
+        /** @description A legal document's text in one language, as published. `needsReview` is true until a native speaker has checked the translation; legal review is the Market Pack's LEGAL_REVIEW. */
+        AdminLegalDocumentText: {
+            language: components["schemas"]["MarketLanguageCode"];
+            title: string;
+            body: string;
+            needsReview: boolean;
+        };
+        /** @description A legal document section (`legal-terms`, `legal-privacy-notice`, `legal-provider-agreement`; Design §13.1 "by version and language", §13.4 item 12). The version number of the section is the document's version, which a user's acceptance records and `getCurrentLegalDocument` returns; a published version is never edited (Q13). */
+        LegalDocumentSettingsContent: {
+            /** @enum {string} */
+            section: "legal-terms" | "legal-privacy-notice" | "legal-provider-agreement";
+            texts: components["schemas"]["AdminLegalDocumentText"][];
+        };
+        /**
+         * @description A stable code within its section, chosen by staff; never changes once published.
+         * @example main-gateway
+         */
+        SettingCode: string;
+        /**
+         * @description The code of an adapter of this cell (`listAdminIntegrationAdapters`), for example the fake gateway's `fake`. A code no adapter of this cell has is 422 `unknown_adapter`.
+         * @example fake
+         */
+        AdapterCode: string;
+        /** @description NAMES a credential in this cell's secrets manager (Design §10.2, §15.9); it is never the credential. The API never accepts or returns a secret's value, length or hash: operators put values into the secrets manager outside the API, and the backend only reports whether the named secret is present (`references`). A secret name must not contain a credential. CONFINED TO THE MARKET (file header, SECRETS): the name must start with `markets/<the market's code in lower case>/`; any other name, another market's or a cell-wide secret, is refused with 422 `secret_outside_market`, and presence is looked up and reported only inside that namespace, so the API never confirms that a name outside it exists. */
+        SecretReference: {
+            /**
+             * @description The entry's name in the secrets manager, under the market's namespace `markets/<market code in lower case>/` (422 `secret_outside_market` otherwise; the pattern checks the shape, the backend checks that the code is this market's). At least 2 characters after the prefix, starting and ending with a letter or digit; at most 127 characters in all. No empty, `.` or `..` segment.
+             * @example markets/xa/payments/fake/api-key
+             */
+            secretName: string;
+            /**
+             * @description The key's ID within the entry, where the gateway issues several (for rotation).
+             * @example key-2027-01
+             */
+            keyId?: string;
+        };
+        /** @description A gateway the market uses (Design §10.2 "The enabled gateways and credentials"): a local `code`, the cell's adapter that talks to it, and REFERENCES to its credentials in the secrets manager, never the credentials (SECRETS). */
+        AdminPaymentGateway: {
+            code: components["schemas"]["SettingCode"];
+            adapter: components["schemas"]["AdapterCode"];
+            enabled: boolean;
+            credentials: components["schemas"]["SecretReference"];
+            webhookSigningSecret?: components["schemas"]["SecretReference"];
+        };
+        /** @description One route of a method: the gateway (a `code` of the section's `gateways`, 422 `unknown_gateway`) and, where the gateway names methods its own way, its method identifier. */
+        AdminPaymentRoute: {
+            gateway: components["schemas"]["SettingCode"];
+            gatewayMethod?: string;
+        };
+        /** @description A payment method of the market (Design §10.2, §10.3, §10.5), as billing's `PaymentMethod` shows it to customers, plus `enabled` and its `routes` in failover order (Q11: the first route whose gateway is enabled and available is used). Amounts are in the market's currency with its exact decimals (422 `currency_mismatch`). Checkout renders whatever methods this returns, in this order; nothing hardcodes a list (§10.3). */
+        AdminPaymentMethodSetting: {
+            code: components["schemas"]["PaymentMethodCode"];
+            enabled: boolean;
+            group: components["schemas"]["PaymentMethodGroup"];
+            names: components["schemas"]["AdminMarketTexts"];
+            /** Format: uri */
+            iconUrl?: string;
+            customerAction: components["schemas"]["PaymentCustomerAction"];
+            requiresPhoneNumber: boolean;
+            /** @description For APPROVE_ON_PHONE methods. */
+            customerActionTimeoutSeconds?: number;
+            minimumAmount?: components["schemas"]["MoneyAmount"];
+            maximumAmount?: components["schemas"]["MoneyAmount"];
+            routes: components["schemas"]["AdminPaymentRoute"][];
+        };
+        /** @description The `payments` section (Design §10.2, §13.1 "Payment gateways, methods, routing"): gateways, methods in display order with their routing, and whether gateway fees are absorbed or passed on. PASSED_ON is refused with 422 `not_supported` until the fee rule is decided (Q11). */
+        PaymentsSettingsContent: {
+            /** @enum {string} */
+            section: "payments";
+            /** @enum {string} */
+            feeTreatment: "ABSORBED" | "PASSED_ON";
+            gateways: components["schemas"]["AdminPaymentGateway"][];
+            methods: components["schemas"]["AdminPaymentMethodSetting"][];
+        };
+        /** @description A payout channel (Design §10.8, §13.1): how provider payouts are paid. A BANK_FILE channel may have no credentials (the file is uploaded to the bank by finance). */
+        AdminPayoutChannel: {
+            code: components["schemas"]["SettingCode"];
+            /** @enum {string} */
+            kind: "GATEWAY_TRANSFER" | "MOBILE_MONEY" | "BANK_TRANSFER" | "BANK_FILE";
+            names: components["schemas"]["AdminMarketTexts"];
+            adapter: components["schemas"]["AdapterCode"];
+            enabled: boolean;
+            credentials?: components["schemas"]["SecretReference"];
+        };
+        /** @description The `payouts` section. Payout schedules and limits are the ledger's (P1.F). */
+        PayoutsSettingsContent: {
+            /** @enum {string} */
+            section: "payouts";
+            channels: components["schemas"]["AdminPayoutChannel"][];
+        };
+        /** @description A messaging sender (Design §11, §13.4 item 8): the channel, the cell's adapter, the public sender identity (an SMS sender ID, a WhatsApp business number, an email sender address: the business's, never a person's) and references to the provider's credentials. At most one enabled sender per channel (placeholder, Q16). */
+        AdminMessagingSender: {
+            /** @enum {string} */
+            channel: "SMS" | "WHATSAPP" | "TELEGRAM" | "EMAIL" | "PUSH";
+            adapter: components["schemas"]["AdapterCode"];
+            senderId?: string;
+            enabled: boolean;
+            credentials: components["schemas"]["SecretReference"];
+        };
+        /** @description The `messaging` section. Templates are communications' (P0.14). */
+        MessagingSettingsContent: {
+            /** @enum {string} */
+            section: "messaging";
+            senders: components["schemas"]["AdminMessagingSender"][];
+        };
+        /** @description A module section (file header, MODULE SECTIONS): `values`, validated by the owning module against the JSON Schema `getAdminMarketSettings` returns for the section (422 with pointers). Its shape is the owning module's contract (Follow-ups). `section` is any registered module section's code, never one of the markets module's own. */
+        ModuleSettingsContent: {
+            section: components["schemas"]["SettingsSectionCode"] & unknown;
+            /** @description Open here, closed by the owning module: every object of the module's JSON Schema sets `additionalProperties: false` (the SPI refuses a schema that does not, at start-up), so a property the module did not declare, a secret value included, is refused (422). A credential is named by a SecretReference. `illustrative: true` marks placeholder values, which fail MODULE_SETTINGS_PUBLISHED for a section go-live requires. */
+            values: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description The content of one settings section version; `section` says which. The markets module's sections have typed content; any other code is a module section (ModuleSettingsContent), so the set stays open and there is no discriminator mapping. */
+        MarketSettingsContent: components["schemas"]["GeneralSettingsContent"] | components["schemas"]["PhoneSettingsContent"] | components["schemas"]["AddressSettingsContent"] | components["schemas"]["IdTypesSettingsContent"] | components["schemas"]["CalendarSettingsContent"] | components["schemas"]["TaxSettingsContent"] | components["schemas"]["InvoiceNumberingSettingsContent"] | components["schemas"]["LegalDocumentSettingsContent"] | components["schemas"]["PaymentsSettingsContent"] | components["schemas"]["PayoutsSettingsContent"] | components["schemas"]["MessagingSettingsContent"] | components["schemas"]["ModuleSettingsContent"];
+        AdminMarketSettingsDraftInput: {
+            /** @description What changes, for the history. Never personal data. */
+            changeSummary?: string;
+            content: components["schemas"]["MarketSettingsContent"];
+        };
+        /** @description An adapter or secret a version's content names, and whether it is available in this cell now: an ADAPTER of that code exists here, a SECRET of that name is present in the secrets manager. Never a secret's value. */
+        AdminSettingsReference: {
+            /** @description JSON pointer into the content, for example `/gateways/0/credentials`. */
+            pointer: string;
+            /** @enum {string} */
+            kind: "ADAPTER" | "SECRET";
+            /** @description The adapter's code, or the secret's name (and `#keyId` when one is given). */
+            name: string;
+            available: boolean;
+        };
+        /** @description One version of a settings section (AdminMarketSettingsVersionSummary) with its content and the availability of every adapter and secret it names. */
+        AdminMarketSettingsVersion: {
+            version: number;
+            /** Format: uuid */
+            versionId: string;
+            section: components["schemas"]["SettingsSectionName"];
+            /** @example markets.payments/default/2 */
+            ref: string;
+            status: components["schemas"]["AdminConfigVersionStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            inEffect: boolean;
+            /** Format: date-time */
+            effectiveFrom?: string;
+            /** Format: date-time */
+            requestedEffectiveFrom?: string;
+            changeSummary?: string;
+            contentHash: string;
+            /** Format: uuid */
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: uuid */
+            submittedBy?: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            /** Format: uuid */
+            publishedBy?: string;
+            /** Format: date-time */
+            publishedAt?: string;
+            decisionReason?: string;
+            content: components["schemas"]["MarketSettingsContent"];
+            /** @description Empty for a section that names no adapter or secret. */
+            references: components["schemas"]["AdminSettingsReference"][];
+        };
+        AdminMarketSettingsDraftUpdate: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description What changes, for the history. Never personal data. */
+            changeSummary?: string;
+            content: components["schemas"]["MarketSettingsContent"];
+        };
+        AdminMarketSettingsPublication: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: date-time
+             * @description When it takes effect (UTC), in the future. Now if left out.
+             */
+            effectiveFrom?: string;
+        };
+        AdminMarketSettingsSubmission: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: date-time
+             * @description When it should take effect (UTC), in the future. At the approval if left out.
+             */
+            effectiveFrom?: string;
+            /** @description For the checker. Never personal data. */
+            note?: string;
+        };
+        /** @description The checker's decision. `reason` is required to REJECT (400 otherwise). */
+        AdminMarketSettingsDecision: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            /** @description Why, for the status history. Never personal data. */
+            reason?: string;
+        };
+        AdminMarketSettingsDiscard: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, for the status history. Never personal data. */
+            reason?: string;
+        };
+        AdminMarketSettingsCancellation: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, for the status history. Never personal data. */
+            reason: string;
+        };
+        /** @description A city of the market as staff see it, active or not. */
+        AdminCity: {
+            /** Format: uuid */
+            id: string;
+            /** @description English reference name, unique in the market. */
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            timeZone: string;
+            active: boolean;
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        AdminCityList: {
+            items: components["schemas"]["AdminCity"][];
+        };
+        AdminCityInput: {
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            timeZone: string;
+            active: boolean;
+        };
+        AdminCityUpdate: {
+            lockVersion: components["schemas"]["LockVersion"];
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            timeZone: string;
+            active: boolean;
+        };
+        /** @description A sub-city of a city as staff see it, active or not. */
+        AdminSubCity: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            cityId: string;
+            /** @description English reference name, unique in the city. */
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            active: boolean;
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        AdminSubCityList: {
+            items: components["schemas"]["AdminSubCity"][];
+        };
+        AdminSubCityInput: {
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            active: boolean;
+        };
+        AdminSubCityUpdate: {
+            lockVersion: components["schemas"]["LockVersion"];
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            active: boolean;
+        };
+        /** @description A GeoJSON position (RFC 7946), longitude then latitude, in WGS 84 decimal degrees. */
+        GeoJsonPosition: [
+            number,
+            number
+        ];
+        /** @description A closed ring of at least four positions, the last equal to the first. */
+        GeoJsonLinearRing: components["schemas"]["GeoJsonPosition"][];
+        /** @description A GeoJSON MultiPolygon (RFC 7946), each polygon as GeoJsonPolygon describes; valid as a whole (PostGIS `ST_IsValid`: its polygons do not overlap). An area across the antimeridian is split there into two polygons. */
+        GeoJsonMultiPolygon: {
+            /** @enum {string} */
+            type: "MultiPolygon";
+            coordinates: components["schemas"]["GeoJsonLinearRing"][][];
+        };
+        /** @description A coverage zone as staff see it, active or not, with its boundary for the map. An `illustrative` zone is a placeholder, not a real operating area. */
+        AdminCoverageZone: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            cityId: string;
+            /** @description English reference name, unique in the city. */
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            illustrative: boolean;
+            active: boolean;
+            boundary: components["schemas"]["GeoJsonMultiPolygon"];
+            /** @description SHA-256 of the boundary's canonical GeoJSON, as the AuditLog records it. */
+            boundaryHash: string;
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        AdminCoverageZoneList: {
+            items: components["schemas"]["AdminCoverageZone"][];
+        };
+        /** @description A GeoJSON Polygon (RFC 7946), the outer ring first, then any holes. Valid as an OGC simple-features polygon (PostGIS `ST_IsValid`), within one side of the antimeridian; either winding order is accepted (RFC 7946 §3.1.6) and stored in right-hand order (422 `invalid_geometry`, `crosses_antimeridian`). */
+        GeoJsonPolygon: {
+            /** @enum {string} */
+            type: "Polygon";
+            coordinates: components["schemas"]["GeoJsonLinearRing"][];
+        };
+        AdminCoverageZoneInput: {
+            /** Format: uuid */
+            cityId: string;
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            illustrative: boolean;
+            active: boolean;
+            boundary: components["schemas"]["GeoJsonPolygon"] | components["schemas"]["GeoJsonMultiPolygon"];
+        };
+        AdminCoverageZoneUpdate: {
+            lockVersion: components["schemas"]["LockVersion"];
+            name: string;
+            names: components["schemas"]["AdminMarketTexts"];
+            illustrative: boolean;
+            active: boolean;
+            boundary: components["schemas"]["GeoJsonPolygon"] | components["schemas"]["GeoJsonMultiPolygon"];
+        };
+        /** @description An adapter of this cell (Design §10.2, §11, §13.5). `capabilities` for a PAYMENT_GATEWAY or PAYOUT_CHANNEL: COLLECT, VERIFY, REFUND, WEBHOOK, PAYOUT, SETTLEMENT_REPORT. `testOnly`: for development and tests (fake adapters); never offered in production. */
+        AdminIntegrationAdapter: {
+            /** @enum {string} */
+            kind: "PAYMENT_GATEWAY" | "PAYOUT_CHANNEL" | "MESSAGING";
+            code: components["schemas"]["AdapterCode"];
+            /** @description English reference name for staff. */
+            name: string;
+            testOnly: boolean;
+            capabilities: ("COLLECT" | "VERIFY" | "REFUND" | "WEBHOOK" | "PAYOUT" | "SETTLEMENT_REPORT")[];
+            /** @description The method groups a PAYMENT_GATEWAY can collect; empty for other kinds. */
+            paymentMethodGroups: components["schemas"]["PaymentMethodGroup"][];
+            /** @description The channels a MESSAGING adapter sends on; empty for other kinds. */
+            channels: ("SMS" | "WHATSAPP" | "TELEGRAM" | "EMAIL" | "PUSH")[];
+        };
+        AdminIntegrationAdapterList: {
+            items: components["schemas"]["AdminIntegrationAdapter"][];
+        };
+        /** @description One area's texts in one language: how many there are, how many are missing, and how many still need a native speaker's review. `available` false: the area's source could not answer, and the language is not complete. */
+        AdminTranslationArea: {
+            /** @enum {string} */
+            area: "MARKET_SETTINGS" | "LEGAL_DOCUMENTS" | "CATALOGUE" | "NOTIFICATION_TEMPLATES" | "TRAINING" | "CLIENT_MESSAGES";
+            available: boolean;
+            total: number;
+            missing: number;
+            needsReview: number;
+        };
+        AdminLanguageTranslationStatus: {
+            language: string;
+            /** @description Every area available, with nothing missing and nothing needing review (Q8). */
+            complete: boolean;
+            areas: components["schemas"]["AdminTranslationArea"][];
+        };
+        AdminMarketTranslationStatus: {
+            /** Format: date-time */
+            evaluatedAt: string;
+            languages: components["schemas"]["AdminLanguageTranslationStatus"][];
+        };
+        /**
+         * @description SHA-256 (hex) over the Market Pack's inputs: for every settings section (module sections included), the ref and `effectiveFrom` of the version in effect and of every PUBLISHED version not yet in effect; the cities, sub-cities and zones with their lockVersions; and the evidence records (file header, GO-LIVE). Only the markets module's configuration: other modules' own configuration counts only through its checks passing (Q18). The same inputs give the same fingerprint.
+         * @example 3b7f9c2a1d4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f8091a2b3c4d5e6f7
+         */
+        MarketPackFingerprint: string;
+        /**
+         * @description A Market Pack item (file header, MARKET PACK, with the Design §13.4 entry each belongs to). AUTOMATIC: CURRENCY_AND_ROUNDING, TRANSLATIONS_COMPLETE, ADDRESS_SCHEMA, COVERAGE_ZONES, PAYMENT_METHODS_ROUTED, TEST_PAYMENT_RECONCILED, PAYOUT_CHANNELS_ROUTED, MESSAGING_SENDERS_CONFIGURED, CRITICAL_TEMPLATES, PRICE_TEST_CASES_PASSING, ID_TYPES, TAXES_AND_NUMBERING_SET, LEGAL_DOCUMENTS_PUBLISHED, HOLIDAYS_CURRENT_YEAR, BUSINESS_HOURS_SET, MODULE_SETTINGS_PUBLISHED, NO_SCHEDULED_SETTINGS_VERSIONS (a guard of this contract, not a §13.4 entry). EVIDENCE: the others. A placeholder value (`illustrative`) fails its automatic item (fail closed).
+         * @enum {string}
+         */
+        MarketPackItemCode: "LEGAL_ENTITY" | "LICENCES" | "BANKING" | "CURRENCY_AND_ROUNDING" | "TRANSLATIONS_COMPLETE" | "ADDRESS_SCHEMA" | "GEOCODING_TESTED" | "COVERAGE_ZONES" | "GATEWAYS_CONTRACTED" | "PAYMENT_METHODS_ROUTED" | "TEST_PAYMENT_RECONCILED" | "PAYOUT_CHANNELS_ROUTED" | "PAYOUT_TESTED" | "MESSAGING_SENDERS_CONFIGURED" | "SENDER_ID_APPROVED" | "CRITICAL_TEMPLATES" | "PRICE_TEST_CASES_PASSING" | "CATALOGUE_REVIEWED" | "ID_TYPES" | "PROVIDER_CHECKS_AND_TRAINING_REVIEWED" | "TAXES_AND_NUMBERING_SET" | "TAX_ADVISOR_APPROVED" | "LEGAL_DOCUMENTS_PUBLISHED" | "LEGAL_REVIEW" | "DATA_PROTECTION_REGISTRATION" | "HOLIDAYS_CURRENT_YEAR" | "BUSINESS_HOURS_SET" | "MODULE_SETTINGS_PUBLISHED" | "SUPPORT_READY" | "NO_SCHEDULED_SETTINGS_VERSIONS";
+        /** @description Why an automatic item failed, one entry per reason, for example `section_not_in_effect` (with `section`), `missing_translation` or `needs_review` (with `language`, the area as `subject` and `count`), `no_active_zone`, `no_enabled_method`, `method_not_routed` (the method code as `subject`), `adapter_unavailable`, `credentials_missing` (the secret's name as `subject`), `no_reconciled_test_payment`, `no_reconciled_test_refund`, `template_missing` (the notification type as `subject`, with `language`), `test_cases_failing` (the service code as `subject`, with `count`), `no_holiday_this_year`, `holiday_dates_missing` (the holiday code as `subject`), `document_missing` (the section as `section`, with `language`), `check_unavailable` (its source could not answer); placeholders failing closed: `zone_illustrative` (the zone's ID as `subject`), `tax_illustrative`, `numbering_illustrative`, `holiday_illustrative` (the holiday code as `subject`), `business_hours_illustrative`, `section_illustrative` (a module section, with `section`); `scheduled_version` (a PUBLISHED version not yet in effect, with `section` and the version ref as `subject`). Never personal data. */
+        AdminMarketPackFailure: {
+            code: string;
+            section?: components["schemas"]["SettingsSectionName"];
+            language?: string;
+            subject?: string;
+            count?: number;
+        };
+        /** @description The evidence recorded for an EVIDENCE item, with who recorded it and when. */
+        AdminMarketPackEvidence: {
+            /** @enum {string} */
+            outcome: "RECORDED" | "NOT_APPLICABLE";
+            /** @description Where the proof is kept, for example the reference of a letter or a contract. */
+            reference: string;
+            note?: string;
+            /** Format: uuid */
+            recordedBy: string;
+            /** Format: date-time */
+            recordedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description One Market Pack item. An AUTOMATIC item is PASSED or FAILED (`failures` says why). An EVIDENCE item is MISSING, RECORDED or NOT_APPLICABLE (`evidence` says by whom and when; `notApplicableAllowed` whether NOT_APPLICABLE may be recorded, Q10). `failures` is empty but for a FAILED item. */
+        AdminMarketPackItem: {
+            code: components["schemas"]["MarketPackItemCode"];
+            /** @description The number of the Design §13.4 entry it belongs to; absent for an item of this contract that belongs to none (NO_SCHEDULED_SETTINGS_VERSIONS). */
+            packSection?: number;
+            /** @enum {string} */
+            kind: "AUTOMATIC" | "EVIDENCE";
+            /** @enum {string} */
+            status: "PASSED" | "FAILED" | "MISSING" | "RECORDED" | "NOT_APPLICABLE";
+            notApplicableAllowed: boolean;
+            failures: components["schemas"]["AdminMarketPackFailure"][];
+            evidence?: components["schemas"]["AdminMarketPackEvidence"];
+        };
+        /** @description The Market Pack of a market, evaluated at `evaluatedAt`. `complete`: every AUTOMATIC item PASSED and every EVIDENCE item RECORDED or NOT_APPLICABLE. */
+        AdminMarketPack: {
+            marketCode: string;
+            marketStatus: components["schemas"]["MarketStatus"];
+            complete: boolean;
+            /** Format: date-time */
+            evaluatedAt: string;
+            fingerprint: components["schemas"]["MarketPackFingerprint"];
+            /** @description Every item, in the order of Design §13.4. */
+            items: components["schemas"]["AdminMarketPackItem"][];
+        };
+        /** @description Evidence for an EVIDENCE item. `lockVersion` is the current evidence's: leave it out when the item is MISSING; it is required when the item is RECORDED or NOT_APPLICABLE, and a missing or stale one is 409 `concurrent-change` (nobody overwrites evidence they have not seen). Neither field holds personal data. */
+        AdminMarketPackEvidenceInput: {
+            lockVersion?: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            outcome: "RECORDED" | "NOT_APPLICABLE";
+            reference: string;
+            note?: string;
+        };
+        AdminMarketPackEvidenceWithdrawal: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, for the status history. Never personal data. */
+            reason: string;
+        };
+        /**
+         * @description A go-live request's status (file header, GO-LIVE). PENDING: awaiting the owner's decision. APPROVED: the owner approved it and the market went LIVE. REJECTED: the owner refused it. WITHDRAWN: a super admin withdrew it. Every status but PENDING is final.
+         * @enum {string}
+         */
+        GoLiveRequestStatus: "PENDING" | "APPROVED" | "REJECTED" | "WITHDRAWN";
+        /** @description A go-live request (file header, GO-LIVE). `callerCanDecide` is true only for the owner account on a PENDING request it did not make, so Admin shows the decision only to the owner. */
+        AdminGoLiveRequest: {
+            /** Format: uuid */
+            id: string;
+            marketCode: string;
+            status: components["schemas"]["GoLiveRequestStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: uuid
+             * @description The super admin who requested it.
+             */
+            requestedBy: string;
+            /** Format: date-time */
+            requestedAt: string;
+            note?: string;
+            packFingerprint: components["schemas"]["MarketPackFingerprint"];
+            /**
+             * Format: uuid
+             * @description The owner account, once decided.
+             */
+            decidedBy?: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            decisionReason?: string;
+            /** Format: uuid */
+            withdrawnBy?: string;
+            /** Format: date-time */
+            withdrawnAt?: string;
+            withdrawalReason?: string;
+            callerCanDecide: boolean;
+        };
+        AdminGoLiveRequestList: {
+            items: components["schemas"]["AdminGoLiveRequest"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        AdminGoLiveRequestInput: {
+            /** @description For the owner. Never personal data. */
+            note?: string;
+        };
+        /** @description The problem for a go-live request or approval refused while the Market Pack is not complete (shared Problem), with every item not done. */
+        MarketPackIncompleteProblem: components["schemas"]["Problem"] & {
+            /** @constant */
+            type: "urn:home-service:problem:market-pack-incomplete";
+            items: components["schemas"]["MarketPackItemCode"][];
+        };
+        AdminGoLiveRequestWithdrawal: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, for the status history. Never personal data. */
+            reason: string;
+        };
+        /** @description The owner approves. `reviewedFingerprint` is the Market Pack fingerprint the owner reviewed; it must equal the request's `packFingerprint` and the fingerprint evaluated in the approving transaction, otherwise 409 `go-live-request-stale` (file header, GO-LIVE). */
+        AdminGoLiveApproval: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            decision: "APPROVE";
+            reviewedFingerprint: components["schemas"]["MarketPackFingerprint"];
+            /** @description Optional remark, for the request and the status history. Never personal data. */
+            reason?: string;
+        };
+        /** @description The owner rejects, with a reason. */
+        AdminGoLiveRejection: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            decision: "REJECT";
+            /** @description Why, for the request and the status history. Never personal data. */
+            reason: string;
+        };
+        /** @description The owner's decision, by `decision`: an APPROVE carries `reviewedFingerprint`, a REJECT carries `reason` (400 otherwise). */
+        AdminGoLiveDecision: components["schemas"]["AdminGoLiveApproval"] | components["schemas"]["AdminGoLiveRejection"];
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -21188,6 +22941,46 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"];
             };
         };
+        /** @description 409, with one of these problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:config-version-state-conflict`: the version's status does not allow this, for example editing a published version; retrying does not help. `urn:home-service:problem:config-version-conflict`: the section already has an open version. `urn:home-service:problem:config-approval-required`: the section needs approval now; submit the version instead of publishing it. `urn:home-service:problem:market-state-conflict`: the market's or the item's state does not allow this. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
+        MarketSetupConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`, each with its JSON pointer and code; each operation lists its codes). Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without `errors`): this Idempotency-Key was used with another path or body. */
+        MarketSetupInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 403. `urn:home-service:problem:go-live-owner-only`: only the owner account decides go-live; no role or permission allows it (D16). `urn:home-service:problem:go-live-own-request`: the owner account cannot approve, and so cannot make, its own request. Both are security events, audited in a transaction of their own (file header, GO-LIVE). Without a `type`: the caller lacks the operation's permission in the market (identity's Forbidden). */
+        GoLiveForbidden: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409, with one of these problem types. `urn:home-service:problem:market-pack-incomplete` (MarketPackIncompleteProblem, with `items`): an automatic check fails or evidence is missing; finish those items and try again. `urn:home-service:problem:market-state-conflict`: the market is not DRAFT. `urn:home-service:problem:go-live-request-pending`: the market already has a PENDING request. `urn:home-service:problem:go-live-request-state-conflict`: the request is not PENDING. `urn:home-service:problem:go-live-request-stale`: the reviewed fingerprint is not the request's `packFingerprint`, or the Market Pack changed since the request; the request cannot be approved, and the super admin withdraws it and requests again. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`. `urn:home-service:problem:idempotency-request-in-progress`: retry shortly. */
+        GoLiveConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["MarketPackIncompleteProblem"] | components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -21482,6 +23275,41 @@ export interface components {
         PlacementSettlementStatusFilter: components["schemas"]["PlacementSettlementStatus"];
         /** @description A placement settlement's ID. */
         PlacementSettlementId: string;
+        /**
+         * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+         * @example payments
+         */
+        SettingsSection: components["schemas"]["SettingsSectionCode"];
+        /**
+         * @description The ID of one version of the section.
+         * @example 01a2d5a0-0000-7000-8000-00000000b012
+         */
+        SettingsVersionId: string;
+        /**
+         * @description The ID of a city of the market, active or not.
+         * @example 01a2d5a0-0000-7000-8000-00000000c001
+         */
+        AdminCityId: string;
+        /**
+         * @description The ID of a sub-city of the city, active or not.
+         * @example 01a2d5a0-0000-7000-8000-00000000c101
+         */
+        AdminSubCityId: string;
+        /**
+         * @description The ID of a coverage zone of the market, active or not.
+         * @example 01a2d5a0-0000-7000-8000-00000000d001
+         */
+        AdminCoverageZoneId: string;
+        /**
+         * @description The Market Pack item.
+         * @example TAX_ADVISOR_APPROVED
+         */
+        MarketPackItem: components["schemas"]["MarketPackItemCode"];
+        /**
+         * @description The ID of a go-live request of the market.
+         * @example 01a2d5a0-0000-7000-8000-00000000e001
+         */
+        GoLiveRequestId: string;
     };
     requestBodies: never;
     headers: {
@@ -40576,6 +42404,1960 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["PlacementSettlementConflict"];
             422: components["responses"]["PlacementSettlementInvalidInput"];
+        };
+    };
+    listMarketDirectoryEntries: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The live markets of this cell. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "generatedAt": "2027-01-15T08:00:00Z",
+                     *       "items": [
+                     *         {
+                     *           "code": "ET",
+                     *           "names": [
+                     *             {
+                     *               "language": "am",
+                     *               "text": "ኢትዮጵያ"
+                     *             },
+                     *             {
+                     *               "language": "en",
+                     *               "text": "Ethiopia"
+                     *             }
+                     *           ],
+                     *           "languages": [
+                     *             {
+                     *               "code": "am",
+                     *               "name": "Amharic",
+                     *               "script": "Ethi"
+                     *             },
+                     *             {
+                     *               "code": "en",
+                     *               "name": "English",
+                     *               "script": "Latn"
+                     *             }
+                     *           ],
+                     *           "defaultLanguage": "am",
+                     *           "phone": {
+                     *             "numberingRegions": [
+                     *               "ET"
+                     *             ],
+                     *             "callingCodes": [
+                     *               "+251"
+                     *             ]
+                     *           },
+                     *           "liveSince": "2027-01-10T06:00:00Z",
+                     *           "updatedAt": "2027-01-12T09:30:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["MarketDirectoryEntryList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getMarketLocale: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The market's locale settings. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "ET",
+                     *       "defaultLanguage": "am",
+                     *       "languages": [
+                     *         {
+                     *           "code": "am",
+                     *           "name": "Amharic",
+                     *           "script": "Ethi"
+                     *         },
+                     *         {
+                     *           "code": "en",
+                     *           "name": "English",
+                     *           "script": "Latn"
+                     *         }
+                     *       ],
+                     *       "currency": {
+                     *         "code": "ETB",
+                     *         "exponent": 2,
+                     *         "name": "Ethiopian Birr"
+                     *       },
+                     *       "currencyDisplay": "CODE",
+                     *       "timeZone": "Africa/Addis_Ababa",
+                     *       "calendarDisplay": {
+                     *         "calendars": [
+                     *           "GREGORIAN",
+                     *           "ETHIOPIAN"
+                     *         ],
+                     *         "gregorianAlongside": true
+                     *       },
+                     *       "timeOfDay": {
+                     *         "conventions": [
+                     *           "INTERNATIONAL",
+                     *           "ETHIOPIAN"
+                     *         ],
+                     *         "clock": "H12"
+                     *       },
+                     *       "phone": {
+                     *         "numberingRegions": [
+                     *           "ET"
+                     *         ],
+                     *         "callingCodes": [
+                     *           "+251"
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["MarketLocale"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminCurrencies: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The currencies. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "code": "ETB",
+                     *           "exponent": 2,
+                     *           "name": "Ethiopian Birr"
+                     *         },
+                     *         {
+                     *           "code": "UGX",
+                     *           "exponent": 0,
+                     *           "name": "Ugandan Shilling"
+                     *         },
+                     *         {
+                     *           "code": "USD",
+                     *           "exponent": 2,
+                     *           "name": "US Dollar"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CurrencyList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listAdminLanguages: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The languages. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "code": "am",
+                     *           "name": "Amharic",
+                     *           "script": "Ethi"
+                     *         },
+                     *         {
+                     *           "code": "en",
+                     *           "name": "English",
+                     *           "script": "Latn"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["LanguageList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listAdminMarkets: {
+        parameters: {
+            query?: {
+                /** @description Only markets in this status. */
+                status?: components["schemas"]["MarketStatus"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The markets. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAdminMarket: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminMarketInput"];
+            };
+        };
+        responses: {
+            /** @description The DRAFT market. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    getAdminMarket: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The market. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAdminMarketSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sections. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminMarketSettingsVersions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettingsVersionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminMarketSettingsDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminMarketSettingsDraftInput"];
+            };
+        };
+        responses: {
+            /** @description The new draft. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    getAdminMarketSettingsVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAdminMarketSettingsDraft: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminMarketSettingsDraftUpdate"];
+            };
+        };
+        responses: {
+            /** @description The draft, with its new `lockVersion`. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    publishAdminMarketSettingsVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminMarketSettingsPublication"];
+            };
+        };
+        responses: {
+            /** @description The published version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    submitAdminMarketSettingsVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "effectiveFrom": "2027-03-01T00:00:00Z",
+                 *       "note": "The new wallet method, after the gateway's certification."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminMarketSettingsSubmission"];
+            };
+        };
+        responses: {
+            /** @description The version, awaiting approval. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    decideAdminMarketSettingsVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminMarketSettingsDecision"];
+            };
+        };
+        responses: {
+            /** @description The version after the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    discardAdminMarketSettingsDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "reason": "Started from the wrong version."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminMarketSettingsDiscard"];
+            };
+        };
+        responses: {
+            /** @description The discarded version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+        };
+    };
+    cancelAdminMarketSettingsVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The settings section (file header, SETTINGS SECTIONS AND VERSIONS): the markets module's own, or a module section another module registers. A code that is not a section of this cell is answered with 404.
+                 * @example payments
+                 */
+                section: components["parameters"]["SettingsSection"];
+                /**
+                 * @description The ID of one version of the section.
+                 * @example 01a2d5a0-0000-7000-8000-00000000b012
+                 */
+                versionId: components["parameters"]["SettingsVersionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 4,
+                 *       "reason": "The gateway moved its certification date."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminMarketSettingsCancellation"];
+            };
+        };
+        responses: {
+            /** @description The cancelled version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketSettingsVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+        };
+    };
+    listAdminCities: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cities. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCityList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminCity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "Example City",
+                 *       "names": [
+                 *         {
+                 *           "language": "en",
+                 *           "text": "Example City",
+                 *           "needsReview": false
+                 *         }
+                 *       ],
+                 *       "timeZone": "Etc/GMT-3",
+                 *       "active": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminCityInput"];
+            };
+        };
+        responses: {
+            /** @description The city. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCity"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    updateAdminCity: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a city of the market, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000c001
+                 */
+                cityId: components["parameters"]["AdminCityId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "name": "Example City",
+                 *       "names": [
+                 *         {
+                 *           "language": "en",
+                 *           "text": "Example City",
+                 *           "needsReview": false
+                 *         }
+                 *       ],
+                 *       "timeZone": "Etc/GMT-3",
+                 *       "active": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminCityUpdate"];
+            };
+        };
+        responses: {
+            /** @description The city. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCity"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    listAdminSubCities: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a city of the market, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000c001
+                 */
+                cityId: components["parameters"]["AdminCityId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sub-cities. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSubCityList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminSubCity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a city of the market, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000c001
+                 */
+                cityId: components["parameters"]["AdminCityId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "Example North",
+                 *       "names": [
+                 *         {
+                 *           "language": "en",
+                 *           "text": "Example North",
+                 *           "needsReview": false
+                 *         }
+                 *       ],
+                 *       "active": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminSubCityInput"];
+            };
+        };
+        responses: {
+            /** @description The sub-city. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSubCity"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    updateAdminSubCity: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a city of the market, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000c001
+                 */
+                cityId: components["parameters"]["AdminCityId"];
+                /**
+                 * @description The ID of a sub-city of the city, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000c101
+                 */
+                subCityId: components["parameters"]["AdminSubCityId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "name": "Example North",
+                 *       "names": [
+                 *         {
+                 *           "language": "en",
+                 *           "text": "Example North",
+                 *           "needsReview": false
+                 *         }
+                 *       ],
+                 *       "active": false
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminSubCityUpdate"];
+            };
+        };
+        responses: {
+            /** @description The sub-city. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSubCity"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    listAdminCoverageZones: {
+        parameters: {
+            query?: {
+                /** @description Only the zones of this city. */
+                cityId?: string;
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zones. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCoverageZoneList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminCoverageZone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "cityId": "01a2d5a0-0000-7000-8000-00000000c001",
+                 *       "name": "Example North zone",
+                 *       "names": [
+                 *         {
+                 *           "language": "en",
+                 *           "text": "Example North zone",
+                 *           "needsReview": false
+                 *         }
+                 *       ],
+                 *       "illustrative": false,
+                 *       "active": true,
+                 *       "boundary": {
+                 *         "type": "Polygon",
+                 *         "coordinates": [
+                 *           [
+                 *             [
+                 *               40,
+                 *               10
+                 *             ],
+                 *             [
+                 *               40.1,
+                 *               10
+                 *             ],
+                 *             [
+                 *               40.1,
+                 *               10.1
+                 *             ],
+                 *             [
+                 *               40,
+                 *               10.1
+                 *             ],
+                 *             [
+                 *               40,
+                 *               10
+                 *             ]
+                 *           ]
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminCoverageZoneInput"];
+            };
+        };
+        responses: {
+            /** @description The zone. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCoverageZone"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    updateAdminCoverageZone: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a coverage zone of the market, active or not.
+                 * @example 01a2d5a0-0000-7000-8000-00000000d001
+                 */
+                zoneId: components["parameters"]["AdminCoverageZoneId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "name": "Example North zone",
+                 *       "names": [
+                 *         {
+                 *           "language": "en",
+                 *           "text": "Example North zone",
+                 *           "needsReview": false
+                 *         }
+                 *       ],
+                 *       "illustrative": false,
+                 *       "active": true,
+                 *       "boundary": {
+                 *         "type": "MultiPolygon",
+                 *         "coordinates": [
+                 *           [
+                 *             [
+                 *               [
+                 *                 40,
+                 *                 10
+                 *               ],
+                 *               [
+                 *                 40.2,
+                 *                 10
+                 *               ],
+                 *               [
+                 *                 40.2,
+                 *                 10.1
+                 *               ],
+                 *               [
+                 *                 40,
+                 *                 10.1
+                 *               ],
+                 *               [
+                 *                 40,
+                 *                 10
+                 *               ]
+                 *             ]
+                 *           ]
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminCoverageZoneUpdate"];
+            };
+        };
+        responses: {
+            /** @description The zone. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCoverageZone"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    listAdminIntegrationAdapters: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The adapters. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "kind": "PAYMENT_GATEWAY",
+                     *           "code": "fake",
+                     *           "name": "Fake gateway (development and tests)",
+                     *           "testOnly": true,
+                     *           "capabilities": [
+                     *             "COLLECT",
+                     *             "REFUND",
+                     *             "WEBHOOK",
+                     *             "VERIFY"
+                     *           ],
+                     *           "paymentMethodGroups": [
+                     *             "MOBILE_MONEY",
+                     *             "CARD"
+                     *           ],
+                     *           "channels": []
+                     *         },
+                     *         {
+                     *           "kind": "MESSAGING",
+                     *           "code": "fake-sms",
+                     *           "name": "Fake SMS (development and tests)",
+                     *           "testOnly": true,
+                     *           "capabilities": [],
+                     *           "paymentMethodGroups": [],
+                     *           "channels": [
+                     *             "SMS"
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminIntegrationAdapterList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAdminMarketTranslationStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The translation status. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "evaluatedAt": "2027-01-20T10:00:00Z",
+                     *       "languages": [
+                     *         {
+                     *           "language": "en",
+                     *           "complete": false,
+                     *           "areas": [
+                     *             {
+                     *               "area": "MARKET_SETTINGS",
+                     *               "available": true,
+                     *               "total": 42,
+                     *               "missing": 0,
+                     *               "needsReview": 0
+                     *             },
+                     *             {
+                     *               "area": "CATALOGUE",
+                     *               "available": true,
+                     *               "total": 120,
+                     *               "missing": 8,
+                     *               "needsReview": 0
+                     *             },
+                     *             {
+                     *               "area": "CLIENT_MESSAGES",
+                     *               "available": true,
+                     *               "total": 900,
+                     *               "missing": 0,
+                     *               "needsReview": 0
+                     *             }
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminMarketTranslationStatus"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAdminMarketPack: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Market Pack. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketPack"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    recordAdminMarketPackEvidence: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The Market Pack item.
+                 * @example TAX_ADVISOR_APPROVED
+                 */
+                item: components["parameters"]["MarketPackItem"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminMarketPackEvidenceInput"];
+            };
+        };
+        responses: {
+            /** @description The item, with its new evidence. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMarketPackItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    withdrawAdminMarketPackEvidence: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The Market Pack item.
+                 * @example TAX_ADVISOR_APPROVED
+                 */
+                item: components["parameters"]["MarketPackItem"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1,
+                 *       "reason": "The letter referred to an older tax version."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminMarketPackEvidenceWithdrawal"];
+            };
+        };
+        responses: {
+            /** @description The item, MISSING again. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "TAX_ADVISOR_APPROVED",
+                     *       "packSection": 11,
+                     *       "kind": "EVIDENCE",
+                     *       "status": "MISSING",
+                     *       "notApplicableAllowed": false,
+                     *       "failures": []
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminMarketPackItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    listAdminGoLiveRequests: {
+        parameters: {
+            query?: {
+                /** @description Only requests in this status (default PENDING). */
+                status?: components["schemas"]["GoLiveRequestStatus"];
+                /** @description Only the requests of this market. */
+                market?: string;
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGoLiveRequestList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAdminGoLiveRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "note": "Every item done; the support line opens on the go-live day."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminGoLiveRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The PENDING request. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGoLiveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["GoLiveForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["GoLiveConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    getAdminGoLiveRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a go-live request of the market.
+                 * @example 01a2d5a0-0000-7000-8000-00000000e001
+                 */
+                requestId: components["parameters"]["GoLiveRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGoLiveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    withdrawAdminGoLiveRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a go-live request of the market.
+                 * @example 01a2d5a0-0000-7000-8000-00000000e001
+                 */
+                requestId: components["parameters"]["GoLiveRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "reason": "The payout channel test is to be repeated."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminGoLiveRequestWithdrawal"];
+            };
+        };
+        responses: {
+            /** @description The WITHDRAWN request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGoLiveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["GoLiveConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    decideAdminGoLiveRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+                /**
+                 * @description The ID of a go-live request of the market.
+                 * @example 01a2d5a0-0000-7000-8000-00000000e001
+                 */
+                requestId: components["parameters"]["GoLiveRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminGoLiveDecision"];
+            };
+        };
+        responses: {
+            /** @description The decided request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGoLiveRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["GoLiveForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["GoLiveConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
 }
