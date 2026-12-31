@@ -3,11 +3,15 @@
 | | |
 |---|---|
 | **Document purpose** | A design and engineering brief for the UX flows, screen designs, interactive prototype and platform architecture of home-service. |
-| **Version** | 2.3 (December 2026). Replaces v2.2. |
+| **Version** | 2.4 (December 2026). Replaces v2.3. |
 | **Status** | Draft for product review. Section 19 lists the open decisions. |
 | **Product type** | An independent, multi-platform, **managed** home-services platform. It has a customer mobile app, a customer website, a provider app, its own Admin console and its own backend. |
 | **Launch market** | Ethiopia, starting in Addis Ababa. |
 | **Further markets** | Any country, set up and taken live in Admin through its Market Pack (Sections 13.4 and 13.5), with its own currency, languages, payment methods and rules. The product is not built for particular countries. Uganda, starting in Kampala, is the first one planned and serves as the worked example in this document. |
+
+### What changed in v2.4
+
+v2.4 records an owner decision of 2026-12-31 on open decision 19: only the owner approves a market going live, after a super admin requests it (Sections 9.2, 13.5 and 19).
 
 ### What changed in v2.3
 
@@ -689,7 +693,7 @@ home-service has its **own Admin console** (Next.js), connected to its own backe
 | Support | Complaints, customer communication |
 | Auditor (read-only) | All records, no changes |
 
-Permissions are limited to a market. High-impact actions use **maker-checker approval**: refunds and payout batches above a threshold, pricing changes, overrides on enhanced-tier assignments, and manual changes to payment status.
+Permissions are limited to a market. High-impact actions use **maker-checker approval**: refunds and payout batches above a threshold, pricing changes, overrides on enhanced-tier assignments, and manual changes to payment status. Taking a market live is requested by a super admin and approved only by the owner (Section 13.5); that approval belongs to the owner's account alone and is not part of any role.
 
 ## 10. Payments, Earnings and Payouts
 
@@ -921,7 +925,7 @@ The product is not built for particular countries. Ethiopia is the first market 
 - **No country in the code.** Production code never names a country, currency, city, phone prefix, time zone or gateway as a special case. A rule that differs between countries is a setting that every market has. If a new country needs a rule that configuration cannot express, the configuration model is extended for every market, never special-cased for one.
 - **Code only for new integrations.** A new country needs code only when it uses an outside service that no adapter supports yet: a payment gateway or payout channel (Section 10.2), an SMS or messaging provider (Section 11), an identity-verification service or a maps provider. Each adapter is written once, behind the common interface, and is then available to every market. A second country on a supported gateway needs only its settings and its own credentials in the secrets manager.
 - **Translations are content.** A new language needs its translations of every client message and template, reviewed by a native speaker; it needs no code change.
-- **The checklist gates go-live.** A market stays in draft until its Market Pack is complete. Admin checks what it can: every enabled language fully translated, at least one coverage zone, every enabled payment method routed to an available adapter with credentials present, a test payment and refund reconciled, a template for every critical notification in every language, taxes and invoice numbering set, holidays for the current year, and legal documents published. Staff record the rest (legal entity, licences, advisor approvals) with evidence. Customers cannot book or pay in a market that is not live. Who signs off and takes a market live is open decision 19 (Section 19).
+- **The checklist gates go-live.** A market stays in draft until its Market Pack is complete. Admin checks what it can: every enabled language fully translated, at least one coverage zone, every enabled payment method routed to an available adapter with credentials present, a test payment and refund reconciled, a template for every critical notification in every language, taxes and invoice numbering set, holidays for the current year, and legal documents published. Staff record the rest (legal entity, licences, advisor approvals) with evidence. Customers cannot book or pay in a market that is not live. Going live needs two people: a super admin requests it, and **only the owner approves it** (owner decision of 2026-12-31, Section 19 item 19). The requester and the approver must be different people, and the approval is recorded in the audit log.
 - **Clients carry no market.** A release of the website or an app is not built for one market, and the user picks a market only when the client cannot tell or the user wants another one:
 
   | Situation | Where the market comes from |
@@ -1210,7 +1214,7 @@ These need business, legal or technical decisions. Designs must use configurable
 16. **Hire-direct terms:** whether customers may employ a provider directly for a conversion fee, how the fee is set, and whether non-solicitation terms can be enforced in each market (Section 1.4).
 17. **Early access to earned pay:** whether it can be offered to providers in each market without a lending licence (Section 7.5).
 18. **Automatic assignment for the enhanced-safeguarding tier:** whether childcare and elderly-assistance services may use automatic assignment, and if so with which extra checks (for example a supervisor confirming each automatic acceptance). Until decided, these services are manual only (Section 8.2).
-19. **Market go-live sign-off:** who signs off a market's Market Pack and takes the market live, and whether that is a maker-checker action (Section 9.2). Recommendation: a super admin, approved by a second super admin. Until decided, no market other than the launch market is taken live (Section 13.5).
+19. **Market go-live sign-off: decided 2026-12-31.** A super admin requests go-live, and only the owner approves it; the owner cannot approve their own request. The approval belongs to the owner's account alone, so giving it to anyone else needs a new owner decision (Sections 9.2 and 13.5).
 
 ## 20. Design Deliverables
 
