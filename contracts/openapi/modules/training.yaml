@@ -3,9 +3,11 @@
 # downloads for offline use, quizzes graded by the server, practical sign-off by a trainer,
 # module completions, and certification awards that raise a provider's certification level for a
 # skill (Design §3.2, §7.2, §7.3 step 8, §7.4, §7.5, §8.1, §8.2, §8.5, §9.1, §9.2, §10.8, §12.4,
-# §13.1, §15.2, §15.5, §15.8, §16; Plan P1.T0-C). Owned by the training module. Not implemented
-# yet: every operation is `x-implementation: planned` until P1.T1 implements it and removes the
-# marker. P1.T2 (provider app) and P1.T3 (Admin) build against the mock server meanwhile.
+# §13.1, §15.2, §15.5, §15.8, §16; Plan P1.T0-C). Owned by the training module. P1.T1a implements the
+# module library, the settings and the provider app's modules, downloads, lesson views and quizzes;
+# the operations still marked `x-implementation: planned` follow in P1.T1b (sign-off, completions
+# withdrawn, certification paths and awards) and P1.T1c (content files). P1.T2 (provider app) and
+# P1.T3 (Admin) build against the mock server for those meanwhile.
 #
 # MODULE OWNERSHIP (proposed by P1.T0-C, for the owner to confirm in review)
 # - The training module owns the module library (modules, their drafts, published versions,
@@ -372,9 +374,13 @@
 #
 # Retries. Operations that create something without a natural key carry fulfilment's
 # `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules: an HMAC fingerprint, the
-# first final answer replayed for `idempotencyKeyRetentionHours`, 409
-# `idempotency-request-in-progress`, 422 `idempotency-key-reused`): `issueMyQuizAttempt` and
-# `recordAdminPracticalSignOff`. `submitMyQuizAttempt` uses the attempt ID instead, as above.
+# first final answer replayed for `idempotencyKeyRetentionHours`, a success or a 4xx refusal other
+# than 429 and 409 `concurrent-change`, 409 `idempotency-request-in-progress`, 422
+# `idempotency-key-reused`): `issueMyQuizAttempt` and `recordAdminPracticalSignOff`.
+# `submitMyQuizAttempt` uses the attempt ID instead, as above. `issueMyQuizAttempt` handles a
+# provider's requests one after the other, so a retry that arrives while the first request with
+# its key runs waits for it and gets its answer: it never answers 409
+# `idempotency-request-in-progress`.
 # `recordMyLessonViews` is idempotent by itself (it adds to a set). `createAdminTrainingModule` is
 # idempotent by its `code` (409 `training-module-code-taken` with the existing ID).
 #   OPEN-QUESTION (P1.T0-C, Q13): fulfilment's Q16, no shared Idempotency-Key convention is merged.
@@ -407,7 +413,6 @@ paths:
   /api/v1/provider/training/modules:
     get:
       operationId: listMyTrainingModules
-      x-implementation: planned
       tags: [training]
       summary: "List the academy's modules with the signed-in provider's progress"
       description: >-
@@ -453,7 +458,6 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
     get:
       operationId: getMyTrainingModule
-      x-implementation: planned
       tags: [training]
       summary: "Get a module's lessons and quiz questions in one language (provider)"
       description: >-
@@ -498,7 +502,6 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
     post:
       operationId: createMyTrainingModuleDownload
-      x-implementation: planned
       tags: [training]
       summary: Get a module's offline package with signed file URLs (provider)
       description: >-
@@ -558,7 +561,6 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
     post:
       operationId: recordMyLessonViews
-      x-implementation: planned
       tags: [training]
       summary: Record lessons the provider has viewed, also offline (provider)
       description: >-
@@ -612,7 +614,6 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
     post:
       operationId: issueMyQuizAttempt
-      x-implementation: planned
       tags: [training]
       summary: "Get a new quiz attempt, to take now or offline (provider)"
       description: >-
@@ -672,7 +673,6 @@ paths:
       - $ref: '#/components/parameters/QuizAttemptId'
     get:
       operationId: getMyQuizAttempt
-      x-implementation: planned
       tags: [training]
       summary: "Get one of the signed-in provider's quiz attempts"
       description: >-
@@ -710,7 +710,6 @@ paths:
       - $ref: '#/components/parameters/QuizAttemptId'
     put:
       operationId: submitMyQuizAttempt
-      x-implementation: planned
       tags: [training]
       summary: "Submit a quiz attempt's answers for the server to grade, also after being offline (provider)"
       description: >-
@@ -818,7 +817,6 @@ paths:
   /api/v1/admin/training/modules:
     get:
       operationId: listAdminTrainingModules
-      x-implementation: planned
       tags: [training]
       summary: The module library (staff)
       description: >-
@@ -870,7 +868,6 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
     post:
       operationId: createAdminTrainingModule
-      x-implementation: planned
       tags: [training]
       summary: Create a training module, as an empty draft (staff)
       description: >-
@@ -923,7 +920,6 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
     get:
       operationId: getAdminTrainingModule
-      x-implementation: planned
       tags: [training]
       summary: A training module with its draft, versions and files (staff)
       description: >-
@@ -961,7 +957,6 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
     put:
       operationId: replaceAdminTrainingModuleDraft
-      x-implementation: planned
       tags: [training]
       summary: "Replace a module's draft: names, languages, lessons and quiz (staff)"
       description: >-
@@ -1164,7 +1159,6 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
     post:
       operationId: publishAdminTrainingModule
-      x-implementation: planned
       tags: [training]
       summary: Publish a module's draft as its next version (staff)
       description: >-
@@ -1224,7 +1218,6 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
     post:
       operationId: retireAdminTrainingModule
-      x-implementation: planned
       tags: [training]
       summary: Retire a module (staff)
       description: >-
@@ -1278,7 +1271,6 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleVersion'
     get:
       operationId: getAdminTrainingModuleVersion
-      x-implementation: planned
       tags: [training]
       summary: A published version of a module, with its answer keys (staff)
       description: >-
@@ -1409,7 +1401,6 @@ paths:
   /api/v1/admin/training/settings:
     get:
       operationId: getAdminTrainingSettings
-      x-implementation: planned
       tags: [training]
       summary: "The market's quiz and attempt settings (staff)"
       description: >-
@@ -3558,7 +3549,8 @@ components:
         the version is not current, or the provider already has a counted, not VOIDED, PASSED
         attempt of the module.
         `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is
-        still being handled; retry shortly.
+        still being handled; retry shortly. Not answered by `issueMyQuizAttempt`, whose retries
+        wait for the first request (file header, "Retries").
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
