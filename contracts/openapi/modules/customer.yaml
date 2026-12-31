@@ -187,7 +187,12 @@
 #   assignment never depends on customer: PREFERRED feeds the CONTINUITY ranking component
 #   (`preferredByCustomer`), never as a guarantee; DO_NOT_SEND is the blocker HOUSEHOLD_BLOCK in both
 #   manual and automatic assignment (Design §8.2), which shares its code with upheld unsafe-household
-#   flags, so no searcher can tell a customer's wish from a safeguarding flag (assignment Q16). When a
+#   flags, so no searcher can tell a customer's wish from a safeguarding flag (assignment Q16).
+#   HOUSEHOLD_BLOCK stays assignment's code; the support module refers to it by name and does not
+#   redefine it (support.yaml, MODULE OWNERSHIP), and its unsafe-household flags (P1.G3, not yet in
+#   support.yaml) reach assignment through assignment's SPI, never through these marks. Support
+#   depends on customer (support.yaml: access logging is called from customer), so customer never
+#   calls support: the two causes meet only inside assignment. When a
 #   DO_NOT_SEND is added, the customer module tells assignment through a published assignment entry
 #   point, and assignment flags the provider's ACCEPTED assignments on the customer's upcoming visits
 #   for staff to replace (assignment Q16, Q7); the customer is told of the new provider as for any
@@ -220,7 +225,9 @@
 # - PRIVACY (Design §12.2). The provider is never told that they were marked, by whom or why: no
 #   notification, nothing in any provider operation, and a job released because of a DO_NOT_SEND
 #   shows no reason (as every release, assignment.yaml). The customer gives no reason; a safety
-#   concern goes to "report an issue" (support), not here.
+#   concern goes to "report an issue" (the support module's cases, P1.G3; support.yaml), not here.
+#   A mark holds no childcare or elderly details, so reading marks is not an access to sensitive
+#   household details and writes nothing to support's access log (support.yaml, ACCESS LOG).
 #   OPEN-QUESTION (P1.N0-C, Q5): whether a provider is ever told why they are no longer sent to a
 #   household (for example a fair-work review of repeated DO_NOT_SEND marks, Design §7.5). Note
 #   that a provider released at once from every upcoming visit of one household can guess the
