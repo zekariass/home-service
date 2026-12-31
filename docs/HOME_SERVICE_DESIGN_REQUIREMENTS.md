@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document purpose** | A design and engineering brief for the UX flows, screen designs, interactive prototype and platform architecture of home-service. |
-| **Version** | 2.4 (December 2026). Replaces v2.3. |
+| **Version** | 2.5 (December 2026): owner decisions D1 to D15 recorded in §19. Replaces v2.4. |
 | **Status** | Draft for product review. Section 19 lists the open decisions. |
 | **Product type** | An independent, multi-platform, **managed** home-services platform. It has a customer mobile app, a customer website, a provider app, its own Admin console and its own backend. |
 | **Launch market** | Ethiopia, starting in Addis Ababa. |
@@ -1194,26 +1194,26 @@ What this changes:
 
 ## 19. Legal, Compliance and Open Decisions
 
-These need business, legal or technical decisions. Designs must use configurable placeholders and flag them:
+These need business, legal or technical decisions. Designs must use configurable placeholders and flag them. The owner decided the plan decisions D1 to D16 on 2026-12-31 (Implementation Plan §3.1), and accepted the recommended answer to every open contract question listed in [docs/DECISION_REGISTER.md](DECISION_REGISTER.md). The decided items are marked below; the rest stay open:
 
-1. **Provider employment model (blocking for the launch build):** employed staff, independent contractors or an agency-placement model, especially for placements. This affects payroll, payouts, tax withholding, leave, guaranteed hours and termination. Choose one model per market at launch (Section 4.2).
+1. **Provider employment model (blocking for the launch build):** employed staff, independent contractors or an agency-placement model, especially for placements. This affects payroll, payouts, tax withholding, leave, guaranteed hours and termination. Choose one model per market at launch (Section 4.2). **Decided 2026-12-31: independent contractors paid per job (D1).**
 2. **Licensing:** whether the business needs a licence to operate as an employment or placement agency in each market.
 3. **Payment custody and payouts:** whether funds are collected into a merchant account and paid out by home-service, or split at the gateway (for example through Chapa subaccounts). This needs regulatory and gateway confirmation.
 4. **Gateways:** the final list of methods, fees, settlement times, refund support and payout APIs from Chapa and ArifPay; the choice of Uganda aggregator.
-5. **Diaspora payments:** foreign-currency acceptance and settlement rules, and gateway support.
-6. **Tax:** VAT registration and rates, receipt and e-invoicing format, and withholding on provider payouts for each market.
+5. **Diaspora payments:** foreign-currency acceptance and settlement rules, and gateway support. **Decided 2026-12-31: through an international payment gateway (D14).**
+6. **Tax:** VAT registration and rates, receipt and e-invoicing format, and withholding on provider payouts for each market. **Decided 2026-12-31: configurable per market (D6).**
 7. **Data protection:** registration, consent, retention and any data-residency requirements for each market.
 8. **Background checks:** which checks are available and legally permitted (police clearance, eKYC against the national ID), and who pays for them.
 9. **Damage cover and guarantees:** whether insurance or a damage policy is offered, and its terms.
-10. **Binding instant price (needed before the launch):** whether a provider is guaranteed before payment or assigned after payment with an automatic refund. Recommended: capacity-checked holds, then assignment after payment (Section 5.3).
+10. **Binding instant price (needed before the launch):** whether a provider is guaranteed before payment or assigned after payment with an automatic refund. Recommended: capacity-checked holds, then assignment after payment (Section 5.3). **Decided 2026-12-31: capacity-checked holds, then assignment after payment (D11).**
 11. **Provider interface packaging:** a dedicated Expo app is recommended (Section 7.1).
-12. **Identity provider:** build in-house, or self-host a home-service-owned IdP. Recommended: identity inside the backend for customers and providers, and separate staff SSO with MFA (Section 15.10).
+12. **Identity provider:** build in-house, or self-host a home-service-owned IdP. Recommended: identity inside the backend for customers and providers, and separate staff SSO with MFA (Section 15.10). **Decided 2026-12-31: staff sign in with a company email on the company domain (D5).**
 13. **Automatic renewal and recurring charges:** whether opt-in auto-payment is offered, and on which gateways.
 14. **Telegram and WhatsApp:** business account availability and template approval for each market.
-15. **Cash:** whether cash is accepted in any form, for example collected by ops agents and never by providers. The current rule is no cash (Section 21). That protects against leakage, fraud and provider safety risks, but it may exclude households that prefer cash. Review it with data from the first months after launch.
-16. **Hire-direct terms:** whether customers may employ a provider directly for a conversion fee, how the fee is set, and whether non-solicitation terms can be enforced in each market (Section 1.4).
+15. **Cash:** whether cash is accepted in any form, for example collected by ops agents and never by providers. The current rule is no cash (Section 21). That protects against leakage, fraud and provider safety risks, but it may exclude households that prefer cash. Review it with data from the first months after launch. **Decided 2026-12-31: no cash at launch, reviewed after launch (D10).**
+16. **Hire-direct terms:** whether customers may employ a provider directly for a conversion fee, how the fee is set, and whether non-solicitation terms can be enforced in each market (Section 1.4). **Decided 2026-12-31: allowed for a conversion fee, behind an on/off switch per market (D9).**
 17. **Early access to earned pay:** whether it can be offered to providers in each market without a lending licence (Section 7.5).
-18. **Automatic assignment for the enhanced-safeguarding tier:** whether childcare and elderly-assistance services may use automatic assignment, and if so with which extra checks (for example a supervisor confirming each automatic acceptance). Until decided, these services are manual only (Section 8.2).
+18. **Automatic assignment for the enhanced-safeguarding tier:** whether childcare and elderly-assistance services may use automatic assignment, and if so with which extra checks (for example a supervisor confirming each automatic acceptance). Until decided, these services are manual only (Section 8.2). **Decided 2026-12-31: manual only at launch (D12).**
 19. **Market go-live sign-off: decided 2026-12-31.** A super admin requests go-live, and only the owner approves it; the owner cannot approve their own request. The approval belongs to the owner's account alone, so giving it to anyone else needs a new owner decision (Sections 9.2 and 13.5).
 
 ## 20. Design Deliverables
