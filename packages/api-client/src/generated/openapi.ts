@@ -4494,6 +4494,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/customer/provider-marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the providers the customer marked preferred or not to be sent again
+         * @description The customer's provider marks (file header, PROVIDER MARKS), newest first, the ones staff recorded for them included: the provider's first name and photo as on a visit, and the customer-scoped `providerKey`, never the provider's ID. Customers only. Sent with `Cache-Control: no-store` (signed photo URLs).
+         */
+        get: operations["listMyProviderMarks"];
+        put?: never;
+        /**
+         * Mark a provider of a visit preferred, or ask not to have them sent again
+         * @description Marks the provider of `occurrenceId` (the visit's lead, or the one `providerKey` names) as PREFERRED or DO_NOT_SEND, for every future visit of the customer (Q6 placeholder: global). PREFERRED is favoured in assignment when the provider is available, never guaranteed; DO_NOT_SEND keeps them from every assignment to the customer, manual or automatic, and gets their upcoming visits with the customer re-staffed (file header). The provider is never told (Q5). No reason is asked. One mark per provider: the same kind again answers 200 with the mark unchanged, the other kind changes it (200); a new mark answers 201. 422 with one code per problem: `unknown_occurrence` (not a visit of an agreement where the customer is payer or recipient, whether or not it exists), `provider_not_on_visit` (the key names no provider assigned to it), `provider_ambiguous` (a visit with several providers and no key), `visit_not_completed` (PREFERRED before the visit is COMPLETED, Q13), `too_many_marks`. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        post: operations["createMyProviderMark"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/provider-marks/{markId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The provider mark's ID. */
+                markId: components["parameters"]["ProviderMarkId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a provider mark
+         * @description The provider is neither preferred nor refused any more, from now on (an assignment already made is not changed back). A mark staff recorded for the customer can be removed too. A mark that is not the customer's, or no longer exists, is answered with 404. Customers only.
+         */
+        delete: operations["deleteMyProviderMark"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/customers/{customerId}/provider-marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a customer's provider marks (staff)
+         * @description The customer's marks with the provider's ID and reference, who made each and whether a staff note was given (never its text). Staff: `customer.view-provider-marks` in the market named by `X-Market` (400 without the header). A customer of another market is answered with 404.
+         */
+        get: operations["listAdminCustomerProviderMarks"];
+        put?: never;
+        /**
+         * Record a provider mark the customer asked for by phone (staff)
+         * @description As `createMyProviderMark`, for a customer who asked operations (Design §6.4), naming the provider by ID, with the same qualifying rules (422 `provider_not_served_customer` when the provider was never assigned to one of the customer's visits, `visit_not_completed` for PREFERRED without a completed visit, Q13) and the same answers (201, or 200 for a provider already marked). The `note` is kept as an erasable staff note of the mark, never in the AuditLog, which records `customer.provider-mark.created-on-behalf`. A note that is only spaces or has a NUL character (U+0000) is 422 `invalid` at `/note`. Staff: `customer.manage-provider-marks` and `customer.view-provider-marks` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["createAdminCustomerProviderMark"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/customers/{customerId}/provider-marks/{markId}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+                /** @description The provider mark's ID. */
+                markId: components["parameters"]["ProviderMarkId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a provider mark at the customer's wish (staff)
+         * @description As `deleteMyProviderMark`, with a `note` of why, kept as an erasable staff note, and the AuditLog entry `customer.provider-mark.removed-on-behalf`. A POST, so the note is never in a query string. A mark already removed, or of another customer, is answered with 404. Staff: `customer.manage-provider-marks` and `customer.view-provider-marks` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["removeAdminCustomerProviderMark"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agreements": {
         parameters: {
             query?: never;
@@ -4530,6 +4629,204 @@ export interface paths {
         get: operations["getMyAgreement"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/change-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What the customer can change on an order or plan now
+         * @description Which self-service changes the agreement takes now (reschedule, skip, pause, resume) and why not when one is unavailable, the maximum pause, the pauses a resume can end, the policy versions that set fees and credits (Design §5.6), and how long a quote can be confirmed. It lets the client offer only what is possible; the exact fee, credit and effects of one change come from `createMyChangeQuote`. Whether one visit can be changed is in the quote, not here. Another customer's agreement is answered with 404. Customers only.
+         */
+        get: operations["getMyAgreementChangeOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/change-quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See what a reschedule, skip, pause or resume would cost, before confirming it
+         * @description Evaluates the change with the agreement's policy versions, now, and answers the policy result and its effects (file section CHANGE REQUESTS, "Quote, then confirm"). A change the policy allows is stored as a quote (201, with `id` and `expiresAt`) for `confirmMyChangeQuote`; one it does not allow now is answered 200 with `outcome: NOT_ALLOWED`, without an ID, and nothing is stored. Nothing about the agreement or its visits changes. RESCHEDULE and SKIP name a visit of this agreement (`occurrenceId`; one of another agreement, or none, is 422 `unknown_occurrence`); a reschedule keeps the visit's length and gives the new local date and start time at the service location (`timeZone`). PAUSE gives whole local dates, both inclusive, at most `maximumPauseDays` long with the applied pauses it touches (Q3, Q4). RESUME names an applied pause of this agreement and the local date its visits come back from. 409 `change-request-state-conflict` when the change is not possible at all (the kind does not apply to the agreement, a pause of an agreement that is not ACTIVE, a visit that is no longer SCHEDULED or PROVIDER_CONFIRMED, an open request for the same target, a pause that is over). 422 for input that is not acceptable, with one code per problem: `unknown_occurrence`, `unknown_pause`, `in_the_past`, `same_time`, `slot_taken` (another visit of the plan starts then, or the schedule plans one), `ends_before_start`, `pause_too_long`, `pause_overlaps`, `resume_outside_pause`. Only the agreement's payer (403 `payer-only` otherwise). Sent with `Cache-Control: no-store`.
+         */
+        post: operations["createMyChangeQuote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/change-quotes/{quoteId}/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quoteId: components["parameters"]["QuoteId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a quoted change
+         * @description Records the change request with the quote's result, if the result is still exactly the one quoted (file section CHANGE REQUESTS, CONCURRENCY: under a lock on the agreement, so changes of one agreement never race): at or after `expiresAt`, 409 `change-quote-expired`; a different result now, 409 `change-quote-stale`; a change no longer possible, 409 `change-request-state-conflict`. In each case nothing is recorded and the client asks for a new quote. Under the Q8 placeholder the request is approved by the system and applied in the same transaction, so it is answered with status APPLIED: a skipped visit is SKIPPED, a rescheduled visit is RESCHEDULED and `replacementOccurrenceId` names its replacement, a pause or resume is in force from its date. Billing then raises the fee and the credit (MONEY), assignment staffs a rescheduled visit again, and the customer is told. A quote is confirmed at most once: confirming it again answers 200 with the same change request, even after `expiresAt`, so no `Idempotency-Key` is needed; a confirmation that failed (any 409) leaves the quote confirmable until it expires. A quote of another customer, or one made by staff, is answered with 404. Only the agreement's payer (403 `payer-only`). No request body.
+         */
+        post: operations["confirmMyChangeQuote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the change requests of an order or plan
+         * @description The agreement's change requests of every kind (extensions and scope changes too), newest first, optionally only some statuses, with the result each was recorded with. A recipient who is not the payer gets them without fees and credits (`withheld: [PRICE]`). Another customer's agreement is answered with 404. Customers only.
+         */
+        get: operations["listMyChangeRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/change-requests/{changeRequestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one change request of the customer's order or plan
+         * @description The change request with its status and the result it was recorded with. One of an agreement where the caller is neither payer nor recipient is answered with 404. Customers only.
+         */
+        get: operations["getMyChangeRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List an agreement's change requests (staff)
+         * @description Every change request of the agreement, newest first, optionally only some statuses, with who asked, through which channel and the stored result, `providerCompensated` included. Staff: `scheduling.view-change-requests` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminChangeRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/change-requests/{changeRequestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one change request (staff)
+         * @description The change request with who asked, the channel, the stored result and whether a staff note was given (never its text). Its status history is the agreement's timeline (Design §8.5). Staff: `scheduling.view-change-requests` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminChangeRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/change-quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Quote a change the customer asked for by phone (staff)
+         * @description The same evaluation, answers and problems as `createMyChangeQuote`, for a customer who called (Design §6.2: staff log the call and record it in Admin; Plan P1.R1: ops-recorded change requests), so the operator can read the exact result to the customer before confirming. The quote can be confirmed only by the staff user who made it. A phone call never changes the policy: staff get the customer's result, not a better or worse one. Staff: `scheduling.manage-change-requests` and `scheduling.view-change-requests` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["createAdminChangeQuote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/change-quotes/{quoteId}/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quoteId: components["parameters"]["QuoteId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a quoted change on the customer's behalf (staff)
+         * @description As `confirmMyChangeQuote`, with the staff user as the requester and approver (Q8), the channel `admin`, and a `note` of why (what the customer said), kept as an erasable staff note of the change request, never in its history or the AuditLog. The confirmation is recorded in the AuditLog (`scheduling.change-request.requested-on-behalf`: the request ID, kind and outcome, and only that a note was given). Confirming the same quote again answers 200 with the same change request (the second note is not kept). A quote made by someone else is answered with 404. A note that is only spaces or has a NUL character (U+0000) is 422 `invalid` at `/note`. OPEN-QUESTION (P1.A1b, Q-A1b-1, https://github.com/zekariass/home-service/issues/72): how staff confirm that the caller is the customer is not designed; as booking's on-behalf operations. Staff: `scheduling.manage-change-requests` and `scheduling.view-change-requests` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["confirmAdminChangeQuote"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10948,6 +11245,94 @@ export interface components {
             kind: components["schemas"]["DataRequestKind"];
         };
         /**
+         * @description PREFERRED: favour this provider for the customer's visits when available, never guaranteed (Design §6.4). DO_NOT_SEND: never assign this provider to the customer (assignment's HOUSEHOLD_BLOCK).
+         * @enum {string}
+         */
+        ProviderMarkKind: "PREFERRED" | "DO_NOT_SEND";
+        /**
+         * @description An opaque key of a provider for the signed-in customer only: stable for that customer, different for every other customer, and never the provider's ID: a stored random value or a keyed MAC under a server secret, made and resolved by the customer module (file header, PROVIDER MARKS). From the providers of a visit (Follow-ups: fulfilment's CustomerVisitProvider, from customer's published service).
+         * @example pk_7Hc2Qm9TzXa4LwPe
+         */
+        CustomerProviderKey: string;
+        /**
+         * @description Who made the mark. The customer sees only the type.
+         * @enum {string}
+         */
+        ProviderMarkActorType: "CUSTOMER" | "STAFF";
+        /** @description A provider mark as the customer sees it. Personal data of the provider (first name, photo). */
+        CustomerProviderMark: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ProviderMarkKind"];
+            providerKey: components["schemas"]["CustomerProviderKey"];
+            firstName: components["schemas"]["FirstName"];
+            /**
+             * Format: uri
+             * @description A short-lived signed URL of the profile photo; absent without a photo. Never log it.
+             */
+            photoUrl?: string;
+            markedBy: components["schemas"]["ProviderMarkActorType"];
+            /**
+             * Format: date-time
+             * @description When the mark was made, or last changed to its kind.
+             */
+            markedAt: string;
+        };
+        CustomerProviderMarkList: {
+            items: components["schemas"]["CustomerProviderMark"][];
+        };
+        CustomerProviderMarkInput: {
+            kind: components["schemas"]["ProviderMarkKind"];
+            /**
+             * Format: uuid
+             * @description A visit of the customer's that the provider was assigned to.
+             */
+            occurrenceId: string;
+            providerKey?: components["schemas"]["CustomerProviderKey"];
+        };
+        ProviderMarkMadeBy: {
+            actorType: components["schemas"]["ProviderMarkActorType"];
+            /**
+             * Format: uuid
+             * @description The staff user, for STAFF.
+             */
+            actorId?: string;
+            /** @description The channel, for example `customer-app`, `website` or `admin`. */
+            source?: string;
+        };
+        /** @description A provider mark as staff see it, with the provider's ID and reference. */
+        AdminProviderMark: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ProviderMarkKind"];
+            /** Format: uuid */
+            providerId: string;
+            providerReference: components["schemas"]["Reference"];
+            /**
+             * Format: uuid
+             * @description The visit the customer marked from. Absent for a staff mark.
+             */
+            fromOccurrenceId?: string;
+            markedBy: components["schemas"]["ProviderMarkMadeBy"];
+            /** Format: date-time */
+            markedAt: string;
+            staffNoteRecorded: boolean;
+        };
+        AdminProviderMarkList: {
+            items: components["schemas"]["AdminProviderMark"][];
+        };
+        /** @description Why, for example what the customer said on the phone. Internal: never shown to the customer or the provider. Kept as an erasable staff note of the mark, not in the AuditLog, which records only that a note was given. No contact or health details, no ID numbers. */
+        ProviderMarkNote: string;
+        AdminProviderMarkInput: {
+            kind: components["schemas"]["ProviderMarkKind"];
+            /** Format: uuid */
+            providerId: string;
+            note: components["schemas"]["ProviderMarkNote"];
+        };
+        AdminProviderMarkRemovalInput: {
+            note: components["schemas"]["ProviderMarkNote"];
+        };
+        /**
          * @description Where the agreement is in its own lifecycle (Design §8.5), scheduling's AgreementStatus. A new agreement is AWAITING_PAYMENT until its first payment is confirmed. TRIAL and NOTICE_PERIOD are for placements. An overdue invoice or a pending change is not a status (it is a badge from billing or a change request).
          * @enum {string}
          */
@@ -11036,6 +11421,389 @@ export interface components {
             statusChangedAt: string;
             /** @description Every section left out for the caller. Absent when nothing is withheld. */
             withheld?: components["schemas"]["AgreementWithheldSection"][];
+        };
+        /**
+         * @description The kinds a customer (or staff on their behalf) can quote and confirm. RESCHEDULE: one-time orders and plans; SKIP, PAUSE and RESUME: plans (as main's ChangeRequestKind).
+         * @enum {string}
+         */
+        SelfServiceChangeKind: "RESCHEDULE" | "SKIP" | "PAUSE" | "RESUME";
+        /**
+         * @description Why a kind is not available now. KIND_NOT_FOR_AGREEMENT: it does not apply to this kind of agreement (a skip of a one-time order). AGREEMENT_NOT_OPEN: the agreement is completed or cancelled. AGREEMENT_NOT_ACTIVE: a pause needs an ACTIVE agreement. NO_PAUSE_TO_RESUME: no applied pause that has not ended. POLICY_NOT_CONFIGURED: the agreement holds no policy for it. PAYER_ONLY: only the payer changes the agreement.
+         * @enum {string}
+         */
+        ChangeUnavailableReason: "KIND_NOT_FOR_AGREEMENT" | "AGREEMENT_NOT_OPEN" | "AGREEMENT_NOT_ACTIVE" | "NO_PAUSE_TO_RESUME" | "POLICY_NOT_CONFIGURED" | "PAYER_ONLY";
+        ChangeKindOption: {
+            kind: components["schemas"]["SelfServiceChangeKind"];
+            available: boolean;
+            unavailableReason?: components["schemas"]["ChangeUnavailableReason"];
+        };
+        /** @description An applied pause that has not ended, which a RESUME can end or cancel. `endsOn` is its effective end (the day before a RESUME's `resumesOn`, if one shortened it); a pause a RESUME cancelled is not listed. */
+        AgreementPause: {
+            /** Format: uuid */
+            changeRequestId: string;
+            /** Format: date */
+            startsOn: string;
+            /** Format: date */
+            endsOn: string;
+        };
+        /** @description The self-service changes the agreement takes now. `maximumPauseDays` is the longest pause, counted with the applied pauses it touches (Q3, Q4); present for plans. `policies` are the agreement's CANCELLATION, RESCHEDULING and REFUND policy versions, which set fees and credits; the client shows their terms by resolving them (booking PolicyVersionRef). Quotes can be confirmed for `quoteValidityMinutes` at most. */
+        AgreementChangeOptions: {
+            /** Format: uuid */
+            agreementId: string;
+            kinds: components["schemas"]["ChangeKindOption"][];
+            maximumPauseDays?: number;
+            pauses: components["schemas"]["AgreementPause"][];
+            policies: components["schemas"]["PolicyVersionRef"][];
+            quoteValidityMinutes: number;
+        };
+        /** @description Move one visit to a new local date and start time at the service location; it keeps its length. */
+        RescheduleQuoteInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "RESCHEDULE";
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: date */
+            newDate: string;
+            newStartTime: components["schemas"]["TimeOfDay"];
+        };
+        /** @description Skip one visit of a plan. */
+        SkipQuoteInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "SKIP";
+            /** Format: uuid */
+            occurrenceId: string;
+        };
+        /** @description Pause a plan from `startsOn` to `endsOn`, local dates, both inclusive. */
+        PauseQuoteInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "PAUSE";
+            /** Format: date */
+            startsOn: string;
+            /** Format: date */
+            endsOn: string;
+        };
+        /** @description End an applied pause early: from `resumesOn`, a local date from today until the pause's last day, the visits this pause skipped get their slots back and are generated again (file header, RESUME), and the pause's effective end becomes the day before `resumesOn`. `resumesOn` on or before the pause's first day cancels a pause that has not started. */
+        ResumeQuoteInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "RESUME";
+            /**
+             * Format: uuid
+             * @description The applied PAUSE change request (`AgreementChangeOptions.pauses`).
+             */
+            pauseRequestId: string;
+            /** Format: date */
+            resumesOn: string;
+        };
+        /** @description The change to quote, one shape per kind. */
+        ChangeQuoteInput: components["schemas"]["RescheduleQuoteInput"] | components["schemas"]["SkipQuoteInput"] | components["schemas"]["PauseQuoteInput"] | components["schemas"]["ResumeQuoteInput"];
+        /**
+         * @description The policy's answer, scheduling's ChargeOutcome: FREE, FEE (`charge.fee`, which a percentage can round to zero) or NOT_ALLOWED (the policy does not allow the change now).
+         * @enum {string}
+         */
+        ChangeQuoteOutcome: "FREE" | "FEE" | "NOT_ALLOWED";
+        /**
+         * @description How a fee is collected (MONEY, Q2). INVOICED: an ADDITIONAL invoice for the fee. NETTED_FROM_CREDIT: the credit is already the price less the fee (refund rule PAID_MINUS_CHARGE), so no fee invoice is raised; a part of the fee larger than the invoiced amount is still INVOICED (PR #27 O4, ILLUSTRATIVE).
+         * @enum {string}
+         */
+        FeeSettlement: "INVOICED" | "NETTED_FROM_CREDIT";
+        /** @description What the change costs the customer under the agreement's policy (P0.22). For RESCHEDULE the RESCHEDULING policy, for SKIP the CANCELLATION policy, both by the notice before the visit's start; PAUSE and RESUME have no policy and are free (Q4, Q11). Calculated by the backend; clients only display it. */
+        ChangeCharge: {
+            /** @description The fee, at the currency's precision; zero when FREE. Absent when NOT_ALLOWED. */
+            fee?: components["schemas"]["MoneyAmount"];
+            /** @description The policy version that set it. Absent for PAUSE and RESUME. */
+            policy?: components["schemas"]["PolicyVersionRef"];
+            /** @description Whole minutes from the evaluation to the visit's start, rounded down; negative once the start has passed. RESCHEDULE and SKIP only. */
+            noticeMinutes?: number;
+            /** @description The shortest notice of the policy tier that applied, in minutes. Absent after the start (the policy's after-start rule applied) and without a policy. */
+            tierMinNoticeMinutes?: number;
+            /**
+             * Format: date-time
+             * @description When this result would change: the end of the tier that applied, the visit's start, or, if earlier, the moment a visit the change removes, and that is not locked yet, enters the lock window. A quote expires then at the latest. Absent when nothing later changes it.
+             */
+            resultChangesAt?: string;
+            /** @description Present exactly when the outcome is FEE. */
+            feeSettlement?: components["schemas"]["FeeSettlement"];
+        };
+        /**
+         * @description The refund policy's rule that set a credit (P0.22 RefundRuleType, copied; the refund case is CUSTOMER_CANCELLATION, which does not allow PRO_RATA).
+         * @enum {string}
+         */
+        SchedulingRefundRuleType: "FULL" | "NONE" | "PERCENTAGE_OF_PAID" | "PAID_MINUS_CHARGE";
+        /** @description What is given back for a skipped visit that is already on an invoice: the refund policy's CUSTOMER_CANCELLATION rule (Q2 placeholder) applied to `invoicedAmount`, with the fee as the rule's charge. Billing issues it as a credit note against that invoice; on a paid invoice the amount is refunded to the original payment method through billing's refund path, which may need an approval first (Q2). */
+        ChangeCredit: {
+            amount: components["schemas"]["MoneyAmount"];
+            /** @description The basis: what the visit is still charged on its invoice (its invoice line's amount less earlier credit notes on it), from billing through scheduling's SPI (file header, MONEY). Never the agreed price, which a promotion or credit can make higher. */
+            invoicedAmount: components["schemas"]["MoneyAmount"];
+            policy: components["schemas"]["PolicyVersionRef"];
+            rule: components["schemas"]["SchedulingRefundRuleType"];
+        };
+        /** @description A visit the change removes (skips, or leaves out of a pause). */
+        ChangedOccurrence: {
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+        };
+        /**
+         * @description Why a visit inside a pause still happens (Q4 placeholder): it has a provider (ASSIGNED), the customer has been told about it (CUSTOMER_NOTIFIED), it is on an invoice (INVOICED), it starts inside the lock window (INSIDE_LOCK_WINDOW), or it has already moved on from SCHEDULED (NOT_SCHEDULED). Scheduling's LockReason and lock window (Design §15.7).
+         * @enum {string}
+         */
+        OccurrenceKeptReason: "ASSIGNED" | "CUSTOMER_NOTIFIED" | "INVOICED" | "INSIDE_LOCK_WINDOW" | "NOT_SCHEDULED";
+        /** @description A visit inside a pause that the pause does not remove, and why. */
+        KeptOccurrence: {
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            keptBecause: components["schemas"]["OccurrenceKeptReason"][];
+        };
+        /** @description A visit the change creates: a rescheduled visit's replacement, or a visit that comes back when a pause ends early. Its ID is given once it exists (`replacementOccurrenceId`, or the agreement's visits). */
+        AddedOccurrence: {
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @description The local date is a public holiday of the market (marked only, Q9). */
+            onPublicHoliday: boolean;
+        };
+        /** @description A status the agreement will take from a local date (PAUSED, then ACTIVE again). */
+        AgreementStatusChange: {
+            status: components["schemas"]["SchedulingAgreementStatus"];
+            /**
+             * Format: date
+             * @description The local date at the service location, from its start.
+             */
+            onDate: string;
+        };
+        /** @description What the change does to the agreement and its visits, as the customer must see it before confirming (Design §6.1 step 13). `addedOccurrences` of a RESUME are those inside the generation horizon; later ones are generated as the horizon moves on (Design §15.7). */
+        ChangeEffects: {
+            removedOccurrences: components["schemas"]["ChangedOccurrence"][];
+            /** @description Visits inside a pause that still happen (Q4). Empty for the other kinds. */
+            keptOccurrences: components["schemas"]["KeptOccurrence"][];
+            addedOccurrences: components["schemas"]["AddedOccurrence"][];
+            agreementStatusChanges: components["schemas"]["AgreementStatusChange"][];
+            /** @description RESCHEDULE: the visit has a provider, who is released from it; the visit at its new time is staffed again, preferring the same provider but never guaranteeing them (assignment Q14). False for the other kinds. */
+            providerReleased: boolean;
+        };
+        /** @description The policy result of a change and its effects, before it is confirmed (file section CHANGE REQUESTS). `id` and `expiresAt` are present exactly when `outcome` is not NOT_ALLOWED: only then is the quote stored and confirmable. Times are instants; local dates are at the service location (`timeZone`). The fields of the change are those of its kind: `occurrenceId` (RESCHEDULE, SKIP), `newStartsAt` and `newEndsAt` (RESCHEDULE), `pauseStartsOn` and `pauseEndsOn` (PAUSE, and the pause a RESUME ends), `pauseRequestId` and `resumesOn` (RESUME). */
+        ChangeQuote: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            agreementId: string;
+            kind: components["schemas"]["SelfServiceChangeKind"];
+            outcome: components["schemas"]["ChangeQuoteOutcome"];
+            /** Format: date-time */
+            evaluatedAt: string;
+            /**
+             * Format: date-time
+             * @description Confirm before this instant: the earlier of `changeQuoteValidityMinutes` after `evaluatedAt` and `charge.resultChangesAt`.
+             */
+            expiresAt?: string;
+            /**
+             * @description IANA time zone of the service location.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            /** Format: uuid */
+            occurrenceId?: string;
+            /**
+             * Format: date-time
+             * @description The visit's current start (RESCHEDULE, SKIP).
+             */
+            occurrenceStartsAt?: string;
+            /** Format: date-time */
+            occurrenceEndsAt?: string;
+            /** Format: date-time */
+            newStartsAt?: string;
+            /** Format: date-time */
+            newEndsAt?: string;
+            /** Format: date */
+            pauseStartsOn?: string;
+            /** Format: date */
+            pauseEndsOn?: string;
+            /** Format: uuid */
+            pauseRequestId?: string;
+            /** Format: date */
+            resumesOn?: string;
+            charge: components["schemas"]["ChangeCharge"];
+            credit?: components["schemas"]["ChangeCredit"];
+            effects: components["schemas"]["ChangeEffects"];
+        };
+        /**
+         * @description What a change request asks for (Design §4.3), scheduling's ChangeRequestKind with RESUME added (Follow-ups). RESCHEDULE, SKIP, PAUSE and RESUME are the self-service kinds of this contract; EXTENSION (overtime, Design §6.6), SCOPE_CHANGE and REPLACEMENT (placements) are other workflows' and appear here only in the reads.
+         * @enum {string}
+         */
+        ChangeRequestKind: "RESCHEDULE" | "SKIP" | "PAUSE" | "RESUME" | "EXTENSION" | "SCOPE_CHANGE" | "REPLACEMENT";
+        /**
+         * @description Where the change request is in its own lifecycle (Design §8.5), scheduling's ChangeRequestStatus. APPLIED: the change was made. REQUESTED: waiting for a decision (Q8).
+         * @enum {string}
+         */
+        ChangeRequestStatus: "REQUESTED" | "APPROVED" | "DECLINED" | "EXPIRED" | "APPLIED";
+        /**
+         * @description Who asked. The customer sees only the type: CUSTOMER for themselves, STAFF for operations on their behalf, PROVIDER for an extension.
+         * @enum {string}
+         */
+        ChangeRequestActorType: "CUSTOMER" | "STAFF" | "PROVIDER" | "SYSTEM";
+        /**
+         * @description `PRICE`: the outcome, the fee and the credit, left out for a recipient who is not the payer (the outcome too, since FEE would tell that something was charged).
+         * @enum {string}
+         */
+        ChangeRequestWithheldSection: "PRICE";
+        /** @description A change request as the agreement's payer or recipient sees it: what was asked, by whom (type only), its status, and the result it was recorded with (`outcome`, `charge`, `credit`, `effects`, as quoted and kept on the change request; absent for kinds recorded without a quote, such as an extension, whose price is fulfilment's). For a recipient who is not the payer, `outcome`, `charge` and `credit` are left out (`withheld: [PRICE]`). The kind's fields are as in ChangeQuote, plus `replacementOccurrenceId` (an applied RESCHEDULE) and `extensionMinutes` (EXTENSION). */
+        CustomerChangeRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agreementId: string;
+            kind: components["schemas"]["ChangeRequestKind"];
+            status: components["schemas"]["ChangeRequestStatus"];
+            requestedBy: components["schemas"]["ChangeRequestActorType"];
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * Format: date-time
+             * @description When it was approved, declined or expired.
+             */
+            decidedAt?: string;
+            /** Format: date-time */
+            appliedAt?: string;
+            /**
+             * @description IANA time zone of the service location.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            /** Format: uuid */
+            occurrenceId?: string;
+            /** Format: date-time */
+            occurrenceStartsAt?: string;
+            /** Format: date-time */
+            occurrenceEndsAt?: string;
+            /** Format: date-time */
+            newStartsAt?: string;
+            /** Format: date-time */
+            newEndsAt?: string;
+            /**
+             * Format: uuid
+             * @description The visit an applied reschedule created.
+             */
+            replacementOccurrenceId?: string;
+            /** Format: date */
+            pauseStartsOn?: string;
+            /** Format: date */
+            pauseEndsOn?: string;
+            /** Format: uuid */
+            pauseRequestId?: string;
+            /** Format: date */
+            resumesOn?: string;
+            extensionMinutes?: number;
+            outcome?: components["schemas"]["ChangeQuoteOutcome"];
+            charge?: components["schemas"]["ChangeCharge"];
+            credit?: components["schemas"]["ChangeCredit"];
+            effects?: components["schemas"]["ChangeEffects"];
+            /** @description Every section left out for the caller. Absent when nothing is withheld. */
+            withheld?: components["schemas"]["ChangeRequestWithheldSection"][];
+        };
+        CustomerChangeRequestPage: {
+            items: components["schemas"]["CustomerChangeRequest"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description Who asked, and through which channel. */
+        ChangeRequestRequester: {
+            actorType: components["schemas"]["ChangeRequestActorType"];
+            /**
+             * Format: uuid
+             * @description The customer's account, the staff user or the provider. Absent for SYSTEM.
+             */
+            actorId?: string;
+            /** @description The channel, for example `customer-app`, `website` or `admin`. */
+            source: string;
+        };
+        /** @description A change request as staff see it: the customer's view (CustomerChangeRequest, never withheld) plus who asked through which channel, whether the provider is owed their late-cancellation share (Q7), the quote it was confirmed from, and whether a staff note was given (its text is not returned; booking Q-A1b-4). */
+        AdminChangeRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agreementId: string;
+            kind: components["schemas"]["ChangeRequestKind"];
+            status: components["schemas"]["ChangeRequestStatus"];
+            requestedBy: components["schemas"]["ChangeRequestRequester"];
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /** Format: date-time */
+            appliedAt?: string;
+            /**
+             * Format: date-time
+             * @description When a REQUESTED change request expires unless decided.
+             */
+            expiresAt?: string;
+            /**
+             * Format: uuid
+             * @description The quote it was confirmed from. Absent for requests recorded without one.
+             */
+            quoteId?: string;
+            /**
+             * @description IANA time zone of the service location.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            /** Format: uuid */
+            occurrenceId?: string;
+            /** Format: date-time */
+            occurrenceStartsAt?: string;
+            /** Format: date-time */
+            occurrenceEndsAt?: string;
+            /** Format: date-time */
+            newStartsAt?: string;
+            /** Format: date-time */
+            newEndsAt?: string;
+            /** Format: uuid */
+            replacementOccurrenceId?: string;
+            /** Format: date */
+            pauseStartsOn?: string;
+            /** Format: date */
+            pauseEndsOn?: string;
+            /** Format: uuid */
+            pauseRequestId?: string;
+            /** Format: date */
+            resumesOn?: string;
+            extensionMinutes?: number;
+            outcome?: components["schemas"]["ChangeQuoteOutcome"];
+            charge?: components["schemas"]["ChangeCharge"];
+            credit?: components["schemas"]["ChangeCredit"];
+            effects?: components["schemas"]["ChangeEffects"];
+            /** @description The policy tier owes the released provider their late-cancellation share (P0.22; its amount is the pay book's, never shown here). RESCHEDULE and SKIP only. Never shown to the customer. */
+            providerCompensated?: boolean;
+            /** @description A staff note was given with it (an on-behalf confirmation). */
+            staffNoteRecorded: boolean;
+        };
+        AdminChangeRequestPage: {
+            items: components["schemas"]["AdminChangeRequest"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        AdminChangeConfirmationInput: {
+            /** @description Why, for example what the customer said on the phone. Internal, never shown to the customer. Kept as an erasable staff note of the change request, not in its history or the AuditLog, which record only that a note was given. No contact or health details, no ID numbers; keep it to what the change needs. */
+            note: string;
         };
         /** @description A visit or shift in the customer's list: when, its status, and the assigned providers (lead first; empty before a provider is confirmed). The full view is `getMyVisit`. */
         CustomerVisitSummary: {
@@ -13401,6 +14169,45 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 403: a staff or provider token, an X-Market naming another market, or problem type `urn:home-service:problem:payer-only`: only the agreement's payer changes it (a recipient who is not the payer; not reachable until booking Q14). */
+        ChangeRequestForbidden: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:payer-only",
+                 *       "title": "Only the payer can change this",
+                 *       "status": 403,
+                 *       "detail": "Only the person who pays for this plan can change it.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409, with one of four problem types. `urn:home-service:problem:change-request-state-conflict`: the agreement, the visit or the pause cannot take this change now; retrying does not help. `urn:home-service:problem:change-quote-expired`: the quote's `expiresAt` has passed. `urn:home-service:problem:change-quote-stale`: the result now differs from the quote in a compared field (file header, QUOTE, THEN CONFIRM: the outcome, fee, tier, `resultChangesAt`, fee settlement, policies, credit, the change or its effects; not `evaluatedAt` or `noticeMinutes`). For both, ask for a new quote and show it. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): another request changed the same record at the same time; retry. */
+        ChangeRequestConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422: well-formed but not acceptable, with a pointer and a code per problem (booking's InvalidInputProblem), for example `in_the_past`, `slot_taken`, `pause_too_long` or, for a staff note, `invalid`. */
+        ChangeRequestInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
         /** @description 409 `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the preferences at the same time; reload and retry. */
         CommunicationsConflict: {
             headers: {
@@ -13684,9 +14491,17 @@ export interface components {
         AddressLockVersion: components["schemas"]["LockVersion"];
         /** @description The data-protection request's ID. */
         DataRequestId: string;
+        /** @description The provider mark's ID. */
+        ProviderMarkId: string;
+        /** @description The customer's ID, which is their identity account ID (file header). */
+        CustomerId: string;
         /** @description Only agreements in one of these statuses. */
         AgreementStatusFilter: components["schemas"]["SchedulingAgreementStatus"][];
         AgreementId: string;
+        QuoteId: string;
+        /** @description Only change requests in one of these statuses. */
+        ChangeRequestStatusFilter: components["schemas"]["ChangeRequestStatus"][];
+        ChangeRequestId: string;
         /** @description `UPCOMING` (default): not final yet, earliest first. `PAST`: final, latest first. */
         VisitPeriod: "UPCOMING" | "PAST";
         /** @description Only the visits of this agreement (scheduling's `getMyAgreement`). */
@@ -24697,6 +25512,246 @@ export interface operations {
             409: components["responses"]["CustomerConflict"];
         };
     };
+    listMyProviderMarks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's marks. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerProviderMarkList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createMyProviderMark: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerProviderMarkInput"];
+            };
+        };
+        responses: {
+            /** @description The provider was already marked; the mark, with the kind now asked for. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerProviderMark"];
+                };
+            };
+            /** @description The new mark. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerProviderMark"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    deleteMyProviderMark: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The provider mark's ID. */
+                markId: components["parameters"]["ProviderMarkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminCustomerProviderMarks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's marks. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderMarkList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminCustomerProviderMark: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "kind": "DO_NOT_SEND",
+                 *       "providerId": "0195c0de-0000-7000-8000-000000000801",
+                 *       "note": "The customer called and asked not to have this provider again."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminProviderMarkInput"];
+            };
+        };
+        responses: {
+            /** @description The provider was already marked; the mark, with the kind now asked for. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderMark"];
+                };
+            };
+            /** @description The new mark. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProviderMark"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    removeAdminCustomerProviderMark: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+                /** @description The provider mark's ID. */
+                markId: components["parameters"]["ProviderMarkId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "note": "The customer called and would like this provider again."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminProviderMarkRemovalInput"];
+            };
+        };
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
     listMyAgreements: {
         parameters: {
             query?: {
@@ -24765,6 +25820,376 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getMyAgreementChangeOptions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The changes the agreement takes now. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgreementChangeOptions"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMyChangeQuote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeQuoteInput"];
+            };
+        };
+        responses: {
+            /** @description The policy does not allow the change now; nothing was stored. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeQuote"];
+                };
+            };
+            /** @description The policy allows the change; the quote, to show and then confirm. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeQuote"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ChangeRequestConflict"];
+            422: components["responses"]["ChangeRequestInvalidInput"];
+        };
+    };
+    confirmMyChangeQuote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                quoteId: components["parameters"]["QuoteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The quote was already confirmed; the same change request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerChangeRequest"];
+                };
+            };
+            /** @description The change request, recorded with the quoted result (applied, under Q8). */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerChangeRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ChangeRequestConflict"];
+        };
+    };
+    listMyChangeRequests: {
+        parameters: {
+            query?: {
+                /** @description Only change requests in one of these statuses. */
+                status?: components["parameters"]["ChangeRequestStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the agreement's change requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerChangeRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyChangeRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The change request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerChangeRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminChangeRequests: {
+        parameters: {
+            query?: {
+                /** @description Only change requests in one of these statuses. */
+                status?: components["parameters"]["ChangeRequestStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the agreement's change requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAdminChangeRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The change request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminChangeQuote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeQuoteInput"];
+            };
+        };
+        responses: {
+            /** @description The policy does not allow the change now; nothing was stored. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeQuote"];
+                };
+            };
+            /** @description The policy allows the change; the quote. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeQuote"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ChangeRequestConflict"];
+            422: components["responses"]["ChangeRequestInvalidInput"];
+        };
+    };
+    confirmAdminChangeQuote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                quoteId: components["parameters"]["QuoteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "note": "The customer called to skip this visit; they are away that day."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminChangeConfirmationInput"];
+            };
+        };
+        responses: {
+            /** @description The quote was already confirmed; the same change request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeRequest"];
+                };
+            };
+            /** @description The change request, recorded with the quoted result (applied, under Q8). */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ChangeRequestConflict"];
+            422: components["responses"]["ChangeRequestInvalidInput"];
         };
     };
     listMyVisits: {

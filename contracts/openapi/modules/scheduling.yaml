@@ -4,8 +4,9 @@
 # operation is `x-implementation: planned` until a backend task implements it and removes the
 # marker (Follow-ups: the Plan has no backend row for these reads yet; they need only scheduling's
 # own records). P1.W1 and P1.M4 build against the mock server meanwhile. Staff reads of agreements
-# and the customer's change requests (reschedule, skip, pause: Design §6.1 step 13, Phase 1b) are
-# not in this contract yet.
+# are not in this contract yet. Change requests (reschedule, skip, pause, resume) with their policy
+# result, for the customer and for staff on the customer's behalf, are in the file section CHANGE
+# REQUESTS (Plan P1.N0-C), below the agreement reads.
 #
 # MODULE (P1.W0-C). Agreements, their schedules, occurrences and change requests are scheduling's
 # (AGENTS.md section 6, "agreements live in scheduling"), so the customer's reads of them are here,
@@ -49,6 +50,247 @@
 # Cursor from booking; OccurrenceStatus from fulfilment; Code from catalogue; the NoStore header
 # from provider; Unauthorized and Forbidden from identity. Prices in the examples are ILLUSTRATIVE
 # (Design §5.2), and every ID and address is fake.
+#
+# ==================================================================================================
+# CHANGE REQUESTS (Plan P1.N0-C; Design §4.1, §4.3, §6.1 step 13, §6.4, §7.5, §8.5, §10.7, §10.9,
+# §10.11, §15.7). P1.N1 implements the customer operations, P1.R1 the staff ones (ops-recorded
+# change requests), and P1.N2 (website and customer app) and P1.R2 (Admin) build against the mock
+# server. Every operation is `x-implementation: planned`.
+#
+# WHAT EXISTS ON MAIN (P0.22, P0.25). Change requests are scheduling's records (AGENTS.md section 6):
+# `ChangeRequestService` records a RESCHEDULE, SKIP, PAUSE, EXTENSION, SCOPE_CHANGE or REPLACEMENT,
+# evaluates it ONCE with the policy version the agreement holds (CANCELLATION for a skip,
+# RESCHEDULING for a reschedule, P0.22) against the agreed price of one occurrence, stores the
+# result (policy version, time, FREE or FEE, the fee, whether the provider is owed their
+# late-cancellation share), and refuses what the policy does not allow. A request is REQUESTED, then
+# APPROVED and APPLIED in one transaction, or DECLINED or EXPIRED (Design §8.5; the transition table
+# is `ChangeRequestLifecycle`). This contract adds the HTTP surface for four kinds, RESCHEDULE,
+# SKIP, PAUSE and RESUME (the self-service kinds); EXTENSION is fulfilment's overtime flow, and
+# SCOPE_CHANGE and REPLACEMENT are other tasks', so they appear here only in the reads.
+# RESUME is new (Follow-ups: scheduling adds it to ChangeRequestKind, and a migration adds RESUME to
+# the `change_requests` kind CHECK with the columns `pause_request_id` and `resumes_on`): it ends an
+# applied pause early, or cancels one that has not started, so the plan's visits come back from
+# `resumesOn`. On main a paused visit is SKIPPED and KEEPS its slot (`OccurrenceGenerator`: "a slot
+# that has an occurrence in any status is not generated again"; SKIPPED is final, and
+# `occurrences` is UNIQUE on agreement and slot), so a resume alone would bring nothing back.
+# Applying a RESUME therefore, in its transaction:
+# - records the pause's EFFECTIVE END as the day before `resumesOn` on the PAUSE request (a new
+#   column, Follow-ups; the requested `pause_ends_on` stays as asked). Every later check uses the
+#   effective end: the overlap and the "pauses it touches" maximum of a new pause, the generator's
+#   list of pauses, `endPause`, and `AgreementPause.endsOn`. A pause resumed on or before its first
+#   day is CANCELLED in effect: it no longer pauses anything and is left out of
+#   `AgreementChangeOptions.pauses`;
+# - releases the slots of the occurrences THIS pause skipped from `resumesOn` on (those SKIPPED with
+#   the reason `paused` and this pause's `changeRequestId` in their history; Follow-ups: the
+#   generator marks them so they can be found), so they are no longer kept, and runs generation,
+#   which creates those slots again as new SCHEDULED occurrences (inside the horizon; later ones as
+#   the horizon moves on). Visits skipped one by one, cancelled or rescheduled never come back;
+# - cancels the pause's PAUSE_START timer if it is still SCHEDULED and the pause has not started,
+#   and reschedules its PAUSE_END timer to the start of `resumesOn` (or cancels it for a cancelled
+#   pause); an agreement already PAUSED by this pause resumes at once when `resumesOn` is today.
+#
+# QUOTE, THEN CONFIRM (Design §6.1 step 13: "showing the policy consequences before the customer
+# confirms"; Plan J9). Two steps, so the result the customer sees is the result applied:
+# 1. `createMyChangeQuote` (or `createAdminChangeQuote`) evaluates the change exactly as a request
+#    would be, and stores the result as a CHANGE QUOTE with an ID and an `expiresAt`: the outcome
+#    (FREE, FEE or NOT_ALLOWED), the fee, the credit for an invoiced visit, the policy versions
+#    used, and the effects (the visits removed, kept and added, the agreement's status changes,
+#    whether the visit's provider is released). Nothing else changes: a quote is not a change
+#    request, has no status history, and is never shown in a timeline. A quote the policy does not
+#    allow is answered 200 with `outcome: NOT_ALLOWED`, no ID and nothing stored, so the client can
+#    show the policy's answer and the way to contact operations.
+# 2. `confirmMyChangeQuote` (or `confirmAdminChangeQuote`) with the quote's ID records the change
+#    request with the quote's stored evaluation, so P0.22's "evaluate once" still holds: the quote's
+#    evaluation is the one. Before it does, it evaluates the change again at the confirmation time
+#    and compares the result with the quote, field by field: `outcome`; `charge.fee`,
+#    `charge.tierMinNoticeMinutes`, `charge.resultChangesAt` and `charge.feeSettlement`; every
+#    policy reference (kind, key, version, and the policy content hash the server keeps); the whole
+#    `credit` (amount, basis, policy, rule); the change itself (visit, new times, pause dates,
+#    resume date); and every field of `effects`. `evaluatedAt` and `charge.noticeMinutes` are NOT
+#    compared: they change with every minute. Equal: the request is recorded. Different in any
+#    compared field: 409 `urn:home-service:problem:change-quote-stale`, nothing is recorded, and the
+#    client asks for a new quote and shows it. So a confirmation never applies a result the
+#    customer did not see.
+# CONCURRENCY. A confirmation runs in one transaction that, in this order:
+# - locks the quote's row (pessimistic write) and answers at once if the quote is already
+#   confirmed: 200 with its change request, even after `expiresAt` ("confirmed" is checked before
+#   "expired");
+# - refuses an expired quote (409 `change-quote-expired`);
+# - takes a PESSIMISTIC WRITE LOCK ON THE AGREEMENT's row, then re-evaluates and compares. Every
+#   change of one agreement is so serialised: the quote's lock alone stops only the same quote
+#   being confirmed twice, and main's partial unique indexes (`change_requests_one_open_per_*`)
+#   cover only REQUESTED, which a self-service request leaves inside the same transaction. Without
+#   the agreement lock two adjacent pauses (days 1 to 28 and 29 to 56, ILLUSTRATIVE, each touching
+#   other visits, neither writing the agreement row while it is in the future) could both commit,
+#   each unable to see the other, and pause the plan for 56 days against a maximum of 28; a RESUME
+#   racing a PAUSE or another RESUME likewise. The second confirmation waits, then sees the first,
+#   and its comparison fails (409 `change-quote-stale`) or the change is refused;
+# - records the change request and marks the quote confirmed IN THE SAME TRANSACTION, so a
+#   rollback (for example a 409 `concurrent-change`) leaves the quote unconfirmed and confirmable
+#   again by a retry before it expires.
+# Main's staff `ChangeRequestService.approve` has the same race today; P1.N1 moves it to the same
+# agreement lock (Follow-ups).
+# What can change between the two steps, and what happens:
+# - Time passes and the notice crosses a policy tier (for example from more than 24 hours before
+#   the visit to less, ILLUSTRATIVE). A quote never spans that: `expiresAt` is the earlier of
+#   `changeQuoteValidityMinutes` after the quote and `charge.resultChangesAt`, the instant the
+#   policy's result would change (the next tier boundary, or the visit's start). For every kind,
+#   `resultChangesAt` is also no later than the moment a visit the change removes, and that is not
+#   locked yet, enters the lock window (`lockWindow`), when it becomes locked and the effects (for
+#   a pause, which visits are kept) may change. A confirmation at or after
+#   `expiresAt` of a quote not yet confirmed is 409 `urn:home-service:problem:change-quote-expired`.
+# - The policy. An agreement keeps the policy versions it was made with (Design §5.6, §15.7), so a
+#   policy published later never applies to it; the quote names the versions, and the comparison
+#   covers them all the same.
+# - The price. A scope change that reprices the agreement (staff), or anything else that changes
+#   the fee or the credit, makes the comparison fail: 409 `change-quote-stale`.
+# - The visit or the plan. The visit started, was assigned, invoiced, cancelled or rescheduled by
+#   staff; the new time was taken by another visit; a lock now keeps a paused visit; another change
+#   request for the same target was recorded; the agreement paused or ended: 409
+#   `change-quote-stale`, or 409 `change-request-state-conflict` if the change is no longer possible
+#   at all.
+# A quote is confirmed at most once: confirming it again answers 200 with the same change request
+# (CONCURRENCY above), so a retry on a poor connection never records two, and no `Idempotency-Key` is needed (as booking's `acceptOffer`).
+# Quotes are scoped to whoever made them: a customer's quote cannot be confirmed by staff, nor the
+# other way round (404). Creating a quote twice is harmless (the unused one expires), so creating
+# carries no `Idempotency-Key` either. Expired and confirmed quotes are deleted after
+# `changeQuoteRetentionHours`; the change request keeps what the customer confirmed in columns of
+# its own (the charge, the credit and the effects; Follow-ups), never by reference to the quote.
+# Considered and not chosen: a change request created in a QUOTED state. It would add a status the
+# design's change-request domain does not have (Design §8.5: requested, approved, declined,
+# expired, applied), and every abandoned preview would become a record with a history.
+#
+# APPROVAL. OPEN-QUESTION (P1.N0-C, Q8): Design §4.3 says change requests are "approved or
+# declined", and §4.1 that customers change visits "when the policy allows it"; whether a change the
+# policy allows needs an operator's approval is not settled. Placeholder (Plan J9: the customer
+# confirms "and the visit is re-assigned"): a confirmed self-service change is approved by the
+# system (`Actor.system("change-request-self-service")`, which the transition table already allows)
+# and applied in the same transaction, so `confirmMyChangeQuote` answers status APPLIED; a staff
+# confirmation is approved by that staff user. Clients still handle REQUESTED (waiting for
+# operations), DECLINED and EXPIRED, which a later decision can bring. Staff approve and decline
+# operations are left out until Q8 is decided (an additive change).
+#
+# MONEY (Design §10.6, §10.7, §10.9, §10.11). Scheduling calculates, billing collects. The quote's
+# money is calculated by the backend from the agreement's policy versions; clients only display it
+# (MoneyAmount, shared.yaml). OPEN-QUESTION (PR #27, O4; P0.22 `PolicyService`): which amount a
+# percentage fee is taken from is not settled. Placeholder: the agreed price of one occurrence, as
+# on main (ILLUSTRATIVE). On a discounted visit the fee can then be larger than what the visit was
+# charged (`credit.invoicedAmount`); how that is settled is part of this placeholder
+# (`charge.feeSettlement` below). Scheduling never depends on billing (billing already imports scheduling, so a call from
+# scheduling to billing would be a cycle): billing invoices and credits from
+# `ChangeRequestStatusChanged` to APPLIED, reading the stored result with `ChangeRequestService.get`
+# (Follow-ups), and what scheduling needs to know of an invoice comes through an SPI that
+# scheduling publishes and billing implements (below).
+# - `charge` (RESCHEDULE: the RESCHEDULING policy; SKIP: the CANCELLATION policy, as on main,
+#   PR #31 open question 2): FREE, FEE with `fee`, or NOT_ALLOWED. PAUSE and RESUME have no policy
+#   and are FREE (PR #31 owner question 1).
+# - `credit` (SKIP of a visit that is already on an invoice, scheduling's INVOICED lock): what the
+#   REFUND policy's CUSTOMER_CANCELLATION rule gives back, with the fee as the rule's charge. Its
+#   BASIS (`credit.invoicedAmount`) is what the visit is still charged on its invoice: the amount
+#   of the visit's invoice line (by `occurrenceId`) less what credit notes already took from it,
+#   never the agreed price, which a promotion, a credit or a fully discounted visit can make
+#   higher than what was charged. Scheduling reads it through an SPI it publishes in its base
+#   package and billing implements (for example `InvoicedOccurrenceAmounts`, Follow-ups); a change
+#   of that amount between quote and confirmation makes the quote stale. A visit on no invoice yet
+#   needs no credit: it is simply not billed. A visit whose line is already fully credited gets a
+#   credit of zero.
+# - `charge.feeSettlement`, present exactly when `outcome` is FEE: NETTED_FROM_CREDIT when the
+#   refund rule is PAID_MINUS_CHARGE (the credit is already the charged amount less the fee, so no
+#   fee invoice is raised), otherwise INVOICED (an ADDITIONAL invoice for the fee). When the fee is
+#   larger than `credit.invoicedAmount`, the credit is zero and the uncovered part (the fee less
+#   `invoicedAmount`) is INVOICED on an ADDITIONAL invoice, so no part of the fee is lost (part of
+#   the O4 placeholder above, ILLUSTRATIVE).
+#   OPEN-QUESTION (P1.N0-C, Q2): refund or credit, and which rule gives it. Design §10.9 says
+#   refunds go "back to the original payment method by default", §10.7 allows service credit "with
+#   customer consent", and §10.11 makes every correction a credit note; P0.22 has no skip case.
+#   Placeholder, in two parts: (a) the credit of a skipped visit is the REFUND policy's
+#   CUSTOMER_CANCELLATION rule (a skip treated as a cancellation, as main does for its fee), on the
+#   visit's uncredited invoice-line amount; (b) billing issues a credit note against the visit's
+#   invoice for `credit.amount`: on an unpaid invoice it reduces what is owed; on a paid one the
+#   amount is refunded to the original payment method through billing's refund path, which may need
+#   the maker-checker approval of Design §9.2 above a threshold, or the manual refund workflow of
+#   §10.7 for a method without automated refunds, so the money may not go back at once (staff
+#   confirming on a customer's behalf should say so); service credit is not offered here. Open for
+#   the owner, with D7: whether the customer may choose; how fast a refund goes out; and the rule
+#   combinations: a fee with a FULL or PERCENTAGE_OF_PAID credit (both are collected), and a fee
+#   with a NONE credit (the customer pays the whole visit AND the fee).
+#   OPEN-QUESTION (P1.N0-C, Q10): whether a fee must be paid before the change applies. Placeholder:
+#   no; the change applies at once and the fee invoice is due on billing's terms.
+# - The customer never sees what the provider is paid, nor whether the provider is compensated.
+#   `providerCompensated` is only in the staff view (AdminChangeRequest).
+#   OPEN-QUESTION (P1.N0-C, Q7): provider pay on a late reschedule or skip. The policy tier says
+#   whether the provider is owed their late-cancellation share (P0.22 `providerCompensated`,
+#   Design §7.5), and the pay book sets its amount (P0.24, D8). Whether it is still owed when the
+#   same provider takes the visit at its new time is not settled. Placeholder: owed whenever the
+#   tier says so, to the provider released from the visit, whatever happens at the new time.
+#
+# POLICY VALUES. OPEN-QUESTION (P1.N0-C, Q1): the policy windows, fees and refund rules are the
+# agreement's policy versions (P0.22), configured per market and service and decided with D7; this
+# contract fixes no window and no amount. The examples use ILLUSTRATIVE values only: free up to 24
+# hours before the visit, 10 per cent of the visit's price after that, not allowed once the visit
+# has started, and a credit of what was paid less the fee.
+# OPEN-QUESTION (P1.N0-C, Q3): limits on skips and pauses. Placeholder: no limit on how many visits
+# are skipped beyond what the policy charges; a pause is at most the maximum pause long, counted
+# with the applied pauses it touches (as on main), with no limit on how many pauses a plan has and
+# no minimum gap between them (PR #31 owner question 1).
+# OPEN-QUESTION (P1.N0-C, Q4): the maximum pause (Design §4.1: "a configurable maximum pause").
+# Placeholder: `maximumPauseDays` ILLUSTRATIVE 28, today the application setting
+# `home-service.scheduling.maximum-pause`, which must become market or service configuration
+# (Follow-ups: the any-market rule). Also open (PR #31 owner question 1): whether a pause costs what
+# skipping its visits would, and whether it removes locked visits (assigned, notified, invoiced or
+# inside the lock window). Placeholder: free, and locked visits are kept and listed in
+# `effects.keptOccurrences` with the reason, so the customer sees them before confirming and can
+# skip them one by one under the policy.
+# OPEN-QUESTION (P1.N0-C, Q9): what a new time must satisfy (PR #31 owner question 3: lead time,
+# business hours, not into a pause, not past the plan's end) and whether a rescheduled visit is
+# priced again (a holiday or time-of-day surcharge). Placeholder: main's checks (in the future, not
+# the visit's own start, not another visit's start or a planned one), the same price, and a holiday
+# only marked (`onPublicHoliday`).
+# OPEN-QUESTION (P1.N0-C, Q11): whether resuming early costs anything, and how visits that come
+# back inside a cycle already invoiced are billed. Placeholder: free, and they are billed by the
+# plan's billing schedule like any visit (P1.R1); the quote lists them in `effects.addedOccurrences`
+# with no amount.
+#
+# RE-ASSIGNMENT (Plan P1.N1: "re-assignment where the time changes"). An applied reschedule makes
+# the old visit RESCHEDULED and creates its replacement (main's `applyReschedule`); assignment
+# releases the old visit's providers and creates the staffing record of the new one (assignment.yaml,
+# OCCURRENCE CHANGES), where continuity ranks the same provider first, never as a guarantee
+# (assignment Q14). `effects.providerReleased` tells the customer this before they confirm.
+#
+# WHO (Design §6.9). A customer acts in the market of their token, on agreements where they are the
+# PAYER or the RECIPIENT (404 otherwise, as the agreement reads). Quotes and confirmations are the
+# payer's: a recipient who is not the payer is answered with 403
+# `urn:home-service:problem:payer-only` (main's `requirePayer`, PR #31 owner question 4; not
+# reachable until booking Q14), and sees change requests without their money (`withheld: [PRICE]`).
+# Staff act in the market named by `X-Market` (required: 400 without it), with:
+#   scheduling.view-change-requests     an agreement's change requests and one with its result
+#   scheduling.manage-change-requests   quote and confirm a change on the customer's behalf (with
+#                                       view-change-requests)
+# OPEN-QUESTION (P1.N0-C, Q12): which roles hold these permissions (identity seeds no roles; Design
+# §9.2 is illustrative). A manage permission never implies the view permission. A staff
+# confirmation carries a NOTE (why: what the customer said on the phone), kept as an erasable staff
+# note of the change request, never in its history or the AuditLog, which record only that a note
+# was given and its ID (booking's pattern, booking Q-A1b-4 for how long notes are kept). Every staff
+# confirmation is recorded in the AuditLog (`scheduling.change-request.requested-on-behalf`, with the
+# request ID, kind and outcome, never the note). The customer is told of every applied change
+# (communications, from `ChangeRequestStatusChanged`; Plan P1.R2: "the customer gets the
+# confirmation SMS").
+#
+# Configuration (ILLUSTRATIVE values, market configuration unless marked):
+#   changeQuoteValidityMinutes   15   how long a quote can be confirmed, never past
+#                                     `charge.resultChangesAt` (UX; owner to confirm)
+#   changeQuoteRetentionHours    24   expired and confirmed quotes are deleted after this
+#                                     (engineering setting)
+#   maximumPauseDays             28   Q4; today the application setting `maximum-pause`
+#   lockWindow                   48h  main's `lock-window` (PR #31): visits inside it are locked
+#
+# Problems. 409 `urn:home-service:problem:change-request-state-conflict`: the agreement, the visit
+# or the pause cannot take this change (the kind does not apply to the agreement, the agreement is
+# not active, the visit is no longer scheduled, an open request for the same target exists, the
+# pause is over); retrying does not help. 409 `change-quote-expired` and `change-quote-stale`
+# (above): ask for a new quote. 409 `concurrent-change` (shared): retry. 422: the input is not
+# acceptable (InvalidInputProblem with a pointer and a code per problem). Every refusal of a staff
+# permission is the same generic 403.
 openapi: 3.1.1
 info:
   title: home-service scheduling module
@@ -135,6 +377,509 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/agreements/{agreementId}/change-options:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: getMyAgreementChangeOptions
+      x-implementation: planned
+      tags: [scheduling]
+      summary: What the customer can change on an order or plan now
+      description: >-
+        Which self-service changes the agreement takes now (reschedule, skip, pause, resume) and why
+        not when one is unavailable, the maximum pause, the pauses a resume can end, the policy
+        versions that set fees and credits (Design §5.6), and how long a quote can be confirmed. It
+        lets the client offer only what is possible; the exact fee, credit and effects of one change
+        come from `createMyChangeQuote`. Whether one visit can be changed is in the quote, not here.
+        Another customer's agreement is answered with 404. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The changes the agreement takes now.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgreementChangeOptions'
+              examples:
+                activePlan:
+                  $ref: '#/components/examples/AgreementChangeOptionsActivePlan'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/agreements/{agreementId}/change-quotes:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    post:
+      operationId: createMyChangeQuote
+      x-implementation: planned
+      tags: [scheduling]
+      summary: See what a reschedule, skip, pause or resume would cost, before confirming it
+      description: >-
+        Evaluates the change with the agreement's policy versions, now, and answers the policy
+        result and its effects (file section CHANGE REQUESTS, "Quote, then confirm"). A change the
+        policy allows is stored as a quote (201, with `id` and `expiresAt`) for
+        `confirmMyChangeQuote`; one it does not allow now is answered 200 with `outcome:
+        NOT_ALLOWED`, without an ID, and nothing is stored. Nothing about the agreement or its
+        visits changes. RESCHEDULE and SKIP name a visit of this agreement (`occurrenceId`; one of
+        another agreement, or none, is 422 `unknown_occurrence`); a reschedule keeps the visit's
+        length and gives the new local date and start time at the service location (`timeZone`).
+        PAUSE gives whole local dates, both inclusive, at most `maximumPauseDays` long with the
+        applied pauses it touches (Q3, Q4). RESUME names an applied pause of this agreement and the
+        local date its visits come back from. 409 `change-request-state-conflict` when the change is
+        not possible at all (the kind does not apply to the agreement, a pause of an agreement that
+        is not ACTIVE, a visit that is no longer SCHEDULED or PROVIDER_CONFIRMED, an open request for
+        the same target, a pause that is over). 422 for input that is not acceptable, with one
+        code per problem: `unknown_occurrence`, `unknown_pause`, `in_the_past`, `same_time`,
+        `slot_taken` (another visit of the plan starts then, or the schedule plans one),
+        `ends_before_start`, `pause_too_long`, `pause_overlaps`, `resume_outside_pause`. Only the
+        agreement's payer (403 `payer-only` otherwise). Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeQuoteInput'
+            examples:
+              reschedule:
+                $ref: '#/components/examples/RescheduleQuoteInputExample'
+              skip:
+                $ref: '#/components/examples/SkipQuoteInputExample'
+              pause:
+                $ref: '#/components/examples/PauseQuoteInputExample'
+              resume:
+                $ref: '#/components/examples/ResumeQuoteInputExample'
+      responses:
+        '201':
+          description: The policy allows the change; the quote, to show and then confirm.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeQuote'
+              examples:
+                rescheduleWithFee:
+                  $ref: '#/components/examples/ChangeQuoteRescheduleFee'
+                skipInvoicedVisit:
+                  $ref: '#/components/examples/ChangeQuoteSkipCredit'
+                pauseKeepsLockedVisit:
+                  $ref: '#/components/examples/ChangeQuotePause'
+                resumeEarly:
+                  $ref: '#/components/examples/ChangeQuoteResume'
+        '200':
+          description: The policy does not allow the change now; nothing was stored.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeQuote'
+              examples:
+                skipNotAllowed:
+                  $ref: '#/components/examples/ChangeQuoteSkipNotAllowed'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ChangeRequestConflict'
+        '422':
+          $ref: '#/components/responses/ChangeRequestInvalidInput'
+  /api/v1/change-quotes/{quoteId}/confirmation:
+    parameters:
+      - $ref: '#/components/parameters/QuoteId'
+    post:
+      operationId: confirmMyChangeQuote
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Confirm a quoted change
+      description: >-
+        Records the change request with the quote's result, if the result is still exactly the one
+        quoted (file section CHANGE REQUESTS, CONCURRENCY: under a lock on the agreement, so changes of
+        one agreement never race): at or after `expiresAt`, 409 `change-quote-expired`;
+        a different result now, 409 `change-quote-stale`; a change no longer possible, 409
+        `change-request-state-conflict`. In each case nothing is recorded and the client asks for a
+        new quote. Under the Q8 placeholder the request is approved by the system and applied in
+        the same transaction, so it is answered with status APPLIED: a skipped visit is SKIPPED, a
+        rescheduled visit is RESCHEDULED and `replacementOccurrenceId` names its replacement, a
+        pause or resume is in force from its date. Billing then raises the fee and the credit
+        (MONEY), assignment staffs a rescheduled visit again, and the customer is told. A quote is
+        confirmed at most once: confirming it again answers 200 with the same change request, even
+        after `expiresAt`, so no `Idempotency-Key` is needed; a confirmation that failed (any 409)
+        leaves the quote confirmable until it expires. A quote of another customer, or one made by staff, is answered
+        with 404. Only the agreement's payer (403 `payer-only`). No request body.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '201':
+          description: The change request, recorded with the quoted result (applied, under Q8).
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerChangeRequest'
+              examples:
+                rescheduleApplied:
+                  $ref: '#/components/examples/CustomerChangeRequestRescheduleApplied'
+        '200':
+          description: The quote was already confirmed; the same change request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerChangeRequest'
+              examples:
+                rescheduleApplied:
+                  $ref: '#/components/examples/CustomerChangeRequestRescheduleApplied'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ChangeRequestConflict'
+  /api/v1/agreements/{agreementId}/change-requests:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: listMyChangeRequests
+      x-implementation: planned
+      tags: [scheduling]
+      summary: List the change requests of an order or plan
+      description: >-
+        The agreement's change requests of every kind (extensions and scope changes too), newest
+        first, optionally only some statuses, with the result each was recorded with. A recipient
+        who is not the payer gets them without fees and credits (`withheld: [PRICE]`). Another
+        customer's agreement is answered with 404. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/ChangeRequestStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the agreement's change requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerChangeRequestPage'
+              examples:
+                page:
+                  $ref: '#/components/examples/CustomerChangeRequestPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/change-requests/{changeRequestId}:
+    parameters:
+      - $ref: '#/components/parameters/ChangeRequestId'
+    get:
+      operationId: getMyChangeRequest
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Get one change request of the customer's order or plan
+      description: >-
+        The change request with its status and the result it was recorded with. One of an agreement
+        where the caller is neither payer nor recipient is answered with 404. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The change request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerChangeRequest'
+              examples:
+                rescheduleApplied:
+                  $ref: '#/components/examples/CustomerChangeRequestRescheduleApplied'
+                skipApplied:
+                  $ref: '#/components/examples/CustomerChangeRequestSkipApplied'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/agreements/{agreementId}/change-requests:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: listAdminChangeRequests
+      x-implementation: planned
+      tags: [scheduling]
+      summary: List an agreement's change requests (staff)
+      description: >-
+        Every change request of the agreement, newest first, optionally only some statuses, with
+        who asked, through which channel and the stored result, `providerCompensated` included.
+        Staff: `scheduling.view-change-requests` in the market named by `X-Market` (400 without the
+        header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/ChangeRequestStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the agreement's change requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminChangeRequestPage'
+              examples:
+                page:
+                  $ref: '#/components/examples/AdminChangeRequestPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/change-requests/{changeRequestId}:
+    parameters:
+      - $ref: '#/components/parameters/ChangeRequestId'
+    get:
+      operationId: getAdminChangeRequest
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Get one change request (staff)
+      description: >-
+        The change request with who asked, the channel, the stored result and whether a staff note
+        was given (never its text). Its status history is the agreement's timeline (Design §8.5).
+        Staff: `scheduling.view-change-requests` in the market named by `X-Market` (400 without the
+        header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The change request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminChangeRequest'
+              examples:
+                skipOnBehalf:
+                  $ref: '#/components/examples/AdminChangeRequestSkipOnBehalf'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/agreements/{agreementId}/change-quotes:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    post:
+      operationId: createAdminChangeQuote
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Quote a change the customer asked for by phone (staff)
+      description: >-
+        The same evaluation, answers and problems as `createMyChangeQuote`, for a customer who
+        called (Design §6.2: staff log the call and record it in Admin; Plan P1.R1: ops-recorded
+        change requests), so the operator can read the exact result to the customer before
+        confirming. The quote can be confirmed only by the staff user who made it. A phone call
+        never changes the policy: staff get the customer's result, not a better or worse one.
+        Staff: `scheduling.manage-change-requests` and `scheduling.view-change-requests` in the
+        market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeQuoteInput'
+            examples:
+              skip:
+                $ref: '#/components/examples/SkipQuoteInputExample'
+      responses:
+        '201':
+          description: The policy allows the change; the quote.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeQuote'
+              examples:
+                skipInvoicedVisit:
+                  $ref: '#/components/examples/ChangeQuoteSkipCredit'
+        '200':
+          description: The policy does not allow the change now; nothing was stored.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangeQuote'
+              examples:
+                skipNotAllowed:
+                  $ref: '#/components/examples/ChangeQuoteSkipNotAllowed'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ChangeRequestConflict'
+        '422':
+          $ref: '#/components/responses/ChangeRequestInvalidInput'
+  /api/v1/admin/change-quotes/{quoteId}/confirmation:
+    parameters:
+      - $ref: '#/components/parameters/QuoteId'
+    post:
+      operationId: confirmAdminChangeQuote
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Confirm a quoted change on the customer's behalf (staff)
+      description: >-
+        As `confirmMyChangeQuote`, with the staff user as the requester and approver (Q8), the
+        channel `admin`, and a `note` of why (what the customer said), kept as an erasable staff
+        note of the change request, never in its history or the AuditLog. The confirmation is
+        recorded in the AuditLog (`scheduling.change-request.requested-on-behalf`: the request ID,
+        kind and outcome, and only that a note was given). Confirming the same quote again answers
+        200 with the same change request (the second note is not kept). A quote made by someone
+        else is answered with 404. A note that is only spaces or has a NUL character (U+0000) is
+        422 `invalid` at `/note`.
+        OPEN-QUESTION (P1.A1b, Q-A1b-1, https://github.com/zekariass/home-service/issues/72): how
+        staff confirm that the caller is the customer is not designed; as booking's on-behalf
+        operations. Staff: `scheduling.manage-change-requests` and
+        `scheduling.view-change-requests` in the market named by `X-Market` (400 without the
+        header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminChangeConfirmationInput'
+            example:
+              note: The customer called to skip this visit; they are away that day.
+      responses:
+        '201':
+          description: The change request, recorded with the quoted result (applied, under Q8).
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminChangeRequest'
+              examples:
+                skipOnBehalf:
+                  $ref: '#/components/examples/AdminChangeRequestSkipOnBehalf'
+        '200':
+          description: The quote was already confirmed; the same change request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminChangeRequest'
+              examples:
+                skipOnBehalf:
+                  $ref: '#/components/examples/AdminChangeRequestSkipOnBehalf'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ChangeRequestConflict'
+        '422':
+          $ref: '#/components/responses/ChangeRequestInvalidInput'
 components:
   parameters:
     AgreementId:
@@ -157,6 +902,33 @@ components:
         uniqueItems: true
         items:
           $ref: '#/components/schemas/SchedulingAgreementStatus'
+    QuoteId:
+      name: quoteId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ChangeRequestId:
+      name: changeRequestId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ChangeRequestStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only change requests in one of these statuses.
+      schema:
+        type: array
+        maxItems: 5
+        uniqueItems: true
+        items:
+          $ref: '#/components/schemas/ChangeRequestStatus'
   schemas:
     SchedulingAgreementKind:
       type: string
@@ -311,6 +1083,760 @@ components:
           uniqueItems: true
           items:
             $ref: '#/components/schemas/AgreementWithheldSection'
+    ChangeRequestKind:
+      type: string
+      description: >-
+        What a change request asks for (Design §4.3), scheduling's ChangeRequestKind with RESUME
+        added (Follow-ups). RESCHEDULE, SKIP, PAUSE and RESUME are the self-service kinds of this
+        contract; EXTENSION (overtime, Design §6.6), SCOPE_CHANGE and REPLACEMENT (placements) are
+        other workflows' and appear here only in the reads.
+      enum: [RESCHEDULE, SKIP, PAUSE, RESUME, EXTENSION, SCOPE_CHANGE, REPLACEMENT]
+    SelfServiceChangeKind:
+      type: string
+      description: >-
+        The kinds a customer (or staff on their behalf) can quote and confirm. RESCHEDULE: one-time
+        orders and plans; SKIP, PAUSE and RESUME: plans (as main's ChangeRequestKind).
+      enum: [RESCHEDULE, SKIP, PAUSE, RESUME]
+    ChangeRequestStatus:
+      type: string
+      description: >-
+        Where the change request is in its own lifecycle (Design §8.5), scheduling's
+        ChangeRequestStatus. APPLIED: the change was made. REQUESTED: waiting for a decision (Q8).
+      enum: [REQUESTED, APPROVED, DECLINED, EXPIRED, APPLIED]
+    ChangeRequestActorType:
+      type: string
+      description: >-
+        Who asked. The customer sees only the type: CUSTOMER for themselves, STAFF for operations
+        on their behalf, PROVIDER for an extension.
+      enum: [CUSTOMER, STAFF, PROVIDER, SYSTEM]
+    ChangeQuoteOutcome:
+      type: string
+      description: >-
+        The policy's answer, scheduling's ChargeOutcome: FREE, FEE (`charge.fee`, which a percentage
+        can round to zero) or NOT_ALLOWED (the policy does not allow the change now).
+      enum: [FREE, FEE, NOT_ALLOWED]
+    RescheduleQuoteInput:
+      type: object
+      description: >-
+        Move one visit to a new local date and start time at the service location; it keeps its
+        length.
+      required: [kind, occurrenceId, newDate, newStartTime]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [RESCHEDULE]
+        occurrenceId:
+          type: string
+          format: uuid
+        newDate:
+          type: string
+          format: date
+        newStartTime:
+          $ref: './booking.yaml#/components/schemas/TimeOfDay'
+    SkipQuoteInput:
+      type: object
+      description: Skip one visit of a plan.
+      required: [kind, occurrenceId]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [SKIP]
+        occurrenceId:
+          type: string
+          format: uuid
+    PauseQuoteInput:
+      type: object
+      description: Pause a plan from `startsOn` to `endsOn`, local dates, both inclusive.
+      required: [kind, startsOn, endsOn]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [PAUSE]
+        startsOn:
+          type: string
+          format: date
+        endsOn:
+          type: string
+          format: date
+    ResumeQuoteInput:
+      type: object
+      description: >-
+        End an applied pause early: from `resumesOn`, a local date from today until the pause's last
+        day, the visits this pause skipped get their slots back and are generated again (file
+        header, RESUME), and the pause's effective end becomes the day before `resumesOn`.
+        `resumesOn` on or before the pause's first day cancels a pause that has not started.
+      required: [kind, pauseRequestId, resumesOn]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [RESUME]
+        pauseRequestId:
+          type: string
+          format: uuid
+          description: The applied PAUSE change request (`AgreementChangeOptions.pauses`).
+        resumesOn:
+          type: string
+          format: date
+    ChangeQuoteInput:
+      description: The change to quote, one shape per kind.
+      oneOf:
+        - $ref: '#/components/schemas/RescheduleQuoteInput'
+        - $ref: '#/components/schemas/SkipQuoteInput'
+        - $ref: '#/components/schemas/PauseQuoteInput'
+        - $ref: '#/components/schemas/ResumeQuoteInput'
+      discriminator:
+        propertyName: kind
+        mapping:
+          RESCHEDULE: '#/components/schemas/RescheduleQuoteInput'
+          SKIP: '#/components/schemas/SkipQuoteInput'
+          PAUSE: '#/components/schemas/PauseQuoteInput'
+          RESUME: '#/components/schemas/ResumeQuoteInput'
+    FeeSettlement:
+      type: string
+      description: >-
+        How a fee is collected (MONEY, Q2). INVOICED: an ADDITIONAL invoice for the fee.
+        NETTED_FROM_CREDIT: the credit is already the price less the fee (refund rule
+        PAID_MINUS_CHARGE), so no fee invoice is raised; a part of the fee larger than the
+        invoiced amount is still INVOICED (PR #27 O4, ILLUSTRATIVE).
+      enum: [INVOICED, NETTED_FROM_CREDIT]
+    ChangeCharge:
+      type: object
+      description: >-
+        What the change costs the customer under the agreement's policy (P0.22). For RESCHEDULE the
+        RESCHEDULING policy, for SKIP the CANCELLATION policy, both by the notice before the visit's
+        start; PAUSE and RESUME have no policy and are free (Q4, Q11). Calculated by the backend;
+        clients only display it.
+      additionalProperties: false
+      properties:
+        fee:
+          description: The fee, at the currency's precision; zero when FREE. Absent when NOT_ALLOWED.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        policy:
+          description: The policy version that set it. Absent for PAUSE and RESUME.
+          $ref: './booking.yaml#/components/schemas/PolicyVersionRef'
+        noticeMinutes:
+          type: integer
+          description: >-
+            Whole minutes from the evaluation to the visit's start, rounded down; negative once the
+            start has passed. RESCHEDULE and SKIP only.
+        tierMinNoticeMinutes:
+          type: integer
+          minimum: 0
+          description: >-
+            The shortest notice of the policy tier that applied, in minutes. Absent after the start
+            (the policy's after-start rule applied) and without a policy.
+        resultChangesAt:
+          type: string
+          format: date-time
+          description: >-
+            When this result would change: the end of the tier that applied, the visit's start, or,
+            if earlier, the moment a visit the change removes, and that is not locked yet, enters
+            the lock window. A quote expires then at the latest. Absent when nothing later changes
+            it.
+        feeSettlement:
+          description: Present exactly when the outcome is FEE.
+          $ref: '#/components/schemas/FeeSettlement'
+    SchedulingRefundRuleType:
+      type: string
+      description: >-
+        The refund policy's rule that set a credit (P0.22 RefundRuleType, copied; the refund case is
+        CUSTOMER_CANCELLATION, which does not allow PRO_RATA).
+      enum: [FULL, NONE, PERCENTAGE_OF_PAID, PAID_MINUS_CHARGE]
+    ChangeCredit:
+      type: object
+      description: >-
+        What is given back for a skipped visit that is already on an invoice: the refund policy's
+        CUSTOMER_CANCELLATION rule (Q2 placeholder) applied to `invoicedAmount`, with the fee as the
+        rule's charge. Billing issues it as a credit note against that invoice; on a paid invoice the
+        amount is refunded to the original payment method through billing's refund path, which may
+        need an approval first (Q2).
+      required: [amount, invoicedAmount, policy, rule]
+      additionalProperties: false
+      properties:
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        invoicedAmount:
+          description: >-
+            The basis: what the visit is still charged on its invoice (its invoice line's amount less
+            earlier credit notes on it), from billing through scheduling's SPI (file header, MONEY).
+            Never the agreed price, which a promotion or credit can make higher.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        policy:
+          $ref: './booking.yaml#/components/schemas/PolicyVersionRef'
+        rule:
+          $ref: '#/components/schemas/SchedulingRefundRuleType'
+    ChangedOccurrence:
+      type: object
+      description: A visit the change removes (skips, or leaves out of a pause).
+      required: [occurrenceId, startsAt, endsAt]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+    OccurrenceKeptReason:
+      type: string
+      description: >-
+        Why a visit inside a pause still happens (Q4 placeholder): it has a provider (ASSIGNED), the
+        customer has been told about it (CUSTOMER_NOTIFIED), it is on an invoice (INVOICED), it
+        starts inside the lock window (INSIDE_LOCK_WINDOW), or it has already moved on from
+        SCHEDULED (NOT_SCHEDULED). Scheduling's LockReason and lock window (Design §15.7).
+      enum: [ASSIGNED, CUSTOMER_NOTIFIED, INVOICED, INSIDE_LOCK_WINDOW, NOT_SCHEDULED]
+    KeptOccurrence:
+      type: object
+      description: A visit inside a pause that the pause does not remove, and why.
+      required: [occurrenceId, startsAt, endsAt, keptBecause]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        keptBecause:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/OccurrenceKeptReason'
+    AddedOccurrence:
+      type: object
+      description: >-
+        A visit the change creates: a rescheduled visit's replacement, or a visit that comes back
+        when a pause ends early. Its ID is given once it exists (`replacementOccurrenceId`, or the
+        agreement's visits).
+      required: [startsAt, endsAt, onPublicHoliday]
+      additionalProperties: false
+      properties:
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        onPublicHoliday:
+          type: boolean
+          description: The local date is a public holiday of the market (marked only, Q9).
+    AgreementStatusChange:
+      type: object
+      description: A status the agreement will take from a local date (PAUSED, then ACTIVE again).
+      required: [status, onDate]
+      additionalProperties: false
+      properties:
+        status:
+          $ref: '#/components/schemas/SchedulingAgreementStatus'
+        onDate:
+          type: string
+          format: date
+          description: The local date at the service location, from its start.
+    ChangeEffects:
+      type: object
+      description: >-
+        What the change does to the agreement and its visits, as the customer must see it before
+        confirming (Design §6.1 step 13). `addedOccurrences` of a RESUME are those inside the
+        generation horizon; later ones are generated as the horizon moves on (Design §15.7).
+      required: [removedOccurrences, keptOccurrences, addedOccurrences, agreementStatusChanges, providerReleased]
+      additionalProperties: false
+      properties:
+        removedOccurrences:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangedOccurrence'
+        keptOccurrences:
+          type: array
+          description: Visits inside a pause that still happen (Q4). Empty for the other kinds.
+          items:
+            $ref: '#/components/schemas/KeptOccurrence'
+        addedOccurrences:
+          type: array
+          items:
+            $ref: '#/components/schemas/AddedOccurrence'
+        agreementStatusChanges:
+          type: array
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/AgreementStatusChange'
+        providerReleased:
+          type: boolean
+          description: >-
+            RESCHEDULE: the visit has a provider, who is released from it; the visit at its new time
+            is staffed again, preferring the same provider but never guaranteeing them (assignment
+            Q14). False for the other kinds.
+    ChangeQuote:
+      type: object
+      description: >-
+        The policy result of a change and its effects, before it is confirmed (file section CHANGE
+        REQUESTS). `id` and `expiresAt` are present exactly when `outcome` is not NOT_ALLOWED: only
+        then is the quote stored and confirmable. Times are instants; local dates are at the
+        service location (`timeZone`). The fields of the change are those of its kind:
+        `occurrenceId` (RESCHEDULE, SKIP), `newStartsAt` and `newEndsAt` (RESCHEDULE),
+        `pauseStartsOn` and `pauseEndsOn` (PAUSE, and the pause a RESUME ends), `pauseRequestId` and
+        `resumesOn` (RESUME).
+      required: [agreementId, kind, outcome, evaluatedAt, timeZone, charge, effects]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/SelfServiceChangeKind'
+        outcome:
+          $ref: '#/components/schemas/ChangeQuoteOutcome'
+        evaluatedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: >-
+            Confirm before this instant: the earlier of `changeQuoteValidityMinutes` after
+            `evaluatedAt` and `charge.resultChangesAt`.
+        timeZone:
+          type: string
+          description: IANA time zone of the service location.
+          example: Africa/Addis_Ababa
+        occurrenceId:
+          type: string
+          format: uuid
+        occurrenceStartsAt:
+          type: string
+          format: date-time
+          description: The visit's current start (RESCHEDULE, SKIP).
+        occurrenceEndsAt:
+          type: string
+          format: date-time
+        newStartsAt:
+          type: string
+          format: date-time
+        newEndsAt:
+          type: string
+          format: date-time
+        pauseStartsOn:
+          type: string
+          format: date
+        pauseEndsOn:
+          type: string
+          format: date
+        pauseRequestId:
+          type: string
+          format: uuid
+        resumesOn:
+          type: string
+          format: date
+        charge:
+          $ref: '#/components/schemas/ChangeCharge'
+        credit:
+          $ref: '#/components/schemas/ChangeCredit'
+        effects:
+          $ref: '#/components/schemas/ChangeEffects'
+    ChangeRequestWithheldSection:
+      type: string
+      description: >-
+        `PRICE`: the outcome, the fee and the credit, left out for a recipient who is not the payer
+        (the outcome too, since FEE would tell that something was charged).
+      enum: [PRICE]
+    CustomerChangeRequest:
+      type: object
+      description: >-
+        A change request as the agreement's payer or recipient sees it: what was asked, by whom
+        (type only), its status, and the result it was recorded with (`outcome`, `charge`, `credit`,
+        `effects`, as quoted and kept on the change request; absent for kinds recorded without a
+        quote, such as an extension, whose price is fulfilment's). For a recipient who is not the
+        payer, `outcome`, `charge` and `credit` are left out (`withheld: [PRICE]`). The kind's fields are as in ChangeQuote, plus
+        `replacementOccurrenceId` (an applied RESCHEDULE) and `extensionMinutes` (EXTENSION).
+      required: [id, agreementId, kind, status, requestedBy, requestedAt, timeZone]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/ChangeRequestKind'
+        status:
+          $ref: '#/components/schemas/ChangeRequestStatus'
+        requestedBy:
+          $ref: '#/components/schemas/ChangeRequestActorType'
+        requestedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          description: When it was approved, declined or expired.
+        appliedAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+          description: IANA time zone of the service location.
+          example: Africa/Addis_Ababa
+        occurrenceId:
+          type: string
+          format: uuid
+        occurrenceStartsAt:
+          type: string
+          format: date-time
+        occurrenceEndsAt:
+          type: string
+          format: date-time
+        newStartsAt:
+          type: string
+          format: date-time
+        newEndsAt:
+          type: string
+          format: date-time
+        replacementOccurrenceId:
+          type: string
+          format: uuid
+          description: The visit an applied reschedule created.
+        pauseStartsOn:
+          type: string
+          format: date
+        pauseEndsOn:
+          type: string
+          format: date
+        pauseRequestId:
+          type: string
+          format: uuid
+        resumesOn:
+          type: string
+          format: date
+        extensionMinutes:
+          type: integer
+          minimum: 1
+        outcome:
+          $ref: '#/components/schemas/ChangeQuoteOutcome'
+        charge:
+          $ref: '#/components/schemas/ChangeCharge'
+        credit:
+          $ref: '#/components/schemas/ChangeCredit'
+        effects:
+          $ref: '#/components/schemas/ChangeEffects'
+        withheld:
+          type: array
+          description: Every section left out for the caller. Absent when nothing is withheld.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/ChangeRequestWithheldSection'
+    CustomerChangeRequestPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerChangeRequest'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    ChangeRequestRequester:
+      type: object
+      description: Who asked, and through which channel.
+      required: [actorType, source]
+      additionalProperties: false
+      properties:
+        actorType:
+          $ref: '#/components/schemas/ChangeRequestActorType'
+        actorId:
+          type: string
+          format: uuid
+          description: The customer's account, the staff user or the provider. Absent for SYSTEM.
+        source:
+          type: string
+          maxLength: 64
+          description: The channel, for example `customer-app`, `website` or `admin`.
+    AdminChangeRequest:
+      type: object
+      description: >-
+        A change request as staff see it: the customer's view (CustomerChangeRequest, never
+        withheld) plus who asked through which channel, whether the provider is owed their
+        late-cancellation share (Q7), the quote it was confirmed from, and whether a staff note was
+        given (its text is not returned; booking Q-A1b-4).
+      required: [id, agreementId, kind, status, requestedBy, requestedAt, timeZone, staffNoteRecorded]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/ChangeRequestKind'
+        status:
+          $ref: '#/components/schemas/ChangeRequestStatus'
+        requestedBy:
+          $ref: '#/components/schemas/ChangeRequestRequester'
+        requestedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        appliedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: When a REQUESTED change request expires unless decided.
+        quoteId:
+          type: string
+          format: uuid
+          description: The quote it was confirmed from. Absent for requests recorded without one.
+        timeZone:
+          type: string
+          description: IANA time zone of the service location.
+          example: Africa/Addis_Ababa
+        occurrenceId:
+          type: string
+          format: uuid
+        occurrenceStartsAt:
+          type: string
+          format: date-time
+        occurrenceEndsAt:
+          type: string
+          format: date-time
+        newStartsAt:
+          type: string
+          format: date-time
+        newEndsAt:
+          type: string
+          format: date-time
+        replacementOccurrenceId:
+          type: string
+          format: uuid
+        pauseStartsOn:
+          type: string
+          format: date
+        pauseEndsOn:
+          type: string
+          format: date
+        pauseRequestId:
+          type: string
+          format: uuid
+        resumesOn:
+          type: string
+          format: date
+        extensionMinutes:
+          type: integer
+          minimum: 1
+        outcome:
+          $ref: '#/components/schemas/ChangeQuoteOutcome'
+        charge:
+          $ref: '#/components/schemas/ChangeCharge'
+        credit:
+          $ref: '#/components/schemas/ChangeCredit'
+        effects:
+          $ref: '#/components/schemas/ChangeEffects'
+        providerCompensated:
+          type: boolean
+          description: >-
+            The policy tier owes the released provider their late-cancellation share (P0.22; its
+            amount is the pay book's, never shown here). RESCHEDULE and SKIP only. Never shown to
+            the customer.
+        staffNoteRecorded:
+          type: boolean
+          description: A staff note was given with it (an on-behalf confirmation).
+    AdminChangeRequestPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminChangeRequest'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminChangeConfirmationInput:
+      type: object
+      required: [note]
+      additionalProperties: false
+      properties:
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: >-
+            Why, for example what the customer said on the phone. Internal, never shown to the
+            customer. Kept as an erasable staff note of the change request, not in its history or
+            the AuditLog, which record only that a note was given. No contact or health details, no
+            ID numbers; keep it to what the change needs.
+    ChangeUnavailableReason:
+      type: string
+      description: >-
+        Why a kind is not available now. KIND_NOT_FOR_AGREEMENT: it does not apply to this kind of
+        agreement (a skip of a one-time order). AGREEMENT_NOT_OPEN: the agreement is completed or
+        cancelled. AGREEMENT_NOT_ACTIVE: a pause needs an ACTIVE agreement. NO_PAUSE_TO_RESUME: no
+        applied pause that has not ended. POLICY_NOT_CONFIGURED: the agreement holds no policy for
+        it. PAYER_ONLY: only the payer changes the agreement.
+      enum: [KIND_NOT_FOR_AGREEMENT, AGREEMENT_NOT_OPEN, AGREEMENT_NOT_ACTIVE, NO_PAUSE_TO_RESUME, POLICY_NOT_CONFIGURED, PAYER_ONLY]
+    ChangeKindOption:
+      type: object
+      required: [kind, available]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/SelfServiceChangeKind'
+        available:
+          type: boolean
+        unavailableReason:
+          $ref: '#/components/schemas/ChangeUnavailableReason'
+    AgreementPause:
+      type: object
+      description: >-
+        An applied pause that has not ended, which a RESUME can end or cancel. `endsOn` is its
+        effective end (the day before a RESUME's `resumesOn`, if one shortened it); a pause a RESUME
+        cancelled is not listed.
+      required: [changeRequestId, startsOn, endsOn]
+      additionalProperties: false
+      properties:
+        changeRequestId:
+          type: string
+          format: uuid
+        startsOn:
+          type: string
+          format: date
+        endsOn:
+          type: string
+          format: date
+    AgreementChangeOptions:
+      type: object
+      description: >-
+        The self-service changes the agreement takes now. `maximumPauseDays` is the longest pause,
+        counted with the applied pauses it touches (Q3, Q4); present for plans. `policies` are the
+        agreement's CANCELLATION, RESCHEDULING and REFUND policy versions, which set fees and
+        credits; the client shows their terms by resolving them (booking PolicyVersionRef). Quotes
+        can be confirmed for `quoteValidityMinutes` at most.
+      required: [agreementId, kinds, pauses, policies, quoteValidityMinutes]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        kinds:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/ChangeKindOption'
+        maximumPauseDays:
+          type: integer
+          minimum: 1
+        pauses:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgreementPause'
+        policies:
+          type: array
+          items:
+            $ref: './booking.yaml#/components/schemas/PolicyVersionRef'
+        quoteValidityMinutes:
+          type: integer
+          minimum: 1
+  responses:
+    ChangeRequestConflict:
+      description: >-
+        409, with one of four problem types. `urn:home-service:problem:change-request-state-conflict`:
+        the agreement, the visit or the pause cannot take this change now; retrying does not help.
+        `urn:home-service:problem:change-quote-expired`: the quote's `expiresAt` has passed.
+        `urn:home-service:problem:change-quote-stale`: the result now differs from the quote in a
+        compared field (file header, QUOTE, THEN CONFIRM: the outcome, fee, tier, `resultChangesAt`,
+        fee settlement, policies, credit, the change or its effects; not `evaluatedAt` or
+        `noticeMinutes`). For both, ask for a new quote and show it.
+        `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): another
+        request changed the same record at the same time; retry.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/ChangeRequestStateConflictProblem'
+            quoteExpired:
+              $ref: '#/components/examples/ChangeQuoteExpiredProblem'
+            quoteStale:
+              $ref: '#/components/examples/ChangeQuoteStaleProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+    ChangeRequestForbidden:
+      description: >-
+        403: a staff or provider token, an X-Market naming another market, or problem type
+        `urn:home-service:problem:payer-only`: only the agreement's payer changes it (a recipient
+        who is not the payer; not reachable until booking Q14).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            type: urn:home-service:problem:payer-only
+            title: Only the payer can change this
+            status: 403
+            detail: Only the person who pays for this plan can change it.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    ChangeRequestInvalidInput:
+      description: >-
+        422: well-formed but not acceptable, with a pointer and a code per problem (booking's
+        InvalidInputProblem), for example `in_the_past`, `slot_taken`, `pause_too_long` or, for a
+        staff note, `invalid`.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+          examples:
+            pauseTooLong:
+              summary: A pause longer than the maximum
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The change is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /endsOn
+                    code: pause_too_long
+            slotTaken:
+              summary: Another visit of the plan starts at the new time
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The change is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /newStartTime
+                    code: slot_taken
   examples:
     CustomerAgreementPageExample:
       summary: An active weekly plan and a completed deep clean (illustrative)
@@ -407,3 +1933,505 @@ components:
         createdAt: '2027-01-08T10:00:00Z'
         statusChangedAt: '2027-01-08T10:20:00Z'
         withheld: [PRICE, OFFER]
+    AgreementChangeOptionsActivePlan:
+      summary: An active weekly plan with no pause (illustrative policy versions)
+      value:
+        agreementId: 0195c0de-0000-7000-8000-000000000201
+        kinds:
+          - kind: RESCHEDULE
+            available: true
+          - kind: SKIP
+            available: true
+          - kind: PAUSE
+            available: true
+          - kind: RESUME
+            available: false
+            unavailableReason: NO_PAUSE_TO_RESUME
+        maximumPauseDays: 28
+        pauses: []
+        policies:
+          - kind: CANCELLATION
+            key: house-cleaning.standard
+            version: 1
+          - kind: RESCHEDULING
+            key: house-cleaning.standard
+            version: 1
+          - kind: REFUND
+            key: house-cleaning.standard
+            version: 1
+        quoteValidityMinutes: 15
+    RescheduleQuoteInputExample:
+      summary: Move Monday's visit to Tuesday at the same time
+      value:
+        kind: RESCHEDULE
+        occurrenceId: 0195c0de-0000-7000-8000-000000000301
+        newDate: '2027-01-12'
+        newStartTime: '08:00'
+    SkipQuoteInputExample:
+      summary: Skip Wednesday's visit
+      value:
+        kind: SKIP
+        occurrenceId: 0195c0de-0000-7000-8000-000000000303
+    PauseQuoteInputExample:
+      summary: Pause the plan for two weeks
+      value:
+        kind: PAUSE
+        startsOn: '2027-01-18'
+        endsOn: '2027-01-31'
+    ResumeQuoteInputExample:
+      summary: End a pause two weeks early
+      value:
+        kind: RESUME
+        pauseRequestId: 0195c0de-0000-7000-8000-000000000605
+        resumesOn: '2027-02-01'
+    ChangeQuoteRescheduleFee:
+      summary: A reschedule 21 hours before the visit, with a fee (ILLUSTRATIVE policy, 10 per cent inside 24 hours)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000501
+        agreementId: 0195c0de-0000-7000-8000-000000000201
+        kind: RESCHEDULE
+        outcome: FEE
+        evaluatedAt: '2027-01-10T08:00:00Z'
+        expiresAt: '2027-01-10T08:15:00Z'
+        timeZone: Africa/Addis_Ababa
+        occurrenceId: 0195c0de-0000-7000-8000-000000000301
+        occurrenceStartsAt: '2027-01-11T05:00:00Z'
+        occurrenceEndsAt: '2027-01-11T09:00:00Z'
+        newStartsAt: '2027-01-12T05:00:00Z'
+        newEndsAt: '2027-01-12T09:00:00Z'
+        charge:
+          fee:
+            amount: '69.75'
+            currency: ETB
+          policy:
+            kind: RESCHEDULING
+            key: house-cleaning.standard
+            version: 1
+          noticeMinutes: 1260
+          tierMinNoticeMinutes: 0
+          resultChangesAt: '2027-01-11T05:00:00Z'
+          feeSettlement: INVOICED
+        effects:
+          removedOccurrences:
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000301
+              startsAt: '2027-01-11T05:00:00Z'
+              endsAt: '2027-01-11T09:00:00Z'
+          keptOccurrences: []
+          addedOccurrences:
+            - startsAt: '2027-01-12T05:00:00Z'
+              endsAt: '2027-01-12T09:00:00Z'
+              onPublicHoliday: false
+          agreementStatusChanges: []
+          providerReleased: true
+    ChangeQuoteSkipCredit:
+      summary: A free skip, more than 24 hours ahead, of a visit already invoiced at a promotional price (ILLUSTRATIVE policy)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000502
+        agreementId: 0195c0de-0000-7000-8000-000000000201
+        kind: SKIP
+        outcome: FREE
+        evaluatedAt: '2027-01-10T08:00:00Z'
+        expiresAt: '2027-01-10T08:15:00Z'
+        timeZone: Africa/Addis_Ababa
+        occurrenceId: 0195c0de-0000-7000-8000-000000000303
+        occurrenceStartsAt: '2027-01-13T05:00:00Z'
+        occurrenceEndsAt: '2027-01-13T09:00:00Z'
+        charge:
+          fee:
+            amount: '0.00'
+            currency: ETB
+          policy:
+            kind: CANCELLATION
+            key: house-cleaning.standard
+            version: 1
+          noticeMinutes: 4140
+          tierMinNoticeMinutes: 1440
+          resultChangesAt: '2027-01-12T05:00:00Z'
+        credit:
+          amount:
+            amount: '627.75'
+            currency: ETB
+          invoicedAmount:
+            amount: '627.75'
+            currency: ETB
+          policy:
+            kind: REFUND
+            key: house-cleaning.standard
+            version: 1
+          rule: PAID_MINUS_CHARGE
+        effects:
+          removedOccurrences:
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000303
+              startsAt: '2027-01-13T05:00:00Z'
+              endsAt: '2027-01-13T09:00:00Z'
+          keptOccurrences: []
+          addedOccurrences: []
+          agreementStatusChanges: []
+          providerReleased: false
+    ChangeQuoteSkipNotAllowed:
+      summary: A skip after the visit's start, which the ILLUSTRATIVE policy does not allow; nothing stored
+      value:
+        agreementId: 0195c0de-0000-7000-8000-000000000201
+        kind: SKIP
+        outcome: NOT_ALLOWED
+        evaluatedAt: '2027-01-11T05:30:00Z'
+        timeZone: Africa/Addis_Ababa
+        occurrenceId: 0195c0de-0000-7000-8000-000000000301
+        occurrenceStartsAt: '2027-01-11T05:00:00Z'
+        occurrenceEndsAt: '2027-01-11T09:00:00Z'
+        charge:
+          policy:
+            kind: CANCELLATION
+            key: house-cleaning.standard
+            version: 1
+          noticeMinutes: -30
+        effects:
+          removedOccurrences: []
+          keptOccurrences: []
+          addedOccurrences: []
+          agreementStatusChanges: []
+          providerReleased: false
+    ChangeQuotePause:
+      summary: A two-week pause; the first visit is assigned and invoiced, so it is kept (Q4 placeholder)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000504
+        agreementId: 0195c0de-0000-7000-8000-000000000201
+        kind: PAUSE
+        outcome: FREE
+        evaluatedAt: '2027-01-10T08:00:00Z'
+        expiresAt: '2027-01-10T08:15:00Z'
+        timeZone: Africa/Addis_Ababa
+        pauseStartsOn: '2027-01-18'
+        pauseEndsOn: '2027-01-31'
+        charge:
+          fee:
+            amount: '0.00'
+            currency: ETB
+          resultChangesAt: '2027-01-18T05:00:00Z'
+        effects:
+          removedOccurrences:
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000306
+              startsAt: '2027-01-20T05:00:00Z'
+              endsAt: '2027-01-20T09:00:00Z'
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000307
+              startsAt: '2027-01-22T05:00:00Z'
+              endsAt: '2027-01-22T09:00:00Z'
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000308
+              startsAt: '2027-01-25T05:00:00Z'
+              endsAt: '2027-01-25T09:00:00Z'
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000309
+              startsAt: '2027-01-27T05:00:00Z'
+              endsAt: '2027-01-27T09:00:00Z'
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000310
+              startsAt: '2027-01-29T05:00:00Z'
+              endsAt: '2027-01-29T09:00:00Z'
+          keptOccurrences:
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000305
+              startsAt: '2027-01-18T05:00:00Z'
+              endsAt: '2027-01-18T09:00:00Z'
+              keptBecause: [ASSIGNED, INVOICED]
+          addedOccurrences: []
+          agreementStatusChanges:
+            - status: PAUSED
+              onDate: '2027-01-18'
+            - status: ACTIVE
+              onDate: '2027-02-01'
+          providerReleased: false
+    ChangeQuoteResume:
+      summary: Ending a four-week pause two weeks early, on a plan in another market (illustrative, currency without decimals)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000505
+        agreementId: 0195c0de-0000-7000-8000-000000000205
+        kind: RESUME
+        outcome: FREE
+        evaluatedAt: '2027-01-25T07:00:00Z'
+        expiresAt: '2027-01-25T07:15:00Z'
+        timeZone: Africa/Kampala
+        pauseStartsOn: '2027-01-18'
+        pauseEndsOn: '2027-02-14'
+        pauseRequestId: 0195c0de-0000-7000-8000-000000000605
+        resumesOn: '2027-02-01'
+        charge:
+          fee:
+            amount: '0'
+            currency: UGX
+        effects:
+          removedOccurrences: []
+          keptOccurrences: []
+          addedOccurrences:
+            - startsAt: '2027-02-02T06:00:00Z'
+              endsAt: '2027-02-02T09:00:00Z'
+              onPublicHoliday: false
+            - startsAt: '2027-02-09T06:00:00Z'
+              endsAt: '2027-02-09T09:00:00Z'
+              onPublicHoliday: false
+          agreementStatusChanges:
+            - status: ACTIVE
+              onDate: '2027-02-01'
+          providerReleased: false
+    CustomerChangeRequestRescheduleApplied:
+      summary: The confirmed reschedule, applied at once (Q8 placeholder; illustrative fee)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000601
+        agreementId: 0195c0de-0000-7000-8000-000000000201
+        kind: RESCHEDULE
+        status: APPLIED
+        requestedBy: CUSTOMER
+        requestedAt: '2027-01-10T08:05:00Z'
+        decidedAt: '2027-01-10T08:05:00Z'
+        appliedAt: '2027-01-10T08:05:00Z'
+        timeZone: Africa/Addis_Ababa
+        occurrenceId: 0195c0de-0000-7000-8000-000000000301
+        occurrenceStartsAt: '2027-01-11T05:00:00Z'
+        occurrenceEndsAt: '2027-01-11T09:00:00Z'
+        newStartsAt: '2027-01-12T05:00:00Z'
+        newEndsAt: '2027-01-12T09:00:00Z'
+        replacementOccurrenceId: 0195c0de-0000-7000-8000-000000000311
+        outcome: FEE
+        charge:
+          fee:
+            amount: '69.75'
+            currency: ETB
+          policy:
+            kind: RESCHEDULING
+            key: house-cleaning.standard
+            version: 1
+          noticeMinutes: 1260
+          tierMinNoticeMinutes: 0
+          resultChangesAt: '2027-01-11T05:00:00Z'
+          feeSettlement: INVOICED
+        effects:
+          removedOccurrences:
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000301
+              startsAt: '2027-01-11T05:00:00Z'
+              endsAt: '2027-01-11T09:00:00Z'
+          keptOccurrences: []
+          addedOccurrences:
+            - startsAt: '2027-01-12T05:00:00Z'
+              endsAt: '2027-01-12T09:00:00Z'
+              onPublicHoliday: false
+          agreementStatusChanges: []
+          providerReleased: true
+    CustomerChangeRequestSkipApplied:
+      summary: A confirmed free skip of an invoiced visit, credited (illustrative)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000602
+        agreementId: 0195c0de-0000-7000-8000-000000000201
+        kind: SKIP
+        status: APPLIED
+        requestedBy: CUSTOMER
+        requestedAt: '2027-01-10T08:06:00Z'
+        decidedAt: '2027-01-10T08:06:00Z'
+        appliedAt: '2027-01-10T08:06:00Z'
+        timeZone: Africa/Addis_Ababa
+        occurrenceId: 0195c0de-0000-7000-8000-000000000303
+        occurrenceStartsAt: '2027-01-13T05:00:00Z'
+        occurrenceEndsAt: '2027-01-13T09:00:00Z'
+        outcome: FREE
+        charge:
+          fee:
+            amount: '0.00'
+            currency: ETB
+          policy:
+            kind: CANCELLATION
+            key: house-cleaning.standard
+            version: 1
+          noticeMinutes: 4140
+          tierMinNoticeMinutes: 1440
+          resultChangesAt: '2027-01-12T05:00:00Z'
+        credit:
+          amount:
+            amount: '627.75'
+            currency: ETB
+          invoicedAmount:
+            amount: '627.75'
+            currency: ETB
+          policy:
+            kind: REFUND
+            key: house-cleaning.standard
+            version: 1
+          rule: PAID_MINUS_CHARGE
+        effects:
+          removedOccurrences:
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000303
+              startsAt: '2027-01-13T05:00:00Z'
+              endsAt: '2027-01-13T09:00:00Z'
+          keptOccurrences: []
+          addedOccurrences: []
+          agreementStatusChanges: []
+          providerReleased: false
+    CustomerChangeRequestPageExample:
+      summary: A plan's change requests, newest first (illustrative)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-000000000602
+            agreementId: 0195c0de-0000-7000-8000-000000000201
+            kind: SKIP
+            status: APPLIED
+            requestedBy: CUSTOMER
+            requestedAt: '2027-01-10T08:06:00Z'
+            decidedAt: '2027-01-10T08:06:00Z'
+            appliedAt: '2027-01-10T08:06:00Z'
+            timeZone: Africa/Addis_Ababa
+            occurrenceId: 0195c0de-0000-7000-8000-000000000303
+            occurrenceStartsAt: '2027-01-13T05:00:00Z'
+            occurrenceEndsAt: '2027-01-13T09:00:00Z'
+            outcome: FREE
+            charge:
+              fee:
+                amount: '0.00'
+                currency: ETB
+              policy:
+                kind: CANCELLATION
+                key: house-cleaning.standard
+                version: 1
+            credit:
+              amount:
+                amount: '627.75'
+                currency: ETB
+              invoicedAmount:
+                amount: '627.75'
+                currency: ETB
+              policy:
+                kind: REFUND
+                key: house-cleaning.standard
+                version: 1
+              rule: PAID_MINUS_CHARGE
+          - id: 0195c0de-0000-7000-8000-000000000601
+            agreementId: 0195c0de-0000-7000-8000-000000000201
+            kind: RESCHEDULE
+            status: APPLIED
+            requestedBy: CUSTOMER
+            requestedAt: '2027-01-10T08:05:00Z'
+            decidedAt: '2027-01-10T08:05:00Z'
+            appliedAt: '2027-01-10T08:05:00Z'
+            timeZone: Africa/Addis_Ababa
+            occurrenceId: 0195c0de-0000-7000-8000-000000000301
+            newStartsAt: '2027-01-12T05:00:00Z'
+            newEndsAt: '2027-01-12T09:00:00Z'
+            replacementOccurrenceId: 0195c0de-0000-7000-8000-000000000311
+            outcome: FEE
+            charge:
+              fee:
+                amount: '69.75'
+                currency: ETB
+              policy:
+                kind: RESCHEDULING
+                key: house-cleaning.standard
+                version: 1
+              feeSettlement: INVOICED
+    AdminChangeRequestSkipOnBehalf:
+      summary: A skip an operator recorded for a customer who called (illustrative)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000603
+        agreementId: 0195c0de-0000-7000-8000-000000000201
+        kind: SKIP
+        status: APPLIED
+        requestedBy:
+          actorType: STAFF
+          actorId: 0195c0de-0000-7000-8000-000000000901
+          source: admin
+        requestedAt: '2027-01-12T07:00:00Z'
+        decidedAt: '2027-01-12T07:00:00Z'
+        appliedAt: '2027-01-12T07:00:00Z'
+        quoteId: 0195c0de-0000-7000-8000-000000000503
+        timeZone: Africa/Addis_Ababa
+        occurrenceId: 0195c0de-0000-7000-8000-000000000304
+        occurrenceStartsAt: '2027-01-15T05:00:00Z'
+        occurrenceEndsAt: '2027-01-15T09:00:00Z'
+        outcome: FREE
+        charge:
+          fee:
+            amount: '0.00'
+            currency: ETB
+          policy:
+            kind: CANCELLATION
+            key: house-cleaning.standard
+            version: 1
+          noticeMinutes: 4200
+          tierMinNoticeMinutes: 1440
+          resultChangesAt: '2027-01-14T05:00:00Z'
+        credit:
+          amount:
+            amount: '697.50'
+            currency: ETB
+          invoicedAmount:
+            amount: '697.50'
+            currency: ETB
+          policy:
+            kind: REFUND
+            key: house-cleaning.standard
+            version: 1
+          rule: PAID_MINUS_CHARGE
+        effects:
+          removedOccurrences:
+            - occurrenceId: 0195c0de-0000-7000-8000-000000000304
+              startsAt: '2027-01-15T05:00:00Z'
+              endsAt: '2027-01-15T09:00:00Z'
+          keptOccurrences: []
+          addedOccurrences: []
+          agreementStatusChanges: []
+          providerReleased: false
+        providerCompensated: false
+        staffNoteRecorded: true
+    AdminChangeRequestPageExample:
+      summary: An agreement's change requests as staff see them (illustrative)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-000000000603
+            agreementId: 0195c0de-0000-7000-8000-000000000201
+            kind: SKIP
+            status: APPLIED
+            requestedBy:
+              actorType: STAFF
+              actorId: 0195c0de-0000-7000-8000-000000000901
+              source: admin
+            requestedAt: '2027-01-12T07:00:00Z'
+            appliedAt: '2027-01-12T07:00:00Z'
+            quoteId: 0195c0de-0000-7000-8000-000000000503
+            timeZone: Africa/Addis_Ababa
+            occurrenceId: 0195c0de-0000-7000-8000-000000000304
+            outcome: FREE
+            providerCompensated: false
+            staffNoteRecorded: true
+          - id: 0195c0de-0000-7000-8000-000000000601
+            agreementId: 0195c0de-0000-7000-8000-000000000201
+            kind: RESCHEDULE
+            status: APPLIED
+            requestedBy:
+              actorType: CUSTOMER
+              actorId: 0195c0de-0000-7000-8000-000000000101
+              source: customer-app
+            requestedAt: '2027-01-10T08:05:00Z'
+            appliedAt: '2027-01-10T08:05:00Z'
+            quoteId: 0195c0de-0000-7000-8000-000000000501
+            timeZone: Africa/Addis_Ababa
+            occurrenceId: 0195c0de-0000-7000-8000-000000000301
+            replacementOccurrenceId: 0195c0de-0000-7000-8000-000000000311
+            outcome: FEE
+            providerCompensated: true
+            staffNoteRecorded: false
+    ChangeRequestStateConflictProblem:
+      summary: The visit or plan cannot take this change; retrying does not help
+      value:
+        type: urn:home-service:problem:change-request-state-conflict
+        title: Change not possible
+        status: 409
+        detail: This visit can no longer be changed.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    ChangeQuoteExpiredProblem:
+      summary: The quote expired; ask for a new one
+      value:
+        type: urn:home-service:problem:change-quote-expired
+        title: Quote expired
+        status: 409
+        detail: This quote has expired. Ask for a new one.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    ChangeQuoteStaleProblem:
+      summary: The result would now differ from the quote; ask for a new one
+      value:
+        type: urn:home-service:problem:change-quote-stale
+        title: Quote out of date
+        status: 409
+        detail: Something changed since this quote. Ask for a new one.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
