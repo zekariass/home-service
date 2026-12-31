@@ -209,6 +209,7 @@
   "invoice.creditReason.GOODWILL": "የመልካም ፈቃድ ቅናሽ",
   "invoice.creditReason.PLACEMENT_GAP": "የቅጥር ክፍተት",
   "invoice.creditReason.CORRECTION": "እርማት",
+  "invoice.creditReason.PROMOTION_CODE": "የቅናሽ ኮድ",
   "invoice.payments": "ክፍያዎች",
   "invoice.paymentsEmpty": "እስካሁን ክፍያ የለም።",
   "invoice.order": "ትዕዛዙ",

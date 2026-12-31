@@ -237,5 +237,6 @@
   "support.channelsPending",
   "support.bookings",
   "support.bookingsEmpty",
-  "support.safety"
+  "support.safety",
+  "invoice.creditReason.PROMOTION_CODE"
 ]

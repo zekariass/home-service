@@ -53,6 +53,7 @@
   "creditReason.GOODWILL": "Goodwill credit",
   "creditReason.PLACEMENT_GAP": "Days without a provider",
   "creditReason.CORRECTION": "Correction",
+  "creditReason.PROMOTION_CODE": "Promotion code",
   "item.VISIT": "Visit",
   "item.MONTHLY_FEE": "Monthly fee",
   "item.OVERTIME": "Overtime",

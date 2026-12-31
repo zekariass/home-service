@@ -209,6 +209,7 @@
   "invoice.creditReason.GOODWILL": "Goodwill credit",
   "invoice.creditReason.PLACEMENT_GAP": "Placement gap",
   "invoice.creditReason.CORRECTION": "Correction",
+  "invoice.creditReason.PROMOTION_CODE": "Promotion code",
   "invoice.payments": "Payments",
   "invoice.paymentsEmpty": "No payments yet.",
   "invoice.order": "Order",
