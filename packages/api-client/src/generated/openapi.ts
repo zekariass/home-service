@@ -4692,7 +4692,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm a quoted change
-         * @description Records the change request with the quote's result, if the result is still exactly the one quoted (file section CHANGE REQUESTS): at or after `expiresAt`, 409 `change-quote-expired`; a different result now, 409 `change-quote-stale`; a change no longer possible, 409 `change-request-state-conflict`. In each case nothing is recorded and the client asks for a new quote. Under the Q8 placeholder the request is approved by the system and applied in the same transaction, so it is answered with status APPLIED: a skipped visit is SKIPPED, a rescheduled visit is RESCHEDULED and `replacementOccurrenceId` names its replacement, a pause or resume is in force from its date. Billing then raises the fee and the credit (MONEY), assignment staffs a rescheduled visit again, and the customer is told. A quote is confirmed at most once: confirming it again answers 200 with the same change request, so no `Idempotency-Key` is needed. A quote of another customer, or one made by staff, is answered with 404. Only the agreement's payer (403 `payer-only`). No request body.
+         * @description Records the change request with the quote's result, if the result is still exactly the one quoted (file section CHANGE REQUESTS, CONCURRENCY: under a lock on the agreement, so changes of one agreement never race): at or after `expiresAt`, 409 `change-quote-expired`; a different result now, 409 `change-quote-stale`; a change no longer possible, 409 `change-request-state-conflict`. In each case nothing is recorded and the client asks for a new quote. Under the Q8 placeholder the request is approved by the system and applied in the same transaction, so it is answered with status APPLIED: a skipped visit is SKIPPED, a rescheduled visit is RESCHEDULED and `replacementOccurrenceId` names its replacement, a pause or resume is in force from its date. Billing then raises the fee and the credit (MONEY), assignment staffs a rescheduled visit again, and the customer is told. A quote is confirmed at most once: confirming it again answers 200 with the same change request, even after `expiresAt`, so no `Idempotency-Key` is needed; a confirmation that failed (any 409) leaves the quote confirmable until it expires. A quote of another customer, or one made by staff, is answered with 404. Only the agreement's payer (403 `payer-only`). No request body.
          */
         post: operations["confirmMyChangeQuote"];
         delete?: never;
@@ -11250,7 +11250,7 @@ export interface components {
          */
         ProviderMarkKind: "PREFERRED" | "DO_NOT_SEND";
         /**
-         * @description An opaque key of a provider for the signed-in customer only: stable for that customer, different for every other customer, and never the provider's ID (file header, PROVIDER MARKS). From the providers of a visit (Follow-ups: fulfilment's CustomerVisitProvider).
+         * @description An opaque key of a provider for the signed-in customer only: stable for that customer, different for every other customer, and never the provider's ID: a stored random value or a keyed MAC under a server secret, made and resolved by the customer module (file header, PROVIDER MARKS). From the providers of a visit (Follow-ups: fulfilment's CustomerVisitProvider, from customer's published service).
          * @example pk_7Hc2Qm9TzXa4LwPe
          */
         CustomerProviderKey: string;
@@ -11437,7 +11437,7 @@ export interface components {
             available: boolean;
             unavailableReason?: components["schemas"]["ChangeUnavailableReason"];
         };
-        /** @description An applied pause that has not ended, which a RESUME can end or cancel. */
+        /** @description An applied pause that has not ended, which a RESUME can end or cancel. `endsOn` is its effective end (the day before a RESUME's `resumesOn`, if one shortened it); a pause a RESUME cancelled is not listed. */
         AgreementPause: {
             /** Format: uuid */
             changeRequestId: string;
@@ -11491,7 +11491,7 @@ export interface components {
             /** Format: date */
             endsOn: string;
         };
-        /** @description End an applied pause early: its visits come back from `resumesOn`, a local date from today until the pause's last day. `resumesOn` on or before the pause's first day cancels a pause that has not started. */
+        /** @description End an applied pause early: from `resumesOn`, a local date from today until the pause's last day, the visits this pause skipped get their slots back and are generated again (file header, RESUME), and the pause's effective end becomes the day before `resumesOn`. `resumesOn` on or before the pause's first day cancels a pause that has not started. */
         ResumeQuoteInput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -11533,6 +11533,7 @@ export interface components {
              * @description When this result would change: the end of the tier that applied, or the visit's start. A quote expires then at the latest. Absent when nothing later changes it.
              */
             resultChangesAt?: string;
+            /** @description Present exactly when the outcome is FEE. */
             feeSettlement?: components["schemas"]["FeeSettlement"];
         };
         /**
@@ -11540,11 +11541,11 @@ export interface components {
          * @enum {string}
          */
         SchedulingRefundRuleType: "FULL" | "NONE" | "PERCENTAGE_OF_PAID" | "PAID_MINUS_CHARGE";
-        /** @description What is given back for a skipped visit that is already on an invoice: the refund policy's CUSTOMER_CANCELLATION rule applied to the visit's price, with the fee as the rule's charge. Billing issues it as a credit note against that invoice; on a paid invoice the amount is refunded to the original payment method (Q2 placeholder). */
+        /** @description What is given back for a skipped visit that is already on an invoice: the refund policy's CUSTOMER_CANCELLATION rule (Q2 placeholder) applied to `invoicedAmount`, with the fee as the rule's charge. Billing issues it as a credit note against that invoice; on a paid invoice the amount is refunded to the original payment method through billing's refund path, which may need an approval first (Q2). */
         ChangeCredit: {
             amount: components["schemas"]["MoneyAmount"];
-            /** @description The visit's price the credit is taken from (the agreed price of one occurrence). */
-            occurrencePrice: components["schemas"]["MoneyAmount"];
+            /** @description The basis: what the visit is still charged on its invoice (its invoice line's amount less earlier credit notes on it), from billing through scheduling's SPI (file header, MONEY). Never the agreed price, which a promotion or credit can make higher. */
+            invoicedAmount: components["schemas"]["MoneyAmount"];
             policy: components["schemas"]["PolicyVersionRef"];
             rule: components["schemas"]["SchedulingRefundRuleType"];
         };
@@ -11661,11 +11662,11 @@ export interface components {
          */
         ChangeRequestActorType: "CUSTOMER" | "STAFF" | "PROVIDER" | "SYSTEM";
         /**
-         * @description `PRICE`: the fee and the credit, left out for a recipient who is not the payer.
+         * @description `PRICE`: the outcome, the fee and the credit, left out for a recipient who is not the payer (the outcome too, since FEE would tell that something was charged).
          * @enum {string}
          */
         ChangeRequestWithheldSection: "PRICE";
-        /** @description A change request as the agreement's payer or recipient sees it: what was asked, by whom (type only), its status, and the result it was recorded with (`outcome`, `charge`, `credit`, `effects`, as quoted; absent for kinds recorded without a quote, such as an extension, whose price is fulfilment's). The kind's fields are as in ChangeQuote, plus `replacementOccurrenceId` (an applied RESCHEDULE) and `extensionMinutes` (EXTENSION). */
+        /** @description A change request as the agreement's payer or recipient sees it: what was asked, by whom (type only), its status, and the result it was recorded with (`outcome`, `charge`, `credit`, `effects`, as quoted and kept on the change request; absent for kinds recorded without a quote, such as an extension, whose price is fulfilment's). For a recipient who is not the payer, `outcome`, `charge` and `credit` are left out (`withheld: [PRICE]`). The kind's fields are as in ChangeQuote, plus `replacementOccurrenceId` (an applied RESCHEDULE) and `extensionMinutes` (EXTENSION). */
         CustomerChangeRequest: {
             /** Format: uuid */
             id: string;
@@ -14187,7 +14188,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description 409, with one of four problem types. `urn:home-service:problem:change-request-state-conflict`: the agreement, the visit or the pause cannot take this change now; retrying does not help. `urn:home-service:problem:change-quote-expired`: the quote's `expiresAt` has passed. `urn:home-service:problem:change-quote-stale`: the result now differs from the quote in some way (fee, credit, policy, effects). For both, ask for a new quote and show it. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): another request changed the same record at the same time; retry. */
+        /** @description 409, with one of four problem types. `urn:home-service:problem:change-request-state-conflict`: the agreement, the visit or the pause cannot take this change now; retrying does not help. `urn:home-service:problem:change-quote-expired`: the quote's `expiresAt` has passed. `urn:home-service:problem:change-quote-stale`: the result now differs from the quote in a compared field (file header, QUOTE, THEN CONFIRM: the outcome, fee, tier, `resultChangesAt`, fee settlement, policies, credit, the change or its effects; not `evaluatedAt` or `noticeMinutes`). For both, ask for a new quote and show it. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): another request changed the same record at the same time; retry. */
         ChangeRequestConflict: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];

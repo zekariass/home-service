@@ -67,8 +67,27 @@
 # is `ChangeRequestLifecycle`). This contract adds the HTTP surface for four kinds, RESCHEDULE,
 # SKIP, PAUSE and RESUME (the self-service kinds); EXTENSION is fulfilment's overtime flow, and
 # SCOPE_CHANGE and REPLACEMENT are other tasks', so they appear here only in the reads.
-# RESUME is new (Follow-ups: scheduling adds it to ChangeRequestKind): it ends an applied pause
-# early, or cancels one that has not started, so the plan's visits come back from `resumesOn`.
+# RESUME is new (Follow-ups: scheduling adds it to ChangeRequestKind, and a migration adds RESUME to
+# the `change_requests` kind CHECK with the columns `pause_request_id` and `resumes_on`): it ends an
+# applied pause early, or cancels one that has not started, so the plan's visits come back from
+# `resumesOn`. On main a paused visit is SKIPPED and KEEPS its slot (`OccurrenceGenerator`: "a slot
+# that has an occurrence in any status is not generated again"; SKIPPED is final, and
+# `occurrences` is UNIQUE on agreement and slot), so a resume alone would bring nothing back.
+# Applying a RESUME therefore, in its transaction:
+# - records the pause's EFFECTIVE END as the day before `resumesOn` on the PAUSE request (a new
+#   column, Follow-ups; the requested `pause_ends_on` stays as asked). Every later check uses the
+#   effective end: the overlap and the "pauses it touches" maximum of a new pause, the generator's
+#   list of pauses, `endPause`, and `AgreementPause.endsOn`. A pause resumed on or before its first
+#   day is CANCELLED in effect: it no longer pauses anything and is left out of
+#   `AgreementChangeOptions.pauses`;
+# - releases the slots of the occurrences THIS pause skipped from `resumesOn` on (those SKIPPED with
+#   the reason `paused` and this pause's `changeRequestId` in their history; Follow-ups: the
+#   generator marks them so they can be found), so they are no longer kept, and runs generation,
+#   which creates those slots again as new SCHEDULED occurrences (inside the horizon; later ones as
+#   the horizon moves on). Visits skipped one by one, cancelled or rescheduled never come back;
+# - cancels the pause's PAUSE_START timer if it is still SCHEDULED and the pause has not started,
+#   and reschedules its PAUSE_END timer to the start of `resumesOn` (or cancels it for a cancelled
+#   pause); an agreement already PAUSED by this pause resumes at once when `resumesOn` is today.
 #
 # QUOTE, THEN CONFIRM (Design §6.1 step 13: "showing the policy consequences before the customer
 # confirms"; Plan J9). Two steps, so the result the customer sees is the result applied:
@@ -83,16 +102,43 @@
 # 2. `confirmMyChangeQuote` (or `confirmAdminChangeQuote`) with the quote's ID records the change
 #    request with the quote's stored evaluation, so P0.22's "evaluate once" still holds: the quote's
 #    evaluation is the one. Before it does, it evaluates the change again at the confirmation time
-#    and compares the whole result with the quote (outcome, fee, credit, policy versions, every
-#    effect). Equal: the request is recorded. Different in anything: 409
-#    `urn:home-service:problem:change-quote-stale`, nothing is recorded, and the client asks for a
-#    new quote and shows it. So a confirmation never applies a result the customer did not see.
+#    and compares the result with the quote, field by field: `outcome`; `charge.fee`,
+#    `charge.tierMinNoticeMinutes`, `charge.resultChangesAt` and `charge.feeSettlement`; every
+#    policy reference (kind, key, version, and the policy content hash the server keeps); the whole
+#    `credit` (amount, basis, policy, rule); the change itself (visit, new times, pause dates,
+#    resume date); and every field of `effects`. `evaluatedAt` and `charge.noticeMinutes` are NOT
+#    compared: they change with every minute. Equal: the request is recorded. Different in any
+#    compared field: 409 `urn:home-service:problem:change-quote-stale`, nothing is recorded, and the
+#    client asks for a new quote and shows it. So a confirmation never applies a result the
+#    customer did not see.
+# CONCURRENCY. A confirmation runs in one transaction that, in this order:
+# - locks the quote's row (pessimistic write) and answers at once if the quote is already
+#   confirmed: 200 with its change request, even after `expiresAt` ("confirmed" is checked before
+#   "expired");
+# - refuses an expired quote (409 `change-quote-expired`);
+# - takes a PESSIMISTIC WRITE LOCK ON THE AGREEMENT's row, then re-evaluates and compares. Every
+#   change of one agreement is so serialised: the quote's lock alone stops only the same quote
+#   being confirmed twice, and main's partial unique indexes (`change_requests_one_open_per_*`)
+#   cover only REQUESTED, which a self-service request leaves inside the same transaction. Without
+#   the agreement lock two adjacent pauses (days 1 to 28 and 29 to 56, ILLUSTRATIVE, each touching
+#   other visits, neither writing the agreement row while it is in the future) could both commit,
+#   each unable to see the other, and pause the plan for 56 days against a maximum of 28; a RESUME
+#   racing a PAUSE or another RESUME likewise. The second confirmation waits, then sees the first,
+#   and its comparison fails (409 `change-quote-stale`) or the change is refused;
+# - records the change request and marks the quote confirmed IN THE SAME TRANSACTION, so a
+#   rollback (for example a 409 `concurrent-change`) leaves the quote unconfirmed and confirmable
+#   again by a retry before it expires.
+# Main's staff `ChangeRequestService.approve` has the same race today; P1.N1 moves it to the same
+# agreement lock (Follow-ups).
 # What can change between the two steps, and what happens:
 # - Time passes and the notice crosses a policy tier (for example from more than 24 hours before
 #   the visit to less, ILLUSTRATIVE). A quote never spans that: `expiresAt` is the earlier of
 #   `changeQuoteValidityMinutes` after the quote and `charge.resultChangesAt`, the instant the
-#   policy's result would change (the next tier boundary, or the visit's start). A confirmation at
-#   or after `expiresAt` is 409 `urn:home-service:problem:change-quote-expired`.
+#   policy's result would change (the next tier boundary, or the visit's start). For every kind,
+#   `resultChangesAt` is also no later than the moment a visit the change removes, and that is not
+#   locked yet, enters the lock window (`lockWindow`), when it becomes locked and the effects (for
+#   a pause, which visits are kept) may change. A confirmation at or after
+#   `expiresAt` of a quote not yet confirmed is 409 `urn:home-service:problem:change-quote-expired`.
 # - The policy. An agreement keeps the policy versions it was made with (Design §5.6, §15.7), so a
 #   policy published later never applies to it; the quote names the versions, and the comparison
 #   covers them all the same.
@@ -104,12 +150,12 @@
 #   `change-quote-stale`, or 409 `change-request-state-conflict` if the change is no longer possible
 #   at all.
 # A quote is confirmed at most once: confirming it again answers 200 with the same change request
-# (concurrent confirmations run one after the other on the quote's row lock), so a retry on a poor
-# connection never records two, and no `Idempotency-Key` is needed (as booking's `acceptOffer`).
+# (CONCURRENCY above), so a retry on a poor connection never records two, and no `Idempotency-Key` is needed (as booking's `acceptOffer`).
 # Quotes are scoped to whoever made them: a customer's quote cannot be confirmed by staff, nor the
 # other way round (404). Creating a quote twice is harmless (the unused one expires), so creating
 # carries no `Idempotency-Key` either. Expired and confirmed quotes are deleted after
-# `changeQuoteRetentionHours`; the change request keeps what the customer confirmed.
+# `changeQuoteRetentionHours`; the change request keeps what the customer confirmed in columns of
+# its own (the charge, the credit and the effects; Follow-ups), never by reference to the quote.
 # Considered and not chosen: a change request created in a QUOTED state. It would add a status the
 # design's change-request domain does not have (Design §8.5: requested, approved, declined,
 # expired, applied), and every abandoned preview would become a record with a history.
@@ -125,26 +171,43 @@
 # operations are left out until Q8 is decided (an additive change).
 #
 # MONEY (Design §10.6, §10.7, §10.9, §10.11). Scheduling calculates, billing collects. The quote's
-# money is calculated by the backend from the agreement's policy versions and the agreed price of
-# one occurrence; clients only display it (MoneyAmount, shared.yaml). Scheduling never calls billing
-# (MODULE above): billing invoices and credits from `ChangeRequestStatusChanged` to APPLIED, reading
-# the stored result with `ChangeRequestService.get` (Follow-ups).
+# money is calculated by the backend from the agreement's policy versions; clients only display it
+# (MoneyAmount, shared.yaml). The fee is taken from the agreed price of one occurrence, as on main
+# (P0.22). Scheduling never depends on billing (billing already imports scheduling, so a call from
+# scheduling to billing would be a cycle): billing invoices and credits from
+# `ChangeRequestStatusChanged` to APPLIED, reading the stored result with `ChangeRequestService.get`
+# (Follow-ups), and what scheduling needs to know of an invoice comes through an SPI that
+# scheduling publishes and billing implements (below).
 # - `charge` (RESCHEDULE: the RESCHEDULING policy; SKIP: the CANCELLATION policy, as on main,
 #   PR #31 open question 2): FREE, FEE with `fee`, or NOT_ALLOWED. PAUSE and RESUME have no policy
 #   and are FREE (PR #31 owner question 1).
 # - `credit` (SKIP of a visit that is already on an invoice, scheduling's INVOICED lock): what the
-#   REFUND policy's CUSTOMER_CANCELLATION rule gives back of the visit's price, with the fee as the
-#   rule's charge. A visit on no invoice yet needs no credit: it is simply not billed.
-# - `charge.feeSettlement`: NETTED_FROM_CREDIT when the refund rule is PAID_MINUS_CHARGE (the credit
-#   is already the price less the fee, so no fee invoice is raised), otherwise INVOICED (an
-#   ADDITIONAL invoice for the fee).
-#   OPEN-QUESTION (P1.N0-C, Q2): refund or credit. Design §10.9 says refunds go "back to the
-#   original payment method by default", §10.7 allows service credit "with customer consent", and
-#   §10.11 makes every correction a credit note. Placeholder: billing issues a credit note against
-#   the visit's invoice for `credit.amount`; on an unpaid invoice it reduces what is owed, on a paid
-#   one the amount is refunded to the original payment method; service credit is not offered here.
-#   Whether the customer may choose, how fast a refund goes out, and whether a fee and a FULL or
-#   PERCENTAGE_OF_PAID credit may both apply (both are then collected) are for the owner, with D7.
+#   REFUND policy's CUSTOMER_CANCELLATION rule gives back, with the fee as the rule's charge. Its
+#   BASIS (`credit.invoicedAmount`) is what the visit is still charged on its invoice: the amount
+#   of the visit's invoice line (by `occurrenceId`) less what credit notes already took from it,
+#   never the agreed price, which a promotion, a credit or a fully discounted visit can make
+#   higher than what was charged. Scheduling reads it through an SPI it publishes in its base
+#   package and billing implements (for example `InvoicedOccurrenceAmounts`, Follow-ups); a change
+#   of that amount between quote and confirmation makes the quote stale. A visit on no invoice yet
+#   needs no credit: it is simply not billed. A visit whose line is already fully credited gets a
+#   credit of zero.
+# - `charge.feeSettlement`, present exactly when `outcome` is FEE: NETTED_FROM_CREDIT when the
+#   refund rule is PAID_MINUS_CHARGE (the credit is already the charged amount less the fee, so no
+#   fee invoice is raised), otherwise INVOICED (an ADDITIONAL invoice for the fee).
+#   OPEN-QUESTION (P1.N0-C, Q2): refund or credit, and which rule gives it. Design §10.9 says
+#   refunds go "back to the original payment method by default", §10.7 allows service credit "with
+#   customer consent", and §10.11 makes every correction a credit note; P0.22 has no skip case.
+#   Placeholder, in two parts: (a) the credit of a skipped visit is the REFUND policy's
+#   CUSTOMER_CANCELLATION rule (a skip treated as a cancellation, as main does for its fee), on the
+#   visit's uncredited invoice-line amount; (b) billing issues a credit note against the visit's
+#   invoice for `credit.amount`: on an unpaid invoice it reduces what is owed; on a paid one the
+#   amount is refunded to the original payment method through billing's refund path, which may need
+#   the maker-checker approval of Design §9.2 above a threshold, or the manual refund workflow of
+#   §10.7 for a method without automated refunds, so the money may not go back at once (staff
+#   confirming on a customer's behalf should say so); service credit is not offered here. Open for
+#   the owner, with D7: whether the customer may choose; how fast a refund goes out; and the rule
+#   combinations: a fee with a FULL or PERCENTAGE_OF_PAID credit (both are collected), and a fee
+#   with a NONE credit (the customer pays the whole visit AND the fee).
 #   OPEN-QUESTION (P1.N0-C, Q10): whether a fee must be paid before the change applies. Placeholder:
 #   no; the change applies at once and the fee invoice is due on billing's terms.
 # - The customer never sees what the provider is paid, nor whether the provider is compensated.
@@ -453,7 +516,8 @@ paths:
       summary: Confirm a quoted change
       description: >-
         Records the change request with the quote's result, if the result is still exactly the one
-        quoted (file section CHANGE REQUESTS): at or after `expiresAt`, 409 `change-quote-expired`;
+        quoted (file section CHANGE REQUESTS, CONCURRENCY: under a lock on the agreement, so changes of
+        one agreement never race): at or after `expiresAt`, 409 `change-quote-expired`;
         a different result now, 409 `change-quote-stale`; a change no longer possible, 409
         `change-request-state-conflict`. In each case nothing is recorded and the client asks for a
         new quote. Under the Q8 placeholder the request is approved by the system and applied in
@@ -461,8 +525,9 @@ paths:
         rescheduled visit is RESCHEDULED and `replacementOccurrenceId` names its replacement, a
         pause or resume is in force from its date. Billing then raises the fee and the credit
         (MONEY), assignment staffs a rescheduled visit again, and the customer is told. A quote is
-        confirmed at most once: confirming it again answers 200 with the same change request, so no
-        `Idempotency-Key` is needed. A quote of another customer, or one made by staff, is answered
+        confirmed at most once: confirming it again answers 200 with the same change request, even
+        after `expiresAt`, so no `Idempotency-Key` is needed; a confirmation that failed (any 409)
+        leaves the quote confirmable until it expires. A quote of another customer, or one made by staff, is answered
         with 404. Only the agreement's payer (403 `payer-only`). No request body.
       security:
         - bearerAuth: []
@@ -1093,9 +1158,10 @@ components:
     ResumeQuoteInput:
       type: object
       description: >-
-        End an applied pause early: its visits come back from `resumesOn`, a local date from today
-        until the pause's last day. `resumesOn` on or before the pause's first day cancels a pause
-        that has not started.
+        End an applied pause early: from `resumesOn`, a local date from today until the pause's last
+        day, the visits this pause skipped get their slots back and are generated again (file
+        header, RESUME), and the pause's effective end becomes the day before `resumesOn`.
+        `resumesOn` on or before the pause's first day cancels a pause that has not started.
       required: [kind, pauseRequestId, resumesOn]
       additionalProperties: false
       properties:
@@ -1163,6 +1229,7 @@ components:
             When this result would change: the end of the tier that applied, or the visit's start.
             A quote expires then at the latest. Absent when nothing later changes it.
         feeSettlement:
+          description: Present exactly when the outcome is FEE.
           $ref: '#/components/schemas/FeeSettlement'
     SchedulingRefundRuleType:
       type: string
@@ -1174,16 +1241,20 @@ components:
       type: object
       description: >-
         What is given back for a skipped visit that is already on an invoice: the refund policy's
-        CUSTOMER_CANCELLATION rule applied to the visit's price, with the fee as the rule's charge.
-        Billing issues it as a credit note against that invoice; on a paid invoice the amount is
-        refunded to the original payment method (Q2 placeholder).
-      required: [amount, occurrencePrice, policy, rule]
+        CUSTOMER_CANCELLATION rule (Q2 placeholder) applied to `invoicedAmount`, with the fee as the
+        rule's charge. Billing issues it as a credit note against that invoice; on a paid invoice the
+        amount is refunded to the original payment method through billing's refund path, which may
+        need an approval first (Q2).
+      required: [amount, invoicedAmount, policy, rule]
       additionalProperties: false
       properties:
         amount:
           $ref: './shared.yaml#/components/schemas/MoneyAmount'
-        occurrencePrice:
-          description: The visit's price the credit is taken from (the agreed price of one occurrence).
+        invoicedAmount:
+          description: >-
+            The basis: what the visit is still charged on its invoice (its invoice line's amount less
+            earlier credit notes on it), from billing through scheduling's SPI (file header, MONEY).
+            Never the agreed price, which a promotion or credit can make higher.
           $ref: './shared.yaml#/components/schemas/MoneyAmount'
         policy:
           $ref: './booking.yaml#/components/schemas/PolicyVersionRef'
@@ -1368,15 +1439,18 @@ components:
           $ref: '#/components/schemas/ChangeEffects'
     ChangeRequestWithheldSection:
       type: string
-      description: '`PRICE`: the fee and the credit, left out for a recipient who is not the payer.'
+      description: >-
+        `PRICE`: the outcome, the fee and the credit, left out for a recipient who is not the payer
+        (the outcome too, since FEE would tell that something was charged).
       enum: [PRICE]
     CustomerChangeRequest:
       type: object
       description: >-
         A change request as the agreement's payer or recipient sees it: what was asked, by whom
         (type only), its status, and the result it was recorded with (`outcome`, `charge`, `credit`,
-        `effects`, as quoted; absent for kinds recorded without a quote, such as an extension, whose
-        price is fulfilment's). The kind's fields are as in ChangeQuote, plus
+        `effects`, as quoted and kept on the change request; absent for kinds recorded without a
+        quote, such as an extension, whose price is fulfilment's). For a recipient who is not the
+        payer, `outcome`, `charge` and `credit` are left out (`withheld: [PRICE]`). The kind's fields are as in ChangeQuote, plus
         `replacementOccurrenceId` (an applied RESCHEDULE) and `extensionMinutes` (EXTENSION).
       required: [id, agreementId, kind, status, requestedBy, requestedAt, timeZone]
       additionalProperties: false
@@ -1625,7 +1699,10 @@ components:
           $ref: '#/components/schemas/ChangeUnavailableReason'
     AgreementPause:
       type: object
-      description: An applied pause that has not ended, which a RESUME can end or cancel.
+      description: >-
+        An applied pause that has not ended, which a RESUME can end or cancel. `endsOn` is its
+        effective end (the day before a RESUME's `resumesOn`, if one shortened it); a pause a RESUME
+        cancelled is not listed.
       required: [changeRequestId, startsOn, endsOn]
       additionalProperties: false
       properties:
@@ -1678,8 +1755,10 @@ components:
         409, with one of four problem types. `urn:home-service:problem:change-request-state-conflict`:
         the agreement, the visit or the pause cannot take this change now; retrying does not help.
         `urn:home-service:problem:change-quote-expired`: the quote's `expiresAt` has passed.
-        `urn:home-service:problem:change-quote-stale`: the result now differs from the quote in
-        some way (fee, credit, policy, effects). For both, ask for a new quote and show it.
+        `urn:home-service:problem:change-quote-stale`: the result now differs from the quote in a
+        compared field (file header, QUOTE, THEN CONFIRM: the outcome, fee, tier, `resultChangesAt`,
+        fee settlement, policies, credit, the change or its effects; not `evaluatedAt` or
+        `noticeMinutes`). For both, ask for a new quote and show it.
         `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): another
         request changed the same record at the same time; retry.
       headers:
@@ -1936,7 +2015,7 @@ components:
           agreementStatusChanges: []
           providerReleased: true
     ChangeQuoteSkipCredit:
-      summary: A free skip, more than 24 hours ahead, of a visit already invoiced (ILLUSTRATIVE policy)
+      summary: A free skip, more than 24 hours ahead, of a visit already invoiced at a promotional price (ILLUSTRATIVE policy)
       value:
         id: 0195c0de-0000-7000-8000-000000000502
         agreementId: 0195c0de-0000-7000-8000-000000000201
@@ -1961,10 +2040,10 @@ components:
           resultChangesAt: '2027-01-12T05:00:00Z'
         credit:
           amount:
-            amount: '697.50'
+            amount: '627.75'
             currency: ETB
-          occurrencePrice:
-            amount: '697.50'
+          invoicedAmount:
+            amount: '627.75'
             currency: ETB
           policy:
             kind: REFUND
@@ -2019,6 +2098,7 @@ components:
           fee:
             amount: '0.00'
             currency: ETB
+          resultChangesAt: '2027-01-18T05:00:00Z'
         effects:
           removedOccurrences:
             - occurrenceId: 0195c0de-0000-7000-8000-000000000306
@@ -2152,10 +2232,10 @@ components:
           resultChangesAt: '2027-01-12T05:00:00Z'
         credit:
           amount:
-            amount: '697.50'
+            amount: '627.75'
             currency: ETB
-          occurrencePrice:
-            amount: '697.50'
+          invoicedAmount:
+            amount: '627.75'
             currency: ETB
           policy:
             kind: REFUND
@@ -2198,10 +2278,10 @@ components:
                 version: 1
             credit:
               amount:
-                amount: '697.50'
+                amount: '627.75'
                 currency: ETB
-              occurrencePrice:
-                amount: '697.50'
+              invoicedAmount:
+                amount: '627.75'
                 currency: ETB
               policy:
                 kind: REFUND
@@ -2266,7 +2346,7 @@ components:
           amount:
             amount: '697.50'
             currency: ETB
-          occurrencePrice:
+          invoicedAmount:
             amount: '697.50'
             currency: ETB
           policy:

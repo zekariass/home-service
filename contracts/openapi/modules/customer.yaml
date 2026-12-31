@@ -196,9 +196,13 @@
 #   of an agreement where the customer is payer or recipient, and the provider assigned to it: the
 #   visit's lead, or the one named by `providerKey`, an opaque key of the provider for this customer
 #   only (the same provider has a different key for every customer, so keys cannot be compared
-#   across customers). Fulfilment adds the key to the visit's providers (Follow-ups:
-#   fulfilment.yaml CustomerVisitProvider); until then a mark names the lead only, and a visit with
-#   more than one provider answers 422 `provider_ambiguous` without a key.
+#   across customers). The customer module makes and resolves the key: either a random value it
+#   stores per (customer, provider), or a keyed MAC of the two IDs under a server-side secret; never
+#   a plain hash or any encoding of the IDs, which could be reversed or compared. Fulfilment adds
+#   the key to a visit's providers by calling the customer module's published service (fulfilment
+#   calls customer, never the reverse, so no cycle forms; Follow-ups: fulfilment.yaml
+#   CustomerVisitProvider). Until then a mark names the lead only, and a visit with more than one
+#   provider answers 422 `provider_ambiguous` without a key.
 #   OPEN-QUESTION (P1.N0-C, Q13): which visits qualify. Placeholder: PREFERRED after a COMPLETED
 #   visit with that provider ("after a good visit"); DO_NOT_SEND after any visit the provider was
 #   assigned to (ACCEPTED), an upcoming one included, so a customer can refuse a provider before they
@@ -218,10 +222,15 @@
 #   shows no reason (as every release, assignment.yaml). The customer gives no reason; a safety
 #   concern goes to "report an issue" (support), not here.
 #   OPEN-QUESTION (P1.N0-C, Q5): whether a provider is ever told why they are no longer sent to a
-#   household (for example a fair-work review of repeated DO_NOT_SEND marks, Design §7.5).
-#   Placeholder: never, and only staff with `customer.view-provider-marks` see the marks of a
-#   customer. Events carry IDs only: `CustomerProviderMarkChanged` (markId, customerId, providerId,
-#   kind, or removed). A staff mark or removal carries a NOTE (why: what the customer said), kept
+#   household (for example a fair-work review of repeated DO_NOT_SEND marks, Design §7.5). Note
+#   that a provider released at once from every upcoming visit of one household can guess the
+#   reason even though nothing tells them; whether staff should replace them gradually, or say
+#   something neutral, is part of the question. Placeholder: never told, and only staff with
+#   `customer.view-provider-marks` see the marks of a customer. Events carry IDs only:
+#   `CustomerProviderMarkChanged` (markId, customerId, providerId, kind, or removed), for
+#   administration's timeline and any module that may depend on customer. Assignment never listens
+#   to it (that would make assignment depend on customer, a cycle): it learns of marks only through
+#   its own SPIs and the entry point above. A staff mark or removal carries a NOTE (why: what the customer said), kept
 #   as an erasable staff note of the mark, never in the AuditLog, which records the action
 #   (`customer.provider-mark.created-on-behalf`, `customer.provider-mark.removed-on-behalf`) with
 #   the mark ID and kind and only that a note was given (booking's pattern, booking Q-A1b-4).
@@ -1318,8 +1327,10 @@ components:
       type: string
       description: >-
         An opaque key of a provider for the signed-in customer only: stable for that customer,
-        different for every other customer, and never the provider's ID (file header, PROVIDER
-        MARKS). From the providers of a visit (Follow-ups: fulfilment's CustomerVisitProvider).
+        different for every other customer, and never the provider's ID: a stored random value or a
+        keyed MAC under a server secret, made and resolved by the customer module (file header,
+        PROVIDER MARKS). From the providers of a visit (Follow-ups: fulfilment's
+        CustomerVisitProvider, from customer's published service).
       pattern: '^[A-Za-z0-9_-]{16,64}$'
       example: pk_7Hc2Qm9TzXa4LwPe
     ProviderMarkActorType:
