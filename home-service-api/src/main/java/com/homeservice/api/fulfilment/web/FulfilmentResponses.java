@@ -21,6 +21,13 @@ import com.homeservice.api.fulfilment.NoAccessReason;
 import com.homeservice.api.fulfilment.NoAccessReportStatus;
 import com.homeservice.api.fulfilment.ProviderVisitView;
 import com.homeservice.api.fulfilment.RatingVisibility;
+import java.time.LocalDate;
+import com.homeservice.api.fulfilment.StaffRatingView;
+import com.homeservice.api.fulfilment.StaffRatingPage;
+import com.homeservice.api.fulfilment.RatingModerationReason;
+import com.homeservice.api.fulfilment.RatingAspect;
+import com.homeservice.api.fulfilment.ProviderRatingSummaryView;
+import com.homeservice.api.fulfilment.CustomerRatingView;
 import com.homeservice.api.fulfilment.StaffConfirmationChannel;
 import com.homeservice.api.fulfilment.StaffVisitView;
 import com.homeservice.api.fulfilment.VisitAction;
@@ -296,6 +303,96 @@ final class FulfilmentResponses {
 
 	/** Contract schema {@code AdminGpsFixList}. */
 	record AdminGpsFixListResponse(List<AdminGpsFixResponse> items) {
+
+	}
+
+
+	// Ratings (P1.E1b)
+
+	/** Contract schema {@code RatingAspectScore}. */
+	record RatingAspectScoreResponse(String code, int score) {
+
+		static List<RatingAspectScoreResponse> from(List<RatingAspect> aspects) {
+			return aspects.stream().map(aspect -> new RatingAspectScoreResponse(aspect.code(), aspect.score())).toList();
+		}
+
+	}
+
+	/** Contract schema {@code CustomerRating}. The feedback is never shown by {@code toString}. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record CustomerRatingResponse(UUID id, UUID occurrenceId, int overall, List<RatingAspectScoreResponse> aspects,
+			@Nullable String feedback, Instant submittedAt) {
+
+		static CustomerRatingResponse from(CustomerRatingView view) {
+			return new CustomerRatingResponse(view.id(), view.occurrenceId(), view.overall(),
+					RatingAspectScoreResponse.from(view.aspects()), view.feedback(), view.submittedAt());
+		}
+
+		@Override
+		public String toString() {
+			return "CustomerRatingResponse[id=" + this.id + ", <hidden>]";
+		}
+
+	}
+
+	/** Contract schema {@code AdminRating}. The feedback is never shown by {@code toString}. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record AdminRatingResponse(UUID id, UUID occurrenceId, UUID customerId, List<UUID> providerIds, int overall,
+			List<RatingAspectScoreResponse> aspects, @Nullable String feedback, Instant submittedAt,
+			RatingVisibility visibility, @Nullable UUID moderatedByStaffId, @Nullable Instant moderatedAt,
+			@Nullable RatingModerationReason moderationReason, long lockVersion) {
+
+		static AdminRatingResponse from(StaffRatingView view) {
+			return new AdminRatingResponse(view.id(), view.occurrenceId(), view.customerId(), view.providerIds(),
+					view.overall(), RatingAspectScoreResponse.from(view.aspects()), view.feedback(), view.submittedAt(),
+					view.visibility(), view.moderatedByStaffId(), view.moderatedAt(), view.moderationReason(),
+					view.lockVersion());
+		}
+
+		@Override
+		public String toString() {
+			return "AdminRatingResponse[id=" + this.id + ", <hidden>]";
+		}
+
+	}
+
+	/** Contract schema {@code AdminRatingPage}. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record AdminRatingPageResponse(List<AdminRatingResponse> items, @Nullable String nextCursor) {
+
+		static AdminRatingPageResponse from(StaffRatingPage page) {
+			return new AdminRatingPageResponse(page.items().stream().map(AdminRatingResponse::from).toList(),
+					(page.next() != null) ? RatingCursors.encode(page.next()) : null);
+		}
+
+	}
+
+	/** Contract schema {@code RatingCountBand}. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record RatingCountBandResponse(int min, @Nullable Integer max) {
+	}
+
+	/** {@code MyProviderRatingSummary.aspects} items. */
+	record RatingAspectAverageResponse(String code, String average) {
+	}
+
+	/** Contract schema {@code MyProviderRatingSummary}. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record MyProviderRatingSummaryResponse(@Nullable LocalDate publishedOn, int periodDays, int minimumRatingCount,
+			int batchSize, boolean belowMinimumCount, @Nullable RatingCountBandResponse ratingCountBand,
+			@Nullable String overallAverage, @Nullable List<RatingAspectAverageResponse> aspects) {
+
+		static MyProviderRatingSummaryResponse from(ProviderRatingSummaryView view) {
+			ProviderRatingSummaryView.CountBand band = view.ratingCountBand();
+			return new MyProviderRatingSummaryResponse(view.publishedOn(), view.periodDays(), view.minimumRatingCount(),
+					view.batchSize(), view.belowMinimumCount(),
+					(band != null) ? new RatingCountBandResponse(band.min(), band.max()) : null, view.overallAverage(),
+					view.belowMinimumCount() ? null
+							: view.aspects()
+								.stream()
+								.map(aspect -> new RatingAspectAverageResponse(aspect.code(), aspect.average()))
+								.toList());
+		}
 
 	}
 

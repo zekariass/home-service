@@ -19,6 +19,7 @@ import com.homeservice.api.fulfilment.persistence.GpsFixEntity;
 import com.homeservice.api.fulfilment.persistence.GpsFixRepository;
 import com.homeservice.api.fulfilment.persistence.NoAccessReportEntity;
 import com.homeservice.api.fulfilment.persistence.NoAccessReportRepository;
+import com.homeservice.api.fulfilment.persistence.RatingRepository;
 import com.homeservice.api.fulfilment.persistence.VisitAlertEntity;
 import com.homeservice.api.fulfilment.persistence.VisitAlertRepository;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
@@ -47,12 +48,15 @@ class VisitViews {
 
 	private final NoAccessReportRepository noAccessReports;
 
+	private final RatingRepository ratings;
+
 	private final Clock clock;
 
 	VisitViews(AgreementService agreements, CheckInRepository checkIns, VisitAlertRepository alerts,
 			GpsFixRepository fixes, FulfilmentQueries queries, VisitSettings settings, VisitRecipients recipients,
-			NoAccessReportRepository noAccessReports, Clock clock) {
+			NoAccessReportRepository noAccessReports, RatingRepository ratings, Clock clock) {
 		this.recipients = recipients;
+		this.ratings = ratings;
 		this.noAccessReports = noAccessReports;
 		this.agreements = agreements;
 		this.checkIns = checkIns;
@@ -161,7 +165,11 @@ class VisitViews {
 				agreement.recipientCustomerId(), serviceCode, occurrence.status(), occurrence.startsAt(),
 				occurrence.endsAt(), occurrence.timeZone(), members, visit.getDepartedAt(),
 				this.checkIns.findByVisitId(visit.id()).map(this::checkIn).orElse(null), attempts, visit.getStartedAt(),
-				completion, StaffVisitView.PhotoConsent.NONE, reports, alerts, null, visit.getVersion());
+				completion, StaffVisitView.PhotoConsent.NONE, reports, alerts,
+				this.ratings.findByOccurrenceId(occurrence.id())
+					.map(rating -> new StaffVisitView.Rating(rating.id(), rating.getOverall(), rating.getVisibility()))
+					.orElse(null),
+				visit.getVersion());
 	}
 
 	private StaffVisitView.NoAccess noAccess(NoAccessReportEntity report) {

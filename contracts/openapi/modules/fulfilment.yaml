@@ -1350,7 +1350,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     get:
       operationId: getMyVisitRating
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Get the customer's own rating of a visit"
       description: >-
@@ -1385,7 +1384,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createMyVisitRating
-      x-implementation: planned
       tags: [fulfilment]
       summary: Rate a completed visit (customer)
       description: >-
@@ -1877,7 +1875,6 @@ paths:
   /api/v1/provider/rating-summary:
     get:
       operationId: getMyProviderRatingSummary
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Get the signed-in provider's rating summary (aggregate only)"
       description: >-
@@ -2506,7 +2503,6 @@ paths:
   /api/v1/admin/ratings:
     get:
       operationId: listAdminRatings
-      x-implementation: planned
       tags: [fulfilment]
       summary: List ratings, for moderation and quality follow-up (staff)
       description: >-
@@ -2563,7 +2559,6 @@ paths:
       - $ref: '#/components/parameters/RatingId'
     post:
       operationId: moderateAdminRating
-      x-implementation: planned
       tags: [fulfilment]
       summary: Hide or restore a rating (staff)
       description: >-

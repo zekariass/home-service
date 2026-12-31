@@ -15,6 +15,9 @@ final class FulfilmentRecords {
 
 	static final String RATING = "fulfilment.rating";
 
+	/** A provider's rating summary, the target of its publication timers (not a status domain). */
+	static final String RATING_SUMMARY = "fulfilment.provider-rating-summary";
+
 	private FulfilmentRecords() {
 	}
 

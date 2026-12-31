@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.homeservice.api.fulfilment.ProviderVisitService;
+import com.homeservice.api.fulfilment.RatingService;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -26,11 +27,19 @@ class ProviderVisitController {
 
 	private final ProviderVisitService visits;
 
+	private final RatingService ratings;
+
 	private final FulfilmentCallers callers;
 
-	ProviderVisitController(ProviderVisitService visits, FulfilmentCallers callers) {
+	ProviderVisitController(ProviderVisitService visits, RatingService ratings, FulfilmentCallers callers) {
 		this.visits = visits;
+		this.ratings = ratings;
 		this.callers = callers;
+	}
+
+	@GetMapping("/api/v1/provider/rating-summary")
+	FulfilmentResponses.MyProviderRatingSummaryResponse getMyProviderRatingSummary() {
+		return FulfilmentResponses.MyProviderRatingSummaryResponse.from(this.ratings.summary(this.callers.provider()));
 	}
 
 	@GetMapping("/api/v1/provider/visits/{occurrenceId}")

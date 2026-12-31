@@ -258,6 +258,34 @@ public final class FulfilmentTestData {
 		MarketScope.run(ETHIOPIA, () -> this.transactions.executeWithoutResult(tx -> this.records.open(occurrenceId)));
 	}
 
+	/**
+	 * Completes a confirmed occurrence at {@code at} (test setup only): COMPLETED, its history
+	 * continued, and the visit's completion time.
+	 */
+	public void complete(UUID occurrenceId, Instant at) {
+		status(occurrenceId, OccurrenceStatus.COMPLETED);
+		this.jdbc.sql("UPDATE fulfilment_visits SET completed_at = :at, started_at = :at WHERE occurrence_id = :id")
+			.param("at", Timestamp.from(at))
+			.param("id", occurrenceId)
+			.update();
+	}
+
+	/** Records the assignments as present at the visit (as a check-in listing them does). */
+	public void present(UUID occurrenceId, UUID... assignmentIds) {
+		for (UUID assignmentId : assignmentIds) {
+			this.jdbc.sql("""
+					insert into fulfilment_attendance (id, market_id, visit_id, assignment_id, recorded_at, created_at)
+					select :id, :market, v.id, :assignment, :now, :now from fulfilment_visits v
+					where v.occurrence_id = :occurrence""")
+				.param("id", UuidV7.next())
+				.param("market", ETHIOPIA)
+				.param("assignment", assignmentId)
+				.param("occurrence", occurrenceId)
+				.param("now", Timestamp.from(this.clock.instant()))
+				.update();
+		}
+	}
+
 	/** Puts an occurrence in another status, continuing its history (test setup only). */
 	/** The ACCEPTED booking request and the offer an agreement is made from (booking's rows, by SQL). */
 	private void bookingRequest(UUID offerId, UUID payerCustomerId, @Nullable String recipient) {
@@ -347,6 +375,12 @@ public final class FulfilmentTestData {
 			this.jdbc.sql("DELETE FROM fulfilment_late_cancellation_shares WHERE late_cancellation_id IN "
 					+ "(SELECT id FROM fulfilment_late_cancellations WHERE occurrence_id IN (:ids))").params(ids).update();
 			this.jdbc.sql("DELETE FROM fulfilment_late_cancellations WHERE occurrence_id IN (:ids)").params(ids).update();
+			String ratings = "(SELECT id FROM fulfilment_ratings WHERE occurrence_id IN (:ids))";
+			for (String table : List.of("fulfilment_rating_summary_contributors", "fulfilment_rating_aspects",
+					"fulfilment_rating_providers")) {
+				this.jdbc.sql("DELETE FROM " + table + " WHERE rating_id IN " + ratings).params(ids).update();
+			}
+			this.jdbc.sql("DELETE FROM fulfilment_ratings WHERE occurrence_id IN (:ids)").params(ids).update();
 			for (String table : List.of("fulfilment_no_access_reports", "fulfilment_attendance",
 					"fulfilment_check_in_attempts", "fulfilment_check_ins",
 					"fulfilment_gps_fixes", "fulfilment_visit_alerts", "fulfilment_visit_notes")) {
@@ -382,6 +416,16 @@ public final class FulfilmentTestData {
 			this.offerIds.clear();
 		}
 		if (!this.providerIds.isEmpty()) {
+			this.jdbc.sql("DELETE FROM fulfilment_rating_summary_contributors WHERE provider_id IN (:ids)")
+				.param("ids", this.providerIds)
+				.update();
+			this.jdbc.sql("DELETE FROM fulfilment_rating_summaries WHERE provider_id IN (:ids)")
+				.param("ids", this.providerIds)
+				.update();
+			this.jdbc.sql("DELETE FROM shared_timer WHERE action = :action AND target_id IN (:ids)")
+				.param("action", RatingSummaries.ACTION)
+				.param("ids", this.providerIds)
+				.update();
 			this.jdbc.sql("DELETE FROM providers WHERE id IN (:ids)").param("ids", this.providerIds).update();
 		}
 		this.agreementIds.clear();
