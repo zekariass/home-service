@@ -115,13 +115,39 @@ public final class FulfilmentTestData {
 	/** As above, with the booking request's recipient as stored JSON (null: the payer). */
 	public UUID occurrence(UUID payerCustomerId, UUID recipientCustomerId, @Nullable String requestRecipient,
 			Instant startsAt, Duration length) {
-		UUID offerId = UuidV7.next();
-		bookingRequest(offerId, payerCustomerId, requestRecipient);
+		return occurrence(payerCustomerId, recipientCustomerId, requestRecipient, startsAt, length,
+				"test-" + UuidV7.next());
+	}
+
+	/** As above, with the agreement's policies taken from {@code policyKey} (published by the test). */
+	public UUID occurrence(UUID payerCustomerId, UUID recipientCustomerId, @Nullable String requestRecipient,
+			Instant startsAt, Duration length, String policyKey) {
 		LocalDate date = startsAt.atZone(ADDIS_ABABA).toLocalDate();
 		LocalTime start = startsAt.atZone(ADDIS_ABABA).toLocalTime();
-		NewAgreement order = new NewAgreement(offerId, 1, AgreementKind.ONE_TIME_ORDER, payerCustomerId,
-				recipientCustomerId, null, "test-" + UuidV7.next(), ADDIS_ABABA,
-				new ScheduleRule.OneTime(date, start, length), Money.of("1250.00", "ETB"), null,
+		return occurrence(payerCustomerId, recipientCustomerId, requestRecipient, AgreementKind.ONE_TIME_ORDER,
+				new ScheduleRule.OneTime(date, start, length), policyKey);
+	}
+
+	/**
+	 * The first occurrence of an ACTIVE weekly plan for one week from {@code startsAt}'s date (one
+	 * visit), whose visits a customer can skip, with the agreement's policies from {@code policyKey}.
+	 */
+	public UUID planOccurrence(UUID payerCustomerId, Instant startsAt, Duration length, String policyKey) {
+		LocalDate date = startsAt.atZone(ADDIS_ABABA).toLocalDate();
+		LocalTime start = startsAt.atZone(ADDIS_ABABA).toLocalTime();
+		return occurrence(payerCustomerId, payerCustomerId, null, AgreementKind.RECURRING_PLAN,
+				new ScheduleRule.Weekly(date, date.plusDays(6), java.util.EnumSet.of(date.getDayOfWeek()), start, length,
+						1),
+				policyKey);
+	}
+
+	private UUID occurrence(UUID payerCustomerId, UUID recipientCustomerId, @Nullable String requestRecipient,
+			AgreementKind kind, ScheduleRule schedule, String policyKey) {
+		UUID offerId = UuidV7.next();
+		bookingRequest(offerId, payerCustomerId, requestRecipient);
+		NewAgreement order = new NewAgreement(offerId, 1, kind, payerCustomerId,
+				recipientCustomerId, null, policyKey, ADDIS_ABABA,
+				schedule, Money.of("1250.00", "ETB"), null,
 				new NewServiceLocation(fakeAddress(), BOLE), new NewJobDetails("house-cleaning", "deep", null, null));
 		AgreementView agreement = MarketScope.call(ETHIOPIA,
 				() -> this.agreements.createFromAcceptedOffer(order, STAFF, "test"));
@@ -160,6 +186,15 @@ public final class FulfilmentTestData {
 
 	/** Writes the occurrence's staffing: an ACCEPTED LEAD and an ACCEPTED HELPER per helper provider. */
 	public Team team(UUID occurrenceId, UUID leadProviderId, UUID... helperProviderIds) {
+		return team(occurrenceId, "ledger.pay-book/test/1", "0".repeat(64), null, leadProviderId, helperProviderIds);
+	}
+
+	/**
+	 * As {@link #team(UUID, UUID, UUID...)}, with the pay-book version every assignment stored (as
+	 * assignment does when it makes one) and the slots' skill.
+	 */
+	public Team team(UUID occurrenceId, String payBookRef, String payBookHash, @Nullable String skillCode,
+			UUID leadProviderId, UUID... helperProviderIds) {
 		Timestamp now = Timestamp.from(this.clock.instant());
 		UUID agreementId = MarketScope.call(ETHIOPIA, () -> this.agreements.occurrence(occurrenceId)).agreementId();
 		this.jdbc.sql("""
@@ -170,23 +205,27 @@ public final class FulfilmentTestData {
 			.param("agreement", agreementId)
 			.param("now", now)
 			.update();
-		UUID lead = assignment(occurrenceId, leadProviderId, "LEAD", 0, now);
+		UUID lead = assignment(occurrenceId, leadProviderId, "LEAD", 0, now, payBookRef, payBookHash, skillCode);
 		List<UUID> helpers = new ArrayList<>();
 		for (int i = 0; i < helperProviderIds.length; i++) {
-			helpers.add(assignment(occurrenceId, helperProviderIds[i], "HELPER", i + 1, now));
+			helpers.add(assignment(occurrenceId, helperProviderIds[i], "HELPER", i + 1, now, payBookRef, payBookHash,
+					skillCode));
 		}
 		return new Team(occurrenceId, lead, leadProviderId, helpers, List.of(helperProviderIds));
 	}
 
-	private UUID assignment(UUID occurrenceId, UUID providerId, String role, int position, Timestamp now) {
+	private UUID assignment(UUID occurrenceId, UUID providerId, String role, int position, Timestamp now,
+			String payBookRef, String payBookHash, @Nullable String skillCode) {
 		UUID slot = UuidV7.next();
 		this.jdbc.sql("""
-				insert into assignment_staffing_slots (id, market_id, occurrence_id, role, position, created_at, updated_at)
-				values (:id, :market, :occurrence, :role, :position, :now, :now)""")
+				insert into assignment_staffing_slots (id, market_id, occurrence_id, role, skill_code, position, created_at,
+				    updated_at)
+				values (:id, :market, :occurrence, :role, :skill, :position, :now, :now)""")
 			.param("id", slot)
 			.param("market", ETHIOPIA)
 			.param("occurrence", occurrenceId)
 			.param("role", role)
+			.param("skill", skillCode)
 			.param("position", position)
 			.param("now", now)
 			.update();
@@ -196,14 +235,15 @@ public final class FulfilmentTestData {
 				    sms_requested, pay_total_amount, pay_total_currency, pay_public_holiday, pay_book_ref, pay_book_hash,
 				    pay_evaluated_at, version, created_at, updated_at)
 				values (:id, :market, :occurrence, :slot, :provider, :role, 'ACCEPTED', 'RECORD_ACCEPTANCE', false,
-				    200, 'ETB', false, 'ledger.pay-book/test/1', :hash, :now, 0, :now, :now)""")
+				    200, 'ETB', false, :payBookRef, :hash, :now, 0, :now, :now)""")
 			.param("id", id)
 			.param("market", ETHIOPIA)
 			.param("occurrence", occurrenceId)
 			.param("slot", slot)
 			.param("provider", providerId)
 			.param("role", role)
-			.param("hash", "0".repeat(64))
+			.param("payBookRef", payBookRef)
+			.param("hash", payBookHash)
 			.param("now", now)
 			.update();
 		return id;
@@ -302,6 +342,11 @@ public final class FulfilmentTestData {
 			String visits = "(SELECT id FROM fulfilment_visits WHERE occurrence_id IN (:ids))";
 			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (:ids) OR target_id IN "
 					+ "(SELECT id FROM fulfilment_gps_fixes WHERE visit_id IN " + visits + ")").params(ids).update();
+			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (SELECT id FROM invoices WHERE agreement_id IN "
+					+ "(SELECT agreement_id FROM occurrences WHERE id IN (:ids)))").params(ids).update();
+			this.jdbc.sql("DELETE FROM fulfilment_late_cancellation_shares WHERE late_cancellation_id IN "
+					+ "(SELECT id FROM fulfilment_late_cancellations WHERE occurrence_id IN (:ids))").params(ids).update();
+			this.jdbc.sql("DELETE FROM fulfilment_late_cancellations WHERE occurrence_id IN (:ids)").params(ids).update();
 			for (String table : List.of("fulfilment_attendance", "fulfilment_check_in_attempts", "fulfilment_check_ins",
 					"fulfilment_gps_fixes", "fulfilment_visit_alerts", "fulfilment_visit_notes")) {
 				this.jdbc.sql("DELETE FROM " + table + " WHERE visit_id IN " + visits).params(ids).update();

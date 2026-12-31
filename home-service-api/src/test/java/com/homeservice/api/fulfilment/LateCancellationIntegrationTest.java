@@ -1,0 +1,406 @@
+package com.homeservice.api.fulfilment;
+
+import static com.homeservice.api.fulfilment.FulfilmentTestData.ETHIOPIA;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.administration.versioning.ConfigAction;
+import com.homeservice.api.administration.versioning.ConfigContent;
+import com.homeservice.api.administration.versioning.ConfigType;
+import com.homeservice.api.administration.versioning.ConfigVersion;
+import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
+import com.homeservice.api.administration.versioning.ConfigVersions;
+import com.homeservice.api.fulfilment.persistence.LateCancellationQueries;
+import com.homeservice.api.ledger.EarningView;
+import com.homeservice.api.ledger.EarningsService;
+import com.homeservice.api.scheduling.agreement.ChangeRequestService;
+import com.homeservice.api.scheduling.agreement.ChangeRequestStatus;
+import com.homeservice.api.scheduling.agreement.ChangeRequestView;
+import com.homeservice.api.scheduling.agreement.NewChangeRequest;
+import com.homeservice.api.scheduling.policy.ChargeOutcome;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.money.Money;
+import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.time.TestClock;
+
+/**
+ * A late cancellation's money (Plan P1.E1 "done when": "A late cancellation produces both the
+ * customer fee invoice and the provider's share"): an applied late skip invoices the fee its
+ * cancellation policy stored and records the pay rules' late-cancellation share as the provider's
+ * earning, each exactly once. The policy and the pay book are published here with ILLUSTRATIVE
+ * values (Design §5.2; decision D1 is open): 50% of the price under 24 hours' notice with the
+ * provider compensated, and 50% of the base pay (ETB 60.00 an hour) as the share.
+ */
+@IntegrationTest
+class LateCancellationIntegrationTest {
+
+	/** Tuesday 5 September 2028, 09:00 in Addis Ababa: no public holiday. */
+	static final Instant START = Instant.parse("2028-09-05T06:00:00Z");
+
+	static final Duration LENGTH = Duration.ofHours(3);
+
+	/** ILLUSTRATIVE: free with 24 hours' notice, then 50% of the price, the provider compensated. */
+	static final String CANCELLATION_POLICY = """
+			{"currency": "ETB", "rounding": {"mode": "HALF_UP", "increment": "0.01"},
+			 "tiers": [
+			   {"minNotice": "PT24H", "charge": {"type": "FREE"}, "providerCompensated": false},
+			   {"minNotice": "PT0S", "charge": {"type": "PERCENTAGE_OF_PRICE", "percent": "50"},
+			    "providerCompensated": true}],
+			 "afterStart": {"charge": {"type": "NOT_ALLOWED"}, "providerCompensated": false}}
+			""";
+
+	/** ILLUSTRATIVE: ETB 60.00 an hour, a transport allowance, and 50% of the base pay when cancelled late. */
+	static final String PAY_BOOK = """
+			{"currency": "ETB", "rounding": {"mode": "HALF_UP", "increment": "0.01"},
+			 "paidTime": {"step": "PT15M", "mode": "UP"},
+			 "rules": [
+			   {"id": "standard-hourly", "type": "HOURLY_RATE", "rate": "60.00"},
+			   {"id": "transport", "type": "ALLOWANCE", "amount": "40.00"},
+			   {"id": "late-cancellation", "type": "LATE_CANCELLATION_SHARE", "percent": "50", "basis": "BASE_PAY"}]}
+			""";
+
+	/** The same pay book without a share rule. */
+	static final String PAY_BOOK_WITHOUT_SHARE = """
+			{"currency": "ETB", "rounding": {"mode": "HALF_UP", "increment": "0.01"},
+			 "paidTime": {"step": "PT15M", "mode": "UP"},
+			 "rules": [{"id": "standard-hourly", "type": "HOURLY_RATE", "rate": "60.00"}]}
+			""";
+
+	static final ConfigAction MAKER = ConfigAction.by(Actor.staff("staff-test-e1b-maker"), "test");
+
+	static final ConfigAction CHECKER = ConfigAction.by(Actor.staff("staff-test-e1b-checker"), "test");
+
+	static final Actor STAFF = Actor.staff("01a2b000-0000-7000-8000-0000000e1b01");
+
+	@Autowired
+	ApplicationContext context;
+
+	@Autowired
+	ChangeRequestService changeRequests;
+
+	@Autowired
+	EarningsService earnings;
+
+	@Autowired
+	LateCancellations lateCancellations;
+
+	@Autowired
+	LateCancellationQueries queries;
+
+	@Autowired
+	ConfigVersions versions;
+
+	@Autowired
+	List<ConfigType> configTypes;
+
+	@Autowired
+	TransactionTemplate transactions;
+
+	@Autowired
+	TestClock clock;
+
+	FulfilmentTestData data;
+
+	JdbcClient jdbc;
+
+	String policyKey;
+
+	@BeforeEach
+	void setUp() {
+		this.clock.fixAt(START.minus(Duration.ofDays(3)));
+		this.data = new FulfilmentTestData(this.context);
+		this.jdbc = this.data.jdbc();
+		this.policyKey = "test-e1b-" + UuidV7.next();
+		publish("scheduling.cancellation-policy", this.policyKey, CANCELLATION_POLICY);
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.data.deleteAll();
+		this.clock.useSystemTime();
+	}
+
+	// --- Done when: a late cancellation produces both the customer fee invoice and the provider's share ---
+
+	@Test
+	void aLateSkipProducesTheCustomerFeeInvoiceAndTheProvidersShare() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		Visit visit = visit(payBook);
+
+		ChangeRequestView applied = lateSkip(visit);
+
+		assertThat(applied.chargeOutcome()).isEqualTo(ChargeOutcome.FEE);
+		assertThat(applied.charge()).isEqualTo(Money.of("625.00", "ETB"));
+		awaitRecorded(applied.id());
+		List<Map<String, Object>> invoices = invoicesOf(visit.agreementId());
+		assertThat(invoices).singleElement().satisfies(invoice -> {
+			assertThat(invoice).containsEntry("kind", "ADDITIONAL").containsEntry("status", "ISSUED");
+			assertThat((BigDecimal) invoice.get("total_amount")).isEqualByComparingTo("625.00");
+		});
+		assertThat(linesOf((UUID) invoices.getFirst().get("id"))).singleElement().satisfies(line -> {
+			assertThat(line).containsEntry("item", "LATE_CANCELLATION_FEE").containsEntry("occurrence_id",
+					visit.occurrenceId());
+			assertThat((BigDecimal) line.get("amount")).isEqualByComparingTo("625.00");
+		});
+		// 3 hours at ETB 60.00 is ETB 180.00 of base pay; the share is half of it, and replaces the
+		// allowance (the pay rules' late-cancellation stage).
+		assertThat(earningsOf(visit.leadProviderId())).singleElement().satisfies(earning -> {
+			assertThat(earning.gross()).isEqualTo(Money.of("90.00", "ETB"));
+			assertThat(earning.sourceKey())
+				.isEqualTo("assignment:" + visit.leadAssignmentId() + ":occurrence:" + visit.occurrenceId() + ":pay");
+			assertThat(earning.reference().id()).isEqualTo(visit.occurrenceId());
+		});
+		assertThat(shares(applied.id())).extracting(LateCancellationQueries.ShareRow::outcome)
+			.containsExactly("EARNING_RECORDED");
+	}
+
+	@Test
+	void everyAcceptedProviderOfATeamGetsTheirShare() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		Visit visit = visit(payBook, true);
+
+		ChangeRequestView applied = lateSkip(visit);
+
+		awaitRecorded(applied.id());
+		assertThat(earningsOf(visit.leadProviderId())).hasSize(1);
+		assertThat(earningsOf(visit.helperProviderId())).singleElement()
+			.satisfies(earning -> assertThat(earning.gross()).isEqualTo(Money.of("90.00", "ETB")));
+		assertThat(invoicesOf(visit.agreementId())).hasSize(1);
+	}
+
+	@Test
+	void aSecondDeliveryOfTheSameCancellationInvoicesNothingAndPaysNothingMore() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		Visit visit = visit(payBook);
+		ChangeRequestView applied = lateSkip(visit);
+		awaitRecorded(applied.id());
+
+		// A redelivery whose ProcessedEvents record is gone, or a second event for the same request.
+		boolean again = MarketScope.call(ETHIOPIA,
+				() -> this.transactions.execute(status -> this.lateCancellations.record(applied.id())));
+
+		assertThat(again).isFalse();
+		assertThat(invoicesOf(visit.agreementId())).hasSize(1);
+		assertThat(earningsOf(visit.leadProviderId())).hasSize(1);
+		assertThat(shares(applied.id())).hasSize(1);
+	}
+
+	@Test
+	void twoConcurrentDeliveriesInvoiceTheFeeOnce() throws Exception {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		Visit visit = visit(payBook);
+		ChangeRequestView applied = lateSkip(visit);
+		awaitRecorded(applied.id());
+		// Remove what the listener recorded (its invoice cannot be deleted, so count from here), and
+		// let two deliveries race for the same request.
+		this.jdbc.sql("DELETE FROM fulfilment_late_cancellation_shares WHERE late_cancellation_id IN "
+				+ "(SELECT id FROM fulfilment_late_cancellations WHERE change_request_id = :id)")
+			.param("id", applied.id())
+			.update();
+		this.jdbc.sql("DELETE FROM fulfilment_late_cancellations WHERE change_request_id = :id")
+			.param("id", applied.id())
+			.update();
+		int invoicesBefore = invoicesOf(visit.agreementId()).size();
+
+		CountDownLatch go = new CountDownLatch(1);
+		ExecutorService pool = Executors.newFixedThreadPool(2);
+		List<Future<Boolean>> results = new ArrayList<>();
+		try {
+			for (int i = 0; i < 2; i++) {
+				results.add(pool.submit(() -> {
+					go.await();
+					return MarketScope.call(ETHIOPIA,
+							() -> this.transactions.execute(status -> this.lateCancellations.record(applied.id())));
+				}));
+			}
+			go.countDown();
+			List<Boolean> recorded = new ArrayList<>();
+			for (Future<Boolean> result : results) {
+				recorded.add(result.get(60, TimeUnit.SECONDS));
+			}
+			assertThat(recorded).containsExactlyInAnyOrder(true, false);
+		}
+		finally {
+			pool.shutdownNow();
+		}
+		assertThat(invoicesOf(visit.agreementId())).hasSize(invoicesBefore + 1);
+		// The earning is the ledger's, idempotent by its source key: still one.
+		assertThat(earningsOf(visit.leadProviderId())).hasSize(1);
+	}
+
+	@Test
+	void aPayBookWithoutAShareRuleStillInvoicesTheFeeAndPaysNoGuessedShare() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK_WITHOUT_SHARE);
+		Visit visit = visit(payBook);
+
+		ChangeRequestView applied = lateSkip(visit);
+
+		awaitRecorded(applied.id());
+		assertThat(invoicesOf(visit.agreementId())).hasSize(1);
+		assertThat(earningsOf(visit.leadProviderId())).isEmpty();
+		assertThat(shares(applied.id())).extracting(LateCancellationQueries.ShareRow::outcome)
+			.containsExactly("NO_SHARE_RULE");
+	}
+
+	@Test
+	void anAssignmentWhoseSkillCannotBeWorkedOutIsNotPaidAGuess() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		// No slot skill, and the provider holds no skill of the category.
+		Visit visit = visit(payBook, false, null);
+
+		ChangeRequestView applied = lateSkip(visit);
+
+		awaitRecorded(applied.id());
+		assertThat(earningsOf(visit.leadProviderId())).isEmpty();
+		assertThat(shares(applied.id())).extracting(LateCancellationQueries.ShareRow::outcome)
+			.containsExactly("PAY_FACTS_UNKNOWN");
+		assertThat(invoicesOf(visit.agreementId())).hasSize(1);
+	}
+
+	@Test
+	void aSkipWithEnoughNoticeChargesNothingAndOwesNothing() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		Visit visit = visit(payBook);
+		// Three days before: free under the policy, the provider not compensated.
+		ChangeRequestView requested = MarketScope.call(ETHIOPIA, () -> this.changeRequests
+			.request(new NewChangeRequest.Skip(visit.occurrenceId()), customer(visit), "customer-app", null));
+		ChangeRequestView applied = MarketScope.call(ETHIOPIA,
+				() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null));
+		assertThat(applied.chargeOutcome()).isEqualTo(ChargeOutcome.FREE);
+
+		awaitListeners(applied.id());
+		assertThat(MarketScope.call(ETHIOPIA, () -> this.queries.findByChangeRequest(applied.id()))).isEmpty();
+		assertThat(invoicesOf(visit.agreementId())).isEmpty();
+		assertThat(earningsOf(visit.leadProviderId())).isEmpty();
+	}
+
+	// --- Helpers ---
+
+	record Visit(UUID occurrenceId, UUID agreementId, UUID payerId, UUID leadAssignmentId, UUID leadProviderId,
+			UUID helperProviderId) {
+
+	}
+
+	private Visit visit(ConfigVersion payBook) {
+		return visit(payBook, false);
+	}
+
+	private Visit visit(ConfigVersion payBook, boolean withHelper) {
+		return visit(payBook, withHelper, "test-cleaner");
+	}
+
+	private Visit visit(ConfigVersion payBook, boolean withHelper, String skill) {
+		UUID payer = UuidV7.next();
+		UUID occurrence = this.data.planOccurrence(payer, START, LENGTH, this.policyKey);
+		UUID lead = this.data.provider(UuidV7.next(), "Abebe");
+		UUID helper = withHelper ? this.data.provider(UuidV7.next(), "Almaz") : UuidV7.next();
+		FulfilmentTestData.Team team = withHelper
+				? this.data.team(occurrence, payBook.ref().toString(), payBook.content().hash(), skill, lead, helper)
+				: this.data.team(occurrence, payBook.ref().toString(), payBook.content().hash(), skill, lead);
+		this.data.confirm(occurrence);
+		UUID agreement = MarketScope.call(ETHIOPIA,
+				() -> this.context.getBean(com.homeservice.api.scheduling.agreement.AgreementService.class)
+					.occurrence(occurrence)
+					.agreementId());
+		return new Visit(occurrence, agreement, payer, team.leadAssignmentId(), lead, helper);
+	}
+
+	private static Actor customer(Visit visit) {
+		return Actor.customer(visit.payerId().toString());
+	}
+
+	/**
+	 * A skip of the plan's visit (the customer cancelling it) requested 20 hours before the start,
+	 * inside the policy's 24 hours, and approved by staff.
+	 */
+	private ChangeRequestView lateSkip(Visit visit) {
+		this.clock.fixAt(START.minus(Duration.ofHours(20)));
+		ChangeRequestView requested = MarketScope.call(ETHIOPIA, () -> this.changeRequests
+			.request(new NewChangeRequest.Skip(visit.occurrenceId()), customer(visit), "customer-app", null));
+		this.clock.advance(Duration.ofMinutes(5));
+		ChangeRequestView applied = MarketScope.call(ETHIOPIA,
+				() -> this.changeRequests.approve(requested.id(), STAFF, "admin-console", null));
+		assertThat(applied.status()).isEqualTo(ChangeRequestStatus.APPLIED);
+		assertThat(applied.providerCompensated()).isTrue();
+		return applied;
+	}
+
+	private void awaitRecorded(UUID changeRequestId) {
+		await().atMost(Duration.ofSeconds(30))
+			.until(() -> MarketScope.call(ETHIOPIA, () -> this.queries.findByChangeRequest(changeRequestId)).isPresent());
+		awaitListeners(changeRequestId);
+	}
+
+	/** Waits until no event publication about the change request is unfinished. */
+	private void awaitListeners(UUID changeRequestId) {
+		await().atMost(Duration.ofSeconds(30))
+			.until(() -> this.jdbc
+				.sql("SELECT count(*) FROM event_publication WHERE completion_date IS NULL AND serialized_event LIKE :id")
+				.param("id", "%" + changeRequestId + "%")
+				.query(Integer.class)
+				.single() == 0);
+	}
+
+	private List<LateCancellationQueries.ShareRow> shares(UUID changeRequestId) {
+		return MarketScope.call(ETHIOPIA, () -> this.queries.findByChangeRequest(changeRequestId)
+			.map(row -> this.queries.shares(row.id()))
+			.orElse(List.of()));
+	}
+
+	private List<EarningView> earningsOf(UUID providerId) {
+		return MarketScope.call(ETHIOPIA, () -> this.earnings.earningsOf(providerId));
+	}
+
+	private List<Map<String, Object>> invoicesOf(UUID agreementId) {
+		return this.jdbc
+			.sql("SELECT id, kind, status, total_amount FROM invoices WHERE agreement_id = :id AND kind = 'ADDITIONAL'"
+					+ " ORDER BY id")
+			.param("id", agreementId)
+			.query()
+			.listOfRows();
+	}
+
+	private List<Map<String, Object>> linesOf(UUID invoiceId) {
+		return this.jdbc.sql("SELECT item, amount, occurrence_id FROM invoice_lines WHERE invoice_id = :id")
+			.param("id", invoiceId)
+			.query()
+			.listOfRows();
+	}
+
+	private ConfigVersion publish(String typeName, String key, String json) {
+		ConfigType type = this.configTypes.stream()
+			.filter(candidate -> candidate.name().equals(typeName))
+			.findFirst()
+			.orElseThrow();
+		ConfigVersion draft = MarketScope.call(ETHIOPIA, () -> this.versions.createDraft(type, key,
+				ConfigContent.parse(json), "illustrative values for tests", MAKER));
+		MarketScope.run(ETHIOPIA, () -> this.versions.submitForApproval(type, draft.id(), null, MAKER));
+		ConfigVersion approved = MarketScope.call(ETHIOPIA, () -> this.versions.approve(type, draft.id(), CHECKER));
+		assertThat(approved.status()).isEqualTo(Status.PUBLISHED);
+		return approved;
+	}
+
+}
