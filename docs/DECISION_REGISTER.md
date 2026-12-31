@@ -169,7 +169,7 @@ Training is the provider academy: lessons, quizzes, sign-offs and certification 
 | Q10 | Whether every lesson must be viewed before the quiz. | No; viewing is progress only. | Accept. |
 | Q11 | Which modules a provider sees, and whether a suspended provider may keep training. | Every published module; suspended providers may train. | Accept. |
 | Q12 | Which languages a module needs before it can count, and when AI-translated text may be published. | At least one market language; review before publication, not recorded. | Amharic and English for every required module, with a native speaker’s review recorded. |
-| Q13 | A technical convention for repeat-safe requests (Idempotency-Key). | Uses fulfilment’s convention. | Accept. This is technical and I can settle it. |
+| Q13 | A technical convention for repeat-safe requests (Idempotency-Key). | Uses fulfilment’s convention. | Accept. This is technical; the agents settle it. |
 | Q14 | What happens to existing certifications when the path behind them changes or a module is retired. | Existing certifications stay valid. | Keep them, with a 90-day grace period to take any new required module. |
 | Q15 | How long training records (answers, sign-offs, awards) are kept. | Follows the provider record’s retention, still open. | Decide with data-protection counsel (Design §19 item 7). |
 
@@ -348,7 +348,7 @@ The visit day is the provider travelling, checking in with a code or GPS, doing 
 | Q11 | Rating rules. | 1 to 5 stars with aspects, within 14 days, once, no edits; providers don’t rate customers. | Accept. |
 | Q12 | Anonymity: how many ratings are needed before a provider sees an average. | At least 5, published weekly. | Accept. |
 | Q13 | Removing abusive ratings, and whether reviews are public. | No public reviews; the customer isn’t told about moderation. | Accept for launch. |
-| Q14 | Which module owns ratings. | Fulfilment. | Accept. This is technical and I can settle it. |
+| Q14 | Which module owns ratings. | Fulfilment. | Accept. This is technical; the agents settle it. |
 | Q15 | Showing the customer the provider’s live location while they are on the way. | Not shown. | Not at launch: it adds privacy risk for providers. |
 | Q16 | A technical convention for repeat-safe requests. | Defined in this contract. | Accept. This is technical. |
 | Q17 | Check-in for a team of providers. | The lead lists the helpers who are present. | Accept. |
