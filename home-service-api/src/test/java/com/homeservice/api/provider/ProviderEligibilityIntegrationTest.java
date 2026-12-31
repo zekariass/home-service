@@ -18,9 +18,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.provider.ProviderInvalidInputException.InputError;
+import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.time.TestClock;
 
 /**
@@ -174,6 +177,44 @@ class ProviderEligibilityIntegrationTest {
 				() -> this.context.getBean(ProviderDirectory.class).findActiveInCategory("cleaning"));
 
 		assertThat(candidates).extracting(ProviderCandidateView::id).contains(active).doesNotContain(applicant);
+	}
+
+	@Test
+	void isEligibleAnswersAsTheCheckDoes() {
+		UUID eligible = this.fixtures.activeCleaner(LocalDate.of(2027, 12, 31)).id();
+		UUID lapsed = this.fixtures.activeCleaner(LocalDate.of(2027, 12, 31)).id();
+		this.fixtures.record(lapsed, PipelineStage.REFERENCE_CHECKS, StageOutcome.FAILED, null, "Test re-check note");
+
+		assertThat(inEthiopia(() -> this.fixtures.eligibility.isEligible(eligible, HOUSE_CLEANING))).isTrue();
+		assertThat(inEthiopia(() -> this.fixtures.eligibility.isEligible(lapsed, HOUSE_CLEANING))).isFalse();
+		assertThat(inEthiopia(() -> this.fixtures.eligibility.isEligible(this.fixtures.applicant().id(),
+				HOUSE_CLEANING))).isFalse();
+	}
+
+	/**
+	 * Where the check refuses (no such provider, {@code unknown_service},
+	 * {@code requirements_not_configured}), isEligible answers false inside the caller's transaction
+	 * and leaves it able to commit: assignment reads it in its own transactions without a second
+	 * connection.
+	 */
+	@Test
+	void isEligibleAnswersFalseWhereTheCheckRefusesAndLeavesTheCallersTransactionUsable() {
+		UUID id = this.fixtures.activeCleaner(LocalDate.of(2027, 12, 31)).id();
+		TransactionTemplate transactions = new TransactionTemplate(this.context.getBean(PlatformTransactionManager.class));
+
+		List<Boolean> answers = inEthiopia(() -> transactions.execute(status -> {
+			boolean unknownProvider = this.fixtures.eligibility.isEligible(UuidV7.next(), HOUSE_CLEANING);
+			boolean unknownService = this.fixtures.eligibility.isEligible(id, "no-such-service");
+			this.fixtures.jdbc.sql("delete from provider_requirement_sets where risk_tier_code = 'standard'").update();
+			boolean notConfigured = this.fixtures.eligibility.isEligible(id, HOUSE_CLEANING);
+			boolean usable = !status.isRollbackOnly();
+			// Only the deleted requirement set is undone.
+			status.setRollbackOnly();
+			return List.of(unknownProvider, unknownService, notConfigured, usable);
+		}));
+
+		assertThat(answers).containsExactly(false, false, false, true);
+		assertThat(inEthiopia(() -> this.fixtures.eligibility.isEligible(id, HOUSE_CLEANING))).isTrue();
 	}
 
 	private ProviderEligibilityView check(UUID providerId) {
