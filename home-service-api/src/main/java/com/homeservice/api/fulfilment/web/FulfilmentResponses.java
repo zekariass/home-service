@@ -400,8 +400,12 @@ final class FulfilmentResponses {
 
 	// The customer's visit and the provider's day (P1.E1b)
 
-	/** Contract schema {@code CustomerVisitProvider}: no photo until the provider module publishes one. */
-	record CustomerVisitProviderResponse(String firstName, AssignmentRole role) {
+	/**
+	 * Contract schema {@code CustomerVisitProvider}: {@code photoUrl} stays absent until the provider
+	 * module publishes a read of a profile photo URL (Follow-ups of P1.E1b).
+	 */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record CustomerVisitProviderResponse(String firstName, AssignmentRole role, @Nullable String photoUrl) {
 	}
 
 	/** Contract schema {@code CustomerCheckIn}. */
@@ -411,12 +415,12 @@ final class FulfilmentResponses {
 	/** Contract schema {@code CustomerVisitRatingState}. */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record CustomerVisitRatingStateResponse(boolean rated, boolean canRate, @Nullable Instant rateBy,
-			List<String> aspects) {
+			@Nullable List<String> aspects) {
 	}
 
 	/** Contract schema {@code CustomerVisit}. */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	record CustomerVisitResponse(UUID occurrenceId, UUID agreementId, OccurrenceStatus occurrenceStatus,
+	record CustomerVisitResponse(UUID occurrenceId, @Nullable UUID agreementId, OccurrenceStatus occurrenceStatus,
 			Instant startsAt, Instant endsAt, String timeZone, List<CustomerVisitProviderResponse> providers,
 			@Nullable CustomerCheckInResponse checkIn, @Nullable Instant startedAt, @Nullable Instant completedAt,
 			@Nullable Instant completionConfirmedAt, CompletionPhotoConsentResponse completionPhotoConsent,
@@ -429,7 +433,7 @@ final class FulfilmentResponses {
 					view.startsAt(), view.endsAt(), view.timeZone().getId(),
 					view.providers()
 						.stream()
-						.map(provider -> new CustomerVisitProviderResponse(provider.firstName(), provider.role()))
+						.map(provider -> new CustomerVisitProviderResponse(provider.firstName(), provider.role(), null))
 						.toList(),
 					(checkIn != null) ? new CustomerCheckInResponse(checkIn.checkedInAt(), checkIn.method()) : null,
 					view.startedAt(), view.completedAt(), view.completionConfirmedAt(),
@@ -440,10 +444,41 @@ final class FulfilmentResponses {
 
 	}
 
+	/** The media types of contract schema {@code CompletionPhoto}. */
+	enum CompletionPhotoContentType {
+
+		IMAGE_JPEG("image/jpeg"), IMAGE_PNG("image/png");
+
+		private final String mediaType;
+
+		CompletionPhotoContentType(String mediaType) {
+			this.mediaType = mediaType;
+		}
+
+		@JsonValue
+		String mediaType() {
+			return this.mediaType;
+		}
+
+	}
+
+	/**
+	 * Contract schema {@code CompletionPhoto}: a short-lived download URL, a secret never logged. None
+	 * are returned until completion photo uploads exist (Follow-ups of P1.E1b).
+	 */
+	record CompletionPhotoResponse(UUID id, CompletionPhotoContentType contentType, String url, Instant urlExpiresAt) {
+
+		@Override
+		public String toString() {
+			return "CompletionPhotoResponse[id=" + this.id + ", <hidden>]";
+		}
+
+	}
+
 	/** Contract schema {@code CustomerVisitCompletion}: no photos until completion photo uploads exist. */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record CustomerVisitCompletionResponse(UUID occurrenceId, Instant completedAt, @Nullable String noteForCustomer,
-			List<Object> photos, @Nullable Instant confirmedAt) {
+			List<CompletionPhotoResponse> photos, @Nullable Instant confirmedAt) {
 
 		static CustomerVisitCompletionResponse from(CustomerVisitCompletionView view) {
 			return new CustomerVisitCompletionResponse(view.occurrenceId(), view.completedAt(), view.noteForCustomer(),
