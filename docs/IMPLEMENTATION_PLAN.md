@@ -6,7 +6,7 @@
 | **Builders** | Claude and other AI coding agents, several at a time where tasks are independent. The repository owner orchestrates, decides and reviews. There is no human engineering team. |
 | **Source of truth for *what* to build** | [HOME_SERVICE_DESIGN_REQUIREMENTS.md](HOME_SERVICE_DESIGN_REQUIREMENTS.md) (v2.3), cited below as "Design §n". This plan covers *how* and *in what order*. Where they disagree, the design document wins, and this plan is corrected. |
 | **Planning approach** | Phase 0 and Phase 1, the complete launch (owner decision of 2026-12-24: "There is no middle launch. I need the complete system."), are planned task by task. Phases 2 (further markets, Uganda first) and 3 (Scale) are planned at milestone level and re-planned in detail when the launch is done. |
-| **Version** | 1.3 (December 2026): D16 decided, only the owner approves go-live. 1.2: any market by configuration (workstream Y). 1.1: one complete launch; configurable assignment mode |
+| **Version** | 1.4 (December 2026): four services added to the launch (D17). 1.3: D16 decided, only the owner approves go-live. 1.2: any market by configuration (workstream Y). 1.1: one complete launch; configurable assignment mode |
 
 ---
 
@@ -140,6 +140,7 @@ Agents cannot do these. Each one lists the tasks it blocks. Until a decision is 
 | D14 | Diaspora payments: which international methods, foreign-currency display and settlement rules | §6.9, §19.5 | Before P1.X2 | P1.X2 |
 | D15 | Service guarantee terms per service (re-do window, partial credit or refund) | §6.7 | Before milestone M6 | The guarantee is not advertised until configured |
 | D16 | Market go-live sign-off. **Decided 2026-12-31:** a super admin requests go-live and only the owner approves it, never their own request; the approval is the owner's account alone | §9.2, §13.5, §19.19 | Decided | Nothing |
+| D17 | **Rules for the services added at launch** (owner decision of 2026-12-31 to launch event catering, post-event cleaning, office cleaning and car washing at home): food-handling requirements and any licence or health certificate for event catering; how ingredients are paid for when a provider shops, given the no-cash rule (also the cooking market-shopping add-on); water-use and waste-water rules for car washing | §3.1, §5.5, §19.20 | Before milestone M4 | Publishing event catering and car washing in the launch catalogue (P1.L6), and their training modules. Until then they stay unpublished with illustrative forms and prices. |
 
 ### 3.2 External work
 
@@ -231,7 +232,7 @@ These are the heart of the system. Lane A is configuration-driven; lane B is the
 
 **Scope** (Design §17, stage 1): everything in the design document for the Ethiopia market, at one launch. Two owner decisions of 2026-12-24 set this: "For launch, I need complete products of both website and app" (the customer app and push in the launch), and "There is no middle launch. I need the complete system" (what this plan used to put in Phases 1b and 2 is now in Phase 1).
 
-- **Services:** all seven categories, including childcare and elderly assistance with enhanced safeguarding.
+- **Services:** all eleven categories, including childcare and elderly assistance with enhanced safeguarding, and event catering, post-event cleaning, office cleaning (business accounts) and car washing at home.
 - **Models:** one-time visits, recurring plans and placements.
 - **Prices:** quote, estimate and binding instant price.
 - **Customers:** website, payment-link checkout and customer app; self-service changes; preferred provider; overtime approval; tips; promotions, referrals and credits; gifting and diaspora; business accounts.
@@ -437,7 +438,7 @@ The customer app (`home-mobile/`, Expo) gives customers the same journeys as the
 | P1.L3 | Observability: error tracking, metrics, dashboards and alerts for API errors, webhook backlog, overdue timers and payment failure rate; uptime check | P1.L1 | A forced webhook-processing failure raises an alert |
 | P1.L4 | Security review of identity, payments, payouts, promotions, safeguarding and personal-data access; dependency and secret scanning in CI | All Phase 1 workstreams merged | No open critical or high findings |
 | P1.L5 | Analytics events for the Design §18 metrics (offer viewed, payment started, payment succeeded, check-in, automatic-assignment hand-overs, and so on) | P0.29 | Every Design §18 metric can be computed from staging data |
-| P1.L6 | Ethiopia Market Pack seed: all seven categories with their forms (cooking with fasting and non-fasting menus, laundry, home organisation, childcare and elderly assistance with their sensitive fields), illustrative then real prices (D8) and pay rules (D1), policies (D7), templates, zones, holidays | D1, D7, D8 | The Market Pack checklist in Design §13.4 is complete in staging, except the items owned by the owner track |
+| P1.L6 | Ethiopia Market Pack seed: all eleven categories with their forms (cooking with fasting and non-fasting menus, laundry, home organisation, childcare and elderly assistance with their sensitive fields, event catering with the number of guests setting the team size, post-event cleaning, office cleaning for business accounts, car washing at home; the services that wait on D17 stay unpublished), illustrative then real prices (D8) and pay rules (D1), policies (D7), templates, zones, holidays | D1, D7, D8, D17 | The Market Pack checklist in Design §13.4 is complete in staging, except the items owned by the owner track |
 | P1.L7 | Afaan Oromo (Latin script): the language in the market configuration, every message namespace and notification template translated and marked `needs-review`, the language switcher on every client | P0.07, P0.14 | `npm run i18n:check` passes with Afaan Oromo, and every client renders the main journeys in it |
 
 ### 5.2 Milestones
@@ -447,11 +448,11 @@ The customer app (`home-mobile/`, Expo) gives customers the same journeys as the
 | **M1. Ops loop on fakes** | An operator can run a job end to end in Admin, with the fake gateway and fake SMS | Tasks P1.A1, A2, B1, B2, C1, C2, D1, E1, E2, F1, F2 and G1 merged | Golden journey J1 passes in CI against fakes, with the provider's response recorded by the operator in Admin instead of the app |
 | **M2. Customers and providers in the loop** | The website, payment-link checkout, customer app and provider app work against the real backend | M1; tasks P1.W1, A3, D3, M1 to M5, K1, K2, K3, R1, R2 and G3 merged | Golden journeys J1 to J7 pass end to end in CI against fakes, using the real website, customer app and provider app |
 | **M3. Automatic assignment and self-service** | Assignment runs in either mode, and customers change their own bookings | M2; tasks P1.C3, C4, C5, N1, N2, A4, A5, K4 and G6 merged | Golden journeys J8, J9 and J12 pass in CI against fakes |
-| **M4. The complete product on fakes** | Every launch feature works end to end | M3; workstreams P, Q, S, T, V, X and Y, and tasks P1.D5, D6, G4, G5 and L7 merged | Golden journeys J1 to J17 pass in CI against fakes |
-| **M5. Staging with real integrations** | Chapa and ArifPay sandboxes, real SMS, WhatsApp and Telegram, staging infrastructure, monitoring, security review | M4; decisions D2 and D4; owner tasks H.2 and H.12 (sandbox keys), H.3, H.5, H.11 and H.13; tasks P1.D2, D4, G2 and L1 to L5 merged | Golden journeys J1 to J17 pass in staging; reconciliation runs nightly for both gateways with no unexplained exceptions |
+| **M4. The complete product on fakes** | Every launch feature works end to end | M3; workstreams P, Q, S, T, V, X and Y, and tasks P1.D5, D6, G4, G5 and L7 merged | Golden journeys J1 to J18 pass in CI against fakes |
+| **M5. Staging with real integrations** | Chapa and ArifPay sandboxes, real SMS, WhatsApp and Telegram, staging infrastructure, monitoring, security review | M4; decisions D2 and D4; owner tasks H.2 and H.12 (sandbox keys), H.3, H.5, H.11 and H.13; tasks P1.D2, D4, G2 and L1 to L5 merged | Golden journeys J1 to J18 pass in staging; reconciliation runs nightly for both gateways with no unexplained exceptions |
 | **M6. Launch: first real paid visits** | The business works with real money and real people, in every launch category | M5; owner tasks H.1, H.2 and H.12 (live keys and payout access), H.7 to H.10 and H.14 to H.16 done; decisions D1, D7, D8, D11, D13 and D15 made; task P1.L6 complete | Real customers pay real invoices through Chapa and ArifPay, real providers complete visits in each launch category, and providers are paid out and reconciled |
 
-Throughout this plan, "D1" to "D16" are owner decisions (Section 3.1), "H.1" to "H.16" are owner tasks (Section 3.2), and "J1" to "J17" are golden journeys (Section 5.3). Agent tasks always carry their workstream letter and number, for example P1.D1.
+Throughout this plan, "D1" to "D17" are owner decisions (Section 3.1), "H.1" to "H.16" are owner tasks (Section 3.2), and "J1" to "J18" are golden journeys (Section 5.3). Agent tasks always carry their workstream letter and number, for example P1.D1.
 
 ### 5.3 Golden journeys (the Phase 1 end-to-end suite)
 
@@ -474,6 +475,7 @@ Throughout this plan, "D1" to "D16" are owner decisions (Section 3.1), "H.1" to 
 | J15 | A business account: a requester books a cleaning visit for one of its sites, the approver approves it, and the month ends with one consolidated invoice paid by bank transfer. |
 | J16 | A referred customer completes a first paid booking in Afaan Oromo; both customers get their credit once; Chapa fails health checks and the referrer's next checkout routes to ArifPay. |
 | J17 | A super admin sets up a second market entirely in Admin, with the fake gateway and fake SMS. Go-live is refused until its Market Pack checklist passes. Then a customer in that market books and pays a visit in its currency and language on the website and the app, and nothing changes for customers in Ethiopia. |
+| J18 | An event-catering booking for 60 guests (illustrative): the number of guests sets the price and a team of a lead and helpers, each helper is assigned and checks in, and a linked post-event cleaning visit follows the next morning. |
 
 ### 5.4 Parallel plan for Phase 1
 
