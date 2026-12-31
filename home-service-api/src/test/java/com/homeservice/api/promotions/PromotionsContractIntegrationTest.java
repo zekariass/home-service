@@ -75,6 +75,8 @@ class PromotionsContractIntegrationTest {
 
 	String invoiceViewer;
 
+	String billingOnly;
+
 	@BeforeEach
 	void setUp() {
 		this.clock.fixAt(NOW);
@@ -89,8 +91,10 @@ class PromotionsContractIntegrationTest {
 		this.viewer = this.identity.staffToken(
 				this.identity.staffUser("test-promo-viewer-" + suffix(), List.of("ET"), "promotions.view-promotions"),
 				NOW);
-		this.invoiceViewer = this.identity.staffToken(this.identity.staffUser(
-				"test-promo-invoices-" + suffix(), List.of("ET"), "billing.view-invoices"), NOW);
+		this.invoiceViewer = this.identity.staffToken(this.identity.staffUser("test-promo-invoices-" + suffix(),
+				List.of("ET"), "promotions.view-promotions", "billing.view-invoices"), NOW);
+		this.billingOnly = this.identity.staffToken(
+				this.identity.staffUser("test-promo-billing-" + suffix(), List.of("ET"), "billing.view-invoices"), NOW);
 		this.api = new IdentityApi(this.port);
 	}
 
@@ -132,14 +136,17 @@ class PromotionsContractIntegrationTest {
 		call(HttpMethod.GET, PROMOTIONS, PROMOTIONS, null, this.viewer, 200);
 		call(HttpMethod.GET, PROMOTIONS, PROMOTIONS + "?status=DRAFT&kind=CODE&limit=1", null, this.viewer, 200);
 		call(HttpMethod.GET, PROMOTIONS, PROMOTIONS + "?cursor=not-a-cursor", null, this.viewer, 400);
-		call(HttpMethod.GET, PROMOTIONS, PROMOTIONS, null, this.invoiceViewer, 403);
+		call(HttpMethod.GET, PROMOTIONS, PROMOTIONS, null, this.billingOnly, 403);
 		call(HttpMethod.GET, PROMOTION, path, null, this.viewer, 200);
 		call(HttpMethod.GET, PROMOTION, PROMOTIONS + "/" + UuidV7.next(), null, this.viewer, 404);
 
 		Map<String, Object> update = new LinkedHashMap<>(input);
 		update.remove("kind");
 		update.put("lockVersion", created.get("lockVersion"));
+		update.put("names", List.of(Map.of("language", "en", "name", "Test discount renamed")));
 		Map<String, Object> updated = call(HttpMethod.PUT, PROMOTION, path, update, this.maker, 200).json();
+		assertThat(updated.get("lockVersion")).isNotEqualTo(created.get("lockVersion"));
+		update.put("names", List.of(Map.of("language", "en", "name", "Test discount stale")));
 		call(HttpMethod.PUT, PROMOTION, path, update, this.maker, 409);
 		call(HttpMethod.PUT, PROMOTION, path, update, this.viewer, 403);
 
@@ -178,7 +185,7 @@ class PromotionsContractIntegrationTest {
 		call(HttpMethod.GET, MY, mine, null, null, 401);
 		call(HttpMethod.POST, MY + "/promotion-code", mine + "/promotion-code", Map.of("code", "no such code"), customer,
 				400);
-		call(HttpMethod.POST, MY + "/promotion-code", mine + "/promotion-code", Map.of("code", "NO-SUCH-CODE"), customer,
+		call(HttpMethod.POST, MY + "/promotion-code", mine + "/promotion-code", Map.of("code", "NOSUCHCODE"), customer,
 				422);
 		Map<String, Object> held = call(HttpMethod.POST, MY + "/promotion-code", mine + "/promotion-code",
 				Map.of("code", code.toLowerCase(Locale.ROOT)), customer, 201)
