@@ -1,14 +1,18 @@
 package com.homeservice.api.training;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
+import com.homeservice.api.provider.CategoryActivationView;
 import com.homeservice.api.provider.ProviderCandidateView;
 import com.homeservice.api.provider.ProviderDirectory;
 import com.homeservice.api.provider.ProviderNotFoundException;
 import com.homeservice.api.provider.ProviderSelfService;
+import com.homeservice.api.provider.ProviderView;
 
 /**
  * The provider record a provider-app request acts on: the signed-in account's open record
@@ -45,6 +49,22 @@ class TrainingProviders {
 			.filter(candidate -> candidate.status().isOpen())
 			.orElseThrow(TrainingProviderNotFoundException::new);
 		return new OpenRecord(provider.id(), provider.languages());
+	}
+
+	/**
+	 * The categories of the account's record (training.yaml {@code relevantSkillCodes},
+	 * {@code listMyCertifications}): those the provider applied for, those they are activated for,
+	 * and those of the skills they hold, in that order. Call after {@link #openRecordOf}.
+	 */
+	List<String> categoriesOf(UUID accountId) {
+		ProviderView provider = this.self.profile(accountId).provider();
+		Set<String> categories = new LinkedHashSet<>(provider.appliedCategoryCodes());
+		provider.categoryActivations()
+			.stream()
+			.filter(CategoryActivationView::active)
+			.forEach(activation -> categories.add(activation.categoryCode()));
+		provider.skills().forEach(skill -> categories.add(skill.categoryCode()));
+		return List.copyOf(categories);
 	}
 
 	/** A provider's open record: its ID and the languages they speak, in their order. */

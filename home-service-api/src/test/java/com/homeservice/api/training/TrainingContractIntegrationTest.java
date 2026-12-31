@@ -52,7 +52,12 @@ class TrainingContractIntegrationTest {
 	static final String MY_ATTEMPT = MY + "/quiz-attempts/{attemptId}";
 
 	static final String[] STAFF_PERMISSIONS = { "training.view-modules", "training.manage-modules",
-			"training.publish-modules", "training.view-records" };
+			"training.publish-modules", "training.view-records", "training.manage-certifications",
+			"training.manage-certification-paths" };
+
+	static final String PATHS = "/api/v1/admin/training/certification-paths";
+
+	static final String AWARDS = "/api/v1/admin/training/certification-awards";
 
 	@LocalServerPort
 	int port;
@@ -275,6 +280,103 @@ class TrainingContractIntegrationTest {
 		assertThat(passed.get("type")).isEqualTo(TrainingStateConflictException.TYPE);
 		Map<String, Object> completed = call(HttpMethod.GET, MY_MODULE, path, null, provider, 200).json();
 		assertThat(completed.toString()).contains("status=COMPLETED");
+	}
+
+	@Test
+	void theCertificationOperationsMatchTheContract() {
+		String records = this.identity.staffToken(
+				this.identity.staffUser("training-records", List.of("ET"), "training.view-records"), this.clock.instant());
+		TrainingModuleView first = this.fixtures.published(true, false);
+		TrainingModuleView second = this.fixtures.published(true, false);
+		String path = PATHS + "/" + TrainingFixtures.SKILL;
+		String pathTemplate = PATHS + "/{skillCode}";
+
+		Map<String, Object> listed = call(HttpMethod.GET, PATHS, PATHS, null, records, 200).json();
+		assertThat(listed.toString()).contains("skillCode=" + TrainingFixtures.SKILL, "pathVersion=0");
+		call(HttpMethod.GET, PATHS, PATHS, null, null, records, 400);
+		call(HttpMethod.GET, PATHS, PATHS, null, this.viewer, 403);
+		call(HttpMethod.GET, PATHS, PATHS, null, null, 401);
+
+		Map<String, Object> input = Map.of("lockVersion", 0, "note", "Test note", "levels",
+				List.of(Map.of("levelCode", "level-1", "requiredModuleIds", List.of(first.id()), "validForMonths", 12),
+						Map.of("levelCode", "level-2", "requiredModuleIds", List.of(second.id()))));
+		call(HttpMethod.PUT, pathTemplate, path, input, records, 403);
+		call(HttpMethod.PUT, pathTemplate, PATHS + "/no-such-skill", input, this.admin, 404);
+		call(HttpMethod.PUT, pathTemplate, path, Map.of("lockVersion", 0, "levels",
+				List.of(Map.of("levelCode", "level-9", "requiredModuleIds", List.of(first.id())))), this.admin, 422);
+		call(HttpMethod.PUT, pathTemplate, path, Map.of("lockVersion", 0, "levels",
+				List.of(Map.of("levelCode", "level-1", "requiredModuleIds", List.of(first.id(), first.id())))),
+				this.admin, 400);
+		call(HttpMethod.PUT, pathTemplate, path, Map.of("lockVersion", 0, "levels",
+				List.of(Map.of("levelCode", "level-1", "requiredModuleIds", List.of(), "validForMonths", 0))),
+				this.admin, 400);
+		call(HttpMethod.PUT, pathTemplate, path, Map.of("lockVersion", 0, "levels",
+				List.of(Map.of("levelCode", "level-1", "requiredModuleIds", List.of()),
+						Map.of("levelCode", "level-1", "requiredModuleIds", List.of()))),
+				this.admin, 400);
+		Map<String, Object> replaced = call(HttpMethod.PUT, pathTemplate, path, input, this.admin, 200).json();
+		assertThat(replaced.get("pathVersion")).isEqualTo(1);
+		assertThat(replaced.get("illustrative")).isEqualTo(false);
+		call(HttpMethod.PUT, pathTemplate, path, input, this.admin, 409);
+
+		Provider record = this.fixtures.provider();
+		String provider = accountToken(TrainingFixtures.fakePhoneNumber(), "PROVIDER");
+		String customer = accountToken(TrainingFixtures.fakePhoneNumber(), "CUSTOMER");
+		String mine = MY + "/certifications";
+		call(HttpMethod.GET, mine, mine, null, provider, 404);
+		call(HttpMethod.GET, mine, mine, null, customer, 403);
+		call(HttpMethod.GET, mine, mine, null, this.admin, 403);
+		call(HttpMethod.GET, mine, mine, null, null, 401);
+		UUID account = UUID.fromString((String) this.api.me(provider).json().get("id"));
+		this.fixtures.link(record.id(), account);
+		Map<String, Object> ladder = call(HttpMethod.GET, mine, mine, null, provider, 200).json();
+		assertThat(ladder.toString()).contains("completed=false").doesNotContain("currentLevel");
+		Provider linked = new Provider(record.id(), account);
+		this.fixtures.pass(linked, first.id());
+		this.fixtures.pass(linked, second.id());
+		Map<String, Object> climbed = call(HttpMethod.GET, mine, mine, null, provider, 200).json();
+		assertThat(climbed.toString()).contains("currentLevel={code=level-2", "status=ACTIVE", "expiresOn=");
+		call(HttpMethod.GET, mine, mine, null, "UG", provider, 403);
+
+		Map<String, Object> page = call(HttpMethod.GET, AWARDS,
+				AWARDS + "?providerId=" + record.id() + "&skillCode=" + TrainingFixtures.SKILL
+						+ "&status=ACTIVE&status=REVOKED&limit=1",
+				null, records, 200)
+			.json();
+		assertThat(page).containsKey("nextCursor");
+		call(HttpMethod.GET, AWARDS, AWARDS + "?cursor=" + page.get("nextCursor"), null, records, 200);
+		call(HttpMethod.GET, AWARDS, AWARDS + "?levelCode=level-1", null, records, 200);
+		call(HttpMethod.GET, AWARDS, AWARDS + "?status=ACTIVE&status=ACTIVE", null, records, 400);
+		call(HttpMethod.GET, AWARDS, AWARDS + "?status=GRANTED", null, records, 400);
+		call(HttpMethod.GET, AWARDS, AWARDS + "?limit=0", null, records, 400);
+		call(HttpMethod.GET, AWARDS, AWARDS + "?cursor=not-a-cursor", null, records, 400);
+		call(HttpMethod.GET, AWARDS, AWARDS, null, this.viewer, 403);
+		call(HttpMethod.GET, AWARDS, AWARDS, null, null, records, 400);
+
+		String awardId = (String) ((List<Map<String, Object>>) page.get("items")).getFirst().get("id");
+		String revocation = AWARDS + "/{awardId}/revocation";
+		String revoke = AWARDS + "/" + awardId + "/revocation";
+		call(HttpMethod.POST, revocation, revoke, Map.of("reason", "Test reason"), records, 403);
+		call(HttpMethod.POST, revocation, revoke, Map.of(), this.admin, 400);
+		call(HttpMethod.POST, revocation, AWARDS + "/" + UuidV7.next() + "/revocation", Map.of("reason", "Test reason"),
+				this.admin, 404);
+		Map<String, Object> revoked = call(HttpMethod.POST, revocation, revoke, Map.of("reason", "Test reason"),
+				this.admin, 200)
+			.json();
+		assertThat(revoked.get("status")).isEqualTo("REVOKED");
+		assertThat(revoked.get("endedBy")).isEqualTo(Map.of("type", "STAFF", "staffId",
+				this.api.me(this.admin).json().get("id")));
+		Map<String, Object> again = call(HttpMethod.POST, revocation, revoke, Map.of("reason", "Test reason"),
+				this.admin, 409)
+			.json();
+		assertThat(again.get("type")).isEqualTo(TrainingStateConflictException.TYPE);
+
+		String module = MODULES + "/" + first.id();
+		Map<String, Object> required = call(HttpMethod.GET, MODULE, module, null, this.admin, 200).json();
+		assertThat(required.get("requiredBy"))
+			.isEqualTo(List.of(Map.of("skillCode", TrainingFixtures.SKILL, "levelCode", "level-1")));
+		call(HttpMethod.POST, MODULE + "/retirement", module + "/retirement",
+				Map.of("lockVersion", required.get("lockVersion"), "reason", "Test reason"), this.admin, 409);
 	}
 
 	@TestFactory

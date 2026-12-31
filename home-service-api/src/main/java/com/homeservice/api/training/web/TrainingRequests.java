@@ -2,8 +2,10 @@ package com.homeservice.api.training.web;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -110,6 +112,34 @@ final class TrainingRequests {
 		@Override
 		public String toString() {
 			return "MyQuizSubmissionInput[answers=" + this.answers.size() + "]";
+		}
+
+	}
+
+	/** training.yaml CertificationPathLevelInput. */
+	record CertificationPathLevelInputBody(@NotNull @Pattern(regexp = CODE) String levelCode,
+			@NotNull @Size(max = 20) List<@NotNull UUID> requiredModuleIds,
+			@Nullable @Min(1) @Max(120) Integer validForMonths) {
+	}
+
+	/** training.yaml CertificationPathInput. The note stays on the path, never in a log. */
+	record CertificationPathInput(@NotNull @Min(0) Long lockVersion,
+			@NotNull List<@Valid @NotNull CertificationPathLevelInputBody> levels,
+			@Nullable @Size(min = 1, max = 500) String note) {
+
+		@Override
+		public String toString() {
+			return "CertificationPathInput[lockVersion=" + this.lockVersion + "]";
+		}
+
+	}
+
+	/** training.yaml TrainingReasonInput. The reason stays on the record, never in a log. */
+	record TrainingReasonInput(@NotNull @Size(min = 1, max = 500) String reason) {
+
+		@Override
+		public String toString() {
+			return "TrainingReasonInput[]";
 		}
 
 	}

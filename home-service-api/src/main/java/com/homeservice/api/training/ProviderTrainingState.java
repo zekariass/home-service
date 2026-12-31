@@ -140,7 +140,7 @@ final class ProviderTrainingState {
 		else {
 			status = TrainingProgressStatus.IN_PROGRESS;
 		}
-		// Practical sign-offs arrive with P1.T1b: until then there is no latest sign-off to show.
+		// Practical sign-offs arrive with P1.T1b-2: until then there is no latest sign-off to show.
 		return new MyTrainingProgressView(moduleId, status, viewed, quiz, null,
 				completion.map(TrainingCompletionEntity::getCompletedAt).orElse(null));
 	}

@@ -9,9 +9,8 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * Publishing makes a new version, from DRAFT or again from PUBLISHED; retiring is final. The
  * service checks the draft's completeness first and answers 422 with what is missing, so the
  * guard holds whenever the table is reached through it.
- * <p>
- * The retirement guard "no certification path level requires the module" arrives with the
- * certification paths (P1.T1b): until then no path exists, so nothing can require a module.
+ * Retiring is refused while a certification path level requires the module (training.yaml
+ * {@code requiredBy}): staff change the path first.
  */
 public final class TrainingModuleLifecycle {
 
@@ -27,15 +26,21 @@ public final class TrainingModuleLifecycle {
 
 	}
 
-	/** @param draftComplete the draft passes every publication check (training.yaml {@code publishAdminTrainingModule}) */
-	public record Context(boolean draftComplete) {
+	/**
+	 * @param draftComplete the draft passes every publication check (training.yaml {@code publishAdminTrainingModule})
+	 * @param notRequiredByPath no certification path level requires the module
+	 */
+	public record Context(boolean draftComplete, boolean notRequiredByPath) {
 
 		/** A context in which every guard holds. */
-		public static final Context READY = new Context(true);
+		public static final Context READY = new Context(true, true);
 
 	}
 
 	public static final Guard<Context> DRAFT_COMPLETE = Guard.of("draft-complete", Context::draftComplete);
+
+	public static final Guard<Context> NOT_REQUIRED_BY_PATH = Guard.of("not-required-by-certification-path",
+			Context::notRequiredByPath);
 
 	public static final TransitionTable<TrainingModuleStatus, Event, Context> TABLE = TransitionTable
 		.builder("training-module", TrainingModuleStatus.class, Event.class, Context.class)
@@ -49,9 +54,11 @@ public final class TrainingModuleLifecycle {
 		.add()
 		.transition(TrainingModuleStatus.DRAFT, Event.RETIRE, TrainingModuleStatus.RETIRED)
 		.allowedActors(ActorType.STAFF)
+		.guard(NOT_REQUIRED_BY_PATH)
 		.add()
 		.transition(TrainingModuleStatus.PUBLISHED, Event.RETIRE, TrainingModuleStatus.RETIRED)
 		.allowedActors(ActorType.STAFF)
+		.guard(NOT_REQUIRED_BY_PATH)
 		.add()
 		.build();
 

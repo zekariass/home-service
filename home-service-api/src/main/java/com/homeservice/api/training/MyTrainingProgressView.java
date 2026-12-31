@@ -12,7 +12,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 /**
  * The signed-in provider's progress in a module (training.yaml MyTrainingProgress): lessons viewed
  * in any version, the quiz's state (absent for a module without a quiz), the latest practical
- * sign-off (sign-offs arrive with P1.T1b) and the completion.
+ * sign-off (sign-offs arrive with P1.T1b-2) and the completion.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record MyTrainingProgressView(UUID moduleId, TrainingProgressStatus status, List<String> viewedLessonIds,

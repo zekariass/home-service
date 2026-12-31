@@ -85,6 +85,27 @@ class TrainingSecretsTests {
 	}
 
 	@Test
+	void aFingerprintStoredWithAnUnknownKeyIdNeverMatches() {
+		TrainingSecrets previous = TrainingSecrets.load(properties("test-key-1", FAKE_KEY), false);
+		TrainingSecrets rotated = TrainingSecrets.load(
+				new TrainingProperties("test-key-2", OTHER_FAKE_KEY, "test-key-1", FAKE_KEY, Duration.ofHours(24)), false);
+		String value = "issueMyQuizAttempt\nm\n1";
+		byte[] withCurrent = rotated.fingerprint(Purpose.IDEMPOTENCY_REQUEST, value);
+		byte[] withPrevious = previous.fingerprint(Purpose.IDEMPOTENCY_REQUEST, value);
+
+		// The right bytes under a key ID that is neither the current nor the previous one.
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, value, withCurrent, "test-key-3")).isFalse();
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, value, withPrevious, "test-key-3")).isFalse();
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, value, withPrevious, "test-key-2")).isFalse();
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, value, withCurrent, null)).isFalse();
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, value, null, "test-key-2")).isFalse();
+		// Without a previous key configured, no other key ID matches either.
+		assertThat(previous.matches(Purpose.IDEMPOTENCY_REQUEST, value, withPrevious, "test-key-3")).isFalse();
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, value, withCurrent, "test-key-2")).isTrue();
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, value, withPrevious, "test-key-1")).isTrue();
+	}
+
+	@Test
 	void thePreviousKeyNeedsItsOwnId() {
 		assertThatThrownBy(() -> TrainingSecrets.load(
 				new TrainingProperties("test-key-1", OTHER_FAKE_KEY, "test-key-1", FAKE_KEY, Duration.ofHours(24)), false))

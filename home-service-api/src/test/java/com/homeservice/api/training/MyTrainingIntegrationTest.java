@@ -217,6 +217,40 @@ class MyTrainingIntegrationTest {
 	}
 
 	@Test
+	void theHourlyPurgeDeletesOnlyItsOwnMarketsKeys() {
+		TrainingModuleView module = this.fixtures.published(true, false);
+		this.fixtures.issue(this.provider, module.id(), 1);
+		// Another market's key that expired long ago, as a Ugandan request would have left it.
+		this.fixtures.jdbc.sql("""
+				insert into training_idempotency_keys (id, market_id, operation, caller, idempotency_key, fingerprint,
+				    fingerprint_key_id, result_id, created_at, expires_at)
+				values (:id, :market, 'issueMyQuizAttempt', :caller, :key, :fingerprint, 'test-key-1', :result, :created,
+				    :expires)
+				""")
+			.param("id", UuidV7.next())
+			.param("market", TrainingFixtures.UGANDA)
+			.param("caller", "PROVIDER:" + UuidV7.next())
+			.param("key", TrainingFixtures.idempotencyKey())
+			.param("fingerprint", new byte[32])
+			.param("result", UuidV7.next())
+			.param("created", java.sql.Timestamp.from(NOW.minus(Duration.ofHours(48))))
+			.param("expires", java.sql.Timestamp.from(NOW.minus(Duration.ofHours(24))))
+			.update();
+		Instant due = NOW.plus(Duration.ofHours(25));
+		Timer purge = inEthiopia(() -> this.fixtures.timers
+			.findByTarget(TimerTarget.of(TrainingIdempotency.PURGE_TARGET_TYPE, TrainingFixtures.ETHIOPIA)))
+			.getFirst();
+
+		this.clock.fixAt(due);
+		this.fixtures.fire(purge);
+
+		assertThat(this.fixtures.count("training_idempotency_keys", Map.of("market_id", TrainingFixtures.ETHIOPIA)))
+			.isZero();
+		assertThat(this.fixtures.count("training_idempotency_keys", Map.of("market_id", TrainingFixtures.UGANDA)))
+			.isEqualTo(1);
+	}
+
+	@Test
 	void anAttemptIsGradedWithThePassMarkItWasIssuedWith() {
 		this.fixtures.passMark(50);
 		TrainingModuleView module = this.fixtures.published(true, false);

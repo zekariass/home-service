@@ -14,7 +14,7 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * or FAILED, is a fact of the submission, not a status. The service validates the answers first
  * (422), so the table is reached only with a valid submission.
  * <p>
- * Voiding by staff (ISSUED or SUBMITTED to VOIDED) arrives with the staff records (P1.T1b).
+ * Voiding by staff (ISSUED or SUBMITTED to VOIDED) arrives with the staff records (P1.T1b-2).
  */
 public final class QuizAttemptLifecycle {
 

@@ -39,6 +39,10 @@ class TrainingCallers {
 
 	static final Permission VIEW_RECORDS = Permission.of("training.view-records");
 
+	static final Permission MANAGE_CERTIFICATIONS = Permission.of("training.manage-certifications");
+
+	static final Permission MANAGE_CERTIFICATION_PATHS = Permission.of("training.manage-certification-paths");
+
 	/** fulfilment.yaml IdempotencyKey's pattern. */
 	private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("[A-Za-z0-9-]{16,64}");
 
