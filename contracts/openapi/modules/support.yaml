@@ -8,6 +8,7 @@
 # safeguarding queue, meet-and-greet and first-visit reviews, access log) builds against the mock
 # server meanwhile. Cases, complaints, incidents, SOS and unsafe-household flags (P1.G3) are the
 # same module's and are added to this file by their own contract work; nothing here defines them.
+# Service-guarantee claims (P1.V0-C) are in the section GUARANTEE CLAIMS at the end of this header.
 #
 # MODULE OWNERSHIP (proposed by P1.S0-C, for the owner to confirm in review)
 # - The support module owns: the market's SAFEGUARDING REQUIREMENTS (seeded configuration, below),
@@ -456,6 +457,144 @@
 #
 # Every ID in the examples is made up, and the examples hold no personal data: records name people
 # only by ID.
+#
+# ==================================================================================================
+# GUARANTEE CLAIMS (Plan P1.V0-C; Design §6.7: "Service guarantee, configurable per service: for
+# example, re-do the work within a set number of hours, or give a partial credit or refund. It must
+# not be advertised until the business has configured it"; §10.7, §10.9, §10.11, §12.1, §15.2;
+# decision D15). P1.V1 implements these operations [critical] "by policy (D15)", and P1.V2 and the
+# Admin build against the mock server. Every operation is `x-implementation: planned`. Extensions
+# and tips, the rest of P1.V0-C, are fulfilment's (fulfilment.yaml, VISIT EXTRAS).
+#
+# MODULE (proposed by P1.V0-C, for the owner to confirm). A guarantee claim is the customer's
+# complaint about the quality of a completed visit that asks for a remedy, and a remedy decided by
+# staff: Design §15.2 gives "complaints ... disputes" to reviews, support and safety, so claims are
+# the support module's, not fulfilment's (which records the visit, not judgements about it) or
+# billing's (which carries out a money remedy but does not decide it). Support already calls
+# scheduling and assignment; for claims it also calls fulfilment (the visit's state and completion),
+# billing (the visit's invoice line and its credit notes; a credit note and refund), and promotions
+# (a service credit, once P1.Q1 has it), and ledger's published EarningsService (the earnings
+# hold, below). None of them calls support (ledger never does: support calls billing, and billing
+# calls ledger), so there is no cycle. Because support now calls fulfilment, fulfilment must never
+# call support: the live board's SOS alerts (P1.G3) reach fulfilment through an SPI that fulfilment
+# publishes and support implements (fulfilment.yaml, VISIT EXTRAS, MODULE OWNERSHIP). When
+# P1.G3 adds cases, every claim gets a case of its own (Follow-ups); a claim is not a safety report:
+# damage, missing items, conduct and safety are "report an issue" cases (Design §6.7, P1.G3), and a
+# safety report goes "straight to a priority queue", never through a claim.
+#
+# THE GUARANTEE TERMS (D15; OPEN-QUESTION Q12). The terms are a versioned POLICY like the
+# cancellation and refund policies (P0.22), configured per market and service, and kept by the
+# agreement with its other policy versions (Design §5.6, §15.7), so a claim is judged by the terms
+# the customer bought: Follow-ups, scheduling adds a policy kind GUARANTEE with its format, and
+# booking's offer shows the terms before payment (Design §12.1: "guarantee policies visible before
+# payment"). FAIL CLOSED: an agreement that holds no GUARANTEE version has NO guarantee. Then
+# `getMyVisitGuarantee` answers `offered: false` and nothing else, no claim can be made (409
+# `guarantee-not-offered`), and no client may mention a guarantee for it (Design §6.7, Plan D15:
+# "the guarantee is not advertised until configured"). No GUARANTEE version is seeded, so until the
+# owner decides D15 nothing is offered anywhere.
+#
+# A CLAIM. The payer or the recipient of the visit's agreement (Q14) submits it for a COMPLETED
+# visit, before the terms' claim window closes (`claimBy`), with a reason, a description and the
+# remedy they would prefer among those the terms offer (`createMyGuaranteeClaim`, Idempotency-Key).
+# Support evaluates the terms ONCE, at submission, and stores the result on the claim: the policy
+# version, the time, and for each remedy the terms offer, its amount where it has one (below). One
+# claim per visit (Q14): a second is 409 `guarantee-claim-state-conflict` (a partial unique index on
+# the occurrence for claims not WITHDRAWN). Staff with `support.decide-guarantee-claims` approve
+# it with ONE of the stored remedies, or reject it with a reason (`decideAdminGuaranteeClaim`,
+# `lockVersion`); the customer never chooses the outcome, and nobody types an amount.
+#   Lifecycle (support's transition table, with StatusHistory): (submit) -> SUBMITTED [customer];
+#   SUBMITTED -approve-> APPROVED [staff with support.decide-guarantee-claims]; SUBMITTED -reject->
+#   REJECTED [same]; SUBMITTED -withdraw-> WITHDRAWN [the customer who submitted it]; APPROVED
+#   -fulfil-> FULFILLED [system: the remedy was carried out]. REJECTED, WITHDRAWN and FULFILLED are
+#   final.
+# REMEDIES AND MONEY (the backend calculates every amount; clients and staff only choose):
+# - REDO: the work is done again. Scheduling creates a new occurrence for the same agreement at no
+#   charge, inside the terms' `redoWithinHours` of the decision, assigned like any visit (Follow-ups:
+#   scheduling's replacement-occurrence entry point, which fulfilment's Q2 also needs; a one-time
+#   order then has a second occurrence, against Design §4.3, for the owner to settle with it). The
+#   claim is FULFILLED when that visit is COMPLETED.
+# - REFUND: billing issues a credit note against the visit's invoice for the stored amount, and on a
+#   paid invoice refunds it to the original payment method through its refund path, with the
+#   maker-checker approval of Design §9.2 above billing's threshold and the manual refund workflow of
+#   §10.7 for a method without automated refunds. FULFILLED when the credit note is issued and, on a
+#   paid invoice, the refund is paid.
+# - SERVICE_CREDIT: a platform-funded service credit for a later booking (Design §10.9), with the
+#   customer's consent (§10.7), from the promotions module (P1.Q1, Follow-ups). FULFILLED when the
+#   credit is granted. Until promotions has service credits, the terms cannot offer it.
+# The amount of REFUND and SERVICE_CREDIT is the terms' rule applied to what the visit is still
+# charged: the amount of the visit's VISIT line (by occurrence) less what credit notes already took
+# from it (as scheduling's skip credit, its MONEY section). Only the VISIT line: an applied
+# extension's EXTENSION line, on its own ADDITIONAL invoice with the same occurrence, is not part of
+# the basis, and neither is a tip (placeholder, part of Q12: whether a guarantee also covers paid
+# extra time is for D15). The amount is rounded by the market's customer rounding and aligned to the
+# currency. A visit on no invoice, or fully credited, gets zero, and a remedy of zero is not
+# offered. At the decision support re-reads that basis: if a credit note has since taken from it, so
+# that the stored amount is more than the visit is still charged, the decision is 409
+# `guarantee-claim-stale` and the claim is evaluated again (a new evaluation on the claim, shown to
+# staff before they decide again), so a credit never exceeds what was paid.
+# PROVIDER PAY AND RATING (Q13). While a claim is SUBMITTED, the provider's earnings for the visit
+# that are still PENDING stay PENDING (Design §10.8: "still in a dispute window"): support asks
+# ledger's published EarningsService to hold them, and to release the hold when the claim is
+# decided or withdrawn (Follow-ups, ledger and P1.F1: a hold by reference that blocks RELEASE). An
+# earning already released (AVAILABLE, in a payout, or paid) before the claim is made is left as it
+# is: nothing is clawed back. Placeholder: no decision reverses or reduces the
+# provider's earning, a REDO visit is paid by the pay book like any visit, and a claim changes no
+# rating. The provider is not shown the claim or its text (operations talk to them; Design §12.3).
+#
+# WHO (Design §6.9, §9.2). Customers act in the market of their token, on visits of agreements where
+# they are the PAYER or the RECIPIENT (404 otherwise, never 403); a claim is shown only to the
+# customer who submitted it and to the payer, and its money goes to the payer's invoice. Staff act in
+# the market named by `X-Market` (required: 400 without it), with:
+#   support.view-guarantee-claims     claims, with their evaluation, decision and staff notes
+#   support.decide-guarantee-claims   approve or reject a claim (with view-guarantee-claims)
+# OPEN-QUESTION (P1.V0-C, Q16): which roles hold these permissions (identity seeds no roles; Design
+# §9.2 is illustrative), and whether a REFUND or SERVICE_CREDIT decision needs a second person beyond
+# billing's refund approval. Placeholder: billing's maker-checker for refunds only. Every decision is
+# recorded in the AuditLog (`support.guarantee-claim.decided`, with the claim ID, the outcome, the
+# remedy and its amount, never the note or the description). The customer is told of every decision
+# (communications, from `GuaranteeClaimStatusChanged`, Follow-ups).
+#
+# FREE TEXT. The description and staff notes are kept on the claim, where they can be erased; never
+# logged, never in events, StatusHistory or the AuditLog, which carry only codes and IDs. The input
+# tells the customer not to include contact, health or payment details.
+#
+# OPEN QUESTIONS (P1.V0-C; also listed in the pull request). Every value is ILLUSTRATIVE.
+#   OPEN-QUESTION (P1.V0-C, Q12): THE GUARANTEE TERMS ARE D15 (Plan §3: "re-do window, partial
+#   credit or refund", before milestone M6). Placeholder: no terms are seeded (nothing is offered);
+#   the examples show ILLUSTRATIVE terms only: a claim window of 48 hours after completion
+#   (`claimWindowHours`), REDO within 72 hours of the decision (`redoWithinHours`), and REFUND of 50
+#   per cent of what the visit is still charged (`refundPercent`), on its VISIT line only, never its
+#   extension time or a tip. Also not settled: which reasons a
+#   claim may give (placeholder: INCOMPLETE_WORK, QUALITY_BELOW_STANDARD, NOT_AS_AGREED); what
+#   evidence it needs (placeholder: the description only; photos are a follow-up with their own
+#   storage purpose and privacy rules, and staff may see the visit's completion photos where the
+#   customer consented, fulfilment Q9); who decides (placeholder: staff with
+#   `support.decide-guarantee-claims`, never automatically); and whether the customer's preferred
+#   remedy binds staff (placeholder: no, staff choose among the terms' remedies).
+#   OPEN-QUESTION (P1.V0-C, Q13): THE EFFECT OF A CLAIM ON THE PROVIDER'S PAY AND RATING.
+#   Placeholder above (PROVIDER PAY AND RATING): earnings still PENDING held while SUBMITTED, an
+#   earning released before the claim not clawed back, never reversed by a decision, a REDO paid
+#   like any visit, no effect on ratings, and the provider not shown the claim.
+#   Whether an approved claim should reduce or claw back pay, count in the provider's quality record
+#   or ranking (Design §7.5, §8.2), or be shown to the provider, is open.
+#   OPEN-QUESTION (P1.V0-C, Q14): WHO MAY CLAIM, AND HOW OFTEN. Placeholder: the payer or the
+#   recipient; one claim per visit, a rejected claim cannot be made again (the customer contacts
+#   operations); a withdrawn claim can be made again within the window.
+#   OPEN-QUESTION (P1.V0-C, Q15): A REFUND OR A SERVICE CREDIT. Design §10.9 sends refunds "back to
+#   the original payment method by default" and allows service credit "with customer consent"
+#   (§10.7). Placeholder: the terms list which remedies a service offers; SERVICE_CREDIT is offered
+#   only when the customer chose it as `preferredRemedy` (their consent), and not at all until the
+#   promotions module has service credits.
+#
+# Problems (409): `urn:home-service:problem:guarantee-not-offered`: the visit has no guarantee, or
+# none it can claim now (not COMPLETED, the window has closed); `guarantee-claim-state-conflict`:
+# the claim's state does not allow this, or the visit already has a claim; `guarantee-claim-stale`:
+# what the visit is still charged changed since the claim was evaluated (reload; it was evaluated
+# again); `concurrent-change` (shared): a stale `lockVersion`. 422: InvalidInputProblem.
+#
+# Reused rather than redeclared: OccurrenceId, IdempotencyKey, StaffNote and CustomerVisitProvider
+# from fulfilment; Limit, Cursor, LockVersion and InvalidInputProblem from booking; MoneyAmount from
+# shared.
 openapi: 3.1.1
 info:
   title: home-service support module
@@ -1319,6 +1458,319 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/visits/{occurrenceId}/guarantee:
+    parameters:
+      - $ref: './fulfilment.yaml#/components/parameters/OccurrenceId'
+    get:
+      operationId: getMyVisitGuarantee
+      x-implementation: planned
+      tags: [support]
+      summary: "The visit's service guarantee, if it has one"
+      description: >-
+        Whether the visit's agreement holds guarantee terms (Q12). Without them the answer is
+        `offered: false` and nothing else, and clients show no guarantee at all (Design §6.7: "not
+        advertised until the business has configured it"). With them: until when a claim can be
+        made, the remedies the terms offer with their amounts (calculated now, ILLUSTRATIVE in
+        the examples), whether this customer can claim now and, if not, why, and the claim already
+        made. Changes nothing. Customers only, the payer or the recipient (403 for staff and
+        provider tokens); another customer's occurrence is answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The guarantee.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerVisitGuarantee'
+              examples:
+                notOffered:
+                  $ref: '#/components/examples/CustomerVisitGuaranteeNotOffered'
+                claimable:
+                  $ref: '#/components/examples/CustomerVisitGuaranteeClaimable'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/guarantee-claims:
+    post:
+      operationId: createMyGuaranteeClaim
+      x-implementation: planned
+      tags: [support]
+      summary: Claim the service guarantee for a visit
+      description: >-
+        Submits a guarantee claim for a COMPLETED visit within the terms' claim window (409
+        `guarantee-not-offered` otherwise, or when the visit has no guarantee). The terms are
+        evaluated once, now, and the remedies they offer, with their amounts, are stored on the
+        claim (file header, GUARANTEE CLAIMS). A visit already claimed is 409
+        `guarantee-claim-state-conflict` (Q14). `preferredRemedy` must be one the terms offer (422).
+        No amount is sent. Customers only, the payer or the recipient (403 for staff and provider
+        tokens); an occurrence that is not the customer's is answered with 404. A retry with the
+        same Idempotency-Key returns the first answer.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuaranteeClaimInput'
+            examples:
+              incomplete:
+                $ref: '#/components/examples/GuaranteeClaimInput'
+      responses:
+        '201':
+          description: The claim, SUBMITTED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerGuaranteeClaim'
+              examples:
+                submitted:
+                  $ref: '#/components/examples/CustomerGuaranteeClaimSubmitted'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/GuaranteeConflict'
+        '422':
+          $ref: '#/components/responses/GuaranteeInvalidInput'
+  /api/v1/guarantee-claims/{claimId}:
+    parameters:
+      - $ref: '#/components/parameters/GuaranteeClaimId'
+    get:
+      operationId: getMyGuaranteeClaim
+      x-implementation: planned
+      tags: [support]
+      summary: "One of the customer's guarantee claims"
+      description: >-
+        The claim with its status and, once decided, the remedy and its amount or the reason it was
+        rejected. The customer who submitted it and the agreement's payer only; any other claim ID
+        is answered with 404. 403 for staff and provider tokens.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The claim.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerGuaranteeClaim'
+              examples:
+                approved:
+                  $ref: '#/components/examples/CustomerGuaranteeClaimApproved'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/guarantee-claims/{claimId}/withdrawal:
+    parameters:
+      - $ref: '#/components/parameters/GuaranteeClaimId'
+    post:
+      operationId: withdrawMyGuaranteeClaim
+      x-implementation: planned
+      tags: [support]
+      summary: Withdraw a guarantee claim
+      description: >-
+        Withdraws a SUBMITTED claim; the provider's earnings hold is released. A claim already
+        WITHDRAWN answers 200 with it; a decided one is 409 `guarantee-claim-state-conflict`. The
+        customer who submitted it only (403 for staff and provider tokens); any other claim ID is
+        answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The claim, WITHDRAWN.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerGuaranteeClaim'
+              examples:
+                withdrawn:
+                  $ref: '#/components/examples/CustomerGuaranteeClaimWithdrawn'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/GuaranteeConflict'
+  /api/v1/admin/guarantee-claims:
+    get:
+      operationId: listAdminGuaranteeClaims
+      x-implementation: planned
+      tags: [support]
+      summary: Guarantee claims (staff)
+      description: >-
+        The market's guarantee claims, oldest SUBMITTED first by default, without their description
+        and notes. Staff: `support.view-guarantee-claims` in the market named by `X-Market` (400
+        without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/GuaranteeClaimStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of claims.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminGuaranteeClaimPage'
+              examples:
+                submitted:
+                  $ref: '#/components/examples/AdminGuaranteeClaimPage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/guarantee-claims/{claimId}:
+    parameters:
+      - $ref: '#/components/parameters/GuaranteeClaimId'
+    get:
+      operationId: getAdminGuaranteeClaim
+      x-implementation: planned
+      tags: [support]
+      summary: One guarantee claim (staff)
+      description: >-
+        The claim with its description, the terms' evaluation (policy version, time, and each remedy
+        with its amount), the decision, the staff notes and its `lockVersion`. Staff:
+        `support.view-guarantee-claims` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The claim.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminGuaranteeClaim'
+              examples:
+                submitted:
+                  $ref: '#/components/examples/AdminGuaranteeClaimSubmitted'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/guarantee-claims/{claimId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/GuaranteeClaimId'
+    post:
+      operationId: decideAdminGuaranteeClaim
+      x-implementation: planned
+      tags: [support]
+      summary: Approve a guarantee claim with a remedy, or reject it (staff)
+      description: >-
+        Approves the SUBMITTED claim with ONE of the remedies stored on it (422 for any other), or
+        rejects it with a reason. No amount is sent: an approved REFUND or SERVICE_CREDIT is the
+        stored amount, after support has checked that the visit is still charged at least that much
+        (409 `guarantee-claim-stale` otherwise, and the claim is evaluated again). Then the remedy
+        is carried out through its module (scheduling for REDO, billing for REFUND, with billing's
+        refund approval, promotions for SERVICE_CREDIT), and the claim becomes FULFILLED when it
+        is done. A decided claim is 409 `guarantee-claim-state-conflict`; a stale `lockVersion` is
+        409 `concurrent-change`. The note is kept as an erasable staff note. Recorded in the
+        AuditLog. Staff: `support.decide-guarantee-claims` and `support.view-guarantee-claims` in
+        the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminGuaranteeDecisionInput'
+            examples:
+              approveRedo:
+                $ref: '#/components/examples/AdminGuaranteeDecisionApproveRedo'
+              reject:
+                $ref: '#/components/examples/AdminGuaranteeDecisionReject'
+      responses:
+        '200':
+          description: The claim, APPROVED or REJECTED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminGuaranteeClaim'
+              examples:
+                approved:
+                  $ref: '#/components/examples/AdminGuaranteeClaimApproved'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/GuaranteeConflict'
+        '422':
+          $ref: '#/components/responses/GuaranteeInvalidInput'
 components:
   parameters:
     MeetAndGreetId:
@@ -1464,6 +1916,26 @@ components:
       schema:
         type: string
         format: date-time
+    GuaranteeClaimId:
+      name: claimId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    GuaranteeClaimStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only claims in one of these statuses (default SUBMITTED).
+      schema:
+        type: array
+        maxItems: 5
+        uniqueItems: true
+        items:
+          $ref: '#/components/schemas/GuaranteeClaimStatus'
   schemas:
     SafeguardingRequirements:
       type: object
@@ -2516,6 +2988,343 @@ components:
         nextCursor:
           type: string
           description: Pass it as `cursor` for the next page. Absent on the last page.
+    GuaranteeRemedy:
+      type: string
+      description: >-
+        What a guarantee gives (Design §6.7; Q12, Q15). `REDO`: the work is done again at no
+        charge. `REFUND`: a credit note against the visit's invoice, refunded to the original
+        payment method once paid. `SERVICE_CREDIT`: a platform-funded credit for a later booking,
+        with the customer's consent (Design §10.9).
+      enum: [REDO, REFUND, SERVICE_CREDIT]
+    GuaranteeClaimStatus:
+      type: string
+      description: The claim's own lifecycle (file header, GUARANTEE CLAIMS).
+      enum: [SUBMITTED, APPROVED, REJECTED, WITHDRAWN, FULFILLED]
+    GuaranteeClaimReason:
+      type: string
+      description: >-
+        What is wrong with the work (Q12). Damage, missing items, conduct and safety are not
+        guarantee claims; they are reported as an issue (P1.G3).
+      enum: [INCOMPLETE_WORK, QUALITY_BELOW_STANDARD, NOT_AS_AGREED]
+    GuaranteeUnavailableReason:
+      type: string
+      description: >-
+        Why this customer cannot claim now. `VISIT_NOT_COMPLETED`. `WINDOW_CLOSED`: past `claimBy`.
+        `CLAIM_EXISTS`: the visit already has a claim (`claimId`, Q14).
+      enum: [VISIT_NOT_COMPLETED, WINDOW_CLOSED, CLAIM_EXISTS]
+    GuaranteeRejectionReason:
+      type: string
+      description: Why staff rejected a claim.
+      enum: [OUTSIDE_TERMS, NOT_SUBSTANTIATED, ALREADY_REMEDIED, OTHER]
+    GuaranteeTermsRef:
+      type: object
+      description: >-
+        The GUARANTEE policy version the agreement holds (Follow-ups: scheduling's policy kind
+        GUARANTEE), by the key it is configured under and its version.
+      required: [key, version]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
+        version:
+          type: integer
+          minimum: 1
+    GuaranteeRemedyOption:
+      type: object
+      description: >-
+        A remedy the terms offer for this visit, with what it is worth, calculated by the backend
+        (clients only display it).
+      required: [remedy]
+      additionalProperties: false
+      properties:
+        remedy:
+          $ref: '#/components/schemas/GuaranteeRemedy'
+        amount:
+          description: >-
+            REFUND and SERVICE_CREDIT: the terms' rule applied to what the visit is still charged
+            (file header, REMEDIES AND MONEY). Absent for REDO.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        redoWithinHours:
+          type: integer
+          minimum: 1
+          description: REDO only. The new visit takes place within this many hours of the decision.
+    CustomerVisitGuarantee:
+      type: object
+      description: >-
+        A visit's guarantee. With `offered: false` nothing else is present, and clients show no
+        guarantee.
+      required: [occurrenceId, offered]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        offered:
+          type: boolean
+        canClaim:
+          type: boolean
+          description: Whether this customer can claim now. Present when offered.
+        unavailableReason:
+          description: Present when offered and `canClaim` is false.
+          $ref: '#/components/schemas/GuaranteeUnavailableReason'
+        claimBy:
+          type: string
+          format: date-time
+          description: The end of the claim window, once the visit is COMPLETED.
+        remedies:
+          type: array
+          description: Present when offered.
+          items:
+            $ref: '#/components/schemas/GuaranteeRemedyOption'
+        claimId:
+          type: string
+          format: uuid
+          description: The visit's claim, with CLAIM_EXISTS, when this customer may see it.
+    GuaranteeClaimDescription:
+      type: string
+      minLength: 1
+      maxLength: 2000
+      description: >-
+        What went wrong, in the customer's words. Kept on the claim, where it can be erased; never
+        logged or put in events or the AuditLog. Clients ask the customer not to include contact,
+        health or payment details.
+    GuaranteeClaimInput:
+      type: object
+      required: [occurrenceId, reason, description]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        reason:
+          $ref: '#/components/schemas/GuaranteeClaimReason'
+        description:
+          $ref: '#/components/schemas/GuaranteeClaimDescription'
+        preferredRemedy:
+          description: One of the remedies the terms offer (Q12, Q15). Staff decide.
+          $ref: '#/components/schemas/GuaranteeRemedy'
+    GuaranteeDecision:
+      type: object
+      description: The decision on a claim.
+      required: [outcome, decidedAt]
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum: [APPROVED, REJECTED]
+        remedy:
+          description: APPROVED only.
+          $ref: '#/components/schemas/GuaranteeRemedy'
+        amount:
+          description: APPROVED with REFUND or SERVICE_CREDIT only.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        redoOccurrenceId:
+          type: string
+          format: uuid
+          description: APPROVED with REDO, once scheduling has created the new visit.
+        creditNoteId:
+          type: string
+          format: uuid
+          description: APPROVED with REFUND, once billing has issued the credit note.
+        rejectionReason:
+          description: REJECTED only.
+          $ref: '#/components/schemas/GuaranteeRejectionReason'
+        decidedAt:
+          type: string
+          format: date-time
+    CustomerGuaranteeClaim:
+      type: object
+      description: >-
+        A guarantee claim as the customer who made it, or the agreement's payer, sees it. The
+        provider is never shown it (Q13).
+      required: [id, occurrenceId, agreementId, status, reason, remedies, submittedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/GuaranteeClaimStatus'
+        reason:
+          $ref: '#/components/schemas/GuaranteeClaimReason'
+        description:
+          description: Present for the customer who wrote it.
+          $ref: '#/components/schemas/GuaranteeClaimDescription'
+        preferredRemedy:
+          $ref: '#/components/schemas/GuaranteeRemedy'
+        remedies:
+          type: array
+          description: The remedies the terms offered when the claim was made, with their amounts.
+          items:
+            $ref: '#/components/schemas/GuaranteeRemedyOption'
+        submittedAt:
+          type: string
+          format: date-time
+        decision:
+          $ref: '#/components/schemas/GuaranteeDecision'
+        withdrawnAt:
+          type: string
+          format: date-time
+        fulfilledAt:
+          type: string
+          format: date-time
+    AdminGuaranteeClaimSummary:
+      type: object
+      required: [id, occurrenceId, agreementId, customerId, status, reason, submittedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+          description: The customer who made the claim.
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        status:
+          $ref: '#/components/schemas/GuaranteeClaimStatus'
+        reason:
+          $ref: '#/components/schemas/GuaranteeClaimReason'
+        preferredRemedy:
+          $ref: '#/components/schemas/GuaranteeRemedy'
+        submittedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminGuaranteeClaimPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminGuaranteeClaimSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    GuaranteeStaffNote:
+      type: object
+      required: [id, kind, writtenAt, writtenBy, text]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [DECISION]
+        writtenAt:
+          type: string
+          format: date-time
+        writtenBy:
+          type: string
+          format: uuid
+          description: The staff user.
+        text:
+          $ref: './fulfilment.yaml#/components/schemas/StaffNote'
+    AdminGuaranteeClaim:
+      type: object
+      description: A guarantee claim as staff see it, with the evaluation stored when it was made.
+      required: [id, occurrenceId, agreementId, customerId, providerIds, status, reason, description, terms, evaluatedAt, remedies, submittedAt, notes, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        providerIds:
+          type: array
+          description: The providers who were on the visit (their earnings are held while SUBMITTED, Q13).
+          items:
+            type: string
+            format: uuid
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        status:
+          $ref: '#/components/schemas/GuaranteeClaimStatus'
+        reason:
+          $ref: '#/components/schemas/GuaranteeClaimReason'
+        description:
+          $ref: '#/components/schemas/GuaranteeClaimDescription'
+        preferredRemedy:
+          $ref: '#/components/schemas/GuaranteeRemedy'
+        terms:
+          $ref: '#/components/schemas/GuaranteeTermsRef'
+        evaluatedAt:
+          type: string
+          format: date-time
+          description: When the terms were evaluated (at submission, or again after a stale decision).
+        remedies:
+          type: array
+          items:
+            $ref: '#/components/schemas/GuaranteeRemedyOption'
+        stillCharged:
+          description: What the visit was still charged at the evaluation, the basis of the amounts.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        submittedAt:
+          type: string
+          format: date-time
+        decision:
+          $ref: '#/components/schemas/GuaranteeDecision'
+        decidedBy:
+          type: string
+          format: uuid
+          description: The staff user who decided.
+        withdrawnAt:
+          type: string
+          format: date-time
+        fulfilledAt:
+          type: string
+          format: date-time
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/GuaranteeStaffNote'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminGuaranteeDecisionInput:
+      type: object
+      description: >-
+        APPROVE with `remedy` (one stored on the claim), or REJECT with `rejectionReason`. No
+        amount.
+      required: [lockVersion, decision, note]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        remedy:
+          $ref: '#/components/schemas/GuaranteeRemedy'
+        rejectionReason:
+          $ref: '#/components/schemas/GuaranteeRejectionReason'
+        note:
+          $ref: './fulfilment.yaml#/components/schemas/StaffNote'
   responses:
     SafeguardingConflict:
       description: >-
@@ -2590,6 +3399,64 @@ components:
             status: 503
             detail: The access could not be recorded, so the details are not shown. Retry later.
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    GuaranteeConflict:
+      description: >-
+        409, with one of five problem types. `urn:home-service:problem:guarantee-not-offered`: the
+        visit has no guarantee, or none that can be claimed now (not COMPLETED, the window has
+        closed). `urn:home-service:problem:guarantee-claim-state-conflict`: the claim's state does
+        not allow this, or the visit already has a claim. Retrying does not help either.
+        `urn:home-service:problem:guarantee-claim-stale`: what the visit is still charged changed
+        since the claim was evaluated; reload the claim, which was evaluated again, and decide again.
+        `urn:home-service:problem:concurrent-change`: a stale `lockVersion`; reload and retry.
+        `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still
+        being handled.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            notOffered:
+              $ref: '#/components/examples/GuaranteeNotOfferedProblem'
+            stateConflict:
+              $ref: '#/components/examples/GuaranteeClaimStateConflictProblem'
+            stale:
+              $ref: '#/components/examples/GuaranteeClaimStaleProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    GuaranteeInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors`): for example `remedy_not_offered` (a
+        preferred or approved remedy the claim's terms do not offer), `remedy_required`,
+        `rejection_reason_required` or `invalid`. Or `urn:home-service:problem:idempotency-key-reused`
+        (fulfilment's plain Problem, without `errors`).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            remedyNotOffered:
+              summary: A remedy the terms do not offer
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The input is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /remedy
+                    code: remedy_not_offered
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
   examples:
     SafeguardingStateConflictProblem:
       summary: The record's state does not allow this; retrying does not help
@@ -3231,3 +4098,207 @@ components:
             operationId: getAdminRequest
             outcome: GRANTED
             correlationId: 3a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d
+    CustomerVisitGuaranteeNotOffered:
+      summary: No guarantee terms are configured, so none is shown (the default until D15)
+      value:
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        offered: false
+    CustomerVisitGuaranteeClaimable:
+      summary: ILLUSTRATIVE terms (Q12) a market might configure after D15
+      value:
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        offered: true
+        canClaim: true
+        claimBy: '2027-01-14T10:00:00Z'
+        remedies:
+          - remedy: REDO
+            redoWithinHours: 72
+          - remedy: REFUND
+            amount:
+              amount: '600.00'
+              currency: ETB
+    GuaranteeClaimInput:
+      summary: The kitchen was not cleaned
+      value:
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        reason: INCOMPLETE_WORK
+        description: The kitchen was not cleaned, although it was in the booking.
+        preferredRemedy: REDO
+    CustomerGuaranteeClaimSubmitted:
+      summary: Submitted, waiting for operations (ILLUSTRATIVE amounts)
+      value:
+        id: 0196e0a1-0000-7000-8000-000000001001
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        status: SUBMITTED
+        reason: INCOMPLETE_WORK
+        description: The kitchen was not cleaned, although it was in the booking.
+        preferredRemedy: REDO
+        remedies:
+          - remedy: REDO
+            redoWithinHours: 72
+          - remedy: REFUND
+            amount:
+              amount: '600.00'
+              currency: ETB
+        submittedAt: '2027-01-12T18:00:00Z'
+    CustomerGuaranteeClaimApproved:
+      summary: Approved with a re-do visit
+      value:
+        id: 0196e0a1-0000-7000-8000-000000001001
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        status: APPROVED
+        reason: INCOMPLETE_WORK
+        description: The kitchen was not cleaned, although it was in the booking.
+        preferredRemedy: REDO
+        remedies:
+          - remedy: REDO
+            redoWithinHours: 72
+          - remedy: REFUND
+            amount:
+              amount: '600.00'
+              currency: ETB
+        submittedAt: '2027-01-12T18:00:00Z'
+        decision:
+          outcome: APPROVED
+          remedy: REDO
+          redoOccurrenceId: 0196e0a1-0000-7000-8000-000000000103
+          decidedAt: '2027-01-13T07:30:00Z'
+    CustomerGuaranteeClaimWithdrawn:
+      summary: Withdrawn by the customer
+      value:
+        id: 0196e0a1-0000-7000-8000-000000001001
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        status: WITHDRAWN
+        reason: INCOMPLETE_WORK
+        description: The kitchen was not cleaned, although it was in the booking.
+        preferredRemedy: REDO
+        remedies:
+          - remedy: REDO
+            redoWithinHours: 72
+        submittedAt: '2027-01-12T18:00:00Z'
+        withdrawnAt: '2027-01-12T19:00:00Z'
+    AdminGuaranteeClaimPage:
+      summary: One claim waiting for a decision
+      value:
+        items:
+          - id: 0196e0a1-0000-7000-8000-000000001001
+            occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+            agreementId: 0196e0a1-0000-7000-8000-000000000201
+            customerId: 0196e0a1-0000-7000-8000-000000000801
+            serviceCode: house-cleaning
+            status: SUBMITTED
+            reason: INCOMPLETE_WORK
+            preferredRemedy: REDO
+            submittedAt: '2027-01-12T18:00:00Z'
+            lockVersion: 0
+    AdminGuaranteeClaimSubmitted:
+      summary: Waiting for a decision, with the stored evaluation (ILLUSTRATIVE terms)
+      value:
+        id: 0196e0a1-0000-7000-8000-000000001001
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        customerId: 0196e0a1-0000-7000-8000-000000000801
+        providerIds: [0196e0a1-0000-7000-8000-000000000601]
+        serviceCode: house-cleaning
+        status: SUBMITTED
+        reason: INCOMPLETE_WORK
+        description: The kitchen was not cleaned, although it was in the booking.
+        preferredRemedy: REDO
+        terms:
+          key: house-cleaning.standard
+          version: 1
+        evaluatedAt: '2027-01-12T18:00:00Z'
+        remedies:
+          - remedy: REDO
+            redoWithinHours: 72
+          - remedy: REFUND
+            amount:
+              amount: '600.00'
+              currency: ETB
+        stillCharged:
+          amount: '1200.00'
+          currency: ETB
+        submittedAt: '2027-01-12T18:00:00Z'
+        notes: []
+        lockVersion: 0
+    AdminGuaranteeDecisionApproveRedo:
+      summary: Approve with a re-do visit
+      value:
+        lockVersion: 0
+        decision: APPROVE
+        remedy: REDO
+        note: Provider confirmed the kitchen was left out; re-do arranged with the customer.
+    AdminGuaranteeDecisionReject:
+      summary: Reject, outside the terms
+      value:
+        lockVersion: 0
+        decision: REJECT
+        rejectionReason: OUTSIDE_TERMS
+        note: The kitchen was not part of the booked scope.
+    AdminGuaranteeClaimApproved:
+      summary: Approved with a re-do visit
+      value:
+        id: 0196e0a1-0000-7000-8000-000000001001
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        customerId: 0196e0a1-0000-7000-8000-000000000801
+        providerIds: [0196e0a1-0000-7000-8000-000000000601]
+        serviceCode: house-cleaning
+        status: APPROVED
+        reason: INCOMPLETE_WORK
+        description: The kitchen was not cleaned, although it was in the booking.
+        preferredRemedy: REDO
+        terms:
+          key: house-cleaning.standard
+          version: 1
+        evaluatedAt: '2027-01-12T18:00:00Z'
+        remedies:
+          - remedy: REDO
+            redoWithinHours: 72
+          - remedy: REFUND
+            amount:
+              amount: '600.00'
+              currency: ETB
+        stillCharged:
+          amount: '1200.00'
+          currency: ETB
+        submittedAt: '2027-01-12T18:00:00Z'
+        decision:
+          outcome: APPROVED
+          remedy: REDO
+          decidedAt: '2027-01-13T07:30:00Z'
+        decidedBy: 0196e0a1-0000-7000-8000-000000000901
+        notes:
+          - id: 0196e0a1-0000-7000-8000-000000000952
+            kind: DECISION
+            writtenAt: '2027-01-13T07:30:00Z'
+            writtenBy: 0196e0a1-0000-7000-8000-000000000901
+            text: Provider confirmed the kitchen was left out; re-do arranged with the customer.
+        lockVersion: 1
+    GuaranteeNotOfferedProblem:
+      summary: The visit has no guarantee that can be claimed now
+      value:
+        type: urn:home-service:problem:guarantee-not-offered
+        title: No guarantee to claim
+        status: 409
+        detail: This visit has no service guarantee that can be claimed now.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    GuaranteeClaimStateConflictProblem:
+      summary: The claim's state does not allow this
+      value:
+        type: urn:home-service:problem:guarantee-claim-state-conflict
+        title: Not allowed in the current state
+        status: 409
+        detail: This claim has already been decided.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    GuaranteeClaimStaleProblem:
+      summary: The visit's charge changed since the claim was evaluated
+      value:
+        type: urn:home-service:problem:guarantee-claim-stale
+        title: Claim evaluated again
+        status: 409
+        detail: The visit's invoice changed since this claim was evaluated. Reload it and decide again.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e

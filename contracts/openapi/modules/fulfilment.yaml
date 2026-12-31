@@ -471,7 +471,7 @@
 # own permission. OPEN-QUESTION (P1.E0-C, Q18): how SOS alerts and their location appear on this
 # board (placeholder: P1.G3 adds an alert kind, shown first, with its location behind a support
 # permission; the board's own items never carry coordinates) is P1.G3's to settle with the owner.
-# Also out: overtime extensions and tips (Phase 2, Design §6.6, §6.7, §17), "report an issue"
+# Also out: overtime extensions and tips (now in VISIT EXTRAS below, P1.V0-C), "report an issue"
 # (support cases, P1.G3), placement attendance (Phase 2), and the provider's en-route location
 # sharing with the customer (Design §6.5). OPEN-QUESTION (P1.E0-C, Q15): live location sharing
 # while en route is a privacy question (what is shared, with whom, for how long). Placeholder:
@@ -543,6 +543,388 @@
 # code from the agreement (Follow-ups: scheduling stores it, scheduling.yaml).
 #
 # Every name, coordinate, code and ID in the examples is fake.
+#
+# ==================================================================================================
+# VISIT EXTRAS: EXTENSIONS AND TIPS (Plan P1.V0-C; Design §4.3, §6.6, §6.7, §7.2, §7.5, §8.5,
+# §10.1, §10.2, §10.8, §10.11, §15.2, §15.7). P1.V1 implements these operations [critical], and
+# P1.V2 (customer app, website and provider app) builds against the mock server meanwhile. Every
+# operation is `x-implementation: planned`. Service-guarantee claims, the third part of P1.V0-C,
+# are the support module's (support.yaml, GUARANTEE CLAIMS). This section replaces "Also out:
+# overtime extensions and tips" of NOT IN THIS CONTRACT above.
+#
+# MODULE OWNERSHIP (proposed by P1.V0-C, for the owner to confirm in review)
+# - An EXTENSION is a scheduling CHANGE REQUEST of kind EXTENSION (Design §4.3, §6.6: "an approved
+#   extension is a change request that creates an additional invoice"). The record, its status
+#   (REQUESTED, then APPLIED, DECLINED or EXPIRED; Design §8.5), its StatusHistory, its expiry timer
+#   and the extended occurrence are scheduling's, as on main (`ChangeRequestService`,
+#   `ChangeRequestKind.EXTENSION`, `decidedByCustomer()`, the OVERTIME policy). The HTTP surface is
+#   here, on the visit, because Design §15.2 gives "overtime extensions" to fulfilment and every
+#   check before a request is fulfilment's or its dependencies': the lead provider, the visit's
+#   state, the price (pricing) and the next job (assignment). Scheduling depends on none of them
+#   (scheduling.yaml: "EXTENSION is fulfilment's overtime flow"). Fulfilment calls scheduling's
+#   published `ChangeRequestService.request(new NewChangeRequest.Extension(occurrenceId, extra,
+#   price), provider actor, ...)`, `approve` and `decline` (customer actor), and `get`; it stores no
+#   copy of the request. Scheduling's own reads (`listMyChangeRequests`, `getAdminChangeRequest`)
+#   show the same record with `extensionMinutes`, without its price (scheduling.yaml: "absent for
+#   kinds recorded without a quote, such as an extension, whose price is fulfilment's").
+# - The ADDED INVOICE is billing's: billing listens to scheduling's `ChangeRequestStatusChanged`
+#   and invoices an APPLIED extension, as it does for an applied skip's fee (scheduling.yaml,
+#   MONEY). Billing already depends on scheduling; scheduling never calls billing.
+# - A TIP is a fulfilment record (the visit's, after its rating, which is fulfilment's), COLLECTED
+#   by billing (a tip invoice paid through billing's checkout) and HELD in the ledger (Design §15.2:
+#   ledger "tips"; P0.27's `tip-received` rule and TIPS_PAYABLE account, on main). Fulfilment calls
+#   billing's published API (fulfilment may depend on billing: billing calls ledger and scheduling
+#   only, never fulfilment); billing tells fulfilment the tip invoice's outcome through its events
+#   (`InvoiceStatusChanged`), which fulfilment listens to.
+# - SUPPORT NOW CALLS FULFILMENT (support.yaml, GUARANTEE CLAIMS: a claim reads the visit's state
+#   and completion), so fulfilment must never call support, or the modules would form a cycle. This
+#   constrains P1.G3: the live board's SOS alerts (P1.E0-C Q18, NOT IN THIS CONTRACT above) reach
+#   fulfilment through an SPI that fulfilment publishes in its base package and support implements
+#   (for example a `LiveBoardAlertSource` that the board reads), never through fulfilment calling
+#   support.
+#
+# EXTENSIONS (Design §6.6: "the provider requests an extension in the app (for example +1 hour).
+# The customer approves or declines in the app, and the added cost is shown before approval").
+# 1. `getMyProviderVisitExtensionOptions`: the lead sees what the agreement's OVERTIME policy
+#    version allows now (the step, what is already approved, what remains, and each choice with
+#    the visit's new end). The provider never sees the customer's price (assignment.yaml, PAY SHOWN
+#    UP FRONT: "The customer price is never shown"); each choice may carry the provider's own added
+#    `pay` (Q5).
+# 2. `requestMyVisitExtension` (the lead, ARRIVED or IN_PROGRESS; Idempotency-Key): fulfilment
+#    checks the visit and the next job (Q2), prices the extra time with pricing's published service
+#    (Q1), and records the change request through scheduling, which evaluates the OVERTIME policy
+#    ONCE and stores the policy version, the time, the outcome and the price on the request
+#    (main's `recordEvaluation`; the columns are not updatable). Staff record one agreed by phone
+#    with `createAdminVisitExtension` (Design §6.6: "Ops can record an extension agreed by phone,
+#    but the charge still needs the customer's confirmation through the platform"); it is
+#    REQUESTED in the same way and the customer still decides it.
+# 3. The customer is told (communications, from `ChangeRequestStatusChanged` to REQUESTED, push
+#    first; Follow-ups) and sees the request with its PRICE, the new end and `expiresAt`
+#    (`listMyVisitExtensions`, `getMyVisitExtension`). `approveMyVisitExtension` approves and
+#    applies it in one transaction (main's `approve`: CUSTOMER_APPROVE then APPLY), which extends
+#    the occurrence's end; `declineMyVisitExtension` declines it; without a decision it EXPIRES at
+#    `expiresAt` (main's expiry timer) and nothing is charged.
+# WHY NOT QUOTE, THEN CONFIRM (scheduling.yaml, CHANGE REQUESTS). The self-service kinds need a
+# change quote because the customer both proposes and decides, and the design's change-request
+# states have no QUOTED state. An extension is proposed by the provider (or staff) and decided by
+# the customer, so the REQUESTED change request IS the priced proposal the design asks for
+# ("requested, approved, declined, expired, applied", Design §8.5), and it is a record either way.
+# What the customer approves is what is applied, with nothing to compare:
+# - the price, the extra time and the policy version are stored on the request when it is
+#   recorded and never change; approving evaluates nothing again (P0.22: evaluate once; main's
+#   `applyExtension`);
+# - the agreement keeps its policy and price versions (Design §5.6, §15.7), so a later price book or
+#   policy never applies to a request already recorded;
+# - only one extension of a visit can be REQUESTED at a time (main's partial unique index
+#   `change_requests_one_open_per_occurrence` on REQUESTED), and the request ID names exactly what
+#   was shown: a customer who approves a request that has since expired, been declined, or been
+#   overtaken by the visit's completion gets 409 `extension-state-conflict`, never another
+#   request's price.
+# CONCURRENCY AND RETRIES (P1.V1). Approve, decline and the expiry timer each run in one
+# transaction. Exactly one of them decides a request, and they cannot deadlock each other or the
+# assignment module, because every one of them takes its locks in ONE CROSS-MODULE ORDER, which
+# extends assignment's (assignment.yaml CONCURRENCY, "Lock order", #86: "a path may skip a step but
+# never goes back to an earlier one"):
+#   (0) TIMER ROWS. On main a timer handler holds its own timer row for its whole transaction, and
+#       `Timers.cancel` waits for it. So approve and decline first read the change request WITHOUT
+#       a lock (its agreement, occurrence, extra minutes and status) and CANCEL ITS EXPIRY TIMER
+#       before any other lock. If the expiry handler is running, they wait for it here and then, at
+#       (S2), find the request EXPIRED: 409 `extension-state-conflict`. The expiry handler starts
+#       from its own timer row, which is its step (0). A rollback later in the transaction undoes
+#       the cancel, because it is part of the same transaction. `ChangeRequestLifecycle`'s
+#       CANCEL_EXPIRY_TIMER side effect, run later, then finds the timer already cancelled by this
+#       transaction and waits for nothing.
+#   (S1) the AGREEMENT's row (PESSIMISTIC WRITE): every change of one agreement is serialised
+#       (scheduling.yaml CONCURRENCY);
+#   (S2) the CHANGE REQUEST's row, and its status checked again: it may have been decided while
+#       waiting. Agreement before change request is the order scheduling's agreement-level paths
+#       need too (P1.N0-C's RESUME locks the agreement and then writes the PAUSE request, and an
+#       agreement's cancellation would expire its open requests the same way); it is one rule for
+#       the whole scheduling module (Follow-ups, scheduling, including main's staff `approve` when
+#       it moves to it);
+#   then, for an approval only, assignment's steps (1) staffing record, (3) provider locks and (4)
+#       blocks and holds, through `AssignmentHolds.extendTo` (PROVIDER HOLDS, below);
+#   (5) scheduling's occurrence row: scheduling applies the request (CUSTOMER_APPROVE, then APPLY)
+#       and writes the occurrence's new end;
+#   (6) StatusHistory and the AuditLog, last.
+# This is safe because assignment never locks an agreement or a change request row (its step (5)
+# changes occurrence rows only; Follow-ups, scheduling: the occurrence entry points assignment
+# calls never lock the agreement), and no scheduling path takes an assignment lock, so (S1) and
+# (S2) can sit between (0) and (1). Decline and the expiry handler stop after (S2), (5) is not
+# reached by them (they change no occurrence), and they go straight to (6). Approving a request this
+# customer already approved answers 200 with it (APPLIED), declining one already declined answers
+# 200 with it, so a retry on a poor connection never approves twice and needs no Idempotency-Key (as
+# `confirmMyChangeQuote`); any other decided state is 409 `extension-state-conflict`. When the
+# visit is COMPLETED, MISSED or NO_ACCESS, or its occurrence ends otherwise, a REQUESTED extension
+# EXPIRES at once (system; Follow-ups: scheduling expires it from `OccurrenceStatusChanged`, in the
+# same order, and main's `targetChangeable` already refuses an approval once the occurrence is not
+# open), so a request still waiting at completion is never charged.
+# EXACTLY ONE ADDED INVOICE PER APPROVED EXTENSION (Plan P1.V1's "done when"). Four layers:
+# - one APPLIED transition per request: APPLIED is final in `ChangeRequestLifecycle`, the
+#   transition is taken under the row lock above, and StatusHistory refuses a second transition
+#   that does not continue the record's history (StatusHistoryConflictException);
+# - billing creates the invoice only in its `@ApplicationModuleListener` for
+#   `ChangeRequestStatusChanged` with kind EXTENSION and `to` APPLIED, recorded with
+#   `ProcessedEvents.processOnce(...)` (delivery is at least once);
+# - and the invoice carries its source: a partial UNIQUE index on billing's invoices over the
+#   source change request ID (Follow-ups: billing adds the column `source_change_request_id` and
+#   the index, P1.V1), so a second insert for the same request fails, and the listener then reads
+#   and returns the existing invoice;
+# - its amount is the price stored on the request, read with `ChangeRequestService.get`, never
+#   priced again; one ADDITIONAL invoice (billing's InvoiceKind) with one EXTENSION line
+#   (InvoiceItem), issued at once and paid through billing's checkout (`getMyInvoiceCheckout`,
+#   `startMyPaymentAttempt`; Design §6.6 "paid in the app. No cash is paid to the provider").
+# An extension whose price is zero (outcome FREE) creates no invoice. `getMyVisitExtension` and
+# `listAdminVisitExtensions` show `invoiceId` once billing has issued it (a read of billing's
+# published `InvoiceService`, Follow-ups: a lookup by source change request); until then it is
+# absent and the client polls the extension or `listMyInvoices` with the agreement.
+# PROVIDER HOLDS, IN THE APPROVAL ITSELF. An applied extension makes the visit longer, so the
+# commitments of the visit's ACCEPTED assignments (P1.C1a's exclusion constraint on provider time
+# blocks) must grow with it, and the providers must still be free when the customer approves, which
+# can be up to `extensionResponseMinutes` after the request (Q4), long enough for the lead or a
+# helper to accept another job. So:
+# - When the request is made, fulfilment refuses it when the longer visit would overlap another
+#   ACCEPTED job of the lead or a present helper (`OVERLAPS_NEXT_JOB`, Q2), through assignment's
+#   published read. This is only a first answer for the provider; it holds nothing.
+# - `approveMyVisitExtension` runs ONE transaction, which fulfilment opens, in the order of
+#   CONCURRENCY above: (0) cancel the request's expiry timer; (S1) lock the agreement; (S2) lock the
+#   change request and check it is still REQUESTED; then compute the new end FROM STORED DATA (the
+#   occurrence's stored end plus the request's stored minutes, read without a lock) and call
+#   assignment's published entry point that lengthens the commitments of the occurrence's ACCEPTED
+#   assignments to it (Follow-ups, assignment: for example `AssignmentHolds.extendTo(occurrenceId,
+#   newEndsAt)`, which takes assignment's steps (1), (3) and (4) itself and flushes, so the
+#   exclusion constraint is checked inside the transaction; fulfilment may call assignment, and
+#   assignment never calls fulfilment); only then (5) scheduling's `approve` applies the request
+#   and writes the occurrence's end, checking it is the end `extendTo` was given (409
+#   `concurrent-change` and a rollback otherwise); and (6) history and audit.
+# - A conflict in `extendTo` (another block of one of those providers overlaps the longer one) is
+#   thrown as assignment's published exception, and fulfilment rolls the WHOLE transaction back and
+#   answers 409 `extension-unavailable` (OVERLAPS_NEXT_JOB): the request stays REQUESTED (its
+#   expiry timer comes back with the rollback; it then expires, or the customer declines it), the
+#   occurrence keeps its end, and no `ChangeRequestStatusChanged` to APPLIED is published (events
+#   are delivered only after commit), so billing raises no invoice and nothing is charged. A
+#   commitment that only goes over a work limit is lengthened and flagged
+#   EXTENSION_OVER_WORK_LIMIT, as assignment does today: the customer is not refused for it.
+# - Assignment's existing listener for an APPLIED extension (assignment.yaml, OCCURRENCE CHANGES,
+#   #86) stays, for PENDING assignments' holds and as an idempotent repair: it finds the ACCEPTED
+#   commitments already lengthened and changes nothing, so EXTENSION_NOT_COVERED no longer arises
+#   for an extension approved through this contract.
+#
+# TIPS (Design §6.7: "Tips go 100% to the provider as a separate ledger entry. How any gateway fee
+# on a tip is handled is shown clearly"; Plan P1.V2: "tip after rating").
+# 1. `getMyVisitTipOptions`: whether this customer can tip the visit now and, if not, why; the
+#    market's preset amounts, minimum and maximum (Q7); how a gateway fee is handled (Q8); until
+#    when; and the providers it goes to (first names, Q9).
+# 2. `createMyVisitTip` (Idempotency-Key): the customer CHOOSES an amount. A tip is the customer's
+#    own gift, not a price: the backend never prices it, it checks it (the visit's currency, the
+#    currency's exact decimals, a preset or within the limits, Q7) and calculates everything else
+#    (the fee passed on, if configured, the total, and each provider's share). Fulfilment records
+#    the tip (AWAITING_PAYMENT) and, in the same transaction, asks billing's published API for the
+#    tip's invoice (a TIP invoice, below), and answers with the tip and its `invoiceId`.
+# 3. The customer pays the invoice through billing's existing checkout (`getMyInvoiceCheckout`,
+#    `startMyPaymentAttempt`, `getMyPaymentAttempt`): the methods the market offers, the
+#    mobile-money prompt, a pending state the customer can leave, and retries with the same or
+#    another method without a second charge (billing.yaml CHECKOUT; Design §10.5). The checkout
+#    shows the invoice's lines and total, so a fee passed on is seen before anything is paid.
+# 4. When billing confirms the payment (webhook and verify call, never a redirect, Design §10.1),
+#    the intent is PAID; after that commits, billing's allocation listener allocates the payment to
+#    the TIP invoice, which becomes PAID, and posts the ledger in THAT allocation transaction (TIP
+#    100% TO THE PROVIDER, below). Fulfilment's listener on `InvoiceStatusChanged` marks the tip
+#    PAID.
+# THE TIP INVOICE. Design §10.11: "a payment intent is always raised against an invoice". A tip
+# invoice is of a new billing InvoiceKind TIP with ONE LINE OF A NEW InvoiceItem TIP PER PROVIDER
+# SHARE (Q9; a visit with one provider has one), each naming its provider and the ID of
+# fulfilment's tip share it carries, adding up to the tip exactly, plus, only when the fee is passed
+# on (Q8), one line of a new InvoiceItem PAYMENT_FEE; its payer is the tipping customer. Clients
+# may show the TIP lines as one "tip" total. A TIP invoice is always paid through an intent of its
+# OWN, for that invoice alone: billing's `createIntent` refuses a list that holds a TIP invoice and
+# any other invoice (Follow-ups, billing: main's Java API still accepts multi-invoice intents), and
+# so does every checkout and payment link, so a tip's money is never mixed with revenue in one
+# intent. It is not a charge on the agreement: it never counts in the agreement's
+# balance or its overdue logic, and its TIP line is never revenue. NOT IN THIS PULL REQUEST:
+# billing.yaml's InvoiceKind and InvoiceItem enums are returned by implemented operations
+# (`getAdminInvoice`, `listMyInvoices`, ...), and the API's contract check compares implemented
+# enums with the Java enums, so TIP and PAYMENT_FEE are added to billing.yaml by P1.V1 in the same
+# pull request as the Java values (Follow-ups). Until then the mock server's invoices show no TIP.
+# TIP 100% TO THE PROVIDER (Plan P1.V1's "done when"):
+# - The TIP lines are exactly the amount the customer chose. WHEN IT IS POSTED: on main,
+#   `PaymentService` posts `payment-received` for an intent's whole amount when the intent is
+#   confirmed, before the after-commit allocation makes its invoices PAID. For an intent of a TIP
+#   invoice billing posts NOTHING at confirmation (Follow-ups, billing). It posts in the ALLOCATION
+#   transaction, when the TIP invoice becomes PAID: for each TIP line, the ledger's `tip-received`
+#   rule (debit CUSTOMER_RECEIPTS, credit that provider's TIPS_PAYABLE) with main's
+#   `LedgerService.recordTip(LedgerReference.of("fulfilment.tip-share", shareId), providerId,
+#   amount, ...)`. One reference per share gives each share its own source key
+#   (`tip-received:fulfilment.tip-share:<shareId>`, main's `<rule>:<reference type>:<reference id>`),
+#   so two shares never collide and a repeated allocation posts nothing twice (P0.27 idempotent
+#   source keys, `requireSameContent`). A payment whose allocation is REFUSED (the TIP invoice was
+#   VOID, below) posts no `tip-received` at all, so TIPS_PAYABLE is never credited with money that
+#   must go back to the customer, and no payout can pay it out; how such a received but unallocated
+#   payment is held in the ledger until it is returned is a ledger follow-up (main's
+#   `refund-issued` debits REFUNDS, a contra-revenue account, which does not fit money that never
+#   was revenue). Never `payment-received` for a TIP line (the tip is not platform revenue),
+#   never an Earning (`EarningsService`): no pay rule, commission, withholding or hold touches it
+#   (Q11), and it is never added to, or netted from, the provider's earning for the visit, which
+#   comes from the pay book as before.
+# - A PAYMENT_FEE line (only with PASSED_TO_CUSTOMER, Q8) is posted in the same allocation
+#   transaction with `payment-received` for that line's amount (platform revenue: the platform bears
+#   the gateway's real fee), under the payment's reference as on main. Its tax treatment is part of
+#   Q10.
+# - The gateway's fee on the payment, reported by the gateway's settlement report, is posted with
+#   `gateway-fee-charged` (debit GATEWAY_FEES, credit CUSTOMER_RECEIPTS), a platform expense. It
+#   is NEVER debited from TIPS_PAYABLE: no fee handling deducts from the tip (Q8).
+# - The provider sees the tip, their share, once PAID (`getMyProviderVisitTip`) and in their
+#   earnings and pay statement (Design §7.2, §7.5; P1.F, Follow-ups).
+# FAILURE, CANCELLATION AND REFUND.
+# - A failed or abandoned payment attempt leaves the tip AWAITING_PAYMENT and its invoice open; the
+#   customer retries through the checkout until `payBy`.
+# - `cancelMyVisitTip` cancels an unpaid tip (409 `tip-state-conflict` while a payment attempt is in
+#   progress, so a prompt being approved is never orphaned). At `payBy` the timer
+#   `fulfilment.tip-payment-expiry:<tipId>` (Timers, scheduled with the tip, due at its stored
+#   `payBy`) cancels it in the same way; while an attempt is in progress the handler retries later
+#   (it throws, and Timers retries) and never cancels. A cancelled tip's invoice is credited in full
+#   by billing (VOID: "credited in full before anything was paid"). A payment that billing confirms
+#   after that is a success on main (a VOID invoice is not "settled", `settledAlready`), and its
+#   allocation is then REFUSED (the intent becomes ALLOCATION_REFUSED and billing publishes
+#   `PaymentAllocationRefused`; P0.28's open question 7 says what finance does with it): the money
+#   goes back to the customer, nothing is posted to TIPS_PAYABLE (above), and the cancelled tip is
+#   never marked PAID. A second success on the same intent is `DuplicatePaymentCaptured`
+#   (INTENT_ALREADY_PAID), likewise posted to no tip.
+# - A PAID tip is refunded only by staff, through billing's refund workflow with its maker-checker
+#   approval (Design §9.2, §10.7; no endpoint here); the tip becomes REFUNDED. Q11 covers the rest.
+# WHO (Design §6.7: the customer rates "and optionally tips"). The customer who may rate the visit
+# (the recipient customer, fulfilment Q11) may tip it, once it is COMPLETED and rated (Q7), within
+# `tipWindowDays` of its completion; the payer of a gift who is not the recipient cannot (403), and
+# nobody tips a visit whose recipient has no account (Q19, as for ratings). One tip per visit that
+# is AWAITING_PAYMENT or PAID at a time; after a cancellation the customer may tip again within the
+# window. Providers see tips only once PAID, and only their own share.
+# Staff permissions (proposed; which roles hold them is fulfilment's Q1):
+#   fulfilment.view-visits     a visit's extensions, with their price, the provider's pay and the
+#                              invoice (as the visit record)
+#   fulfilment.manage-visits   record an extension agreed by phone (with view-visits); staff never
+#                              approve or decline one, the customer does
+#   fulfilment.view-tips       a visit's tips with their shares and invoice (new)
+#
+# OPEN QUESTIONS (P1.V0-C). Every value below is a placeholder, ILLUSTRATIVE (AGENTS.md section 5),
+# none is fixed in this contract, and each is also listed in the pull request.
+#   OPEN-QUESTION (P1.V0-C, Q1): EXTENSION PRICING. Design §5.2 lists "overtime or extra-hour
+#   rates" in the pricing model, and main's `NewChangeRequest.Extension` takes the price from the
+#   caller "from the pricing rules once they exist (P0.23)", but no price book has such a rate
+#   (pricing.yaml has no overtime rule). Not settled: per hour or per policy step, the rate's source
+#   (an overtime rate of the price book, the visit's own hourly price, or a surcharge), whether it
+#   differs by time of day or holiday, the rounding, and whether the agreement's price book version
+#   or the current one prices it. Placeholder: pricing adds an overtime rate PER STEP of the OVERTIME
+#   policy to the price book (Follow-ups, pricing), and the price is the number of steps times that
+#   rate, from the price book version the agreement's offer was priced with, rounded by the market's
+#   customer rounding (Design §10.6) and aligned to the currency (`Money.requireAligned`). A visit
+#   whose price book version has no such rate cannot be extended: `available: false` with
+#   `NOT_PRICED`, and a request is 409 `extension-unavailable` (fail closed, never a guessed
+#   price). Examples: ILLUSTRATIVE 300.00 per 60-minute step.
+#   OPEN-QUESTION (P1.V0-C, Q2): THE MOST EXTRA TIME. The OVERTIME policy (main, P0.22) states a
+#   `step` and a `maximumPerOccurrence` per policy version, configured per market and service; no
+#   version is seeded. Placeholder values for seeds and examples: step 60 minutes and at most 120
+#   minutes per visit (ILLUSTRATIVE); without an OVERTIME policy on the agreement nothing can be
+#   requested (`NO_POLICY`). Also not settled, with placeholders: whether the extended visit may
+#   overlap the lead's or a present helper's next ACCEPTED job (placeholder: no; refused as
+#   `OVERLAPS_NEXT_JOB`, checked through assignment's published read when the request is made, and
+#   enforced when it is approved by extending the holds in the approval's own transaction, PROVIDER
+#   HOLDS above); whether it may run past a time of day (no limit
+#   here); and whether several extensions of one visit are allowed (yes, one REQUESTED at a time,
+#   up to the maximum together, as on main).
+#   OPEN-QUESTION (P1.V0-C, Q3): WHO REQUESTS AND WHO APPROVES. Design §6.6 settles that the
+#   provider requests, the customer approves or declines in the app, and operations may record one
+#   agreed by phone that the customer still confirms. Not settled, with placeholders: which provider
+#   (placeholder: the LEAD only, as every visit-day action; a helper is 403 `not-visit-lead`);
+#   whether the customer may ask for more time themselves (placeholder: no operation for it; they
+#   ask the provider or operations); which customer decides (placeholder: the agreement's PAYER, as
+#   main's `requirePayer`, PR #31 owner question 4; a recipient who is not the payer sees the
+#   request without its price, `withheld: [PRICE]`, and cannot decide, 403 `payer-only`; not
+#   reachable until booking's Q14); and whether a customer without an app or website session can
+#   confirm another way, for example through a payment link (placeholder: no).
+#   OPEN-QUESTION (P1.V0-C, Q4): THE APPROVAL TIMEOUT, and what the provider does while waiting.
+#   Placeholder: `extensionResponseMinutes` 30 (ILLUSTRATIVE), today main's application setting
+#   `home-service.scheduling.extension-response-window: 30m`, which must become market
+#   configuration (Follow-ups: the any-market rule); an expired request charges nothing, and the
+#   provider app tells the lead not to start the extra work until the request is APPLIED.
+#   OPEN-QUESTION (P1.V0-C, Q5): THE PROVIDER'S PAY FOR EXTRA TIME (Design §7.5, §10.8: the pay
+#   book is separate from the price book). Placeholder: the pay book (P0.24 `PayRuleService`)
+#   evaluates the visit with its extended end, as for any time worked, and the difference is the
+#   provider's added pay, stored with the assignment's pay when the extension is applied
+#   (Follow-ups, assignment and P1.F1). Each choice in the options shows it as `pay` when the pay
+#   book can evaluate it, and the lead's request shows it once applied. The customer price is never
+#   shown to the provider, and the provider's pay never to the customer. Whether a helper's pay
+#   grows with the lead's extension is part of this question (placeholder: yes, for every helper
+#   recorded PRESENT, by their own pay line).
+#   OPEN-QUESTION (P1.V0-C, Q6): PAYING THE ADDED INVOICE. Placeholder: the extension applies when
+#   the customer approves it, before the invoice is paid (the work happens now), and the invoice is
+#   due on billing's terms like any ADDITIONAL invoice, with its reminders and overdue handling
+#   (Design §6.3), as scheduling's Q10 does for a fee. Whether approval should instead require
+#   payment first, or whether an unpaid extension invoice should block the next booking, is open.
+#   OPEN-QUESTION (P1.V0-C, Q7): TIP AMOUNTS AND TIMING. Placeholder market configuration:
+#   `tipsEnabled` true; `tipPresetAmounts` 50.00, 100.00 and 200.00 in the market's currency;
+#   custom amounts allowed from `tipMinimumAmount` 10.00 to `tipMaximumAmount` 1000.00; tipping
+#   only after the customer has rated the visit (`tipRequiresRating` true, Plan P1.V2's "tip after
+#   rating"); within `tipWindowDays` 14 of completion (as `ratingWindowDays`); an unpaid tip can be
+#   paid for `tipPaymentWindowHours` 24 after it is made (all ILLUSTRATIVE). Whether a customer may
+#   tip without rating, more than once, or a cancelled or rescheduled visit, is open.
+#   OPEN-QUESTION (P1.V0-C, Q8): THE GATEWAY FEE ON A TIP. Design §6.7 asks only that its handling
+#   be "shown clearly", and §10.2 that each market's configuration says "whether gateway fees are
+#   absorbed or passed on, and how they are shown"; "100% to the provider" rules out deducting it
+#   from the tip. Placeholder: `tipGatewayFeeHandling` PLATFORM_ABSORBS (the customer pays exactly
+#   the tip, the provider gets exactly the tip, and the platform bears the gateway's fee). The other
+#   value, PASSED_TO_CUSTOMER, adds a PAYMENT_FEE line that the backend calculates from a market
+#   setting `tipPassedOnFee` (a percentage with the market's rounding, ILLUSTRATIVE 3 per cent),
+#   shown as `customerFee` before payment; the gateway's real fee, which differs by method and is
+#   known only from its report, still goes to GATEWAY_FEES. Which one each market uses, and whether
+#   a passed-on fee may differ by method, is the owner's.
+#   OPEN-QUESTION (P1.V0-C, Q9): WHO RECEIVES A TIP ON A TEAM JOB. Placeholder: shared equally
+#   between the lead and every helper recorded PRESENT at check-in (fulfilment Q17), each share
+#   rounded down to the currency's minor unit, and what is left over to the lead, so the shares add
+#   up to the tip exactly; a provider released from the visit gets nothing. Whether the customer may
+#   choose, or the lead receives it all, is open.
+#   OPEN-QUESTION (P1.V0-C, Q10): A TIP INVOICE'S TAX TREATMENT AND NUMBER (D6). Placeholder: a TIP
+#   invoice numbered in the market's invoice sequence like any invoice, with no tax line (billing's
+#   PR #39 open question 11 has no tax line on any invoice yet) and its TIP line never posted as
+#   revenue. Whether a tip needs a tax invoice at all, or only a receipt, is for the tax advisor.
+#   OPEN-QUESTION (P1.V0-C, Q11): TIP HOLD, WITHHOLDING, PAYOUT AND REFUND (P0.27's ledger open
+#   question 4: "whether tips go through a hold or withholding ... how tips are paid out ...
+#   refunding a tip"). Placeholder: no hold and no withholding (a tip is TIPS_PAYABLE as soon as it
+#   is paid), paid out with the provider's next payout (P1.F, Follow-ups: a tip payout rule), and
+#   refunded only while not yet paid out, with a ledger rule of its own that debits TIPS_PAYABLE
+#   (Follow-ups, ledger); a tip already paid out is not recovered (staff use a goodwill credit).
+#
+# CONFIGURATION (ILLUSTRATIVE until the owner sets it; market configuration unless marked):
+#   OVERTIME policy step                    60 minutes          (Q2; per policy version)
+#   OVERTIME policy maximumPerOccurrence    120 minutes         (Q2; per policy version)
+#   price book overtime rate per step       300.00 in examples  (Q1; pricing, Follow-ups)
+#   extensionResponseMinutes                30                  (Q4; main's app setting today)
+#   tipsEnabled                             true                (Q7)
+#   tipPresetAmounts                        50.00, 100.00, 200.00 (Q7; in the market's currency)
+#   tipMinimumAmount / tipMaximumAmount     10.00 / 1000.00     (Q7)
+#   tipRequiresRating                       true                (Q7)
+#   tipWindowDays                           14                  (Q7)
+#   tipPaymentWindowHours                   24                  (Q7)
+#   tipGatewayFeeHandling                   PLATFORM_ABSORBS    (Q8)
+#   tipPassedOnFee                          3 per cent          (Q8; only with PASSED_TO_CUSTOMER)
+# Amounts are in the market's currency at its exponent (Design §10.6); no currency, amount or
+# limit is fixed by this contract, and the examples' ETB is only an example.
+#
+# AUDIT. Recorded in the AuditLog: every extension staff record on a customer's behalf
+# (`fulfilment.extension.recorded-on-behalf`, with the change request ID and the extra minutes,
+# never the note). A tip refund is audited by billing's refund workflow. Staff notes follow AUDIT
+# AND NOTES above.
+#
+# Problems (409). `urn:home-service:problem:extension-unavailable`: the visit cannot take this
+# extension now (with the reason: not ARRIVED or IN_PROGRESS, no OVERTIME policy, not priced, past
+# the maximum, not a multiple of the step, overlapping the next job, or one already REQUESTED);
+# `urn:home-service:problem:extension-state-conflict`: the extension is no longer REQUESTED, or was
+# decided otherwise; `urn:home-service:problem:tip-unavailable`: the visit cannot be tipped now (with
+# the reason); `urn:home-service:problem:tip-state-conflict`: the tip's state does not allow this
+# (for example a payment in progress). Retrying does not help any of them.
+#
+# Reused rather than redeclared: ChangeRequestStatus, ChangeRequestActorType, ChangeRequestRequester
+# and the ChangeRequestId parameter from scheduling; PolicyVersionRef, LockVersion and
+# InvalidInputProblem from booking; MoneyAmount from shared.
 openapi: 3.1.1
 info:
   title: home-service fulfilment module
@@ -2122,6 +2504,677 @@ paths:
           $ref: '#/components/responses/FulfilmentConflict'
         '422':
           $ref: '#/components/responses/FulfilmentInvalidInput'
+  /api/v1/provider/visits/{occurrenceId}/extension-options:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    get:
+      operationId: getMyProviderVisitExtensionOptions
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: What extra time the lead can ask for now
+      description: >-
+        What the agreement's OVERTIME policy version allows for this visit now (Design §6.6; Q2):
+        the step, the minutes already approved and still allowed, and each choice with the
+        visit's new end, or why nothing can be asked for (`unavailableReason`). Each choice may
+        carry the lead's own added pay (Q5); never the customer's price. Changes nothing. Providers
+        only, the lead (403 `not-visit-lead` for a helper; 403 for customer and staff tokens); an
+        occurrence the provider is not assigned to is answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The options.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyVisitExtensionOptions'
+              examples:
+                available:
+                  $ref: '#/components/examples/MyVisitExtensionOptionsAvailable'
+                notPriced:
+                  $ref: '#/components/examples/MyVisitExtensionOptionsNotPriced'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/VisitForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/provider/visits/{occurrenceId}/extensions:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    get:
+      operationId: listMyProviderVisitExtensions
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: "The visit's extension requests (provider)"
+      description: >-
+        Every extension request of the visit, newest first, with its status, so the provider app
+        can show "waiting for the customer", approved (the new end) or declined. No customer price.
+        Providers on the visit, the lead or a helper (403 for customer and staff tokens); an
+        occurrence the provider is not assigned to is answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The extension requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyVisitExtensionList'
+              examples:
+                waiting:
+                  $ref: '#/components/examples/MyVisitExtensionListRequested'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    post:
+      operationId: requestMyVisitExtension
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Ask the customer for more time
+      description: >-
+        Records an EXTENSION change request for the visit (Design §4.3, §6.6), REQUESTED until the
+        customer approves or declines it, or it expires at `expiresAt` (Q4). The visit must be
+        ARRIVED or IN_PROGRESS, and `extraMinutes` one of the options' choices: a positive multiple
+        of the policy's step within what remains (Q2), not overlapping the next job of the lead or
+        a present helper, priced (Q1), with no other extension REQUESTED; otherwise 409
+        `extension-unavailable` with the reason. The backend prices the extra time and the
+        customer is told; the provider does not see the price. Providers only, the lead (403
+        `not-visit-lead` for a helper, Q3; 403 for customer and staff tokens); an occurrence the
+        provider is not assigned to is answered with 404. A retry with the same Idempotency-Key
+        returns the first answer.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyVisitExtensionInput'
+            examples:
+              oneHour:
+                $ref: '#/components/examples/MyVisitExtensionInput'
+      responses:
+        '201':
+          description: The extension request, REQUESTED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyVisitExtension'
+              examples:
+                requested:
+                  $ref: '#/components/examples/MyVisitExtensionRequested'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/VisitForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/VisitExtrasConflict'
+        '422':
+          $ref: '#/components/responses/FulfilmentInvalidInput'
+  /api/v1/provider/visits/{occurrenceId}/tip:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    get:
+      operationId: getMyProviderVisitTip
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: "The provider's share of the visit's tip"
+      description: >-
+        The signed-in provider's share of the visit's tip, once it is PAID (or after a refund,
+        REFUNDED), in full: the share is exactly what the ledger credits to the provider's
+        TIPS_PAYABLE, with no fee taken from it (Q8, Q9). 404 when the visit has no paid tip, or
+        the provider has no share of it. Nothing about the customer beyond what the visit already
+        shows. Providers who were on the visit, the lead or a helper (403 for customer and staff
+        tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The provider's share.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyProviderVisitTip'
+              examples:
+                paid:
+                  $ref: '#/components/examples/MyProviderVisitTipPaid'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/visits/{occurrenceId}/extensions:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    get:
+      operationId: listMyVisitExtensions
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: "The visit's extension requests (customer)"
+      description: >-
+        Every extension request of the visit, newest first, with its price and new end. The one
+        waiting for the customer has `canDecide: true`. A recipient who is not the payer sees them
+        without their price (`withheld: [PRICE]`, Q3). Customers only, the payer or the recipient
+        (403 for staff and provider tokens); another customer's occurrence is answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The extension requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerVisitExtensionList'
+              examples:
+                waiting:
+                  $ref: '#/components/examples/CustomerVisitExtensionListRequested'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/visits/{occurrenceId}/extensions/{changeRequestId}:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: './scheduling.yaml#/components/parameters/ChangeRequestId'
+    get:
+      operationId: getMyVisitExtension
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: "One extension request, with its cost (customer)"
+      description: >-
+        The extension request with what it costs, calculated by the backend when it was requested
+        and never changed (`price`, Q1), the visit's current and new end, until when it can be
+        decided, and, once applied and invoiced, the added invoice to pay (`invoiceId`, billing's
+        `getMyInvoiceCheckout`). Same audience rules as `listMyVisitExtensions`; a change request
+        that is not an extension of this visit is answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The extension request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerVisitExtension'
+              examples:
+                requested:
+                  $ref: '#/components/examples/CustomerVisitExtensionRequested'
+                appliedAndInvoiced:
+                  $ref: '#/components/examples/CustomerVisitExtensionApplied'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/visits/{occurrenceId}/extensions/{changeRequestId}/approval:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: './scheduling.yaml#/components/parameters/ChangeRequestId'
+    post:
+      operationId: approveMyVisitExtension
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Approve an extension at the cost shown
+      description: >-
+        Approves the REQUESTED extension and applies it in one transaction (Design §6.6): the
+        visit's end moves to `newEndsAt`, the holds of the visit's providers are extended to it in
+        the same transaction, and billing then issues exactly one ADDITIONAL invoice for `price`
+        (none when the price is zero), which the customer pays in the app (Q6). If a provider of
+        the visit has since accepted another job that the longer visit would overlap, nothing is
+        applied or charged and the answer is 409 `extension-unavailable` (OVERLAPS_NEXT_JOB); the
+        request stays REQUESTED until it expires or is declined (file header, PROVIDER HOLDS). No
+        body: the request ID names the price and the time that were shown, which are stored on the
+        request and never evaluated again, so what is approved is what was shown (file header, WHY
+        NOT QUOTE, THEN CONFIRM). Approving a request this customer already approved answers 200
+        with it, so a retry never approves twice; an expired, declined or otherwise decided
+        request, or a visit that is no longer open, is 409 `extension-state-conflict`. The
+        agreement's payer only (403 `payer-only` for a recipient who is not the payer, Q3; 403 for
+        staff and provider tokens); another customer's occurrence is answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The extension, APPLIED. `invoiceId` follows shortly, when billing has issued the invoice.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerVisitExtension'
+              examples:
+                applied:
+                  $ref: '#/components/examples/CustomerVisitExtensionJustApplied'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ExtensionForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/VisitExtrasConflict'
+  /api/v1/visits/{occurrenceId}/extensions/{changeRequestId}/decline:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+      - $ref: './scheduling.yaml#/components/parameters/ChangeRequestId'
+    post:
+      operationId: declineMyVisitExtension
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Decline an extension
+      description: >-
+        Declines the REQUESTED extension: nothing changes and nothing is charged; the provider is
+        told. Declining a request this customer already declined answers 200 with it; any other
+        decided request is 409 `extension-state-conflict`. Same audience rules as
+        `approveMyVisitExtension`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The extension, DECLINED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerVisitExtension'
+              examples:
+                declined:
+                  $ref: '#/components/examples/CustomerVisitExtensionDeclined'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ExtensionForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/VisitExtrasConflict'
+  /api/v1/visits/{occurrenceId}/tip-options:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    get:
+      operationId: getMyVisitTipOptions
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Whether and how the customer can tip the visit
+      description: >-
+        Whether this customer can tip the visit now and, if not, why (`unavailableReason`); the
+        market's preset amounts and limits (Q7); how a gateway fee on the tip is handled (Q8,
+        Design §6.7: "shown clearly"); until when; and who receives it (first names, Q9).
+        Changes nothing. Customers only, the payer or the recipient (the payer of a gift sees
+        `NOT_RECIPIENT`); 403 for staff and provider tokens; another customer's occurrence is
+        answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The tip options.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerTipOptions'
+              examples:
+                available:
+                  $ref: '#/components/examples/CustomerTipOptionsAvailable'
+                notRated:
+                  $ref: '#/components/examples/CustomerTipOptionsNotRated'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/visits/{occurrenceId}/tip:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    get:
+      operationId: getMyVisitTip
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: "The customer's tip on a visit"
+      description: >-
+        The customer's latest tip on the visit, with its status and the invoice to pay. 404 when
+        they have not tipped it. Customers only, the tip's customer (403 for staff and provider
+        tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The tip.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerTip'
+              examples:
+                paid:
+                  $ref: '#/components/examples/CustomerTipPaid'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    post:
+      operationId: createMyVisitTip
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Tip the visit's provider
+      description: >-
+        Records a tip of the amount the customer chose (Design §6.7) and raises its TIP invoice
+        (file header, TIPS), AWAITING_PAYMENT until it is paid through billing's checkout
+        (`getMyInvoiceCheckout` with `invoiceId`). The amount must be in the visit's currency with
+        its exact decimals, and one of the presets or, when custom amounts are allowed, within the
+        limits (422 otherwise, Q7). The backend calculates the fee passed on, if the market passes
+        it on (Q8), the total and each provider's share (Q9); the tip itself always goes to the
+        providers in full. The visit must be tippable now (`getMyVisitTipOptions`; 409
+        `tip-unavailable` with the reason otherwise, for example not rated yet or a tip already
+        made). The customer who may rate the visit only (403 for the payer of a gift who is not the
+        recipient, and for staff and provider tokens); another customer's occurrence is answered
+        with 404. A retry with the same Idempotency-Key returns the first answer.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerTipInput'
+            examples:
+              preset:
+                $ref: '#/components/examples/CustomerTipInput'
+      responses:
+        '201':
+          description: The tip, AWAITING_PAYMENT, with the invoice to pay.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerTip'
+              examples:
+                awaitingPayment:
+                  $ref: '#/components/examples/CustomerTipAwaitingPayment'
+                feePassedOn:
+                  $ref: '#/components/examples/CustomerTipFeePassedOn'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/VisitExtrasConflict'
+        '422':
+          $ref: '#/components/responses/FulfilmentInvalidInput'
+  /api/v1/visits/{occurrenceId}/tip/cancellation:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    post:
+      operationId: cancelMyVisitTip
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Cancel an unpaid tip
+      description: >-
+        Cancels the customer's tip while it is AWAITING_PAYMENT; billing credits its invoice in
+        full (VOID), and nothing is charged. A tip already CANCELLED answers 200 with it. A tip that
+        is PAID or REFUNDED, or one with a payment attempt in progress (a mobile-money prompt
+        waiting for approval), is 409 `tip-state-conflict`. The tip's customer only (403 for staff
+        and provider tokens); 404 when the customer has no tip on the visit.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The tip, CANCELLED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerTip'
+              examples:
+                cancelled:
+                  $ref: '#/components/examples/CustomerTipCancelled'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/VisitExtrasConflict'
+  /api/v1/admin/visits/{occurrenceId}/extensions:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    get:
+      operationId: listAdminVisitExtensions
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: "A visit's extension requests (staff)"
+      description: >-
+        Every extension request of the visit, newest first, with who asked and through which
+        channel, the policy version, the price, the provider's added pay (Q5) and the added
+        invoice. Staff: `fulfilment.view-visits` in the market named by `X-Market` (400 without the
+        header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The extension requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminVisitExtensionList'
+              examples:
+                appliedOnBehalf:
+                  $ref: '#/components/examples/AdminVisitExtensionList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    post:
+      operationId: createAdminVisitExtension
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Record an extension agreed by phone (staff)
+      description: >-
+        Records an EXTENSION change request on the customer's behalf, for example after the
+        provider or the customer called operations (Design §6.6: "the charge still needs the
+        customer's confirmation through the platform"). It is REQUESTED like the lead's, with the
+        same checks (409 `extension-unavailable` with the reason) and the same price, and only the
+        customer approves or declines it; staff cannot. `lockVersion` is the visit's (409
+        `concurrent-change` when stale). There is no Idempotency-Key: a retry after a lost answer
+        gets 409 `extension-unavailable` (REQUEST_OPEN, the request is already recorded), and staff
+        reload the visit's extensions, which show it. The note is kept as an erasable staff note; the AuditLog
+        records `fulfilment.extension.recorded-on-behalf` without it. Staff:
+        `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market`
+        (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminVisitExtensionInput'
+            examples:
+              byPhone:
+                $ref: '#/components/examples/AdminVisitExtensionInput'
+      responses:
+        '201':
+          description: The extension request, REQUESTED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminVisitExtension'
+              examples:
+                requested:
+                  $ref: '#/components/examples/AdminVisitExtensionRequested'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/VisitExtrasConflict'
+        '422':
+          $ref: '#/components/responses/FulfilmentInvalidInput'
+  /api/v1/admin/visits/{occurrenceId}/tips:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    get:
+      operationId: listAdminVisitTips
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: "A visit's tips (staff)"
+      description: >-
+        Every tip on the visit, newest first, with its status, invoice, fee handling and each
+        provider's share (which add up to the tip exactly, Q9). Refunds go through billing's refund
+        workflow (Q11). Staff: `fulfilment.view-tips` in the market named by `X-Market` (400
+        without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The tips.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminVisitTipList'
+              examples:
+                teamTip:
+                  $ref: '#/components/examples/AdminVisitTipList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
 components:
   parameters:
     VisitPeriod:
@@ -3567,6 +4620,549 @@ components:
         nextCursor:
           type: string
           description: Absent on the last page.
+    ExtensionMinutes:
+      type: integer
+      minimum: 1
+      maximum: 1440
+      description: >-
+        Extra time in whole minutes, a positive multiple of the OVERTIME policy's step (Q2). The
+        upper bound is an API limit; the policy's maximum is what applies.
+      example: 60
+    ExtensionUnavailableReason:
+      type: string
+      description: >-
+        Why no extension can be asked for now. `VISIT_NOT_STARTED_OR_OVER`: the visit is not ARRIVED
+        or IN_PROGRESS. `NO_POLICY`: the agreement holds no OVERTIME policy (Q2). `NOT_PRICED`: the
+        agreement's price book has no overtime rate (Q1). `MAXIMUM_REACHED`: the approved
+        extensions already reach the policy's maximum. `OVERLAPS_NEXT_JOB`: even one step would
+        overlap the next job of the lead or a present helper (Q2). `REQUEST_OPEN`: an extension of
+        this visit is already REQUESTED.
+      enum: [VISIT_NOT_STARTED_OR_OVER, NO_POLICY, NOT_PRICED, MAXIMUM_REACHED, OVERLAPS_NEXT_JOB, REQUEST_OPEN]
+    MyVisitExtensionChoice:
+      type: object
+      description: One amount of extra time the lead can ask for now.
+      required: [extraMinutes, newEndsAt]
+      additionalProperties: false
+      properties:
+        extraMinutes:
+          $ref: '#/components/schemas/ExtensionMinutes'
+        newEndsAt:
+          type: string
+          format: date-time
+          description: The visit's end if this is approved.
+        pay:
+          description: >-
+            What the lead's pay grows by if this is approved, from the pay book (Q5). Absent when
+            the pay book cannot evaluate it. Never the customer's price.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    MyVisitExtensionOptions:
+      type: object
+      required: [occurrenceId, available, endsAt, timeZone, approvedMinutes, choices]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        available:
+          type: boolean
+          description: Whether an extension can be asked for now; `choices` is empty when false.
+        unavailableReason:
+          description: Present exactly when `available` is false.
+          $ref: '#/components/schemas/ExtensionUnavailableReason'
+        endsAt:
+          type: string
+          format: date-time
+          description: The visit's end now, with the extensions already approved.
+        timeZone:
+          type: string
+          description: IANA time zone of the service location.
+          example: Africa/Addis_Ababa
+        stepMinutes:
+          type: integer
+          minimum: 1
+          description: The policy's step. Absent without an OVERTIME policy.
+        approvedMinutes:
+          type: integer
+          minimum: 0
+          description: The extensions of this visit already applied, together.
+        remainingMinutes:
+          type: integer
+          minimum: 0
+          description: How much more the policy allows. Absent without an OVERTIME policy.
+        choices:
+          type: array
+          description: Every multiple of the step that can be asked for now, smallest first.
+          items:
+            $ref: '#/components/schemas/MyVisitExtensionChoice'
+        openExtensionId:
+          type: string
+          format: uuid
+          description: The extension already REQUESTED, with `REQUEST_OPEN`.
+        responseMinutes:
+          type: integer
+          minimum: 1
+          description: How long the customer has to decide (`extensionResponseMinutes`, Q4).
+    MyVisitExtensionInput:
+      type: object
+      description: The extra time asked for. No price; the backend prices it (Q1).
+      required: [extraMinutes]
+      additionalProperties: false
+      properties:
+        extraMinutes:
+          $ref: '#/components/schemas/ExtensionMinutes'
+        recordedAt:
+          $ref: '#/components/schemas/RecordedAt'
+    MyVisitExtension:
+      type: object
+      description: >-
+        An extension request as the visit's providers see it: no customer price. `pay` is the
+        lead's added pay once APPLIED (Q5), shown to the lead only.
+      required: [id, occurrenceId, extraMinutes, status, requestedBy, requestedAt, expiresAt, newEndsAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The change request's ID (scheduling).
+        occurrenceId:
+          type: string
+          format: uuid
+        extraMinutes:
+          $ref: '#/components/schemas/ExtensionMinutes'
+        status:
+          $ref: './scheduling.yaml#/components/schemas/ChangeRequestStatus'
+        requestedBy:
+          $ref: './scheduling.yaml#/components/schemas/ChangeRequestActorType'
+        requestedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: When a REQUESTED extension expires without a decision (Q4).
+        decidedAt:
+          type: string
+          format: date-time
+          description: When it was approved, declined or expired.
+        appliedAt:
+          type: string
+          format: date-time
+        newEndsAt:
+          type: string
+          format: date-time
+          description: The visit's end once this is applied.
+        pay:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    MyVisitExtensionList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyVisitExtension'
+    ExtensionOutcome:
+      type: string
+      description: >-
+        `FEE`: the extra time costs `price`, invoiced once applied. `FREE`: it costs nothing and
+        no invoice is raised (a price of zero; scheduling's ChargeOutcome).
+      enum: [FREE, FEE]
+    ExtensionWithheldSection:
+      type: string
+      description: '`PRICE`: `outcome`, `price` and `invoiceId`, which are the payer''s (Q3).'
+      enum: [PRICE]
+    CustomerVisitExtension:
+      type: object
+      description: >-
+        An extension request as the customer sees it, with what it costs (calculated by the backend
+        when it was requested, stored on the request and never changed; clients only display it).
+        `canDecide` is true exactly for the payer while it is REQUESTED and before `expiresAt`.
+      required: [id, occurrenceId, agreementId, extraMinutes, status, requestedBy, requestedAt, expiresAt, currentEndsAt, newEndsAt, timeZone, canDecide]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The change request's ID (scheduling).
+        occurrenceId:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        extraMinutes:
+          $ref: '#/components/schemas/ExtensionMinutes'
+        status:
+          $ref: './scheduling.yaml#/components/schemas/ChangeRequestStatus'
+        requestedBy:
+          $ref: './scheduling.yaml#/components/schemas/ChangeRequestActorType'
+        requestedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        appliedAt:
+          type: string
+          format: date-time
+        currentEndsAt:
+          type: string
+          format: date-time
+          description: The visit's end now.
+        newEndsAt:
+          type: string
+          format: date-time
+          description: The visit's end with this extension.
+        timeZone:
+          type: string
+          description: IANA time zone of the service location.
+          example: Africa/Addis_Ababa
+        outcome:
+          $ref: '#/components/schemas/ExtensionOutcome'
+        price:
+          description: What the extra time costs (Q1). Zero when FREE.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        invoiceId:
+          type: string
+          format: uuid
+          description: >-
+            The added invoice (billing), once an APPLIED extension with a price has been invoiced;
+            pay it with billing's `getMyInvoiceCheckout`. Absent before, and for FREE.
+        canDecide:
+          type: boolean
+        withheld:
+          type: array
+          description: Every section left out for the caller. Absent when nothing is withheld.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/ExtensionWithheldSection'
+    CustomerVisitExtensionList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerVisitExtension'
+    AdminVisitExtensionInput:
+      type: object
+      required: [lockVersion, extraMinutes, note]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        extraMinutes:
+          $ref: '#/components/schemas/ExtensionMinutes'
+        note:
+          $ref: '#/components/schemas/StaffNote'
+    AdminVisitExtension:
+      type: object
+      description: An extension request as staff see it, with the price, the provider's pay and the invoice.
+      required: [id, occurrenceId, agreementId, extraMinutes, status, requester, requestedAt, expiresAt, newEndsAt, outcome, price, policy, evaluatedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        extraMinutes:
+          $ref: '#/components/schemas/ExtensionMinutes'
+        status:
+          $ref: './scheduling.yaml#/components/schemas/ChangeRequestStatus'
+        requester:
+          $ref: './scheduling.yaml#/components/schemas/ChangeRequestRequester'
+        requestedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        decidedByCustomerId:
+          type: string
+          format: uuid
+          description: The payer who approved or declined it. Absent while REQUESTED and when it expired.
+        appliedAt:
+          type: string
+          format: date-time
+        newEndsAt:
+          type: string
+          format: date-time
+        outcome:
+          $ref: '#/components/schemas/ExtensionOutcome'
+        price:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        policy:
+          description: The OVERTIME policy version that allowed it, evaluated once (P0.22).
+          $ref: './booking.yaml#/components/schemas/PolicyVersionRef'
+        evaluatedAt:
+          type: string
+          format: date-time
+        providerPay:
+          description: The lead's added pay once APPLIED (Q5).
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        invoiceId:
+          type: string
+          format: uuid
+          description: The one added invoice (billing), once issued.
+        noteId:
+          type: string
+          format: uuid
+          description: The staff note of an extension recorded on the customer's behalf.
+    AdminVisitExtensionList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminVisitExtension'
+    TipStatus:
+      type: string
+      description: >-
+        A tip's own lifecycle (fulfilment, with StatusHistory): `AWAITING_PAYMENT` (made, its
+        invoice not paid yet) then `PAID` (the invoice is paid and the ledger credits the
+        providers), `CANCELLED` (by the customer, or unpaid at `payBy`; its invoice is credited in
+        full), or from PAID `REFUNDED` (staff, through billing's refund workflow, Q11).
+      enum: [AWAITING_PAYMENT, PAID, CANCELLED, REFUNDED]
+    TipGatewayFeeHandling:
+      type: string
+      description: >-
+        How a gateway fee on a tip is handled (Q8; Design §6.7, §10.2). `PLATFORM_ABSORBS`: the
+        customer pays exactly the tip and the platform bears the fee. `PASSED_TO_CUSTOMER`: the
+        customer also pays `customerFee`, shown before payment. In neither case is anything taken
+        from the tip: the providers receive all of it.
+      enum: [PLATFORM_ABSORBS, PASSED_TO_CUSTOMER]
+    TipUnavailableReason:
+      type: string
+      description: >-
+        Why the customer cannot tip now. `TIPS_NOT_OFFERED`: the market does not offer tips (Q7).
+        `VISIT_NOT_COMPLETED`. `NOT_RATED`: rate the visit first (Q7). `WINDOW_CLOSED`: past
+        `tipWindowDays`. `ALREADY_TIPPED`: a tip is AWAITING_PAYMENT or PAID. `NOT_RECIPIENT`: only
+        the customer who may rate the visit tips it (a gift's payer, or a recipient without an
+        account, fulfilment Q19).
+      enum: [TIPS_NOT_OFFERED, VISIT_NOT_COMPLETED, NOT_RATED, WINDOW_CLOSED, ALREADY_TIPPED, NOT_RECIPIENT]
+    CustomerTipOptions:
+      type: object
+      description: >-
+        What the customer can tip now. Amounts are the market's configuration in the visit's
+        currency (Q7); clients show them and never calculate a fee.
+      required: [occurrenceId, available, presets, customAmountAllowed, gatewayFeeHandling, providers]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        available:
+          type: boolean
+        unavailableReason:
+          description: Present exactly when `available` is false.
+          $ref: '#/components/schemas/TipUnavailableReason'
+        presets:
+          type: array
+          description: Suggested amounts, smallest first. Empty when not available.
+          maxItems: 6
+          items:
+            $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        customAmountAllowed:
+          type: boolean
+        minimum:
+          description: The smallest custom amount. Present when custom amounts are allowed.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        maximum:
+          description: The largest custom amount. Present when custom amounts are allowed.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        gatewayFeeHandling:
+          $ref: '#/components/schemas/TipGatewayFeeHandling'
+        tipBy:
+          type: string
+          format: date-time
+          description: The end of the tip window, once the visit is COMPLETED.
+        providers:
+          type: array
+          description: Who receives the tip (Q9).
+          items:
+            $ref: '#/components/schemas/CustomerVisitProvider'
+        tipId:
+          type: string
+          format: uuid
+          description: The customer's tip, with `ALREADY_TIPPED`.
+    CustomerTipInput:
+      type: object
+      description: >-
+        The amount the customer chose: a preset or a custom amount within the limits, in the
+        visit's currency with its exact decimals (Q7). Not a price: the backend calculates the fee,
+        the total and the shares.
+      required: [amount]
+      additionalProperties: false
+      properties:
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    CustomerTip:
+      type: object
+      description: >-
+        A tip as its customer sees it. `amount` goes to the providers in full; `total` is what the
+        TIP invoice asks for (the tip, plus `customerFee` when the fee is passed on).
+      required: [id, occurrenceId, amount, total, gatewayFeeHandling, status, createdAt, invoiceId, providers]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        gatewayFeeHandling:
+          $ref: '#/components/schemas/TipGatewayFeeHandling'
+        customerFee:
+          description: Present exactly with PASSED_TO_CUSTOMER (Q8).
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        status:
+          $ref: '#/components/schemas/TipStatus'
+        createdAt:
+          type: string
+          format: date-time
+        payBy:
+          type: string
+          format: date-time
+          description: An AWAITING_PAYMENT tip is cancelled if it is not paid by then (Q7).
+        paidAt:
+          type: string
+          format: date-time
+        cancelledAt:
+          type: string
+          format: date-time
+        refundedAt:
+          type: string
+          format: date-time
+        invoiceId:
+          type: string
+          format: uuid
+          description: The TIP invoice (billing); pay it with `getMyInvoiceCheckout`.
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerVisitProvider'
+    MyProviderVisitTip:
+      type: object
+      description: The signed-in provider's share of a visit's tip, all of it theirs.
+      required: [tipId, occurrenceId, amount, status, paidAt]
+      additionalProperties: false
+      properties:
+        tipId:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        amount:
+          description: This provider's share, credited in full to their tips (Q9).
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        status:
+          type: string
+          enum: [PAID, REFUNDED]
+        paidAt:
+          type: string
+          format: date-time
+        refundedAt:
+          type: string
+          format: date-time
+    AdminTipShare:
+      type: object
+      description: >-
+        One provider's share of a tip: one TIP line of its invoice, and one `tip-received` posting
+        under the reference `fulfilment.tip-share:<id>` once the invoice is PAID.
+      required: [id, providerId, assignmentId, role, amount]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        assignmentId:
+          type: string
+          format: uuid
+        role:
+          $ref: '#/components/schemas/AssignmentRole'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    AdminVisitTip:
+      type: object
+      description: A tip as staff see it. The shares add up to `amount` exactly (Q9).
+      required: [id, occurrenceId, customerId, amount, total, gatewayFeeHandling, status, createdAt, invoiceId, shares]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        gatewayFeeHandling:
+          $ref: '#/components/schemas/TipGatewayFeeHandling'
+        customerFee:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        status:
+          $ref: '#/components/schemas/TipStatus'
+        createdAt:
+          type: string
+          format: date-time
+        payBy:
+          type: string
+          format: date-time
+        paidAt:
+          type: string
+          format: date-time
+        cancelledAt:
+          type: string
+          format: date-time
+        refundedAt:
+          type: string
+          format: date-time
+        invoiceId:
+          type: string
+          format: uuid
+        shares:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdminTipShare'
+    AdminVisitTipList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminVisitTip'
   responses:
     FulfilmentConflict:
       description: >-
@@ -3706,6 +5302,58 @@ components:
             title: Board changes expired
             status: 410
             detail: Reload the live board.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    VisitExtrasConflict:
+      description: >-
+        409, with one of six problem types. `urn:home-service:problem:extension-unavailable`: the
+        visit cannot take this extension now (the `detail` says why: not ARRIVED or IN_PROGRESS, no
+        OVERTIME policy, not priced, past the maximum or not a multiple of the step, overlapping the
+        next job, or one already REQUESTED). `urn:home-service:problem:extension-state-conflict`:
+        the extension is no longer REQUESTED (expired, declined, approved by someone else) or its
+        visit is no longer open. `urn:home-service:problem:tip-unavailable`: the visit cannot be
+        tipped now (with the reason). `urn:home-service:problem:tip-state-conflict`: the tip's
+        state does not allow this, for example a payment attempt in progress. Retrying does not
+        help any of these. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`, or
+        another request changed the visit at the same time; reload and retry.
+        `urn:home-service:problem:idempotency-request-in-progress`: a request with the same
+        Idempotency-Key is still being handled; retry shortly.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            extensionUnavailable:
+              $ref: '#/components/examples/ExtensionUnavailableProblem'
+            extensionStateConflict:
+              $ref: '#/components/examples/ExtensionStateConflictProblem'
+            tipUnavailable:
+              $ref: '#/components/examples/TipUnavailableProblem'
+            tipStateConflict:
+              $ref: '#/components/examples/TipStateConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: '#/components/examples/IdempotencyInProgressProblem'
+    ExtensionForbidden:
+      description: >-
+        403: a staff or provider token, an X-Market naming another market, or problem type
+        `urn:home-service:problem:payer-only`: only the agreement's payer decides an extension
+        (Q3).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            type: urn:home-service:problem:payer-only
+            title: Only the payer can do this
+            status: 403
+            detail: Only the person who pays for this booking can approve or decline extra time.
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
   examples:
     CustomerVisitPageUpcoming:
@@ -4268,3 +5916,438 @@ components:
             submittedAt: '2027-01-11T15:00:00Z'
             visibility: VISIBLE
             lockVersion: 0
+    MyVisitExtensionOptionsAvailable:
+      summary: The lead can ask for one or two more hours (ILLUSTRATIVE policy and pay)
+      value:
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        available: true
+        endsAt: '2027-01-12T09:00:00Z'
+        timeZone: Africa/Addis_Ababa
+        stepMinutes: 60
+        approvedMinutes: 0
+        remainingMinutes: 120
+        choices:
+          - extraMinutes: 60
+            newEndsAt: '2027-01-12T10:00:00Z'
+            pay:
+              amount: '120.00'
+              currency: ETB
+          - extraMinutes: 120
+            newEndsAt: '2027-01-12T11:00:00Z'
+            pay:
+              amount: '240.00'
+              currency: ETB
+        responseMinutes: 30
+    MyVisitExtensionOptionsNotPriced:
+      summary: Nothing can be asked for, the service has no overtime rate yet (Q1)
+      value:
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        available: false
+        unavailableReason: NOT_PRICED
+        endsAt: '2027-01-12T09:00:00Z'
+        timeZone: Africa/Addis_Ababa
+        stepMinutes: 60
+        approvedMinutes: 0
+        remainingMinutes: 120
+        choices: []
+        responseMinutes: 30
+    MyVisitExtensionInput:
+      summary: One more hour
+      value:
+        extraMinutes: 60
+        recordedAt: '2027-01-12T08:40:00Z'
+    MyVisitExtensionRequested:
+      summary: Waiting for the customer
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000301
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        extraMinutes: 60
+        status: REQUESTED
+        requestedBy: PROVIDER
+        requestedAt: '2027-01-12T08:40:05Z'
+        expiresAt: '2027-01-12T09:10:05Z'
+        newEndsAt: '2027-01-12T10:00:00Z'
+    MyVisitExtensionListRequested:
+      summary: One extension waiting for the customer
+      value:
+        items:
+          - id: 0196e0a1-0000-7000-8000-000000000301
+            occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+            extraMinutes: 60
+            status: REQUESTED
+            requestedBy: PROVIDER
+            requestedAt: '2027-01-12T08:40:05Z'
+            expiresAt: '2027-01-12T09:10:05Z'
+            newEndsAt: '2027-01-12T10:00:00Z'
+    CustomerVisitExtensionRequested:
+      summary: One more hour, with its cost shown before approval (ILLUSTRATIVE price)
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000301
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        extraMinutes: 60
+        status: REQUESTED
+        requestedBy: PROVIDER
+        requestedAt: '2027-01-12T08:40:05Z'
+        expiresAt: '2027-01-12T09:10:05Z'
+        currentEndsAt: '2027-01-12T09:00:00Z'
+        newEndsAt: '2027-01-12T10:00:00Z'
+        timeZone: Africa/Addis_Ababa
+        outcome: FEE
+        price:
+          amount: '300.00'
+          currency: ETB
+        canDecide: true
+    CustomerVisitExtensionListRequested:
+      summary: One extension waiting for the customer (ILLUSTRATIVE price)
+      value:
+        items:
+          - id: 0196e0a1-0000-7000-8000-000000000301
+            occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+            agreementId: 0196e0a1-0000-7000-8000-000000000201
+            extraMinutes: 60
+            status: REQUESTED
+            requestedBy: PROVIDER
+            requestedAt: '2027-01-12T08:40:05Z'
+            expiresAt: '2027-01-12T09:10:05Z'
+            currentEndsAt: '2027-01-12T09:00:00Z'
+            newEndsAt: '2027-01-12T10:00:00Z'
+            timeZone: Africa/Addis_Ababa
+            outcome: FEE
+            price:
+              amount: '300.00'
+              currency: ETB
+            canDecide: true
+    CustomerVisitExtensionJustApplied:
+      summary: Approved and applied; billing has not issued the invoice yet
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000301
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        extraMinutes: 60
+        status: APPLIED
+        requestedBy: PROVIDER
+        requestedAt: '2027-01-12T08:40:05Z'
+        expiresAt: '2027-01-12T09:10:05Z'
+        decidedAt: '2027-01-12T08:44:30Z'
+        appliedAt: '2027-01-12T08:44:30Z'
+        currentEndsAt: '2027-01-12T10:00:00Z'
+        newEndsAt: '2027-01-12T10:00:00Z'
+        timeZone: Africa/Addis_Ababa
+        outcome: FEE
+        price:
+          amount: '300.00'
+          currency: ETB
+        canDecide: false
+    CustomerVisitExtensionApplied:
+      summary: Applied, with its one added invoice to pay (ILLUSTRATIVE price)
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000301
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        extraMinutes: 60
+        status: APPLIED
+        requestedBy: PROVIDER
+        requestedAt: '2027-01-12T08:40:05Z'
+        expiresAt: '2027-01-12T09:10:05Z'
+        decidedAt: '2027-01-12T08:44:30Z'
+        appliedAt: '2027-01-12T08:44:30Z'
+        currentEndsAt: '2027-01-12T10:00:00Z'
+        newEndsAt: '2027-01-12T10:00:00Z'
+        timeZone: Africa/Addis_Ababa
+        outcome: FEE
+        price:
+          amount: '300.00'
+          currency: ETB
+        invoiceId: 0196e0a1-0000-7000-8000-000000000401
+        canDecide: false
+    CustomerVisitExtensionDeclined:
+      summary: Declined; nothing is charged
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000301
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        extraMinutes: 60
+        status: DECLINED
+        requestedBy: PROVIDER
+        requestedAt: '2027-01-12T08:40:05Z'
+        expiresAt: '2027-01-12T09:10:05Z'
+        decidedAt: '2027-01-12T08:44:30Z'
+        currentEndsAt: '2027-01-12T09:00:00Z'
+        newEndsAt: '2027-01-12T10:00:00Z'
+        timeZone: Africa/Addis_Ababa
+        outcome: FEE
+        price:
+          amount: '300.00'
+          currency: ETB
+        canDecide: false
+    AdminVisitExtensionInput:
+      summary: Agreed with the customer by phone
+      value:
+        lockVersion: 4
+        extraMinutes: 60
+        note: Provider called; customer asked by phone for one more hour to finish the kitchen.
+    AdminVisitExtensionRequested:
+      summary: Recorded by operations; the customer still approves it in the app
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000302
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        agreementId: 0196e0a1-0000-7000-8000-000000000201
+        extraMinutes: 60
+        status: REQUESTED
+        requester:
+          actorType: STAFF
+          actorId: 0196e0a1-0000-7000-8000-000000000901
+          source: admin
+        requestedAt: '2027-01-12T08:41:00Z'
+        expiresAt: '2027-01-12T09:11:00Z'
+        newEndsAt: '2027-01-12T10:00:00Z'
+        outcome: FEE
+        price:
+          amount: '300.00'
+          currency: ETB
+        policy:
+          kind: OVERTIME
+          key: house-cleaning.standard
+          version: 1
+        evaluatedAt: '2027-01-12T08:41:00Z'
+        noteId: 0196e0a1-0000-7000-8000-000000000951
+    AdminVisitExtensionList:
+      summary: An extension the lead asked for, approved and invoiced (ILLUSTRATIVE amounts)
+      value:
+        items:
+          - id: 0196e0a1-0000-7000-8000-000000000301
+            occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+            agreementId: 0196e0a1-0000-7000-8000-000000000201
+            extraMinutes: 60
+            status: APPLIED
+            requester:
+              actorType: PROVIDER
+              actorId: 0196e0a1-0000-7000-8000-000000000601
+              source: provider-app
+            requestedAt: '2027-01-12T08:40:05Z'
+            expiresAt: '2027-01-12T09:10:05Z'
+            decidedAt: '2027-01-12T08:44:30Z'
+            decidedByCustomerId: 0196e0a1-0000-7000-8000-000000000801
+            appliedAt: '2027-01-12T08:44:30Z'
+            newEndsAt: '2027-01-12T10:00:00Z'
+            outcome: FEE
+            price:
+              amount: '300.00'
+              currency: ETB
+            policy:
+              kind: OVERTIME
+              key: house-cleaning.standard
+              version: 1
+            evaluatedAt: '2027-01-12T08:40:05Z'
+            providerPay:
+              amount: '120.00'
+              currency: ETB
+            invoiceId: 0196e0a1-0000-7000-8000-000000000401
+    CustomerTipOptionsAvailable:
+      summary: Rated and completed; presets and limits are ILLUSTRATIVE
+      value:
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        available: true
+        presets:
+          - amount: '50.00'
+            currency: ETB
+          - amount: '100.00'
+            currency: ETB
+          - amount: '200.00'
+            currency: ETB
+        customAmountAllowed: true
+        minimum:
+          amount: '10.00'
+          currency: ETB
+        maximum:
+          amount: '1000.00'
+          currency: ETB
+        gatewayFeeHandling: PLATFORM_ABSORBS
+        tipBy: '2027-01-26T10:00:00Z'
+        providers:
+          - firstName: Example
+            role: LEAD
+    CustomerTipOptionsNotRated:
+      summary: Rate the visit first (Q7)
+      value:
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        available: false
+        unavailableReason: NOT_RATED
+        presets: []
+        customAmountAllowed: false
+        gatewayFeeHandling: PLATFORM_ABSORBS
+        tipBy: '2027-01-26T10:00:00Z'
+        providers:
+          - firstName: Example
+            role: LEAD
+    CustomerTipInput:
+      summary: A preset amount (ILLUSTRATIVE)
+      value:
+        amount:
+          amount: '100.00'
+          currency: ETB
+    CustomerTipAwaitingPayment:
+      summary: Made, the platform absorbs the fee; pay the invoice next
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000501
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        amount:
+          amount: '100.00'
+          currency: ETB
+        gatewayFeeHandling: PLATFORM_ABSORBS
+        total:
+          amount: '100.00'
+          currency: ETB
+        status: AWAITING_PAYMENT
+        createdAt: '2027-01-12T10:20:00Z'
+        payBy: '2027-01-13T10:20:00Z'
+        invoiceId: 0196e0a1-0000-7000-8000-000000000402
+        providers:
+          - firstName: Example
+            role: LEAD
+    CustomerTipFeePassedOn:
+      summary: In a market that passes the fee on, shown before payment (Q8, ILLUSTRATIVE 3 per cent)
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000502
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        amount:
+          amount: '100.00'
+          currency: ETB
+        gatewayFeeHandling: PASSED_TO_CUSTOMER
+        customerFee:
+          amount: '3.00'
+          currency: ETB
+        total:
+          amount: '103.00'
+          currency: ETB
+        status: AWAITING_PAYMENT
+        createdAt: '2027-01-12T10:20:00Z'
+        payBy: '2027-01-13T10:20:00Z'
+        invoiceId: 0196e0a1-0000-7000-8000-000000000403
+        providers:
+          - firstName: Example
+            role: LEAD
+    CustomerTipPaid:
+      summary: Paid; all of it goes to the provider
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000501
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        amount:
+          amount: '100.00'
+          currency: ETB
+        gatewayFeeHandling: PLATFORM_ABSORBS
+        total:
+          amount: '100.00'
+          currency: ETB
+        status: PAID
+        createdAt: '2027-01-12T10:20:00Z'
+        payBy: '2027-01-13T10:20:00Z'
+        paidAt: '2027-01-12T10:22:40Z'
+        invoiceId: 0196e0a1-0000-7000-8000-000000000402
+        providers:
+          - firstName: Example
+            role: LEAD
+    CustomerTipCancelled:
+      summary: Cancelled before payment; its invoice is credited in full
+      value:
+        id: 0196e0a1-0000-7000-8000-000000000501
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        amount:
+          amount: '100.00'
+          currency: ETB
+        gatewayFeeHandling: PLATFORM_ABSORBS
+        total:
+          amount: '100.00'
+          currency: ETB
+        status: CANCELLED
+        createdAt: '2027-01-12T10:20:00Z'
+        payBy: '2027-01-13T10:20:00Z'
+        cancelledAt: '2027-01-12T10:25:00Z'
+        invoiceId: 0196e0a1-0000-7000-8000-000000000402
+        providers:
+          - firstName: Example
+            role: LEAD
+    MyProviderVisitTipPaid:
+      summary: The whole tip, as the customer chose it
+      value:
+        tipId: 0196e0a1-0000-7000-8000-000000000501
+        occurrenceId: 0196e0a1-0000-7000-8000-000000000101
+        amount:
+          amount: '100.00'
+          currency: ETB
+        status: PAID
+        paidAt: '2027-01-12T10:22:40Z'
+    AdminVisitTipList:
+      summary: A team job's tip, shared equally with the remainder to the lead (Q9, ILLUSTRATIVE)
+      value:
+        items:
+          - id: 0196e0a1-0000-7000-8000-000000000503
+            occurrenceId: 0196e0a1-0000-7000-8000-000000000102
+            customerId: 0196e0a1-0000-7000-8000-000000000801
+            amount:
+              amount: '100.00'
+              currency: ETB
+            gatewayFeeHandling: PLATFORM_ABSORBS
+            total:
+              amount: '100.00'
+              currency: ETB
+            status: PAID
+            createdAt: '2027-01-12T15:00:00Z'
+            payBy: '2027-01-13T15:00:00Z'
+            paidAt: '2027-01-12T15:02:10Z'
+            invoiceId: 0196e0a1-0000-7000-8000-000000000404
+            shares:
+              - id: 0196e0a1-0000-7000-8000-000000000511
+                providerId: 0196e0a1-0000-7000-8000-000000000601
+                assignmentId: 0196e0a1-0000-7000-8000-000000000701
+                role: LEAD
+                amount:
+                  amount: '33.34'
+                  currency: ETB
+              - id: 0196e0a1-0000-7000-8000-000000000512
+                providerId: 0196e0a1-0000-7000-8000-000000000602
+                assignmentId: 0196e0a1-0000-7000-8000-000000000702
+                role: HELPER
+                amount:
+                  amount: '33.33'
+                  currency: ETB
+              - id: 0196e0a1-0000-7000-8000-000000000513
+                providerId: 0196e0a1-0000-7000-8000-000000000603
+                assignmentId: 0196e0a1-0000-7000-8000-000000000703
+                role: HELPER
+                amount:
+                  amount: '33.33'
+                  currency: ETB
+    ExtensionUnavailableProblem:
+      summary: The visit cannot take this extension now; retrying does not help
+      value:
+        type: urn:home-service:problem:extension-unavailable
+        title: Extension not possible
+        status: 409
+        detail: The overtime policy allows at most 120 more minutes on this visit.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    ExtensionStateConflictProblem:
+      summary: The extension is no longer waiting for a decision
+      value:
+        type: urn:home-service:problem:extension-state-conflict
+        title: Extension already decided
+        status: 409
+        detail: This extension request has expired.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    TipUnavailableProblem:
+      summary: The visit cannot be tipped now
+      value:
+        type: urn:home-service:problem:tip-unavailable
+        title: Tip not possible
+        status: 409
+        detail: Rate the visit before adding a tip.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    TipStateConflictProblem:
+      summary: The tip's state does not allow this
+      value:
+        type: urn:home-service:problem:tip-state-conflict
+        title: Not allowed for this tip
+        status: 409
+        detail: A payment for this tip is in progress.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e

@@ -346,6 +346,30 @@ paths:
     $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1ratings'
   /api/v1/admin/ratings/{ratingId}/moderation:
     $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1ratings~1%7BratingId%7D~1moderation'
+  /api/v1/provider/visits/{occurrenceId}/extension-options:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D~1extension-options'
+  /api/v1/provider/visits/{occurrenceId}/extensions:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D~1extensions'
+  /api/v1/provider/visits/{occurrenceId}/tip:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1provider~1visits~1%7BoccurrenceId%7D~1tip'
+  /api/v1/visits/{occurrenceId}/extensions:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1extensions'
+  /api/v1/visits/{occurrenceId}/extensions/{changeRequestId}:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1extensions~1%7BchangeRequestId%7D'
+  /api/v1/visits/{occurrenceId}/extensions/{changeRequestId}/approval:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1extensions~1%7BchangeRequestId%7D~1approval'
+  /api/v1/visits/{occurrenceId}/extensions/{changeRequestId}/decline:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1extensions~1%7BchangeRequestId%7D~1decline'
+  /api/v1/visits/{occurrenceId}/tip-options:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1tip-options'
+  /api/v1/visits/{occurrenceId}/tip:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1tip'
+  /api/v1/visits/{occurrenceId}/tip/cancellation:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1tip~1cancellation'
+  /api/v1/admin/visits/{occurrenceId}/extensions:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1extensions'
+  /api/v1/admin/visits/{occurrenceId}/tips:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1visits~1%7BoccurrenceId%7D~1tips'
   /api/v1/payments/webhooks/{gateway}/{marketCode}:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1payments~1webhooks~1%7Bgateway%7D~1%7BmarketCode%7D'
   /api/v1/provider/job-offers:
@@ -570,6 +594,20 @@ paths:
     $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1first-visit-reviews~1%7BreviewId%7D~1decision'
   /api/v1/admin/safeguarding/access-log:
     $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1access-log'
+  /api/v1/visits/{occurrenceId}/guarantee:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1guarantee'
+  /api/v1/guarantee-claims:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1guarantee-claims'
+  /api/v1/guarantee-claims/{claimId}:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1guarantee-claims~1%7BclaimId%7D'
+  /api/v1/guarantee-claims/{claimId}/withdrawal:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1guarantee-claims~1%7BclaimId%7D~1withdrawal'
+  /api/v1/admin/guarantee-claims:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1guarantee-claims'
+  /api/v1/admin/guarantee-claims/{claimId}:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1guarantee-claims~1%7BclaimId%7D'
+  /api/v1/admin/guarantee-claims/{claimId}/decision:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1guarantee-claims~1%7BclaimId%7D~1decision'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:
