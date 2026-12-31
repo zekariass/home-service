@@ -6,10 +6,11 @@
 # getMyProviderVisit, departForMyVisit, checkInToMyVisit, startMyVisit, completeMyVisit,
 # getAdminVisit, recordAdminVisitCheckIn, decideAdminCheckInVerification, listAdminVisitGpsFixes,
 # recordAdminVisitProgress, markAdminVisitMissed, acknowledgeAdminVisitAlert and
-# resolveAdminVisitAlert. Every other operation is `x-implementation: planned` until P1.E1b (ratings,
-# no-access reports, completion photos and consent, the customer's and provider's visit lists) or
-# P1.E2 (the live board) implements it and removes the marker. P1.E2 (live board in Admin) and P1.K2
-# (visit day in the provider app) build against the mock server meanwhile.
+# resolveAdminVisitAlert. Every other operation is `x-implementation: planned` until the task that
+# owns it implements it and removes the marker: P1.E1b (ratings, no-access reports, completion
+# photos and consent, the customer's and provider's visit lists), P1.E2 (the live board), P1.V1
+# (extensions, tips, guarantee claims) or P1.X1 (family updates). P1.E2 (live board in Admin) and
+# P1.K2 (visit day in the provider app) build against the mock server meanwhile.
 # Written against main before P0.29 merged, as P1.A0-C and P1.B0-C were.
 #
 # MODULE OWNERSHIP (decision proposed by P1.E0-C, for the owner to confirm in review)
