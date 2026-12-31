@@ -191,8 +191,10 @@
 #   HOUSEHOLD_BLOCK stays assignment's code; the support module refers to it by name and does not
 #   redefine it (support.yaml, MODULE OWNERSHIP), and its unsafe-household flags (P1.G3, not yet in
 #   support.yaml) reach assignment through assignment's SPI, never through these marks. Support
-#   depends on customer (support.yaml: access logging is called from customer), so customer never
-#   calls support: the two causes meet only inside assignment. When a
+#   may depend on customer (support.yaml:76), never the reverse. Every module records
+#   sensitive-detail access through the shared SPI `SensitiveDetailsAccessRecorder`, never by
+#   calling support. So customer never calls support, and the two causes of HOUSEHOLD_BLOCK meet
+#   only inside assignment. When a
 #   DO_NOT_SEND is added, the customer module tells assignment through a published assignment entry
 #   point, and assignment flags the provider's ACCEPTED assignments on the customer's upcoming visits
 #   for staff to replace (assignment Q16, Q7); the customer is told of the new provider as for any

@@ -172,8 +172,11 @@
 #
 # MONEY (Design §10.6, §10.7, §10.9, §10.11). Scheduling calculates, billing collects. The quote's
 # money is calculated by the backend from the agreement's policy versions; clients only display it
-# (MoneyAmount, shared.yaml). The fee is taken from the agreed price of one occurrence, as on main
-# (P0.22). Scheduling never depends on billing (billing already imports scheduling, so a call from
+# (MoneyAmount, shared.yaml). OPEN-QUESTION (PR #27, O4; P0.22 `PolicyService`): which amount a
+# percentage fee is taken from is not settled. Placeholder: the agreed price of one occurrence, as
+# on main (ILLUSTRATIVE). On a discounted visit the fee can then be larger than what the visit was
+# charged (`credit.invoicedAmount`); how that is settled is part of this placeholder
+# (`charge.feeSettlement` below). Scheduling never depends on billing (billing already imports scheduling, so a call from
 # scheduling to billing would be a cycle): billing invoices and credits from
 # `ChangeRequestStatusChanged` to APPLIED, reading the stored result with `ChangeRequestService.get`
 # (Follow-ups), and what scheduling needs to know of an invoice comes through an SPI that
@@ -193,7 +196,10 @@
 #   credit of zero.
 # - `charge.feeSettlement`, present exactly when `outcome` is FEE: NETTED_FROM_CREDIT when the
 #   refund rule is PAID_MINUS_CHARGE (the credit is already the charged amount less the fee, so no
-#   fee invoice is raised), otherwise INVOICED (an ADDITIONAL invoice for the fee).
+#   fee invoice is raised), otherwise INVOICED (an ADDITIONAL invoice for the fee). When the fee is
+#   larger than `credit.invoicedAmount`, the credit is zero and the uncovered part (the fee less
+#   `invoicedAmount`) is INVOICED on an ADDITIONAL invoice, so no part of the fee is lost (part of
+#   the O4 placeholder above, ILLUSTRATIVE).
 #   OPEN-QUESTION (P1.N0-C, Q2): refund or credit, and which rule gives it. Design §10.9 says
 #   refunds go "back to the original payment method by default", §10.7 allows service credit "with
 #   customer consent", and §10.11 makes every correction a credit note; P0.22 has no skip case.
@@ -1194,7 +1200,8 @@ components:
       description: >-
         How a fee is collected (MONEY, Q2). INVOICED: an ADDITIONAL invoice for the fee.
         NETTED_FROM_CREDIT: the credit is already the price less the fee (refund rule
-        PAID_MINUS_CHARGE), so no fee invoice is raised.
+        PAID_MINUS_CHARGE), so no fee invoice is raised; a part of the fee larger than the
+        invoiced amount is still INVOICED (PR #27 O4, ILLUSTRATIVE).
       enum: [INVOICED, NETTED_FROM_CREDIT]
     ChangeCharge:
       type: object
@@ -1226,8 +1233,10 @@ components:
           type: string
           format: date-time
           description: >-
-            When this result would change: the end of the tier that applied, or the visit's start.
-            A quote expires then at the latest. Absent when nothing later changes it.
+            When this result would change: the end of the tier that applied, the visit's start, or,
+            if earlier, the moment a visit the change removes, and that is not locked yet, enters
+            the lock window. A quote expires then at the latest. Absent when nothing later changes
+            it.
         feeSettlement:
           description: Present exactly when the outcome is FEE.
           $ref: '#/components/schemas/FeeSettlement'

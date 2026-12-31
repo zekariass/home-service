@@ -11514,7 +11514,7 @@ export interface components {
          */
         ChangeQuoteOutcome: "FREE" | "FEE" | "NOT_ALLOWED";
         /**
-         * @description How a fee is collected (MONEY, Q2). INVOICED: an ADDITIONAL invoice for the fee. NETTED_FROM_CREDIT: the credit is already the price less the fee (refund rule PAID_MINUS_CHARGE), so no fee invoice is raised.
+         * @description How a fee is collected (MONEY, Q2). INVOICED: an ADDITIONAL invoice for the fee. NETTED_FROM_CREDIT: the credit is already the price less the fee (refund rule PAID_MINUS_CHARGE), so no fee invoice is raised; a part of the fee larger than the invoiced amount is still INVOICED (PR #27 O4, ILLUSTRATIVE).
          * @enum {string}
          */
         FeeSettlement: "INVOICED" | "NETTED_FROM_CREDIT";
@@ -11530,7 +11530,7 @@ export interface components {
             tierMinNoticeMinutes?: number;
             /**
              * Format: date-time
-             * @description When this result would change: the end of the tier that applied, or the visit's start. A quote expires then at the latest. Absent when nothing later changes it.
+             * @description When this result would change: the end of the tier that applied, the visit's start, or, if earlier, the moment a visit the change removes, and that is not locked yet, enters the lock window. A quote expires then at the latest. Absent when nothing later changes it.
              */
             resultChangesAt?: string;
             /** @description Present exactly when the outcome is FEE. */
