@@ -1485,6 +1485,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/business-accounts/{businessAccountId}/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The business account's requests
+         * @description The account's requests, newest first: for an APPROVER or ACCOUNT_ADMINISTRATOR every request of the account (an APPROVER limited to sites, those sites'), for a REQUESTER only their own (Q6); FINANCE alone gets 403. Each shows its site, who made it and the status of its spending approval, if any. Optionally only some statuses or one site.
+         */
+        get: operations["listMyBusinessRequests"];
+        put?: never;
+        /**
+         * Start a request for one of the business's sites
+         * @description A REQUESTER of the account starts a DRAFT request for one of its ACTIVE sites (and of its own `siteIds` if it has them): the site's address values are copied into the request, which records the account and the site (file header, BUSINESS REQUESTS). The requester then completes, submits and follows it through the customer request operations, as any of their requests. 422: `unknown_site` at `/siteId` (not an ACTIVE site of the account, or not one of the requester's), as for `createMyRequest` otherwise. 409 `booking-state-conflict` when the account is not ACTIVE. 403 without the REQUESTER role. Carries an `Idempotency-Key`.
+         */
+        post: operations["createMyBusinessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/offers/{offerId}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a business offer, or ask for approval above the spending limit
+         * @description The requester of the business request accepts `offerVersion`, the SENT version, under the same rules as `acceptOffer` (409 `booking-state-conflict` for a superseded, expired, withdrawn or rejected version, and the other refusals listed there; 503 `booking-unavailable`). Within the requester's effective spending limit: 201 with outcome ACCEPTED, the agreement, and the first invoice unless the account is on MONTHLY_CONSOLIDATED terms; 409 `business-credit-unavailable` when billing's credit check refuses (Q8). Over the limit, or with none set: 202 with outcome APPROVAL_PENDING and the new spending approval; the version stays SENT and its `expiresAt` does not move (Q5). Repeating the call for the same version answers 200 with the same outcome (the acceptance, or the approval in its current status), so no Idempotency-Key is needed. Only the requester who made the request (403 for another member); an offer of another account's request is 404; an account that is not ACTIVE is 409 `booking-state-conflict`.
+         */
+        post: operations["acceptMyBusinessOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/spending-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The account's spending approvals
+         * @description For an APPROVER or ACCOUNT_ADMINISTRATOR every approval of the account (an APPROVER limited to sites, those sites'), for a REQUESTER their own; PENDING first (soonest offer expiry first), then the decided ones, newest first. Optionally only some statuses. FINANCE alone gets 403.
+         */
+        get: operations["listMyBusinessSpendingApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/spending-approvals/{approvalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The spending approval's ID (booking's record, not identity's approval queue). */
+                approvalId: components["parameters"]["BusinessSpendingApprovalId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A spending approval with the offer version it is for
+         * @description The approval and the offer version waiting for it, as the requester saw it (scope, schedule, price breakdown, policies, expiry). For whoever may list it (above); otherwise 404.
+         */
+        get: operations["getMyBusinessSpendingApproval"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/spending-approvals/{approvalId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The spending approval's ID (booking's record, not identity's approval queue). */
+                approvalId: components["parameters"]["BusinessSpendingApprovalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or decline a spending approval
+         * @description An APPROVER of the account (covering the request's site) who is not the requester (403 otherwise, Q5) approves or declines a PENDING approval, with its `lockVersion`. APPROVE accepts the offer version in the same transaction (file header, SPENDING APPROVAL) and answers the approval with the agreement it created; if the acceptance is refused the whole decision rolls back and the approval stays PENDING (409 `booking-state-conflict`, `business-credit-unavailable`; 503 `booking-unavailable`). DECLINE needs a reason code (422 `required` at `/declineReason`) and may carry a note the requester sees. The same decision again answers 200; the other decision on a decided approval, or any decision on a WITHDRAWN or LAPSED one, is 409 `booking-state-conflict`. In the AuditLog.
+         */
+        post: operations["decideMyBusinessSpendingApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/spending-approvals/{approvalId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The spending approval's ID (booking's record, not identity's approval queue). */
+                approvalId: components["parameters"]["BusinessSpendingApprovalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a pending spending approval
+         * @description The requester withdraws their own PENDING approval (PENDING -withdraw-> WITHDRAWN); the offer version stays SENT and can still be rejected, or accepted again (which asks again only if a new version is sent: one approval per version). Withdrawing again answers 200; a decided or lapsed approval is 409 `booking-state-conflict`. Another member is 403.
+         */
+        post: operations["withdrawMyBusinessSpendingApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/spending-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A business account's spending approvals (staff)
+         * @description Every spending approval of the account, as `listMyBusinessSpendingApprovals` orders them, for support. Read only: staff never decide a business's approval. Needs `booking.view-spending-approvals`.
+         */
+        get: operations["listAdminBusinessSpendingApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/invoices": {
         parameters: {
             query?: never;
@@ -4884,6 +5056,542 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/markets/{code}/business-account-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What the market offers business accounts (public)
+         * @description Whether the market takes business accounts (`businessAccounts.enabled`) and the format of its tax registration number: its label in each language, the pattern a number must match and its maximum length (market configuration, file header TAX REGISTRATION; Q4). The website and app read it to build the application form. No account or personal data. An unknown or inactive market is 404. Public; may be cached for a few minutes.
+         */
+        get: operations["getMarketBusinessAccountSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/business-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The business accounts the signed-in customer belongs to
+         * @description The business accounts where the caller is an ACTIVE member, with the account's status and the caller's roles, by trading name. At most `maxBusinessAccountsPerCustomer`, so the list is not paginated. An empty list for a customer in no business. Customers only.
+         */
+        get: operations["listMyBusinessAccounts"];
+        put?: never;
+        /**
+         * Apply for a business account
+         * @description Records a business account PENDING_VERIFICATION, with the caller as its first member holding every role (Q2), and hands it to staff for verification (Q3). The tax registration number is checked against the market's format (422 `invalid_format` at `/taxRegistrationNumber`) and must not belong to another open account (422 `tax_number_in_use`, which reveals nothing about that account). While it is pending the caller can add sites and invite members, but not request a service. 409 `customer-state-conflict` when the market takes no business accounts; 422 `too_many_business_accounts` beyond `maxBusinessAccountsPerCustomer`. Carries an `Idempotency-Key`, so a retry never makes a second account. Customers only.
+         */
+        post: operations["createMyBusinessAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/business-invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Invitations to join a business account
+         * @description The PENDING invitations sent to the caller's verified phone number (identity's), matched by its keyed HMAC (file header, INVITATIONS), newest first. Each names only the account's trading name, the inviter's first name, the roles offered and the expiry. Customers only.
+         */
+        get: operations["listMyReceivedBusinessInvitations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/business-invitations/{invitationId}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invitation's ID. */
+                invitationId: components["parameters"]["BusinessInvitationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join a business account
+         * @description Accepts a PENDING invitation sent to the caller's verified phone number (PENDING -accept-> ACCEPTED) and makes the caller an ACTIVE member with the invitation's roles, spending limit and sites, in one transaction (LOCK ORDER steps 3, 4, 11). Answers the account as the new member sees it. Accepting the same invitation again answers 200 with it, so a retry needs no Idempotency-Key. An invitation for another number, or that does not exist, is 404; one that is no longer PENDING (declined, revoked, expired) is 409 `customer-state-conflict`; a caller already a member is 409 too; an account that is REJECTED or CLOSED is 409. Customers only.
+         */
+        post: operations["acceptMyBusinessInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/business-invitations/{invitationId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invitation's ID. */
+                invitationId: components["parameters"]["BusinessInvitationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline an invitation to a business account
+         * @description Declines a PENDING invitation sent to the caller's verified number (PENDING -decline-> DECLINED); the account is not told why. Declining it again answers 200. 404 as for acceptance; 409 `customer-state-conflict` for an invitation that was accepted, revoked or expired. Customers only.
+         */
+        post: operations["declineMyBusinessInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A business account the caller belongs to
+         * @description The account's reference, status, legal name, trading name, tax registration, default spending limit and the caller's own membership (roles, limit, sites). Any ACTIVE member; a customer who is not one gets 404 (file header, AUDIENCES AND PATHS). Customers only.
+         */
+        get: operations["getMyBusinessAccount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the account's trading name or default spending limit
+         * @description ACCOUNT_ADMINISTRATOR only (403 otherwise). The trading name and the default spending limit (the limit of every requester who has none of their own, Q5; `null` removes it, so every acceptance of such a requester needs approval). The limit is a positive amount in the market's currency with its exponent (422 `invalid` at `/defaultSpendingLimit`). A changed limit applies to acceptances from then on; pending approvals are not re-decided. The legal name and the tax number are changed by staff only (file header, TAX REGISTRATION). A REJECTED or CLOSED account is 409 `customer-state-conflict`. Recorded in the AuditLog (`customer.business-member.limit-changed` for the limit).
+         */
+        patch: operations["updateMyBusinessAccount"];
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The account's sites
+         * @description The account's sites, ACTIVE first, then by name, each with its address values and coverage (worked out from the market's current zones, as a saved address). Every ACTIVE member sees every site (a requester limited to some sites can request only at those, Q7). At most `maxBusinessSites`. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["listMyBusinessSites"];
+        put?: never;
+        /**
+         * Add a site
+         * @description ACCOUNT_ADMINISTRATOR only. A name and one value per field of the market's address schema, validated as a saved address (422 with a pointer per problem); a site outside every coverage zone is saved with `coverage.covered` false, and booking refuses a request there at submission. 422 `too_many_sites` beyond `maxBusinessSites`; 409 for a REJECTED or CLOSED account. Carries an `Idempotency-Key`. Sent with `Cache-Control: no-store`.
+         */
+        post: operations["createMyBusinessSite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/sites/{siteId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The site's ID, a site of the business account in the path. */
+                siteId: components["parameters"]["BusinessSiteId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a site's name or address
+         * @description ACCOUNT_ADMINISTRATOR only, on an ACTIVE site, with the `lockVersion` read. `values` replaces every value. Requests, offers and agreements already made keep the address they copied (file header, SITES). An ARCHIVED site is 409 `customer-state-conflict`.
+         */
+        patch: operations["updateMyBusinessSite"];
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/sites/{siteId}/archival": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The site's ID, a site of the business account in the path. */
+                siteId: components["parameters"]["BusinessSiteId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a site
+         * @description ACCOUNT_ADMINISTRATOR only. The site takes no new request from now on; its open requests, offers and agreements continue with the address they copied (Q7). Archiving an ARCHIVED site again answers 200. Archived sites stay listed (the account's invoices name them). Sends the `lockVersion` read.
+         */
+        post: operations["archiveMyBusinessSite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The account's members
+         * @description The account's ACTIVE members with their names, roles, spending limits and sites, by name (Q6). `phoneNumberMasked` only for an ACCOUNT_ADMINISTRATOR caller; never a member's customer ID or full phone number. Any ACTIVE member (an approver needs to know who asked). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["listMyBusinessMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/members/{memberId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The membership's ID (not the member's customer ID). */
+                memberId: components["parameters"]["BusinessMemberId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a member's roles, spending limit or sites
+         * @description ACCOUNT_ADMINISTRATOR only, on an ACTIVE member, with the member's `lockVersion`. `roles` replaces every role (at least one); `spendingLimit` `null` makes the account's default apply; `siteIds` `null` gives every site. 422: `last_administrator` (the last ACCOUNT_ADMINISTRATOR would lose the role), `unknown_site` at `/siteIds/n` (not an ACTIVE site of the account), `invalid` at `/spendingLimit`. A change applies to what the member does from then on; their pending approvals are re-checked when decided (booking.yaml). Recorded in the AuditLog (`customer.business-member.roles-changed`, `.limit-changed`).
+         */
+        patch: operations["updateMyBusinessMember"];
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/members/{memberId}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The membership's ID (not the member's customer ID). */
+                memberId: components["parameters"]["BusinessMemberId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a member, or leave the account
+         * @description An ACCOUNT_ADMINISTRATOR removes a member, or a member removes themselves (leaves): ACTIVE -remove-> REMOVED, final. The member's pending spending approvals lapse (booking listens to `BusinessMembershipChanged`); requests and agreements they made stay the account's. 422 `last_administrator` for the last ACCOUNT_ADMINISTRATOR. Removing a REMOVED member again answers 200. Sends the member's `lockVersion`. In the AuditLog.
+         */
+        post: operations["removeMyBusinessMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The account's invitations
+         * @description ACCOUNT_ADMINISTRATOR only. The account's invitations of the last `businessInvitationLifetimeHours` and every PENDING one, newest first, with the invited number masked to its last two digits. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["listMyBusinessInvitations"];
+        put?: never;
+        /**
+         * Invite a person to the account
+         * @description ACCOUNT_ADMINISTRATOR only. Invites the holder of `phoneNumber` with the roles, spending limit and sites they will have; the number is kept only as a keyed HMAC and its last two digits (file header, INVITATIONS). PENDING for `businessInvitationLifetimeHours`. No SMS is sent (Q13): the inviter tells the invitee to sign in. 422: `invalid` at `/phoneNumber`, `already_member` (an ACTIVE member signed in with that number), `already_invited` (a PENDING invitation for it exists), `unknown_site`, `too_many_members`; 409 for a REJECTED or CLOSED account; 429 after `businessInvitationsPerDay`. Carries an `Idempotency-Key`. The number never appears in a response, an event or a log.
+         */
+        post: operations["createMyBusinessInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/invitations/{invitationId}/revocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The invitation's ID. */
+                invitationId: components["parameters"]["BusinessInvitationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a pending invitation
+         * @description ACCOUNT_ADMINISTRATOR only. PENDING -revoke-> REVOKED; revoking a REVOKED one again answers 200; an ACCEPTED, DECLINED or EXPIRED one is 409 `customer-state-conflict` (remove the member instead). No request body.
+         */
+        post: operations["revokeMyBusinessInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Business accounts of the market (staff)
+         * @description The market's business accounts, newest first, optionally only some statuses or the one with a reference (`BA-XXXX-XXXX`). Needs `customer.view-business-accounts`. A legal name or tax number is never a query parameter.
+         */
+        get: operations["listAdminBusinessAccounts"];
+        put?: never;
+        /**
+         * Create a business account for a business (staff)
+         * @description Records a business account PENDING_VERIFICATION for a business that contacted operations, and invites its first ACCOUNT_ADMINISTRATOR by phone number (an invitation with every role, Q2). Same validation as `createMyBusinessAccount`. Needs `customer.manage-business-accounts` (with view). Carries an `Idempotency-Key`. In the AuditLog (`customer.business-account.created`, `customer.business-invitation.created-by-staff`).
+         */
+        post: operations["createAdminBusinessAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A business account with its members, sites and invitations (staff)
+         * @description The account, its members (with their customer IDs, which staff may look up), sites and invitations of the last `businessInvitationLifetimeHours`. Needs `customer.view-business-accounts`. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getAdminBusinessAccount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Correct the legal name, trading name or tax number (staff)
+         * @description Staff correct the account's details after seeing the business's documents (Q4); on an ACTIVE account a new legal name or tax number counts as verified by this staff user (`taxRegistration.verifiedAt`). Invoices already issued never change; the next ones use the new details. Same validation as at creation. A `note` (why) is required and kept as an erasable staff note. Needs `customer.verify-business-accounts` for the legal name or the tax number, `customer.manage-business-accounts` for the trading name (both with view). REJECTED or CLOSED is 409. In the AuditLog (`customer.business-account.updated`, with a hash of the tax number).
+         */
+        patch: operations["updateAdminBusinessAccount"];
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify or reject a business account (staff)
+         * @description PENDING_VERIFICATION -verify-> ACTIVE (guards: the tax number matches the market's current format, a legal name is present) or -reject-> REJECTED with a reason code (final; the applicant sees the code, never the staff note). Needs `customer.verify-business-accounts` (with view). The same decision again answers 200; another decision on a decided account is 409 `customer-state-conflict`. In the AuditLog.
+         */
+        post: operations["decideAdminBusinessAccountVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/suspension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend a business account (staff)
+         * @description ACTIVE -suspend-> SUSPENDED with a reason code: no new request or acceptance for the account, and its pending spending approvals lapse; agreements already made continue and are invoiced (Q11). Needs `customer.manage-business-accounts` (with view). Suspending a SUSPENDED account again answers 200. In the AuditLog.
+         */
+        post: operations["suspendAdminBusinessAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/reactivation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reactivate a suspended business account (staff)
+         * @description SUSPENDED -reactivate-> ACTIVE. Lapsed approvals do not come back; requesters accept again. Needs `customer.manage-business-accounts` (with view). Reactivating an ACTIVE account again answers 200. In the AuditLog.
+         */
+        post: operations["reactivateAdminBusinessAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/closure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a business account (staff)
+         * @description PENDING_VERIFICATION, ACTIVE or SUSPENDED -close-> CLOSED, final. Staff first check in Admin that no agreement is open and nothing is unpaid (Q11: no guard does it here, because customer never calls billing or scheduling); booking and billing refuse new work for a CLOSED account, and pending invitations are revoked. A `note` is required. Needs `customer.manage-business-accounts` (with view). In the AuditLog.
+         */
+        post: operations["closeAdminBusinessAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite a person to a business account (staff)
+         * @description As `createMyBusinessInvitation`, for a business that lost its last ACCOUNT_ADMINISTRATOR or asked operations for help. Needs `customer.manage-business-accounts` (with view). Carries an `Idempotency-Key`. In the AuditLog (`customer.business-invitation.created-by-staff`, without the number).
+         */
+        post: operations["createAdminBusinessInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/members/{memberId}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The membership's ID (not the member's customer ID). */
+                memberId: components["parameters"]["BusinessMemberId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a member on the business's behalf (staff)
+         * @description As `removeMyBusinessMember`, for example when a former employee still has access and the business cannot remove them; the last ACCOUNT_ADMINISTRATOR can be removed by staff only after another is invited (422 `last_administrator` otherwise). A `note` is required. Needs `customer.manage-business-accounts` (with view). In the AuditLog.
+         */
+        post: operations["removeAdminBusinessMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agreements": {
         parameters: {
             query?: never;
@@ -5124,6 +5832,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agreements/{agreementId}/recipient": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Who receives the service of one of the signed-in customer's agreements (payer only)
+         * @description The agreement's recipient as its payer sees it (file header, RECIPIENTS AND FAMILY UPDATES): PAYER, CUSTOMER (only that there is one) or CONTACT (the name, the number masked to its last two digits and the language), and whether messages to a contact were stopped on their request. A recipient who is not the payer is answered with 403 `payer-only`; another customer's agreement with 404. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyAgreementRecipient"];
+        /**
+         * Set or replace the agreement's recipient contact, or receive the service yourself (payer only)
+         * @description CONTACT sets a person without an account as the recipient, replacing any earlier contact, whose data is deleted; the payer confirms the person agreed (`consentConfirmed`, customer.yaml Q14). PAYER removes the contact and turns family updates off. Placeholder rules (Q21): only while the agreement is not COMPLETED or CANCELLED, never for a CUSTOMER recipient or a business agreement (409 `agreement-recipient-state-conflict`). Sending the recipient it already has answers 200 without a change. 422: `invalid` (name or number), `phone_number_invalid` (not one of the market's formats), `language_not_offered` (not one of the market's languages). Sends the recipient's `lockVersion`. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        put: operations["replaceMyAgreementRecipient"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/family-updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether the agreement's family updates are available and on (payer only)
+         * @description Whether the payer can have a summary after each finished visit (fulfilment.yaml, FAMILY UPDATES; customer.yaml Q17), why not when they cannot, and whether it is on. A recipient who is not the payer is answered with 403 `payer-only`; another customer's agreement with 404. Customers only.
+         */
+        get: operations["getMyAgreementFamilyUpdates"];
+        /**
+         * Turn the agreement's family updates on or off (payer only)
+         * @description Turning them on needs `consentConfirmed: true`, the payer's confirmation that the recipient agreed (422 `consent_required` at `/consentConfirmed` without it; customer.yaml Q17), and that they are available (409 `agreement-recipient-state-conflict` otherwise, also when staff stopped them on the recipient's request). Turning them off always works while the agreement runs. The same setting again answers 200 without a change. Summaries start with the next finished visit; none is made for earlier visits. Sends the recipient's `lockVersion`. Customers only.
+         */
+        put: operations["updateMyAgreementFamilyUpdates"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/recipient": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * An agreement's recipient in full (staff)
+         * @description The recipient with the contact's full number, the state of its messages and family updates, and when the contact will be erased. Needs `scheduling.view-recipient-contacts`. Every read is recorded in the AuditLog (`scheduling.recipient-contact.viewed`), so it runs in a write transaction. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getAdminAgreementRecipient"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/recipient/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Stop or resume a recipient's messages or family updates on their request (staff)
+         * @description Records the recipient's own request (file header, STOPPING MESSAGES): STOP or RESUME the visit messages to a CONTACT, or the family updates about them. At least one of the two (422 `nothing_to_change` otherwise); `visitMessages` on a recipient that is not a CONTACT is 422 `not_applicable`. RESUME of family updates only lifts the stop: the payer turns them on again. The same setting again answers 200 without a change. Needs `scheduling.manage-recipient-contacts` (with view). In the AuditLog (`scheduling.recipient-contact.notifications-changed-by-staff`). Sends the recipient's `lockVersion`. Sent with `Cache-Control: no-store`.
+         */
+        put: operations["setAdminRecipientNotifications"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/visits": {
         parameters: {
             query?: never;
@@ -5136,6 +5940,49 @@ export interface paths {
          * @description The occurrences of every agreement where the signed-in customer is the payer or the recipient (file header, CUSTOMER VISIT LIST), optionally of one agreement. `period=UPCOMING` (the default) gives those not final yet (SCHEDULED, PROVIDER_CONFIRMED, EN_ROUTE, ARRIVED, IN_PROGRESS), earliest start first; `period=PAST` the final ones (COMPLETED, MISSED, NO_ACCESS, SKIPPED, RESCHEDULED, CANCELLED), latest start first. Only generated occurrences are listed: a recurring plan generates them over a rolling horizon (Design §15.7). An `agreementId` that is not one of the customer's gives an empty list. Photo URLs are short-lived, and the response is sent with `Cache-Control: no-store`. Customers only (403 for staff and provider tokens).
          */
         get: operations["listMyVisits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/family-updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the family updates of the signed-in customer's agreements (payer)
+         * @description The family updates (file header, FAMILY UPDATES) of every agreement where the signed-in customer is the payer, optionally of one agreement, newest first. An `agreementId` that is not one of the customer's as payer gives an empty list. Customers only (403 for staff and provider tokens). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["listMyFamilyUpdates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/family-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The family update of one visit (payer)
+         * @description The family update made when the visit finished, the target of the message's deep link. 404 when the caller is not the agreement's payer, when the visit has none (the option was off, or it has not finished) and when it was deleted after `familyUpdateRetentionDays`. Customers only. Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyVisitFamilyUpdate"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5227,6 +6074,269 @@ export interface paths {
         get: operations["getMyReceipt"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The business account's invoices
+         * @description The issued invoices of the account (consolidated ones and, on PER_INVOICE terms, each agreement's), newest issue first, optionally only some statuses. FINANCE members only (403 for other members, 404 for a customer who is not a member). Paying stays the checkout's (`getMyInvoiceCheckout`, open to FINANCE members for these invoices from P1.X3, file header WHOSE INVOICES).
+         */
+        get: operations["listMyBusinessInvoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/invoices/{invoiceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A business invoice with its lines, buyer and bank-transfer details
+         * @description One issued invoice of the account: the buyer's details as snapshotted at issue (legal name, tax registration number, reference), its lines with the agreement, site and visit each is for, credit notes, the receipts of payments allocated to it, the seller's details and tax breakdown once the market's rules are configured (Q9), and `bankTransfer` where a manual bank transfer is allowed (Q10). FINANCE members only; an invoice of another account, or a draft, is 404.
+         */
+        get: operations["getMyBusinessInvoice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/unbilled-charges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What the next consolidated invoice will charge so far
+         * @description The account's charges not yet on a consolidated invoice, oldest first, with their total per currency (MONTHLY_CONSOLIDATED terms; an empty list otherwise). FINANCE members only. Amounts can still change before the run (a skip credit reduces a charge).
+         */
+        get: operations["listMyBusinessUnbilledCharges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business-accounts/{businessAccountId}/billing-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The account's billing terms and credit
+         * @description The terms in force (PER_INVOICE when none were approved), and on MONTHLY_CONSOLIDATED terms the credit limit, what is used and what is available (file header, CREDIT CHECK), and the bank-transfer details when allowed. FINANCE and ACCOUNT_ADMINISTRATOR members (403 for others). A pending proposal is staff's and not shown.
+         */
+        get: operations["getMyBusinessBillingTerms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/billing-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A business account's billing terms, credit and pending proposal (staff)
+         * @description The terms in force, the credit position, and the PENDING proposal if there is one. Needs `billing.view-business-billing`.
+         */
+        get: operations["getAdminBusinessBillingTerms"];
+        /**
+         * Propose new billing terms for a business account (staff maker)
+         * @description Records a PENDING_APPROVAL proposal of the whole terms (file header, BILLING TERMS), mirrored in identity's approval queue; nothing changes until a different staff user approves it. A PENDING proposal is replaced (WITHDRAWN) by a new one. 422: `required` at `/creditLimit` or `/paymentTermDays` for MONTHLY_CONSOLIDATED; `invalid` for a limit in another currency or not positive, or a term outside 1 to 120 days (API bound); `not_available` at `/bankTransferAllowed` where the market configures no manual bank transfer. 409 `business-billing-state-conflict` for an account that is not ACTIVE. Sends the terms' `lockVersion`; a `note` is required. Needs `billing.manage-business-billing-terms` (with view). In the AuditLog (`billing.business-billing-terms.proposed`).
+         */
+        put: operations["proposeAdminBusinessBillingTerms"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/billing-terms/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject proposed billing terms (staff checker)
+         * @description Decides the PENDING proposal named by `proposalId`. Only a staff user with `billing.approve-business-billing-terms` (with view) who did not propose it (403 for the maker). APPROVE makes the proposal the terms in force at once (the business billing account locked, LOCK ORDER step 6); REJECT leaves the terms as they are. The same decision again answers 200; another decision on a decided or withdrawn proposal is 409 `business-billing-state-conflict`. The identity approval request is decided with it. In the AuditLog.
+         */
+        post: operations["decideAdminBusinessBillingTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A business account's invoices (staff)
+         * @description As `listMyBusinessInvoices`, for staff; one invoice in full is main's `getAdminInvoice`. Needs `billing.view-business-billing`.
+         */
+        get: operations["listAdminBusinessInvoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/business-accounts/{businessAccountId}/unbilled-charges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A business account's unbilled charges (staff)
+         * @description As `listMyBusinessUnbilledCharges`, for staff. Needs `billing.view-business-billing`.
+         */
+        get: operations["listAdminBusinessUnbilledCharges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/bank-transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recorded bank transfers (staff)
+         * @description The market's recorded bank transfers, PENDING_APPROVAL first, then newest first, optionally only some statuses or one business account. Needs `billing.view-bank-transfers`.
+         */
+        get: operations["listAdminBankTransfers"];
+        put?: never;
+        /**
+         * Record a received bank transfer and its allocations (staff maker)
+         * @description Records a transfer seen on the platform's bank statement, PENDING_APPROVAL, with its allocations to the account's open invoices (file header, BANK TRANSFER). Nothing is paid until a different staff user approves it. 422: `allocation_mismatch` at `/allocations` (they do not add up to `amount`), `unknown_invoice` or `not_open` at `/allocations/n/invoiceId` (not an open invoice of the account), `over_balance` at `/allocations/n/amount`, `invalid` (another currency, more decimals than the currency has, not positive, a date in the future), `not_available` (the market or the account's terms do not allow manual transfers), `duplicate_transfer`. Carries an `Idempotency-Key`. Needs `billing.record-bank-transfers` (with view). In the AuditLog (`billing.bank-transfer.recorded`).
+         */
+        post: operations["recordAdminBankTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/bank-transfers/{bankTransferId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The recorded bank transfer's ID. */
+                bankTransferId: components["parameters"]["BankTransferId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A recorded bank transfer (staff)
+         * @description The transfer, its allocations and its decision. Needs `billing.view-bank-transfers`.
+         */
+        get: operations["getAdminBankTransfer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/bank-transfers/{bankTransferId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The recorded bank transfer's ID. */
+                bankTransferId: components["parameters"]["BankTransferId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject a recorded bank transfer (staff checker)
+         * @description Only a staff user with `billing.approve-bank-transfers` (with view) who did not record it (403 for the maker). APPROVE allocates the payment to the invoices and issues the receipt in one transaction (file header, BANK TRANSFER); if an invoice no longer owes its allocation, 409 `bank-transfer-allocation-stale` and nothing changes. REJECT needs a reason code. The same decision again answers 200; the other decision on a decided transfer is 409 `business-billing-state-conflict`. Sends the transfer's `lockVersion`. In the AuditLog.
+         */
+        post: operations["decideAdminBankTransfer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8745,6 +9855,165 @@ export interface components {
             reason: string;
             /** @description What the customer sees with a withdrawn SENT version. Absent for a draft. */
             messageToCustomer?: string;
+        };
+        /** @description A member of the account by name (customer's profile), never by customer ID or phone number (Q6). */
+        BusinessMemberRef: {
+            /** Format: uuid */
+            memberId: string;
+            firstName?: string;
+            lastName?: string;
+        };
+        /**
+         * @description A spending approval's lifecycle (file header, SPENDING APPROVAL; Q5).
+         * @enum {string}
+         */
+        BusinessSpendingApprovalStatus: "PENDING" | "APPROVED" | "DECLINED" | "WITHDRAWN" | "LAPSED";
+        BusinessRequestSummary: {
+            /** Format: uuid */
+            businessAccountId: string;
+            /** Format: uuid */
+            siteId: string;
+            /** @description The site's name now (customer's), for the list. */
+            siteName?: string;
+            requestedBy: components["schemas"]["BusinessMemberRef"];
+            request: components["schemas"]["CustomerRequestSummary"];
+            /** @description The approval of the request's current offer version, if one was asked. */
+            spendingApproval?: {
+                /** Format: uuid */
+                id: string;
+                status: components["schemas"]["BusinessSpendingApprovalStatus"];
+            };
+        };
+        BusinessRequestPage: {
+            items: components["schemas"]["BusinessRequestSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description A business request's details, as RequestInput but with the site instead of an address and no recipient (Q20). Only `siteId` and `serviceCode` are needed for a draft. */
+        BusinessRequestInput: {
+            /**
+             * Format: uuid
+             * @description An ACTIVE site of the account (and of the requester's `siteIds`, if set).
+             */
+            siteId: string;
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            model?: components["schemas"]["ServiceModel"];
+            form?: components["schemas"]["FormAnswersInput"];
+            preferredSchedule?: components["schemas"]["Schedule"];
+            /** @description Anything else the business wants operations to know. A NUL character is refused (422). */
+            customerNotes?: string;
+        };
+        /** @description A business request: the request as its requester sees it, with the account, the site and who made it. The site's address values are the request's `serviceAddress`, copied when it was made. */
+        BusinessRequest: {
+            /** Format: uuid */
+            businessAccountId: string;
+            /** Format: uuid */
+            siteId: string;
+            requestedBy: components["schemas"]["BusinessMemberRef"];
+            request: components["schemas"]["CustomerRequest"];
+        };
+        /** @description The version was accepted: the agreement and, on PER_INVOICE terms, its first invoice to pay (FINANCE pays it, Q19). On MONTHLY_CONSOLIDATED terms there is no first invoice: the charges go on the month's consolidated invoice (billing.yaml), and `paymentDueBy` is absent. */
+        BusinessOfferAccepted: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            outcome: "ACCEPTED";
+            /** Format: uuid */
+            offerId: string;
+            offerVersion: number;
+            /** Format: date-time */
+            acceptedAt: string;
+            agreement: components["schemas"]["AcceptedAgreement"];
+            invoice?: components["schemas"]["FirstInvoice"];
+            /**
+             * Format: date-time
+             * @description As OfferAcceptance's, when there is a first invoice.
+             */
+            paymentDueBy?: string;
+            /**
+             * Format: uuid
+             * @description The approval that accepted it, when an approver did.
+             */
+            spendingApprovalId?: string;
+        };
+        /**
+         * @description Why an approver declined; the requester sees it.
+         * @enum {string}
+         */
+        BusinessSpendingApprovalDeclineReason: "OVER_BUDGET" | "NOT_NEEDED" | "WRONG_SITE" | "WRONG_SCOPE" | "OTHER";
+        /** @enum {string} */
+        BusinessSpendingApprovalLapseReason: "OFFER_EXPIRED" | "OFFER_SUPERSEDED" | "OFFER_WITHDRAWN" | "REQUEST_CLOSED" | "ACCOUNT_NOT_ACTIVE" | "REQUESTER_REMOVED";
+        /** @description A spending approval: which offer version waits for it, for how much, against which limit, who asked and, once decided, who decided and how. `limitAtRequest` is the requester's effective limit when they asked (absent when none was set, Q5). `agreementId` once APPROVED. */
+        BusinessSpendingApprovalSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            businessAccountId: string;
+            /** Format: uuid */
+            siteId: string;
+            /** Format: uuid */
+            requestId: string;
+            requestReference: components["schemas"]["Reference"];
+            /** Format: uuid */
+            offerId: string;
+            offerVersion: number;
+            serviceCode?: components["schemas"]["Code"];
+            /** @description The offer version's `price.total`, the amount compared with the limit (Q5). */
+            amount: components["schemas"]["MoneyAmount"];
+            limitAtRequest?: components["schemas"]["MoneyAmount"];
+            requestedBy: components["schemas"]["BusinessMemberRef"];
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * Format: date-time
+             * @description The version's `expiresAt`; the approval lapses with it.
+             */
+            offerExpiresAt: string;
+            status: components["schemas"]["BusinessSpendingApprovalStatus"];
+            decidedBy?: components["schemas"]["BusinessMemberRef"];
+            /**
+             * Format: date-time
+             * @description When it was approved, declined, withdrawn or lapsed.
+             */
+            decidedAt?: string;
+            declineReason?: components["schemas"]["BusinessSpendingApprovalDeclineReason"];
+            /** @description The approver's note to the requester, if any. */
+            declineNote?: string;
+            lapseReason?: components["schemas"]["BusinessSpendingApprovalLapseReason"];
+            /** Format: uuid */
+            agreementId?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description The version is over the requester's limit and waits for an approver (Q5). */
+        BusinessOfferApprovalPending: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            outcome: "APPROVAL_PENDING";
+            spendingApproval: components["schemas"]["BusinessSpendingApprovalSummary"];
+        };
+        /** @description The outcome of a business acceptance. */
+        BusinessOfferAcceptanceResult: components["schemas"]["BusinessOfferAccepted"] | components["schemas"]["BusinessOfferApprovalPending"];
+        BusinessSpendingApprovalPage: {
+            items: components["schemas"]["BusinessSpendingApprovalSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description A spending approval with the offer version it is for, as the requester saw it. */
+        BusinessSpendingApproval: {
+            approval: components["schemas"]["BusinessSpendingApprovalSummary"];
+            offer: components["schemas"]["CustomerOfferVersion"];
+        };
+        BusinessSpendingApprovalDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "APPROVE" | "DECLINE";
+            declineReason?: components["schemas"]["BusinessSpendingApprovalDeclineReason"];
+            /** @description For a decline, a note the requester sees. Business-internal; keep personal data out of it. */
+            note?: string;
         };
         /**
          * @description `PERIOD`: one period of the agreement's billing schedule (the one-time order, a plan's cycle, a placement's month). `ADDITIONAL`: an extra charge (overtime, a late-cancellation fee, ...).
@@ -12728,6 +13997,336 @@ export interface components {
         AdminProviderMarkRemovalInput: {
             note: components["schemas"]["ProviderMarkNote"];
         };
+        MarketTaxRegistrationFormat: {
+            labels: components["schemas"]["LocalizedNames"];
+            /** @description An ECMAScript regular expression the whole number must match. Clients may check it before sending; the backend always does. */
+            pattern: string;
+            maxLength: number;
+        };
+        /** @description What the market offers businesses (market configuration; Q4). */
+        MarketBusinessAccountSettings: {
+            marketCode: string;
+            /** @description Whether the market takes business accounts (`businessAccounts.enabled`). */
+            available: boolean;
+            taxRegistration?: components["schemas"]["MarketTaxRegistrationFormat"];
+        };
+        /**
+         * @description The account's lifecycle (file header, BUSINESS ACCOUNT LIFECYCLE; Q3, Q11).
+         * @enum {string}
+         */
+        BusinessAccountStatus: "PENDING_VERIFICATION" | "ACTIVE" | "SUSPENDED" | "REJECTED" | "CLOSED";
+        /** @description The name the business is known by, shown in the apps and to invited members. */
+        BusinessTradingName: string;
+        /**
+         * @description A member's role in a business account (file header, BUSINESS ROLES). REQUESTER, APPROVER and FINANCE are the design's (§6.10); ACCOUNT_ADMINISTRATOR is this contract's placeholder (Q2).
+         * @enum {string}
+         */
+        BusinessRole: "REQUESTER" | "APPROVER" | "FINANCE" | "ACCOUNT_ADMINISTRATOR";
+        BusinessRoles: components["schemas"]["BusinessRole"][];
+        /** @description The ACTIVE sites a member may request at; absent means every site (Q7). */
+        BusinessSiteIds: string[];
+        /** @description The caller's own membership of the account. */
+        MyBusinessMembership: {
+            /** Format: uuid */
+            memberId: string;
+            roles: components["schemas"]["BusinessRoles"];
+            /** @description The member's own limit; absent when the account's default applies. */
+            spendingLimit?: components["schemas"]["MoneyAmount"];
+            /** @description The limit that applies now (the member's, else the account's default). Absent when neither is set: every acceptance then needs an approver (Q5). */
+            effectiveSpendingLimit?: components["schemas"]["MoneyAmount"];
+            siteIds?: components["schemas"]["BusinessSiteIds"];
+        };
+        MyBusinessAccountSummary: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["BusinessAccountStatus"];
+            tradingName: components["schemas"]["BusinessTradingName"];
+            membership: components["schemas"]["MyBusinessMembership"];
+        };
+        MyBusinessAccountList: {
+            /** @description At most `maxBusinessAccountsPerCustomer`. */
+            items: components["schemas"]["MyBusinessAccountSummary"][];
+        };
+        /** @description The business's registered name, as its invoices show it. */
+        BusinessLegalName: string;
+        /** @description The business's tax registration number (Design §6.10). Its exact format is the market's (`getMarketBusinessAccountSettings`, Q4); this pattern only bounds the characters. */
+        TaxRegistrationNumber: string;
+        /** @description An application for a business account (Q3). */
+        MyBusinessAccountInput: {
+            legalName: components["schemas"]["BusinessLegalName"];
+            tradingName?: components["schemas"]["BusinessTradingName"];
+            taxRegistrationNumber: components["schemas"]["TaxRegistrationNumber"];
+        };
+        /**
+         * @description Why staff rejected an application; the applicant sees the code (Q3).
+         * @enum {string}
+         */
+        BusinessAccountRejectionReason: "DOCUMENTS_NOT_PROVIDED" | "DETAILS_DO_NOT_MATCH" | "NOT_ELIGIBLE" | "DUPLICATE" | "OTHER";
+        /** @description The account's tax registration. `verifiedAt` is absent until staff verified it (Q3, Q4). */
+        BusinessTaxRegistration: {
+            number: components["schemas"]["TaxRegistrationNumber"];
+            /** Format: date-time */
+            verifiedAt?: string;
+        };
+        /** @description A business account as one of its members sees it. `tradingName` is the legal name when the business gave none. `rejectionReason` only on a REJECTED account. */
+        MyBusinessAccount: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["BusinessAccountStatus"];
+            rejectionReason?: components["schemas"]["BusinessAccountRejectionReason"];
+            legalName: components["schemas"]["BusinessLegalName"];
+            tradingName: components["schemas"]["BusinessTradingName"];
+            taxRegistration: components["schemas"]["BusinessTaxRegistration"];
+            /** @description The limit of every requester without one of their own (Q5). Absent when none is set. */
+            defaultSpendingLimit?: components["schemas"]["MoneyAmount"];
+            membership: components["schemas"]["MyBusinessMembership"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @enum {string} */
+        BusinessInvitationStatus: "PENDING" | "ACCEPTED" | "DECLINED" | "REVOKED" | "EXPIRED";
+        /** @description An invitation as the invitee sees it: only the account's trading name, the inviter's first name (absent when staff invited, or the inviter gave none), the roles offered and the expiry. */
+        ReceivedBusinessInvitation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            businessAccountId: string;
+            tradingName: components["schemas"]["BusinessTradingName"];
+            inviterFirstName?: components["schemas"]["PersonName"];
+            roles: components["schemas"]["BusinessRoles"];
+            status: components["schemas"]["BusinessInvitationStatus"];
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        ReceivedBusinessInvitationList: {
+            items: components["schemas"]["ReceivedBusinessInvitation"][];
+        };
+        /** @description The fields to change; absent fields are kept; `defaultSpendingLimit` null removes it. */
+        MyBusinessAccountChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            tradingName?: components["schemas"]["BusinessTradingName"];
+            defaultSpendingLimit?: components["schemas"]["MoneyAmount"] | null;
+        };
+        /** @description The business's own name for the site, for example "Head office". */
+        BusinessSiteName: string;
+        /**
+         * @description An ARCHIVED site takes no new request; its agreements continue (Q7).
+         * @enum {string}
+         */
+        BusinessSiteStatus: "ACTIVE" | "ARCHIVED";
+        /** @description A site of the business: where its services are delivered. The address values are the market's address schema's, as a saved address (customer.yaml SAVED ADDRESSES); `coverage` is read from the current zones on every read. */
+        BusinessSite: {
+            /** Format: uuid */
+            id: string;
+            name: components["schemas"]["BusinessSiteName"];
+            values: components["schemas"]["AddressValues"];
+            coverage: components["schemas"]["SavedAddressCoverage"];
+            status: components["schemas"]["BusinessSiteStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        BusinessSiteList: {
+            /** @description At most `maxBusinessSites`. */
+            items: components["schemas"]["BusinessSite"][];
+        };
+        BusinessSiteInput: {
+            name: components["schemas"]["BusinessSiteName"];
+            values: components["schemas"]["AddressValues"];
+        };
+        /** @description The fields to change; absent fields are kept. `values` replaces every value. */
+        BusinessSiteChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            name?: components["schemas"]["BusinessSiteName"];
+            values?: components["schemas"]["AddressValues"];
+        };
+        /** @description A phone number with every digit but the last two masked, as billing's. */
+        PhoneNumberMasked: string;
+        /** @enum {string} */
+        BusinessMemberStatus: "ACTIVE" | "REMOVED";
+        /** @description A member as other members of the account see them (Q6): the customer profile's names (absent until the member gives them), never their customer ID; `phoneNumberMasked` only for an ACCOUNT_ADMINISTRATOR caller. */
+        BusinessMember: {
+            /** Format: uuid */
+            id: string;
+            firstName?: components["schemas"]["PersonName"];
+            lastName?: components["schemas"]["PersonName"];
+            phoneNumberMasked?: components["schemas"]["PhoneNumberMasked"];
+            roles: components["schemas"]["BusinessRoles"];
+            spendingLimit?: components["schemas"]["MoneyAmount"];
+            siteIds?: components["schemas"]["BusinessSiteIds"];
+            status: components["schemas"]["BusinessMemberStatus"];
+            /** @description Whether this is the caller. */
+            isMe: boolean;
+            /** Format: date-time */
+            joinedAt: string;
+            /** Format: date-time */
+            removedAt?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        BusinessMemberList: {
+            items: components["schemas"]["BusinessMember"][];
+        };
+        /** @description The fields to change; absent fields are kept. `spendingLimit` null makes the account's default apply; `siteIds` null gives every site. */
+        BusinessMemberChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            roles?: components["schemas"]["BusinessRoles"];
+            spendingLimit?: components["schemas"]["MoneyAmount"] | null;
+            siteIds?: components["schemas"]["BusinessSiteIds"] | null;
+        };
+        /**
+         * @description Whether a member of the account or staff sent the invitation.
+         * @enum {string}
+         */
+        BusinessInvitedBy: "MEMBER" | "STAFF";
+        /** @description An invitation as the account (or staff) sees it. */
+        BusinessInvitation: {
+            /** Format: uuid */
+            id: string;
+            phoneNumberMasked: components["schemas"]["PhoneNumberMasked"];
+            roles: components["schemas"]["BusinessRoles"];
+            spendingLimit?: components["schemas"]["MoneyAmount"];
+            siteIds?: components["schemas"]["BusinessSiteIds"];
+            status: components["schemas"]["BusinessInvitationStatus"];
+            invitedBy: components["schemas"]["BusinessInvitedBy"];
+            /** Format: date-time */
+            invitedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /**
+             * Format: date-time
+             * @description When it was accepted, declined, revoked or expired.
+             */
+            decidedAt?: string;
+        };
+        BusinessInvitationList: {
+            items: components["schemas"]["BusinessInvitation"][];
+        };
+        /** @description Who to invite and what they will have. The number is personal data: kept only as a keyed HMAC and its last two digits, never logged (file header, INVITATIONS). */
+        BusinessInvitationInput: {
+            phoneNumber: components["schemas"]["PhoneNumber"];
+            roles: components["schemas"]["BusinessRoles"];
+            spendingLimit?: components["schemas"]["MoneyAmount"];
+            siteIds?: components["schemas"]["BusinessSiteIds"];
+        };
+        AdminBusinessAccountSummary: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["BusinessAccountStatus"];
+            legalName: components["schemas"]["BusinessLegalName"];
+            tradingName: components["schemas"]["BusinessTradingName"];
+            taxRegistrationNumber: components["schemas"]["TaxRegistrationNumber"];
+            /** @description ACTIVE members. */
+            memberCount: number;
+            /** @description ACTIVE sites. */
+            siteCount: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        AdminBusinessAccountPage: {
+            items: components["schemas"]["AdminBusinessAccountSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description A business account staff create for a business, with its first administrator's number. */
+        AdminBusinessAccountInput: {
+            legalName: components["schemas"]["BusinessLegalName"];
+            tradingName?: components["schemas"]["BusinessTradingName"];
+            taxRegistrationNumber: components["schemas"]["TaxRegistrationNumber"];
+            firstAdministratorPhoneNumber: components["schemas"]["PhoneNumber"];
+        };
+        AdminBusinessTaxRegistration: {
+            number: components["schemas"]["TaxRegistrationNumber"];
+            /** Format: date-time */
+            verifiedAt?: string;
+            /**
+             * Format: uuid
+             * @description The staff user who verified it.
+             */
+            verifiedBy?: string;
+        };
+        /** @description A member as staff see them, with the customer ID staff may look up. */
+        AdminBusinessMember: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            customerId: string;
+            roles: components["schemas"]["BusinessRoles"];
+            spendingLimit?: components["schemas"]["MoneyAmount"];
+            siteIds?: components["schemas"]["BusinessSiteIds"];
+            status: components["schemas"]["BusinessMemberStatus"];
+            /** Format: date-time */
+            joinedAt: string;
+            /** Format: date-time */
+            removedAt?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description A business account as staff see it. `statusReason` is the rejection or suspension reason of a REJECTED or SUSPENDED account. Billing terms and invoices are billing's (`getAdminBusinessBillingTerms`, `listAdminBusinessInvoices`). */
+        AdminBusinessAccount: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["BusinessAccountStatus"];
+            /** @description A BusinessAccountRejectionReason or BusinessAccountSuspensionReason code. */
+            statusReason?: string;
+            legalName: components["schemas"]["BusinessLegalName"];
+            tradingName: components["schemas"]["BusinessTradingName"];
+            taxRegistration: components["schemas"]["AdminBusinessTaxRegistration"];
+            defaultSpendingLimit?: components["schemas"]["MoneyAmount"];
+            /** @description ACTIVE members, then REMOVED ones. */
+            members: components["schemas"]["AdminBusinessMember"][];
+            sites: components["schemas"]["BusinessSite"][];
+            invitations: components["schemas"]["BusinessInvitation"][];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description Why staff did it. Internal, never shown to the business; kept as an erasable staff note, never in the history or the AuditLog, which record only that a note was given (booking Q-A1b-4). Keep personal data out of it. */
+        BusinessStaffNote: string;
+        /** @description The fields to change; absent fields are kept. `note` is required. */
+        AdminBusinessAccountChanges: {
+            lockVersion: components["schemas"]["LockVersion"];
+            legalName?: components["schemas"]["BusinessLegalName"];
+            tradingName?: components["schemas"]["BusinessTradingName"];
+            taxRegistrationNumber?: components["schemas"]["TaxRegistrationNumber"];
+            note: components["schemas"]["BusinessStaffNote"];
+        };
+        /** @description VERIFY or REJECT. A rejection needs `reasonCode` (422 `required` at `/reasonCode` otherwise). */
+        AdminBusinessVerificationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "VERIFY" | "REJECT";
+            reasonCode?: components["schemas"]["BusinessAccountRejectionReason"];
+            note?: components["schemas"]["BusinessStaffNote"];
+        };
+        /**
+         * @description Why staff suspended an account (Q11). Shown to its members.
+         * @enum {string}
+         */
+        BusinessAccountSuspensionReason: "OVERDUE_INVOICES" | "BUSINESS_REQUEST" | "SUSPECTED_MISUSE" | "OTHER";
+        AdminBusinessSuspensionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            reasonCode: components["schemas"]["BusinessAccountSuspensionReason"];
+            note?: components["schemas"]["BusinessStaffNote"];
+        };
+        AdminBusinessClosureInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            note: components["schemas"]["BusinessStaffNote"];
+        };
+        /** @description The member's `lockVersion` and why. */
+        AdminBusinessMemberRemovalInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            note: components["schemas"]["BusinessStaffNote"];
+        };
         /**
          * @description Where the agreement is in its own lifecycle (Design §8.5), scheduling's AgreementStatus. A new agreement is AWAITING_PAYMENT until its first payment is confirmed. TRIAL and NOTICE_PERIOD are for placements. An overdue invoice or a pending change is not a status (it is a badge from billing or a change request).
          * @enum {string}
@@ -13180,6 +14779,131 @@ export interface components {
             /** @description Why, for example what the customer said on the phone. Internal, never shown to the customer. Kept as an erasable staff note of the change request, not in its history or the AuditLog, which record only that a note was given. No contact or health details, no ID numbers; keep it to what the change needs. */
             note: string;
         };
+        /**
+         * @description PAYER: the payer receives the service. CUSTOMER: another customer account of the market. CONTACT: a person without an account (file header, THE RECIPIENT RECORD).
+         * @enum {string}
+         */
+        AgreementRecipientType: "PAYER" | "CUSTOMER" | "CONTACT";
+        /** @description The recipient's name as the payer entered it. Personal data, never logged. */
+        RecipientContactName: string;
+        /** @description A recipient contact as the payer sees it; the number never in full. */
+        MyAgreementRecipientContact: {
+            name: components["schemas"]["RecipientContactName"];
+            phoneNumberMasked: components["schemas"]["PhoneNumberMasked"];
+            language: components["schemas"]["LanguageCode"];
+        };
+        /** @description Whether visit messages to a CONTACT were stopped on the recipient's request (customer.yaml Q14, Q16); only staff resume them. */
+        RecipientVisitMessages: {
+            stopped: boolean;
+            /** Format: date-time */
+            stoppedAt?: string;
+        };
+        /** @description The agreement's recipient as its payer sees it. `contact` only for CONTACT, absent once it was erased (`contactErased`); `visitMessages` only for CONTACT. */
+        MyAgreementRecipient: {
+            /** Format: uuid */
+            agreementId: string;
+            type: components["schemas"]["AgreementRecipientType"];
+            contact?: components["schemas"]["MyAgreementRecipientContact"];
+            contactErased: boolean;
+            visitMessages?: components["schemas"]["RecipientVisitMessages"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description Set or replace the recipient contact. `language` defaults to the market's default language. `consentConfirmed` is the payer's confirmation that the person agreed to get messages (customer.yaml Q14). */
+        MyAgreementRecipientContactInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "CONTACT";
+            name: components["schemas"]["RecipientContactName"];
+            phoneNumber: components["schemas"]["PhoneNumber"];
+            language?: components["schemas"]["LanguageCode"];
+            /** @constant */
+            consentConfirmed: true;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description The payer receives the service themselves; any contact is deleted. */
+        MyAgreementRecipientPayerInput: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "PAYER";
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description The new recipient (file header, CHANGING THE RECIPIENT). */
+        MyAgreementRecipientInput: components["schemas"]["MyAgreementRecipientContactInput"] | components["schemas"]["MyAgreementRecipientPayerInput"];
+        /**
+         * @description Why family updates cannot be turned on (customer.yaml Q17 placeholders): the service does not offer them (catalogue, Follow-ups), the payer is also the recipient, a business agreement, the agreement has ended, or staff stopped them on the recipient's request.
+         * @enum {string}
+         */
+        FamilyUpdatesUnavailableReason: "SERVICE_DOES_NOT_OFFER" | "NO_SEPARATE_RECIPIENT" | "BUSINESS_AGREEMENT" | "AGREEMENT_ENDED" | "STOPPED_ON_RECIPIENT_REQUEST";
+        /** @description The agreement's family-updates option. `unavailableReason` exactly when `available` is false; `enabledAt` while it is on. */
+        MyAgreementFamilyUpdates: {
+            /** Format: uuid */
+            agreementId: string;
+            available: boolean;
+            unavailableReason?: components["schemas"]["FamilyUpdatesUnavailableReason"];
+            enabled: boolean;
+            /** Format: date-time */
+            enabledAt?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description Turn family updates on (with `consentConfirmed`) or off. */
+        MyAgreementFamilyUpdatesInput: {
+            enabled: boolean;
+            /**
+             * @description Required to turn them on; the payer's confirmation that the recipient agreed.
+             * @constant
+             */
+            consentConfirmed?: true;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description A recipient contact in full, for staff with `scheduling.view-recipient-contacts`. */
+        AdminAgreementRecipientContact: {
+            name: components["schemas"]["RecipientContactName"];
+            phoneNumber: components["schemas"]["PhoneNumber"];
+            language: components["schemas"]["LanguageCode"];
+        };
+        AdminRecipientFamilyUpdates: {
+            enabled: boolean;
+            /**
+             * Format: date-time
+             * @description When the payer last confirmed the recipient agreed.
+             */
+            consentConfirmedAt?: string;
+            stoppedOnRecipientRequest: boolean;
+        };
+        /** @description The agreement's recipient as staff see it. `recipientCustomerId` only for CUSTOMER; `contact` only for CONTACT until it is erased; `contactErasureDueAt` once the agreement has ended and the contact is not yet erased. */
+        AdminAgreementRecipient: {
+            /** Format: uuid */
+            agreementId: string;
+            agreementReference: components["schemas"]["Reference"];
+            type: components["schemas"]["AgreementRecipientType"];
+            /** Format: uuid */
+            recipientCustomerId?: string;
+            contact?: components["schemas"]["AdminAgreementRecipientContact"];
+            /**
+             * Format: date-time
+             * @description When the payer confirmed the contact agreed to get messages.
+             */
+            contactConsentConfirmedAt?: string;
+            contactErased: boolean;
+            /** Format: date-time */
+            contactErasureDueAt?: string;
+            visitMessages?: components["schemas"]["RecipientVisitMessages"];
+            familyUpdates: components["schemas"]["AdminRecipientFamilyUpdates"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @enum {string} */
+        RecipientNotificationsAction: "STOP" | "RESUME";
+        /** @description The recipient's request, as staff record it; at least one of `visitMessages` and `familyUpdates`. `note` is kept as an erasable staff note; keep the recipient's details out of it. */
+        AdminRecipientNotificationsInput: {
+            visitMessages?: components["schemas"]["RecipientNotificationsAction"];
+            familyUpdates?: components["schemas"]["RecipientNotificationsAction"];
+            lockVersion: components["schemas"]["LockVersion"];
+            note: string;
+        };
         /** @description A visit or shift in the customer's list: when, its status, and the assigned providers (lead first; empty before a provider is confirmed). The full view is `getMyVisit`. */
         CustomerVisitSummary: {
             /** Format: uuid */
@@ -13202,6 +14926,45 @@ export interface components {
         };
         CustomerVisitPage: {
             items: components["schemas"]["CustomerVisitSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
+         * @description How the visit ended (OccurrenceStatus's final outcomes that make a family update).
+         * @enum {string}
+         */
+        FamilyUpdateOutcome: "COMPLETED" | "MISSED" | "NO_ACCESS";
+        /** @description The summary of one finished visit for the agreement's payer (file header, FAMILY UPDATES). Times are instants; show them in `timeZone`, the service location's. `arrivedAt`, `completedAt`, `leadProviderFirstName` and `noteForCustomer` only where the visit has them. */
+        FamilyUpdate: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agreementId: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            serviceCode?: components["schemas"]["Code"];
+            outcome: components["schemas"]["FamilyUpdateOutcome"];
+            /**
+             * Format: date-time
+             * @description The visit's scheduled start.
+             */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @description IANA time zone of the service location. */
+            timeZone: string;
+            /** Format: date-time */
+            arrivedAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            leadProviderFirstName?: string;
+            /** @description The provider's note for the customer, as on the visit. Never logged. */
+            noteForCustomer?: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        FamilyUpdatePage: {
+            items: components["schemas"]["FamilyUpdate"][];
             /** @description Pass it as `cursor` for the next page. Absent on the last page. */
             nextCursor?: string;
         };
@@ -13332,6 +15095,309 @@ export interface components {
             allocations: components["schemas"]["ReceiptAllocation"][];
             seller?: components["schemas"]["ReceiptSeller"];
             taxLines?: components["schemas"]["ReceiptTaxLine"][];
+        };
+        /**
+         * @description InvoiceKind with CONSOLIDATED, a business's monthly invoice spanning agreements (file header, UNBILLED CHARGES AND THE MONTHLY RUN). Becomes a reference to InvoiceKind once P1.X3 adds the value there.
+         * @enum {string}
+         */
+        BusinessInvoiceKind: "PERIOD" | "ADDITIONAL" | "CONSOLIDATED";
+        /** @description An issued invoice of a business account. `agreementId` is absent on a CONSOLIDATED invoice (its lines name their agreements); the period is the consolidated month, or the agreement's period on a PERIOD invoice. */
+        BusinessInvoiceSummary: {
+            /** Format: uuid */
+            id: string;
+            number: string;
+            kind: components["schemas"]["BusinessInvoiceKind"];
+            status: components["schemas"]["InvoiceStatus"];
+            /** Format: uuid */
+            agreementId?: string;
+            /** Format: date */
+            periodStartsOn?: string;
+            /** Format: date */
+            periodEndsOn?: string;
+            /** Format: date-time */
+            issuedAt: string;
+            /** Format: date-time */
+            dueAt?: string;
+            /** Format: date-time */
+            overdueAt?: string;
+            total: components["schemas"]["MoneyAmount"];
+            credited: components["schemas"]["MoneyAmount"];
+            paid: components["schemas"]["MoneyAmount"];
+            balance: components["schemas"]["MoneyAmount"];
+            /** @description A recorded bank transfer allocated to it waits for approval (it is not payable at checkout then). */
+            bankTransferPending?: boolean;
+        };
+        BusinessInvoicePage: {
+            items: components["schemas"]["BusinessInvoiceSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description The buyer's details as snapshotted when the invoice was issued (Q9). */
+        BusinessInvoiceBuyer: {
+            legalName: string;
+            taxRegistrationNumber: string;
+            businessAccountReference: components["schemas"]["Reference"];
+        };
+        /** @description One line of a business invoice: what it charges for, and the agreement, site (its name when the line was made) and visit or period it is for. */
+        BusinessInvoiceLine: {
+            /** Format: uuid */
+            id: string;
+            item: components["schemas"]["InvoiceItem"];
+            amount: components["schemas"]["MoneyAmount"];
+            /** Format: uuid */
+            agreementId: string;
+            agreementReference?: components["schemas"]["Reference"];
+            serviceCode?: components["schemas"]["Code"];
+            /** Format: uuid */
+            siteId: string;
+            siteName: string;
+            /** Format: uuid */
+            occurrenceId?: string;
+            /**
+             * Format: date
+             * @description The visit's date, in the service location's time zone.
+             */
+            serviceDate?: string;
+            /** Format: date */
+            periodStartsOn?: string;
+            /** Format: date */
+            periodEndsOn?: string;
+        };
+        /** @description One of the platform's bank accounts a business may transfer to: market configuration (`manualBankTransfer.payeeAccounts`), never a literal (Q10). */
+        BankTransferPayeeAccount: {
+            bankName: string;
+            accountName: string;
+            accountNumber: string;
+            branch?: string;
+            /** @description A bank or routing code where the market uses one. */
+            bankCode?: string;
+        };
+        /** @description How to pay by manual bank transfer: the payee accounts and the reference to quote, so finance can match the transfer on the statement (Q10). */
+        BankTransferInstructions: {
+            payeeAccounts: components["schemas"]["BankTransferPayeeAccount"][];
+            /** @description What to write as the transfer's reference; for an invoice, its number. */
+            paymentReference: string;
+        };
+        /** @description A business invoice in full (file header). `seller` and `taxLines` are absent until the market's invoice rules are configured (Q9, D6); `bankTransfer` only where a manual bank transfer is allowed and the invoice still owes (Q10). */
+        BusinessInvoice: {
+            /** Format: uuid */
+            id: string;
+            number: string;
+            kind: components["schemas"]["BusinessInvoiceKind"];
+            status: components["schemas"]["InvoiceStatus"];
+            /** Format: uuid */
+            agreementId?: string;
+            /** Format: date */
+            periodStartsOn?: string;
+            /** Format: date */
+            periodEndsOn?: string;
+            /** Format: date-time */
+            issuedAt: string;
+            /** Format: date-time */
+            dueAt?: string;
+            /** Format: date-time */
+            overdueAt?: string;
+            total: components["schemas"]["MoneyAmount"];
+            credited: components["schemas"]["MoneyAmount"];
+            paid: components["schemas"]["MoneyAmount"];
+            balance: components["schemas"]["MoneyAmount"];
+            bankTransferPending?: boolean;
+            buyer: components["schemas"]["BusinessInvoiceBuyer"];
+            seller?: components["schemas"]["ReceiptSeller"];
+            taxLines?: components["schemas"]["ReceiptTaxLine"][];
+            lines: components["schemas"]["BusinessInvoiceLine"][];
+            creditNotes: components["schemas"]["CreditNote"][];
+            receipts: components["schemas"]["CustomerReceiptSummary"][];
+            bankTransfer?: components["schemas"]["BankTransferInstructions"];
+        };
+        /** @description A charge waiting for the account's next consolidated invoice: what its line will be. `consolidatesIn` is the month (`yyyy-MM`) whose run will invoice it. */
+        UnbilledCharge: {
+            /** Format: uuid */
+            id: string;
+            item: components["schemas"]["InvoiceItem"];
+            amount: components["schemas"]["MoneyAmount"];
+            /** Format: uuid */
+            agreementId: string;
+            /** Format: uuid */
+            siteId: string;
+            /** Format: uuid */
+            occurrenceId?: string;
+            /** Format: date */
+            chargedOn: string;
+            consolidatesIn: string;
+        };
+        UnbilledChargeList: {
+            items: components["schemas"]["UnbilledCharge"][];
+            /** @description The total of the listed charges, one per currency. */
+            totals: components["schemas"]["MoneyAmount"][];
+        };
+        /**
+         * @description PER_INVOICE: each agreement's invoices, paid at checkout (the default). MONTHLY_CONSOLIDATED: credit, one consolidated invoice a month (file header, BILLING TERMS; Q8).
+         * @enum {string}
+         */
+        BusinessBillingMode: "PER_INVOICE" | "MONTHLY_CONSOLIDATED";
+        /** @description Billing terms. `creditLimit` and `paymentTermDays` are present exactly on MONTHLY_CONSOLIDATED terms. `approvedAt` is absent on the default PER_INVOICE terms that were never approved. */
+        BusinessBillingTerms: {
+            mode: components["schemas"]["BusinessBillingMode"];
+            creditLimit?: components["schemas"]["MoneyAmount"];
+            /** @description A consolidated invoice is due this many days after it is issued. */
+            paymentTermDays?: number;
+            /** @description Whether the account may pay by manual bank transfer (only where the market configures one, Q10). */
+            bankTransferAllowed: boolean;
+            /** Format: date-time */
+            approvedAt?: string;
+        };
+        /** @description The credit on MONTHLY_CONSOLIDATED terms, as the credit check counts it: `used` is the unbilled charges plus the balances of unpaid invoices; `available` is the limit less `used`, never below zero. `blockedByOverdueInvoice`: an OVERDUE invoice blocks new acceptances on credit whatever is available (Q8). */
+        BusinessCreditPosition: {
+            creditLimit: components["schemas"]["MoneyAmount"];
+            used: components["schemas"]["MoneyAmount"];
+            available: components["schemas"]["MoneyAmount"];
+            blockedByOverdueInvoice: boolean;
+        };
+        /** @description The account's billing terms as its FINANCE and ACCOUNT_ADMINISTRATOR members see them. */
+        MyBusinessBillingTerms: {
+            /** Format: uuid */
+            businessAccountId: string;
+            terms: components["schemas"]["BusinessBillingTerms"];
+            credit?: components["schemas"]["BusinessCreditPosition"];
+            /** @description The payee accounts, when a manual bank transfer is allowed; each invoice gives its own reference. */
+            bankTransfer?: components["schemas"]["BankTransferInstructions"];
+        };
+        /** @enum {string} */
+        BusinessBillingTermsProposalStatus: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "WITHDRAWN";
+        AdminBusinessBillingTermsProposal: {
+            /** Format: uuid */
+            id: string;
+            proposed: components["schemas"]["BusinessBillingTerms"];
+            status: components["schemas"]["BusinessBillingTermsProposalStatus"];
+            /**
+             * Format: uuid
+             * @description The staff user who proposed it (the maker).
+             */
+            proposedBy: string;
+            /** Format: date-time */
+            proposedAt: string;
+            /** Format: uuid */
+            decidedBy?: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /**
+             * Format: uuid
+             * @description The mirrored request in identity's approval queue.
+             */
+            approvalId?: string;
+            /** @description Whether a note was given (the note itself is an erasable staff note). */
+            staffNoteRecorded?: boolean;
+        };
+        AdminBusinessBillingTerms: {
+            /** Format: uuid */
+            businessAccountId: string;
+            terms: components["schemas"]["BusinessBillingTerms"];
+            credit?: components["schemas"]["BusinessCreditPosition"];
+            pendingProposal?: components["schemas"]["AdminBusinessBillingTermsProposal"];
+            lastDecidedProposal?: components["schemas"]["AdminBusinessBillingTermsProposal"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description The whole proposed terms, with the terms' `lockVersion` and why. */
+        AdminBusinessBillingTermsInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            mode: components["schemas"]["BusinessBillingMode"];
+            creditLimit?: components["schemas"]["MoneyAmount"];
+            paymentTermDays?: number;
+            /** @default false */
+            bankTransferAllowed: boolean;
+            /** @description Why, for the checker. An erasable staff note; keep personal data out of it. */
+            note: string;
+        };
+        AdminBusinessBillingTermsDecisionInput: {
+            /** Format: uuid */
+            proposalId: string;
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            /** @description For a rejection, why (kept with identity's approval decision). */
+            reason?: string;
+        };
+        /**
+         * @description A recorded bank transfer's lifecycle (file header, BANK TRANSFER).
+         * @enum {string}
+         */
+        BankTransferStatus: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+        /** @description The transfer's reference as the platform's bank statement shows it. May hold the payer's name as the bank wrote it; shown to staff only, never logged. */
+        BankStatementReference: string;
+        BankTransferAllocation: {
+            /** Format: uuid */
+            invoiceId: string;
+            invoiceNumber: string;
+            amount: components["schemas"]["MoneyAmount"];
+        };
+        /** @enum {string} */
+        BankTransferRejectionReason: "NOT_ON_STATEMENT" | "AMOUNT_MISMATCH" | "WRONG_ALLOCATION" | "DUPLICATE" | "OTHER";
+        /** @description A recorded bank transfer. `paymentId` and `receiptId` once APPROVED; `rejectionReason` once REJECTED. */
+        AdminBankTransfer: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            businessAccountId: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /** Format: date */
+            receivedOn: string;
+            statementReference: components["schemas"]["BankStatementReference"];
+            allocations: components["schemas"]["BankTransferAllocation"][];
+            status: components["schemas"]["BankTransferStatus"];
+            /**
+             * Format: uuid
+             * @description The staff user who recorded it (the maker).
+             */
+            recordedBy: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /**
+             * Format: uuid
+             * @description The mirrored request in identity's approval queue.
+             */
+            approvalId?: string;
+            /** Format: uuid */
+            decidedBy?: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            rejectionReason?: components["schemas"]["BankTransferRejectionReason"];
+            /** Format: uuid */
+            paymentId?: string;
+            /** Format: uuid */
+            receiptId?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminBankTransferPage: {
+            items: components["schemas"]["AdminBankTransfer"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        BankTransferAllocationInput: {
+            /** Format: uuid */
+            invoiceId: string;
+            amount: components["schemas"]["MoneyAmount"];
+        };
+        AdminBankTransferInput: {
+            /** Format: uuid */
+            businessAccountId: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: date
+             * @description The date the bank credited it, as on the statement.
+             */
+            receivedOn: string;
+            statementReference: components["schemas"]["BankStatementReference"];
+            allocations: components["schemas"]["BankTransferAllocationInput"][];
+            /** @description For the checker. An erasable staff note. */
+            note?: string;
+        };
+        /** @description APPROVE or REJECT; a rejection needs `rejectionReason` (422 `required` otherwise). */
+        AdminBankTransferDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            rejectionReason?: components["schemas"]["BankTransferRejectionReason"];
+            note?: string;
         };
         /**
          * @description A channel the customer can switch (Design §11), as main's NotificationChannel without IN_APP: the in-app inbox is always on and is not a switch. WhatsApp and Telegram are added in Phase 2.
@@ -15645,6 +17711,49 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 201: accepted now (outcome ACCEPTED). 202: waiting for an approver (outcome APPROVAL_PENDING). 200: the same call was already answered; the same outcome as then, the approval in its current status. */
+        BusinessOfferAcceptanceOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessOfferAcceptanceResult"];
+            };
+        };
+        /** @description 409, as the BookingConflict response, or `urn:home-service:problem:business-credit-unavailable`: the account's billing terms cannot take this acceptance on credit now (its credit limit would be passed, or a consolidated invoice is OVERDUE; Q8). Nothing was accepted; FINANCE settles the open invoices first. */
+        BusinessAcceptanceConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description A page of spending approvals. */
+        BusinessSpendingApprovalPageOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessSpendingApprovalPage"];
+            };
+        };
+        /** @description The spending approval with its offer version. */
+        BusinessSpendingApprovalOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessSpendingApproval"];
+            };
+        };
         /** @description 409, with one of three problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:provider-state-conflict`: the record's current state does not allow this, for example suspending an applicant or changing an offboarded record; retrying does not help. `urn:home-service:problem:provider-duplicate`: another open provider record of the market has this phone number (Q2); find it with `searchAdminProviders`. */
         ProviderConflict: {
             headers: {
@@ -16215,6 +18324,148 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The market's settings for business accounts. */
+        MarketBusinessAccountSettingsOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["MarketBusinessAccountSettings"];
+            };
+        };
+        /** @description The caller's business accounts. */
+        MyBusinessAccountListOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["MyBusinessAccountList"];
+            };
+        };
+        /** @description The business account as the caller, a member, sees it. */
+        MyBusinessAccountOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["MyBusinessAccount"];
+            };
+        };
+        /** @description The pending invitations to the caller's number. */
+        ReceivedBusinessInvitationListOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ReceivedBusinessInvitationList"];
+            };
+        };
+        /** @description The invitation. */
+        ReceivedBusinessInvitationOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ReceivedBusinessInvitation"];
+            };
+        };
+        /** @description The account's sites. */
+        BusinessSiteListOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessSiteList"];
+            };
+        };
+        /** @description The site. */
+        BusinessSiteOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessSite"];
+            };
+        };
+        /** @description The account's members. */
+        BusinessMemberListOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessMemberList"];
+            };
+        };
+        /** @description The member. */
+        BusinessMemberOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessMember"];
+            };
+        };
+        /** @description The account's invitations. */
+        BusinessInvitationListOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessInvitationList"];
+            };
+        };
+        /** @description The invitation. */
+        BusinessInvitationOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessInvitation"];
+            };
+        };
+        /** @description A page of business accounts. */
+        AdminBusinessAccountPageOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["AdminBusinessAccountPage"];
+            };
+        };
+        /** @description The business account as staff see it. */
+        AdminBusinessAccountOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["AdminBusinessAccount"];
+            };
+        };
         /** @description 403: a staff or provider token, an X-Market naming another market, or problem type `urn:home-service:problem:payer-only`: only the agreement's payer changes it (a recipient who is not the payer; not reachable until booking Q14). */
         ChangeRequestForbidden: {
             headers: {
@@ -16252,6 +18503,124 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
+        /** @description The agreement's recipient as its payer sees it. */
+        MyAgreementRecipientOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["MyAgreementRecipient"];
+            };
+        };
+        /** @description 409. `urn:home-service:problem:agreement-recipient-state-conflict`: the agreement or its recipient cannot take this change (file header, RECIPIENTS AND FAMILY UPDATES); retrying does not help. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`; reload and retry. */
+        AgreementRecipientConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422: well-formed but not acceptable, with a pointer and a code per problem (booking's InvalidInputProblem): `invalid`, `phone_number_invalid`, `language_not_offered`, `consent_required`, `nothing_to_change`, `not_applicable`. */
+        AgreementRecipientInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
+        /** @description The agreement's family-updates option. */
+        MyAgreementFamilyUpdatesOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["MyAgreementFamilyUpdates"];
+            };
+        };
+        /** @description The agreement's recipient in full (staff). */
+        AdminAgreementRecipientOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["AdminAgreementRecipient"];
+            };
+        };
+        /** @description A page of the business account's issued invoices, newest first. */
+        BusinessInvoicePageOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["BusinessInvoicePage"];
+            };
+        };
+        /** @description The charges waiting for the account's next consolidated invoice, oldest first. */
+        UnbilledChargeListOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["UnbilledChargeList"];
+            };
+        };
+        /** @description The account's billing terms, credit position and any pending proposal (202 from a proposal: the proposal waits for a checker). */
+        AdminBusinessBillingTermsOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["AdminBusinessBillingTerms"];
+            };
+        };
+        /** @description 409, one of four problem types. `urn:home-service:problem:business-billing-state-conflict`: the record's state does not allow this (a proposal already pending or decided, the maker deciding their own proposal or transfer, a transfer already decided the other way, terms the account's status does not allow); retrying does not help. `urn:home-service:problem:bank-transfer-allocation-stale`: an allocated invoice no longer owes its allocation (paid, credited or voided meanwhile); nothing changed; reject the transfer and record it again. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled. `urn:home-service:problem:concurrent-change`: a stale `lockVersion` or a concurrent change; reload and retry. */
+        BusinessBillingConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`; the codes are in each operation's description). Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without `errors`): this Idempotency-Key was used with another path or body. */
+        BusinessBillingInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description The recorded bank transfer (201 when recorded). */
+        AdminBankTransferOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["AdminBankTransfer"];
             };
         };
         /** @description 409 `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the preferences at the same time; reload and retry. */
@@ -16477,6 +18846,14 @@ export interface components {
         ReferenceFilter: components["schemas"]["Reference"];
         /** @description Only this customer's requests (the payer). */
         CustomerIdFilter: string;
+        /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+        BusinessAccountId: string;
+        /** @description Only the requests for this site of the account. */
+        BusinessSiteFilter: string;
+        /** @description Only approvals in one of these statuses. */
+        BusinessSpendingApprovalStatusFilter: components["schemas"]["BusinessSpendingApprovalStatus"][];
+        /** @description The spending approval's ID (booking's record, not identity's approval queue). */
+        BusinessSpendingApprovalId: string;
         /**
          * @description ID of the invoice.
          * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
@@ -16592,6 +18969,16 @@ export interface components {
         ProviderMarkId: string;
         /** @description The customer's ID, which is their identity account ID (file header). */
         CustomerId: string;
+        /** @description The invitation's ID. */
+        BusinessInvitationId: string;
+        /** @description The site's ID, a site of the business account in the path. */
+        BusinessSiteId: string;
+        /** @description The membership's ID (not the member's customer ID). */
+        BusinessMemberId: string;
+        /** @description Only accounts in these statuses. */
+        BusinessAccountStatusFilter: components["schemas"]["BusinessAccountStatus"][];
+        /** @description Only the account with this reference, as the business reads it out. */
+        BusinessAccountReferenceFilter: components["schemas"]["Reference"];
         /** @description Only agreements in one of these statuses. */
         AgreementStatusFilter: components["schemas"]["SchedulingAgreementStatus"][];
         AgreementId: string;
@@ -16602,12 +18989,20 @@ export interface components {
         VisitPeriod: "UPCOMING" | "PAST";
         /** @description Only the visits of this agreement (scheduling's `getMyAgreement`). */
         VisitAgreementFilter: string;
+        /** @description Only the family updates of this agreement. */
+        FamilyUpdateAgreementFilter: string;
         /** @description Only the invoices of this agreement (scheduling's `getMyAgreement`). */
         InvoiceAgreementFilter: string;
         /** @description Only invoices in one of these statuses. DRAFT is not a value here (a draft is never listed), so `status=DRAFT` is answered with 400. */
         InvoiceStatusFilter: ("ISSUED" | "DUE" | "OVERDUE" | "PARTLY_PAID" | "PAID" | "VOID" | "WRITTEN_OFF")[];
         /** @description ID of the receipt. */
         ReceiptId: string;
+        /** @description Only transfers in one of these statuses. */
+        BankTransferStatusFilter: components["schemas"]["BankTransferStatus"][];
+        /** @description Only the transfers of this business account. */
+        BusinessAccountFilter: string;
+        /** @description The recorded bank transfer's ID. */
+        BankTransferId: string;
         TrainingModuleId: string;
         /** @description The language to show the module in, one of the module's `languages` (422 `language_not_offered` otherwise). Absent: the first of the provider's languages that the module offers, otherwise the module's first language. */
         TrainingLanguage: components["schemas"]["LanguageCode"];
@@ -21441,6 +23836,289 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
+        };
+    };
+    listMyBusinessRequests: {
+        parameters: {
+            query?: {
+                /** @description Only requests in one of these statuses. */
+                status?: components["parameters"]["RequestStatusFilter"];
+                /** @description Only the requests for this site of the account. */
+                siteId?: components["parameters"]["BusinessSiteFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the account's requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMyBusinessRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The business request, a draft. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
+    acceptMyBusinessOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "offerVersion": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["OfferVersionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["BusinessOfferAcceptanceOk"];
+            201: components["responses"]["BusinessOfferAcceptanceOk"];
+            202: components["responses"]["BusinessOfferAcceptanceOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BusinessAcceptanceConflict"];
+            503: components["responses"]["BookingUnavailable"];
+        };
+    };
+    listMyBusinessSpendingApprovals: {
+        parameters: {
+            query?: {
+                /** @description Only approvals in one of these statuses. */
+                status?: components["parameters"]["BusinessSpendingApprovalStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["BusinessSpendingApprovalPageOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyBusinessSpendingApproval: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The spending approval's ID (booking's record, not identity's approval queue). */
+                approvalId: components["parameters"]["BusinessSpendingApprovalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["BusinessSpendingApprovalOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    decideMyBusinessSpendingApproval: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The spending approval's ID (booking's record, not identity's approval queue). */
+                approvalId: components["parameters"]["BusinessSpendingApprovalId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessSpendingApprovalDecisionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["BusinessSpendingApprovalOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BusinessAcceptanceConflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["BookingUnavailable"];
+        };
+    };
+    withdrawMyBusinessSpendingApproval: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The spending approval's ID (booking's record, not identity's approval queue). */
+                approvalId: components["parameters"]["BusinessSpendingApprovalId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["BusinessSpendingApprovalOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BookingConflict"];
+        };
+    };
+    listAdminBusinessSpendingApprovals: {
+        parameters: {
+            query?: {
+                /** @description Only approvals in one of these statuses. */
+                status?: components["parameters"]["BusinessSpendingApprovalStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["BusinessSpendingApprovalPageOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listAdminInvoices: {
@@ -28391,6 +31069,844 @@ export interface operations {
             422: components["responses"]["CustomerInvalidInput"];
         };
     };
+    getMarketBusinessAccountSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["MarketBusinessAccountSettingsOk"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMyBusinessAccounts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["MyBusinessAccountListOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createMyBusinessAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyBusinessAccountInput"];
+            };
+        };
+        responses: {
+            201: components["responses"]["MyBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    listMyReceivedBusinessInvitations: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ReceivedBusinessInvitationListOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    acceptMyBusinessInvitation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The invitation's ID. */
+                invitationId: components["parameters"]["BusinessInvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["MyBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+        };
+    };
+    declineMyBusinessInvitation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The invitation's ID. */
+                invitationId: components["parameters"]["BusinessInvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ReceivedBusinessInvitationOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+        };
+    };
+    getMyBusinessAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["MyBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateMyBusinessAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyBusinessAccountChanges"];
+            };
+        };
+        responses: {
+            200: components["responses"]["MyBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    listMyBusinessSites: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["BusinessSiteListOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMyBusinessSite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessSiteInput"];
+            };
+        };
+        responses: {
+            201: components["responses"]["BusinessSiteOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    updateMyBusinessSite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The site's ID, a site of the business account in the path. */
+                siteId: components["parameters"]["BusinessSiteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "name": "Example office, ground floor"
+                 *     }
+                 */
+                "application/json": components["schemas"]["BusinessSiteChanges"];
+            };
+        };
+        responses: {
+            200: components["responses"]["BusinessSiteOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    archiveMyBusinessSite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The site's ID, a site of the business account in the path. */
+                siteId: components["parameters"]["BusinessSiteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["BusinessSiteOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+        };
+    };
+    listMyBusinessMembers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["BusinessMemberListOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateMyBusinessMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The membership's ID (not the member's customer ID). */
+                memberId: components["parameters"]["BusinessMemberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessMemberChanges"];
+            };
+        };
+        responses: {
+            200: components["responses"]["BusinessMemberOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    removeMyBusinessMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The membership's ID (not the member's customer ID). */
+                memberId: components["parameters"]["BusinessMemberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["BusinessMemberOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    listMyBusinessInvitations: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["BusinessInvitationListOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMyBusinessInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessInvitationInput"];
+            };
+        };
+        responses: {
+            201: components["responses"]["BusinessInvitationOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+            429: components["responses"]["CustomerTooManyRequests"];
+        };
+    };
+    revokeMyBusinessInvitation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The invitation's ID. */
+                invitationId: components["parameters"]["BusinessInvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["BusinessInvitationOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+        };
+    };
+    listAdminBusinessAccounts: {
+        parameters: {
+            query?: {
+                /** @description Only accounts in these statuses. */
+                status?: components["parameters"]["BusinessAccountStatusFilter"];
+                /** @description Only the account with this reference, as the business reads it out. */
+                reference?: components["parameters"]["BusinessAccountReferenceFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["AdminBusinessAccountPageOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAdminBusinessAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminBusinessAccountInput"];
+            };
+        };
+        responses: {
+            201: components["responses"]["AdminBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    getAdminBusinessAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["AdminBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAdminBusinessAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3,
+                 *       "taxRegistrationNumber": "TEST-0000-0002",
+                 *       "note": "The business sent its new registration certificate."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminBusinessAccountChanges"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    decideAdminBusinessAccountVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminBusinessVerificationInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    suspendAdminBusinessAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 4,
+                 *       "reasonCode": "OVERDUE_INVOICES"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminBusinessSuspensionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+        };
+    };
+    reactivateAdminBusinessAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 5
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+        };
+    };
+    closeAdminBusinessAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 5,
+                 *       "note": "The business asked to close its account; nothing is open."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminBusinessClosureInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+        };
+    };
+    createAdminBusinessInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessInvitationInput"];
+            };
+        };
+        responses: {
+            201: components["responses"]["BusinessInvitationOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
+    removeAdminBusinessMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /** @description The membership's ID (not the member's customer ID). */
+                memberId: components["parameters"]["BusinessMemberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "note": "The business confirmed by phone that this person has left."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminBusinessMemberRemovalInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminBusinessAccountOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CustomerConflict"];
+            422: components["responses"]["CustomerInvalidInput"];
+        };
+    };
     listMyAgreements: {
         parameters: {
             query?: {
@@ -28831,6 +32347,162 @@ export interface operations {
             422: components["responses"]["ChangeRequestInvalidInput"];
         };
     };
+    getMyAgreementRecipient: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["MyAgreementRecipientOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceMyAgreementRecipient: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyAgreementRecipientInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["MyAgreementRecipientOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AgreementRecipientConflict"];
+            422: components["responses"]["AgreementRecipientInvalidInput"];
+        };
+    };
+    getMyAgreementFamilyUpdates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["MyAgreementFamilyUpdatesOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateMyAgreementFamilyUpdates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyAgreementFamilyUpdatesInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["MyAgreementFamilyUpdatesOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AgreementRecipientConflict"];
+            422: components["responses"]["AgreementRecipientInvalidInput"];
+        };
+    };
+    getAdminAgreementRecipient: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["AdminAgreementRecipientOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setAdminRecipientNotifications: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRecipientNotificationsInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminAgreementRecipientOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AgreementRecipientConflict"];
+            422: components["responses"]["AgreementRecipientInvalidInput"];
+        };
+    };
     listMyVisits: {
         parameters: {
             query?: {
@@ -28868,6 +32540,77 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listMyFamilyUpdates: {
+        parameters: {
+            query?: {
+                /** @description Only the family updates of this agreement. */
+                agreementId?: components["parameters"]["FamilyUpdateAgreementFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of family updates. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyUpdatePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMyVisitFamilyUpdate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The family update. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyUpdate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listMyInvoices: {
@@ -29013,6 +32756,402 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listMyBusinessInvoices: {
+        parameters: {
+            query?: {
+                /** @description Only invoices in one of these statuses. DRAFT is not a value here (a draft is never listed), so `status=DRAFT` is answered with 400. */
+                status?: components["parameters"]["InvoiceStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["BusinessInvoicePageOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyBusinessInvoice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invoice. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessInvoice"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMyBusinessUnbilledCharges: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["UnbilledChargeListOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyBusinessBillingTerms: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's billing terms. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyBusinessBillingTerms"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAdminBusinessBillingTerms: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["AdminBusinessBillingTermsOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    proposeAdminBusinessBillingTerms: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminBusinessBillingTermsInput"];
+            };
+        };
+        responses: {
+            202: components["responses"]["AdminBusinessBillingTermsOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BusinessBillingConflict"];
+            422: components["responses"]["BusinessBillingInvalidInput"];
+        };
+    };
+    decideAdminBusinessBillingTerms: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "proposalId": "0196a000-0000-7000-8000-000000000811",
+                 *       "decision": "APPROVE"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminBusinessBillingTermsDecisionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminBusinessBillingTermsOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BusinessBillingConflict"];
+        };
+    };
+    listAdminBusinessInvoices: {
+        parameters: {
+            query?: {
+                /** @description Only invoices in one of these statuses. DRAFT is not a value here (a draft is never listed), so `status=DRAFT` is answered with 400. */
+                status?: components["parameters"]["InvoiceStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["BusinessInvoicePageOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminBusinessUnbilledCharges: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file header, BUSINESS ACCOUNTS). */
+                businessAccountId: components["parameters"]["BusinessAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["UnbilledChargeListOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminBankTransfers: {
+        parameters: {
+            query?: {
+                /** @description Only transfers in one of these statuses. */
+                status?: components["parameters"]["BankTransferStatusFilter"];
+                /** @description Only the transfers of this business account. */
+                businessAccountId?: components["parameters"]["BusinessAccountFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of bank transfers. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminBankTransferPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    recordAdminBankTransfer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminBankTransferInput"];
+            };
+        };
+        responses: {
+            201: components["responses"]["AdminBankTransferOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["BusinessBillingConflict"];
+            422: components["responses"]["BusinessBillingInvalidInput"];
+        };
+    };
+    getAdminBankTransfer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The recorded bank transfer's ID. */
+                bankTransferId: components["parameters"]["BankTransferId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["AdminBankTransferOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    decideAdminBankTransfer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The recorded bank transfer's ID. */
+                bankTransferId: components["parameters"]["BankTransferId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminBankTransferDecisionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["AdminBankTransferOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["BusinessBillingConflict"];
+            422: components["responses"]["BusinessBillingInvalidInput"];
         };
     };
     getMyNotificationPreferences: {

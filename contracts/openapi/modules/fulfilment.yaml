@@ -925,6 +925,46 @@
 # Reused rather than redeclared: ChangeRequestStatus, ChangeRequestActorType, ChangeRequestRequester
 # and the ChangeRequestId parameter from scheduling; PolicyVersionRef, LockVersion and
 # InvalidInputProblem from booking; MoneyAmount from shared.
+#
+# ==================================================================================================
+# FAMILY UPDATES (Plan P1.X0-C; Design §6.1 step 22, §6.9, §15.2). P1.X1 implements it; P1.X4
+# (website, customer app) builds against the mock server. Every operation is
+# `x-implementation: planned`. The index of the whole task (module ownership, dependencies, the
+# lock order and the open questions Q1 to Q21) is customer.yaml's section BUSINESS ACCOUNTS, GIFTS
+# AND FAMILY UPDATES; the option itself is scheduling's (scheduling.yaml, RECIPIENTS AND FAMILY
+# UPDATES ON AN AGREEMENT).
+#
+# WHAT A FAMILY UPDATE IS (customer.yaml Q17 placeholders). The summary of one finished visit for
+# the PAYER of an agreement whose recipient is someone else, for example a child abroad following
+# the visits to an elderly parent ("elderly-assistance packages with a family updates option",
+# Design §6.1 step 22). Fulfilment creates one FamilyUpdate record per occurrence that becomes
+# COMPLETED, MISSED or NO_ACCESS while the agreement's option is on (read through
+# `scheduling.AgreementRecipients.familyUpdatesOf`, in the transaction that records the outcome).
+# It holds only: the outcome, the visit's scheduled times and time zone, when the provider
+# arrived and completed, the lead provider's first name, and the provider's `noteForCustomer`
+# (which the payer of a gift already sees on the visit). Never photos, the check-in evidence, the
+# location, alerts, or anything else about the person at home. Whether the note may carry health
+# details of an elderly person, and should be checked or structured instead, is open (Q17).
+# Visits that finished before the option was turned on get none.
+#
+# MESSAGES. The event `FamilyUpdateCreated` (event ID, market ID, family-update ID, agreement ID
+# and occurrence ID; no personal data) goes to communications, which tells the payer under the
+# VISITS category, by push or SMS as their preferences say. The message carries a short fixed
+# text and a deep link to `getMyVisitFamilyUpdate`, never the note. Communications re-checks
+# that the option is still on before it sends, so turning it off stops messages at once.
+#
+# WHO SEES THEM. The agreement's PAYER only; anyone else, the recipient customer included, is
+# answered with 404 (the recipient sees the visit itself through `getMyVisit`). Staff reads are
+# not in this contract (Follow-ups: support reads go with P1.X4's Admin screens if needed).
+#
+# RETENTION (Q17). Placeholder: a family update is deleted `familyUpdateRetentionDays`
+# (ILLUSTRATIVE 90, market configuration) after it was made, by the timer
+# `fulfilment.family-update-erasure:<familyUpdateId>`, scheduled when it is made. Deleted updates
+# no longer appear in the list.
+#
+# OPEN-QUESTION (P1.E0-C, Q19) keeps its placeholder; P1.X1 only changes how a visit with a
+# recipient without an account is recognised: by the agreement's recipient type CONTACT
+# (scheduling.yaml) instead of the booking request's RecipientContact.
 openapi: 3.1.1
 info:
   title: home-service fulfilment module
@@ -3175,6 +3215,87 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/family-updates:
+    get:
+      operationId: listMyFamilyUpdates
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: List the family updates of the signed-in customer's agreements (payer)
+      description: >-
+        The family updates (file header, FAMILY UPDATES) of every agreement where the signed-in
+        customer is the payer, optionally of one agreement, newest first. An `agreementId` that is
+        not one of the customer's as payer gives an empty list. Customers only (403 for staff and
+        provider tokens). Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/FamilyUpdateAgreementFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of family updates.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilyUpdatePage'
+              examples:
+                twoVisits:
+                  $ref: '#/components/examples/FamilyUpdatePageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/visits/{occurrenceId}/family-update:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    get:
+      operationId: getMyVisitFamilyUpdate
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: The family update of one visit (payer)
+      description: >-
+        The family update made when the visit finished, the target of the message's deep link.
+        404 when the caller is not the agreement's payer, when the visit has none (the option was
+        off, or it has not finished) and when it was deleted after `familyUpdateRetentionDays`.
+        Customers only. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The family update.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilyUpdate'
+              examples:
+                completed:
+                  $ref: '#/components/examples/FamilyUpdateCompleted'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
 components:
   parameters:
     VisitPeriod:
@@ -3252,6 +3373,14 @@ components:
         type: string
         pattern: '^[A-Za-z0-9-]{16,64}$'
       example: 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+    FamilyUpdateAgreementFilter:
+      name: agreementId
+      in: query
+      required: false
+      description: Only the family updates of this agreement.
+      schema:
+        type: string
+        format: uuid
   schemas:
     CustomerVisitSummary:
       type: object
@@ -5163,6 +5292,71 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AdminVisitTip'
+    # --- Family updates (P1.X0-C; file header, FAMILY UPDATES) ---
+    FamilyUpdateOutcome:
+      type: string
+      description: How the visit ended (OccurrenceStatus's final outcomes that make a family update).
+      enum: [COMPLETED, MISSED, NO_ACCESS]
+    FamilyUpdate:
+      type: object
+      description: >-
+        The summary of one finished visit for the agreement's payer (file header, FAMILY UPDATES).
+        Times are instants; show them in `timeZone`, the service location's. `arrivedAt`,
+        `completedAt`, `leadProviderFirstName` and `noteForCustomer` only where the visit has them.
+      required: [id, agreementId, occurrenceId, outcome, startsAt, endsAt, timeZone, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        outcome:
+          $ref: '#/components/schemas/FamilyUpdateOutcome'
+        startsAt:
+          type: string
+          format: date-time
+          description: The visit's scheduled start.
+        endsAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+          description: IANA time zone of the service location.
+        arrivedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+        leadProviderFirstName:
+          type: string
+          maxLength: 100
+        noteForCustomer:
+          type: string
+          maxLength: 500
+          description: The provider's note for the customer, as on the visit. Never logged.
+        createdAt:
+          type: string
+          format: date-time
+    FamilyUpdatePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FamilyUpdate'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
   responses:
     FulfilmentConflict:
       description: >-
@@ -6351,3 +6545,47 @@ components:
         status: 409
         detail: A payment for this tip is in progress.
         correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    FamilyUpdateCompleted:
+      summary: A completed visit
+      value:
+        id: 0196a000-0000-7000-8000-000000000951
+        agreementId: 0196a000-0000-7000-8000-000000000601
+        occurrenceId: 0196a000-0000-7000-8000-000000000711
+        serviceCode: house-cleaning
+        outcome: COMPLETED
+        startsAt: '2027-02-03T07:00:00Z'
+        endsAt: '2027-02-03T10:00:00Z'
+        timeZone: Etc/UTC
+        arrivedAt: '2027-02-03T06:55:00Z'
+        completedAt: '2027-02-03T09:50:00Z'
+        leadProviderFirstName: Testprovider
+        noteForCustomer: Kitchen and living room cleaned; laundry folded.
+        createdAt: '2027-02-03T09:50:00Z'
+    FamilyUpdatePageExample:
+      summary: A completed visit and one where the provider could not get in
+      value:
+        items:
+          - id: 0196a000-0000-7000-8000-000000000952
+            agreementId: 0196a000-0000-7000-8000-000000000601
+            occurrenceId: 0196a000-0000-7000-8000-000000000712
+            serviceCode: house-cleaning
+            outcome: NO_ACCESS
+            startsAt: '2027-02-10T07:00:00Z'
+            endsAt: '2027-02-10T10:00:00Z'
+            timeZone: Etc/UTC
+            arrivedAt: '2027-02-10T06:58:00Z'
+            leadProviderFirstName: Testprovider
+            createdAt: '2027-02-10T07:40:00Z'
+          - id: 0196a000-0000-7000-8000-000000000951
+            agreementId: 0196a000-0000-7000-8000-000000000601
+            occurrenceId: 0196a000-0000-7000-8000-000000000711
+            serviceCode: house-cleaning
+            outcome: COMPLETED
+            startsAt: '2027-02-03T07:00:00Z'
+            endsAt: '2027-02-03T10:00:00Z'
+            timeZone: Etc/UTC
+            arrivedAt: '2027-02-03T06:55:00Z'
+            completedAt: '2027-02-03T09:50:00Z'
+            leadProviderFirstName: Testprovider
+            noteForCustomer: Kitchen and living room cleaned; laundry folded.
+            createdAt: '2027-02-03T09:50:00Z'

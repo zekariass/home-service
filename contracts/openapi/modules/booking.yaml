@@ -129,6 +129,81 @@
 # Money is a MoneyAmount (decimal string with the currency's exponent). The backend calculates
 # every price; clients only display it. Prices in the examples are ILLUSTRATIVE (Design §5.2).
 # Every name, phone number and address in the examples is fake.
+#
+# ==================================================================================================
+# BUSINESS REQUESTS AND SPENDING APPROVALS (Plan P1.X0-C; Design §6.1 step 23, §6.10, §15.2). P1.X3
+# implements it, P1.X4 builds against the mock server; every operation is `x-implementation:
+# planned`. The index of P1.X0-C (module decision, dependencies, the LOCK ORDER and every open
+# question Q1 to Q21) is customer.yaml's section BUSINESS ACCOUNTS, GIFTS AND FAMILY UPDATES.
+# - A BUSINESS REQUEST is an ordinary request (this file's request lifecycle, unchanged) made by a
+#   REQUESTER of a business account for one of its ACTIVE sites (`createMyBusinessRequest`). Booking
+#   reads the account, the member and the site through customer's published API (booking ->
+#   customer) and COPIES the site's address values into the request, so the site is never referred
+#   to later. The request's `customerId` is the requester's account, so the requester follows it
+#   through the existing customer request operations (getMyRequest, updateMyRequest,
+#   submitMyRequest, withdrawMyRequest, getMyOffer, rejectOffer); the request also records the
+#   business account and the site (new columns, P1.X3). P1.X3 changes those operations for a
+#   business request: `updateMyRequest` refuses a new `serviceAddress` or a `recipient` (422
+#   `business_site_address`, Q20), and the implemented `acceptOffer` refuses its offer (409
+#   `booking-state-conflict`: accept it through `acceptMyBusinessOffer`, so the limit is never
+#   bypassed). Those are behaviours of implemented operations for records that cannot exist before
+#   P1.X3, so their descriptions change with P1.X3's code, not here (Follow-ups).
+# - ACCEPTANCE (`acceptMyBusinessOffer`). The requester accepts the SENT version as on
+#   `acceptOffer`. Within the requester's EFFECTIVE spending limit (the member's, else the account's
+#   default; customer.yaml BUSINESS ROLES, Q5), the offer is accepted at once: one agreement whose
+#   payer and recipient are the requester and whose `businessAccountId` is the account (Q18, Q19),
+#   and, on PER_INVOICE terms, its first invoice; on MONTHLY_CONSOLIDATED terms no first invoice
+#   (billing.yaml, the charges wait for the month's invoice) after billing's credit check
+#   (`billing.BusinessCredit.reserve`, 409 `business-credit-unavailable` when the credit limit would
+#   be passed or a consolidated invoice is OVERDUE, Q8). Over the limit, or with no limit at all, a
+#   SPENDING APPROVAL is created instead (202) and the offer version stays SENT.
+#   The amount compared is the version's `price.total` (Q5: for a recurring plan one occurrence,
+#   booking Q9), in the market's currency.
+# - SPENDING APPROVAL lifecycle (`BusinessSpendingApprovalStatus`, table
+#   `booking.spending-approval`; a PLACEHOLDER table for P1.X3, Q5). Each (state, event) pair has at
+#   most one row:
+#     (start) -> PENDING [customer: the requester, through `acceptMyBusinessOffer`]
+#     PENDING -approve-> APPROVED [customer: an APPROVER of the account; guards:
+#       approver-is-not-requester, approver-covers-site (its `siteIds`), offer-version-still-sent,
+#       account-active; side effect: accept-offer, IN THE SAME TRANSACTION, exactly as an acceptance
+#       within the limit, the approver recorded as the actor who accepted]
+#     PENDING -decline-> DECLINED [customer: an APPROVER, same first two guards; a reason code]
+#     PENDING -withdraw-> WITHDRAWN [customer: the requester]
+#     PENDING -lapse-> LAPSED [system: the version expired, was superseded or withdrawn; the request
+#       was withdrawn or declined; the account stopped being ACTIVE; the requester was removed]
+#   All but PENDING are final. At most one approval per offer version (unique), so a DECLINED or
+#   LAPSED approval is never asked again for that version: the requester rejects it or staff send a
+#   revision, whose acceptance asks again. Waiting never extends the version's `expiresAt` (Q5); an
+#   approval whose version expires LAPSES with it, by the version's own expiry timer (one
+#   transaction: the version, then its approval, LOCK ORDER steps 1 and 2). Approving a version that
+#   expired but whose timer has not run yet is 409 `booking-state-conflict` and lapses it.
+#   An approval that fails in its acceptance (the service location can no longer be agreed, the
+#   policies differ, billing refuses, credit unavailable) rolls back WHOLE: the approval stays
+#   PENDING, so the approver can retry or decline; nothing is shown as approved that was not.
+# - CONCURRENCY. An approval decision takes the request's row, then the approval's row (LOCK ORDER
+#   steps 1 and 2), then reads the account (step 3, FOR SHARE) and the approver's membership (step
+#   4, FOR SHARE), so a member removed or an account suspended at the same moment either commits
+#   first (and the approval is refused, 403 or 409) or waits for it. Two approvers deciding at once:
+#   one wins, the other gets 200 with the decided approval if it made the same decision, or 409
+#   `booking-state-conflict` otherwise. A requester accepting the same version twice gets the same
+#   result (200), so no Idempotency-Key is needed, as `acceptOffer`.
+# - WHO SEES WHAT (Q6). The requester sees their own business requests and approvals; APPROVERs and
+#   ACCOUNT_ADMINISTRATORs see all of the account's (an APPROVER limited to sites, only theirs);
+#   FINANCE alone sees none. Approvals name the members by name (customer's profile), never by
+#   customer ID or phone number. The approval's offer version is shown to whoever may decide or
+#   withdraw it, as the requester sees it (CustomerOfferVersion).
+# - MESSAGES. `BusinessSpendingApprovalRequested` (to the account's APPROVERs) and
+#   `BusinessSpendingApprovalStatusChanged` (to the requester) go through communications'
+#   REQUESTS_AND_OFFERS category; they carry IDs only.
+# - AUDIT. `booking.spending-approval.approved` and `.declined` (approval ID, offer ID and version,
+#   amount, decision; never the note).
+# - Staff (`listAdminBusinessSpendingApprovals`) need `booking.view-spending-approvals`; staff never
+#   decide an approval (it is the business's own control) and never accept for a business, as for any
+#   customer (Design §6.2).
+# Problems: 409 `booking-state-conflict`, `concurrent-change`, and
+# `urn:home-service:problem:business-credit-unavailable` (the account's billing terms cannot take
+# this acceptance on credit now: its credit limit would be passed, or a consolidated invoice is
+# OVERDUE; Q8); 422 InvalidInputProblem; 503 `booking-unavailable`.
 openapi: 3.1.1
 info:
   title: home-service booking module
@@ -1602,6 +1677,352 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/BookingConflict'
+  # --- Business requests and spending approvals (P1.X0-C; file header) ---
+  /api/v1/business-accounts/{businessAccountId}/requests:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    post:
+      operationId: createMyBusinessRequest
+      x-implementation: planned
+      tags: [booking]
+      summary: Start a request for one of the business's sites
+      description: >-
+        A REQUESTER of the account starts a DRAFT request for one of its ACTIVE sites (and of its
+        own `siteIds` if it has them): the site's address values are copied into the request, which
+        records the account and the site (file header, BUSINESS REQUESTS). The requester then
+        completes, submits and follows it through the customer request operations, as any of their
+        requests. 422: `unknown_site` at `/siteId` (not an ACTIVE site of the account, or not one of
+        the requester's), as for `createMyRequest` otherwise. 409 `booking-state-conflict` when the
+        account is not ACTIVE. 403 without the REQUESTER role. Carries an `Idempotency-Key`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BusinessRequestInput'
+            examples:
+              officeClean:
+                $ref: '#/components/examples/BusinessRequestInputExample'
+      responses:
+        '201':
+          description: The business request, a draft.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BusinessRequest'
+              examples:
+                draft:
+                  $ref: '#/components/examples/BusinessRequestDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+    get:
+      operationId: listMyBusinessRequests
+      x-implementation: planned
+      tags: [booking]
+      summary: The business account's requests
+      description: >-
+        The account's requests, newest first: for an APPROVER or ACCOUNT_ADMINISTRATOR every request
+        of the account (an APPROVER limited to sites, those sites'), for a REQUESTER only their own
+        (Q6); FINANCE alone gets 403. Each shows its site, who made it and the status of its spending
+        approval, if any. Optionally only some statuses or one site.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/RequestStatusFilter'
+        - $ref: '#/components/parameters/BusinessSiteFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the account's requests.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BusinessRequestPage'
+              examples:
+                page:
+                  $ref: '#/components/examples/BusinessRequestPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/business-accounts/{businessAccountId}/offers/{offerId}/acceptance:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/OfferId'
+    post:
+      operationId: acceptMyBusinessOffer
+      x-implementation: planned
+      tags: [booking]
+      summary: Accept a business offer, or ask for approval above the spending limit
+      description: >-
+        The requester of the business request accepts `offerVersion`, the SENT version, under the
+        same rules as `acceptOffer` (409 `booking-state-conflict` for a superseded, expired,
+        withdrawn or rejected version, and the other refusals listed there; 503
+        `booking-unavailable`). Within the requester's effective spending limit: 201 with outcome
+        ACCEPTED, the agreement, and the first invoice unless the account is on MONTHLY_CONSOLIDATED
+        terms; 409 `business-credit-unavailable` when billing's credit check refuses (Q8). Over the
+        limit, or with none set: 202 with outcome APPROVAL_PENDING and the new spending approval;
+        the version stays SENT and its `expiresAt` does not move (Q5). Repeating the call for the
+        same version answers 200 with the same outcome (the acceptance, or the approval in its
+        current status), so no Idempotency-Key is needed. Only the requester who made the request
+        (403 for another member); an offer of another account's request is 404; an account that is
+        not ACTIVE is 409 `booking-state-conflict`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfferVersionInput'
+            example:
+              offerVersion: 1
+      responses:
+        '201':
+          $ref: '#/components/responses/BusinessOfferAcceptanceOk'
+        '202':
+          $ref: '#/components/responses/BusinessOfferAcceptanceOk'
+        '200':
+          $ref: '#/components/responses/BusinessOfferAcceptanceOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BusinessAcceptanceConflict'
+        '503':
+          $ref: '#/components/responses/BookingUnavailable'
+  /api/v1/business-accounts/{businessAccountId}/spending-approvals:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    get:
+      operationId: listMyBusinessSpendingApprovals
+      x-implementation: planned
+      tags: [booking]
+      summary: The account's spending approvals
+      description: >-
+        For an APPROVER or ACCOUNT_ADMINISTRATOR every approval of the account (an APPROVER limited
+        to sites, those sites'), for a REQUESTER their own; PENDING first (soonest offer expiry
+        first), then the decided ones, newest first. Optionally only some statuses. FINANCE alone
+        gets 403.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/BusinessSpendingApprovalStatusFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessSpendingApprovalPageOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/business-accounts/{businessAccountId}/spending-approvals/{approvalId}:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/BusinessSpendingApprovalId'
+    get:
+      operationId: getMyBusinessSpendingApproval
+      x-implementation: planned
+      tags: [booking]
+      summary: A spending approval with the offer version it is for
+      description: >-
+        The approval and the offer version waiting for it, as the requester saw it (scope, schedule,
+        price breakdown, policies, expiry). For whoever may list it (above); otherwise 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessSpendingApprovalOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/business-accounts/{businessAccountId}/spending-approvals/{approvalId}/decision:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/BusinessSpendingApprovalId'
+    post:
+      operationId: decideMyBusinessSpendingApproval
+      x-implementation: planned
+      tags: [booking]
+      summary: Approve or decline a spending approval
+      description: >-
+        An APPROVER of the account (covering the request's site) who is not the requester (403
+        otherwise, Q5) approves or declines a PENDING approval, with its `lockVersion`. APPROVE
+        accepts the offer version in the same transaction (file header, SPENDING APPROVAL) and
+        answers the approval with the agreement it created; if the acceptance is refused the whole
+        decision rolls back and the approval stays PENDING (409 `booking-state-conflict`,
+        `business-credit-unavailable`; 503 `booking-unavailable`). DECLINE needs a reason code (422
+        `required` at `/declineReason`) and may carry a note the requester sees. The same decision
+        again answers 200; the other decision on a decided approval, or any decision on a WITHDRAWN
+        or LAPSED one, is 409 `booking-state-conflict`. In the AuditLog.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BusinessSpendingApprovalDecisionInput'
+            examples:
+              approve:
+                summary: Approve
+                value:
+                  lockVersion: 0
+                  decision: APPROVE
+              decline:
+                summary: Decline, over this month's budget
+                value:
+                  lockVersion: 0
+                  decision: DECLINE
+                  declineReason: OVER_BUDGET
+                  note: Please ask again next month.
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessSpendingApprovalOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BusinessAcceptanceConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '503':
+          $ref: '#/components/responses/BookingUnavailable'
+  /api/v1/business-accounts/{businessAccountId}/spending-approvals/{approvalId}/withdrawal:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/BusinessSpendingApprovalId'
+    post:
+      operationId: withdrawMyBusinessSpendingApproval
+      x-implementation: planned
+      tags: [booking]
+      summary: Withdraw a pending spending approval
+      description: >-
+        The requester withdraws their own PENDING approval (PENDING -withdraw-> WITHDRAWN); the offer
+        version stays SENT and can still be rejected, or accepted again (which asks again only if a
+        new version is sent: one approval per version). Withdrawing again answers 200; a decided or
+        lapsed approval is 409 `booking-state-conflict`. Another member is 403.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 0
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessSpendingApprovalOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BookingConflict'
+  /api/v1/admin/business-accounts/{businessAccountId}/spending-approvals:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    get:
+      operationId: listAdminBusinessSpendingApprovals
+      x-implementation: planned
+      tags: [booking]
+      summary: A business account's spending approvals (staff)
+      description: >-
+        Every spending approval of the account, as `listMyBusinessSpendingApprovals` orders them, for
+        support. Read only: staff never decide a business's approval. Needs
+        `booking.view-spending-approvals`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/BusinessSpendingApprovalStatusFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessSpendingApprovalPageOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
 components:
   parameters:
     RequestId:
@@ -1665,6 +2086,33 @@ components:
       in: query
       required: false
       description: Only this customer's requests (the payer).
+      schema:
+        type: string
+        format: uuid
+    BusinessSpendingApprovalId:
+      name: approvalId
+      in: path
+      required: true
+      description: The spending approval's ID (booking's record, not identity's approval queue).
+      schema:
+        type: string
+        format: uuid
+    BusinessSpendingApprovalStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only approvals in one of these statuses.
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/BusinessSpendingApprovalStatus'
+    BusinessSiteFilter:
+      name: siteId
+      in: query
+      required: false
+      description: Only the requests for this site of the account.
       schema:
         type: string
         format: uuid
@@ -3160,6 +3608,279 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/InputError'
+    # --- Business requests and spending approvals (P1.X0-C) ---
+    BusinessRequestInput:
+      type: object
+      description: >-
+        A business request's details, as RequestInput but with the site instead of an address and
+        no recipient (Q20). Only `siteId` and `serviceCode` are needed for a draft.
+      required: [siteId, serviceCode]
+      additionalProperties: false
+      properties:
+        siteId:
+          type: string
+          format: uuid
+          description: An ACTIVE site of the account (and of the requester's `siteIds`, if set).
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        model:
+          $ref: './catalogue.yaml#/components/schemas/ServiceModel'
+        form:
+          $ref: '#/components/schemas/FormAnswersInput'
+        preferredSchedule:
+          $ref: '#/components/schemas/Schedule'
+        customerNotes:
+          type: string
+          maxLength: 1000
+          description: Anything else the business wants operations to know. A NUL character is refused (422).
+    BusinessMemberRef:
+      type: object
+      description: A member of the account by name (customer's profile), never by customer ID or phone number (Q6).
+      required: [memberId]
+      additionalProperties: false
+      properties:
+        memberId:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+          maxLength: 100
+        lastName:
+          type: string
+          maxLength: 100
+    BusinessRequest:
+      type: object
+      description: >-
+        A business request: the request as its requester sees it, with the account, the site and
+        who made it. The site's address values are the request's `serviceAddress`, copied when it
+        was made.
+      required: [businessAccountId, siteId, requestedBy, request]
+      additionalProperties: false
+      properties:
+        businessAccountId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        requestedBy:
+          $ref: '#/components/schemas/BusinessMemberRef'
+        request:
+          $ref: '#/components/schemas/CustomerRequest'
+    BusinessRequestSummary:
+      type: object
+      required: [businessAccountId, siteId, requestedBy, request]
+      additionalProperties: false
+      properties:
+        businessAccountId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        siteName:
+          type: string
+          maxLength: 100
+          description: The site's name now (customer's), for the list.
+        requestedBy:
+          $ref: '#/components/schemas/BusinessMemberRef'
+        request:
+          $ref: '#/components/schemas/CustomerRequestSummary'
+        spendingApproval:
+          type: object
+          description: The approval of the request's current offer version, if one was asked.
+          required: [id, status]
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              format: uuid
+            status:
+              $ref: '#/components/schemas/BusinessSpendingApprovalStatus'
+    BusinessRequestPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BusinessRequestSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    BusinessSpendingApprovalStatus:
+      type: string
+      description: A spending approval's lifecycle (file header, SPENDING APPROVAL; Q5).
+      enum: [PENDING, APPROVED, DECLINED, WITHDRAWN, LAPSED]
+    BusinessSpendingApprovalDeclineReason:
+      type: string
+      description: Why an approver declined; the requester sees it.
+      enum: [OVER_BUDGET, NOT_NEEDED, WRONG_SITE, WRONG_SCOPE, OTHER]
+    BusinessSpendingApprovalLapseReason:
+      type: string
+      enum: [OFFER_EXPIRED, OFFER_SUPERSEDED, OFFER_WITHDRAWN, REQUEST_CLOSED, ACCOUNT_NOT_ACTIVE, REQUESTER_REMOVED]
+    BusinessSpendingApprovalSummary:
+      type: object
+      description: >-
+        A spending approval: which offer version waits for it, for how much, against which limit,
+        who asked and, once decided, who decided and how. `limitAtRequest` is the requester's
+        effective limit when they asked (absent when none was set, Q5). `agreementId` once APPROVED.
+      required: [id, businessAccountId, siteId, requestId, requestReference, offerId, offerVersion, amount, requestedBy, requestedAt, offerExpiresAt, status, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        businessAccountId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        requestReference:
+          $ref: '#/components/schemas/Reference'
+        offerId:
+          type: string
+          format: uuid
+        offerVersion:
+          type: integer
+          minimum: 1
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+          description: The offer version's `price.total`, the amount compared with the limit (Q5).
+        limitAtRequest:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        requestedBy:
+          $ref: '#/components/schemas/BusinessMemberRef'
+        requestedAt:
+          type: string
+          format: date-time
+        offerExpiresAt:
+          type: string
+          format: date-time
+          description: The version's `expiresAt`; the approval lapses with it.
+        status:
+          $ref: '#/components/schemas/BusinessSpendingApprovalStatus'
+        decidedBy:
+          $ref: '#/components/schemas/BusinessMemberRef'
+        decidedAt:
+          type: string
+          format: date-time
+          description: When it was approved, declined, withdrawn or lapsed.
+        declineReason:
+          $ref: '#/components/schemas/BusinessSpendingApprovalDeclineReason'
+        declineNote:
+          type: string
+          maxLength: 500
+          description: The approver's note to the requester, if any.
+        lapseReason:
+          $ref: '#/components/schemas/BusinessSpendingApprovalLapseReason'
+        agreementId:
+          type: string
+          format: uuid
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    BusinessSpendingApproval:
+      type: object
+      description: A spending approval with the offer version it is for, as the requester saw it.
+      required: [approval, offer]
+      additionalProperties: false
+      properties:
+        approval:
+          $ref: '#/components/schemas/BusinessSpendingApprovalSummary'
+        offer:
+          $ref: '#/components/schemas/CustomerOfferVersion'
+    BusinessSpendingApprovalPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BusinessSpendingApprovalSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    BusinessSpendingApprovalDecisionInput:
+      type: object
+      required: [lockVersion, decision]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        decision:
+          type: string
+          enum: [APPROVE, DECLINE]
+        declineReason:
+          $ref: '#/components/schemas/BusinessSpendingApprovalDeclineReason'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: For a decline, a note the requester sees. Business-internal; keep personal data out of it.
+    BusinessOfferAccepted:
+      type: object
+      description: >-
+        The version was accepted: the agreement and, on PER_INVOICE terms, its first invoice to pay
+        (FINANCE pays it, Q19). On MONTHLY_CONSOLIDATED terms there is no first invoice: the charges
+        go on the month's consolidated invoice (billing.yaml), and `paymentDueBy` is absent.
+      required: [outcome, offerId, offerVersion, acceptedAt, agreement]
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum: [ACCEPTED]
+        offerId:
+          type: string
+          format: uuid
+        offerVersion:
+          type: integer
+          minimum: 1
+        acceptedAt:
+          type: string
+          format: date-time
+        agreement:
+          $ref: '#/components/schemas/AcceptedAgreement'
+        invoice:
+          $ref: '#/components/schemas/FirstInvoice'
+        paymentDueBy:
+          type: string
+          format: date-time
+          description: As OfferAcceptance's, when there is a first invoice.
+        spendingApprovalId:
+          type: string
+          format: uuid
+          description: The approval that accepted it, when an approver did.
+    BusinessOfferApprovalPending:
+      type: object
+      description: The version is over the requester's limit and waits for an approver (Q5).
+      required: [outcome, spendingApproval]
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum: [APPROVAL_PENDING]
+        spendingApproval:
+          $ref: '#/components/schemas/BusinessSpendingApprovalSummary'
+    BusinessOfferAcceptanceResult:
+      description: The outcome of a business acceptance.
+      oneOf:
+        - $ref: '#/components/schemas/BusinessOfferAccepted'
+        - $ref: '#/components/schemas/BusinessOfferApprovalPending'
+      discriminator:
+        propertyName: outcome
+        mapping:
+          ACCEPTED: '#/components/schemas/BusinessOfferAccepted'
+          APPROVAL_PENDING: '#/components/schemas/BusinessOfferApprovalPending'
   responses:
     BookingConflict:
       description: >-
@@ -3235,6 +3956,74 @@ components:
                 code: required
               - pointer: /serviceAddress/values/location
                 code: outside_coverage
+    # --- Business requests and spending approvals (P1.X0-C) ---
+    BusinessOfferAcceptanceOk:
+      description: >-
+        201: accepted now (outcome ACCEPTED). 202: waiting for an approver (outcome
+        APPROVAL_PENDING). 200: the same call was already answered; the same outcome as then, the
+        approval in its current status.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessOfferAcceptanceResult'
+          examples:
+            accepted:
+              $ref: '#/components/examples/BusinessOfferAcceptedExample'
+            approvalPending:
+              $ref: '#/components/examples/BusinessOfferApprovalPendingExample'
+    BusinessAcceptanceConflict:
+      description: >-
+        409, as the BookingConflict response, or
+        `urn:home-service:problem:business-credit-unavailable`: the account's billing terms cannot
+        take this acceptance on credit now (its credit limit would be passed, or a consolidated
+        invoice is OVERDUE; Q8). Nothing was accepted; FINANCE settles the open invoices first.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/StateConflictProblem'
+            concurrentChange:
+              $ref: '#/components/examples/ConcurrentChangeProblem'
+            creditUnavailable:
+              $ref: '#/components/examples/BusinessCreditUnavailableProblem'
+    BusinessSpendingApprovalPageOk:
+      description: A page of spending approvals.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessSpendingApprovalPage'
+          examples:
+            pending:
+              $ref: '#/components/examples/BusinessSpendingApprovalPageExample'
+    BusinessSpendingApprovalOk:
+      description: The spending approval with its offer version.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessSpendingApproval'
+          examples:
+            approved:
+              $ref: '#/components/examples/BusinessSpendingApprovalApproved'
   examples:
     StateConflictProblem:
       summary: The record's state does not allow this; retrying does not help
@@ -4344,3 +5133,233 @@ components:
             currency: ETB
           dueAt: '2027-01-06T08:30:00Z'
         paymentDueBy: '2027-01-06T08:30:00Z'
+    # --- Business requests and spending approvals (P1.X0-C). Fake data; ILLUSTRATIVE amounts in XTS. ---
+    BusinessCreditUnavailableProblem:
+      summary: The account's credit cannot take this acceptance
+      value:
+        type: urn:home-service:problem:business-credit-unavailable
+        title: Business credit unavailable
+        status: 409
+        detail: This account cannot take more on credit now. Ask your finance team to settle its invoices.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    BusinessRequestInputExample:
+      summary: An office cleaning at a site (fake)
+      value:
+        siteId: 0196a000-0000-7000-8000-0000000000d1
+        serviceCode: office-cleaning
+        model: ONE_TIME_VISIT
+        preferredSchedule:
+          type: ONE_TIME
+          date: '2027-03-06'
+          startTime: '07:00'
+          durationMinutes: 180
+    BusinessRequestDraft:
+      summary: A business request, a draft with the site's address copied (fake)
+      value:
+        businessAccountId: 0196a000-0000-7000-8000-0000000000b1
+        siteId: 0196a000-0000-7000-8000-0000000000d1
+        requestedBy:
+          memberId: 0196a000-0000-7000-8000-0000000000c2
+          firstName: Testa
+          lastName: Example
+        request:
+          id: 0196a000-0000-7000-8000-000000000101
+          reference: RQ-6B3D-8F2H
+          status: DRAFT
+          serviceCode: office-cleaning
+          model: ONE_TIME_VISIT
+          serviceAddress:
+            values:
+              location: '0.0010,0.0020'
+              city: 0196a000-0000-7000-8000-0000000000f1
+              street: Example Street 1
+          preferredSchedule:
+            type: ONE_TIME
+            date: '2027-03-06'
+            startTime: '07:00'
+            durationMinutes: 180
+          source: SELF_SERVICE
+          createdAt: '2027-03-01T07:00:00Z'
+          updatedAt: '2027-03-01T07:00:00Z'
+          lockVersion: 0
+    BusinessRequestPageExample:
+      summary: One offered request waiting for approval
+      value:
+        items:
+          - businessAccountId: 0196a000-0000-7000-8000-0000000000b1
+            siteId: 0196a000-0000-7000-8000-0000000000d1
+            siteName: Example office
+            requestedBy:
+              memberId: 0196a000-0000-7000-8000-0000000000c2
+              firstName: Testa
+              lastName: Example
+            request:
+              id: 0196a000-0000-7000-8000-000000000101
+              reference: RQ-6B3D-8F2H
+              status: OFFERED
+              serviceCode: office-cleaning
+              model: ONE_TIME_VISIT
+              source: SELF_SERVICE
+              createdAt: '2027-03-01T07:00:00Z'
+              submittedAt: '2027-03-01T07:10:00Z'
+              currentOfferId: 0196a000-0000-7000-8000-000000000201
+            spendingApproval:
+              id: 0196a000-0000-7000-8000-000000000401
+              status: PENDING
+    BusinessOfferAcceptedExample:
+      summary: Accepted within the limit on PER_INVOICE terms (illustrative price)
+      value:
+        outcome: ACCEPTED
+        offerId: 0196a000-0000-7000-8000-000000000201
+        offerVersion: 1
+        acceptedAt: '2027-03-02T09:00:00Z'
+        agreement:
+          id: 0196a000-0000-7000-8000-000000000501
+          reference: AG-2C7E-9G4J
+          kind: ONE_TIME_ORDER
+          status: AWAITING_PAYMENT
+        invoice:
+          id: 0196a000-0000-7000-8000-000000000601
+          status: ISSUED
+          number: TEST-INV-000101
+          total:
+            amount: '1200.00'
+            currency: XTS
+          balance:
+            amount: '1200.00'
+            currency: XTS
+          dueAt: '2027-03-03T09:00:00Z'
+        paymentDueBy: '2027-03-03T09:00:00Z'
+    BusinessOfferApprovalPendingExample:
+      summary: Over the requester's limit, waiting for an approver (illustrative amounts)
+      value:
+        outcome: APPROVAL_PENDING
+        spendingApproval:
+          id: 0196a000-0000-7000-8000-000000000401
+          businessAccountId: 0196a000-0000-7000-8000-0000000000b1
+          siteId: 0196a000-0000-7000-8000-0000000000d1
+          requestId: 0196a000-0000-7000-8000-000000000101
+          requestReference: RQ-6B3D-8F2H
+          offerId: 0196a000-0000-7000-8000-000000000201
+          offerVersion: 1
+          serviceCode: office-cleaning
+          amount:
+            amount: '1800.00'
+            currency: XTS
+          limitAtRequest:
+            amount: '1500.00'
+            currency: XTS
+          requestedBy:
+            memberId: 0196a000-0000-7000-8000-0000000000c2
+            firstName: Testa
+            lastName: Example
+          requestedAt: '2027-03-02T09:00:00Z'
+          offerExpiresAt: '2027-03-03T09:00:00Z'
+          status: PENDING
+          lockVersion: 0
+    BusinessSpendingApprovalPageExample:
+      summary: One pending approval (illustrative amounts)
+      value:
+        items:
+          - id: 0196a000-0000-7000-8000-000000000401
+            businessAccountId: 0196a000-0000-7000-8000-0000000000b1
+            siteId: 0196a000-0000-7000-8000-0000000000d1
+            requestId: 0196a000-0000-7000-8000-000000000101
+            requestReference: RQ-6B3D-8F2H
+            offerId: 0196a000-0000-7000-8000-000000000201
+            offerVersion: 1
+            serviceCode: office-cleaning
+            amount:
+              amount: '1800.00'
+              currency: XTS
+            limitAtRequest:
+              amount: '1500.00'
+              currency: XTS
+            requestedBy:
+              memberId: 0196a000-0000-7000-8000-0000000000c2
+              firstName: Testa
+              lastName: Example
+            requestedAt: '2027-03-02T09:00:00Z'
+            offerExpiresAt: '2027-03-03T09:00:00Z'
+            status: PENDING
+            lockVersion: 0
+    BusinessSpendingApprovalApproved:
+      summary: Approved by another member; the offer version is accepted (illustrative price)
+      value:
+        approval:
+          id: 0196a000-0000-7000-8000-000000000401
+          businessAccountId: 0196a000-0000-7000-8000-0000000000b1
+          siteId: 0196a000-0000-7000-8000-0000000000d1
+          requestId: 0196a000-0000-7000-8000-000000000101
+          requestReference: RQ-6B3D-8F2H
+          offerId: 0196a000-0000-7000-8000-000000000201
+          offerVersion: 1
+          serviceCode: office-cleaning
+          amount:
+            amount: '1800.00'
+            currency: XTS
+          limitAtRequest:
+            amount: '1500.00'
+            currency: XTS
+          requestedBy:
+            memberId: 0196a000-0000-7000-8000-0000000000c2
+            firstName: Testa
+            lastName: Example
+          requestedAt: '2027-03-02T09:00:00Z'
+          offerExpiresAt: '2027-03-03T09:00:00Z'
+          status: APPROVED
+          decidedBy:
+            memberId: 0196a000-0000-7000-8000-0000000000c1
+            firstName: Sample
+            lastName: Person
+          decidedAt: '2027-03-02T11:00:00Z'
+          agreementId: 0196a000-0000-7000-8000-000000000501
+          lockVersion: 1
+        offer:
+          version: 1
+          status: ACCEPTED
+          agreementKind: ONE_TIME_ORDER
+          serviceCode: office-cleaning
+          variantCode: standard
+          schedule:
+            type: ONE_TIME
+            date: '2027-03-06'
+            startTime: '07:00'
+            durationMinutes: 180
+          timeZone: Etc/UTC
+          form:
+            formVersion: 1
+            formVersionId: 0196a000-0000-7000-8000-000000000701
+            answers:
+              rooms: 6
+          price:
+            snapshotId: 0196a000-0000-7000-8000-000000000301
+            total:
+              amount: '1800.00'
+              currency: XTS
+            lines:
+              - rule: base
+                type: BASE
+                labels:
+                  - language: en
+                    name: Office clean (illustrative price)
+                amount:
+                  amount: '1800.00'
+                  currency: XTS
+                informational: false
+            priceBook:
+              key: office-cleaning
+              version: 1
+            conditions: []
+            pricedAt: '2027-03-02T08:00:00Z'
+          inclusions: []
+          exclusions: []
+          policies:
+            - kind: CANCELLATION
+              key: office-cleaning
+              version: 1
+          providerArrangement:
+            kind: TO_BE_ASSIGNED
+          sentAt: '2027-03-02T08:30:00Z'
+          expiresAt: '2027-03-03T09:00:00Z'
+          decidedAt: '2027-03-02T11:00:00Z'

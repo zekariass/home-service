@@ -274,6 +274,406 @@
 # Personal data: names, phone numbers, emails, labels and address values are never logged, never
 # put in an event, an audit detail or an error message. Every name, number and address in the
 # examples is fake.
+#
+# ==================================================================================================
+# BUSINESS ACCOUNTS, GIFTS AND FAMILY UPDATES (Plan P1.X0-C; Design §2.1, §4.3, §6.1 steps 22 and
+# 23, §6.9, §6.10, §9.1, §9.2, §10.5, §10.10, §10.11, §11, §12.2, §13.1, §15.2, §15.5, §15.7, §15.8,
+# §15.10, §19 items 6 and 7). P1.X1 (payer and recipient, recipient notifications, family updates)
+# and P1.X3 (business accounts) implement it; P1.X4 (website, customer app, Admin) builds against
+# the mock server. Every operation is `x-implementation: planned`. Money, identity and roles, and
+# personal data: this pull request carries the `critical` label.
+# THIS SECTION IS THE INDEX of P1.X0-C: the module decision, the lock order and every open question
+# (Q1 to Q21) are here; the other files have a section of their own for their part:
+#   booking.yaml     BUSINESS REQUESTS AND SPENDING APPROVALS (P1.X0-C)
+#   billing.yaml     BUSINESS INVOICING, CONSOLIDATED INVOICES AND BANK TRANSFERS (P1.X0-C)
+#   scheduling.yaml  RECIPIENTS AND FAMILY UPDATES ON AN AGREEMENT (P1.X0-C)
+#   fulfilment.yaml  FAMILY UPDATES (P1.X0-C)
+#
+# WHAT THE DESIGN SETTLES (and this contract only follows):
+# - An agreement holds its parties: payer, recipient and business account (§4.3). Main's agreement
+#   already has `payer_customer_id`, `recipient_customer_id` and a nullable `business_account_id`.
+# - "Book for someone else": the recipient's name, phone and address, with notifications to both
+#   payer and recipient (§6.1 step 22). The recipient gets visit notifications by SMS or WhatsApp
+#   WITHOUT NEEDING AN ACCOUNT; the payer gets status updates and receipts (§6.9). So the agreement
+#   records the recipient as a CONTACT when they have no account; no account is created for them.
+#   This settles booking's Q14 (P1.A0-C) as far as the design goes (scheduling.yaml, RECIPIENTS).
+# - Elderly-assistance packages can be bought this way with a "family updates" option: a visit
+#   summary sent to the payer after each visit (§6.9).
+# - Business accounts: several sites, several users with roles (requester, approver, finance),
+#   spending approvals, a consolidated monthly invoice, VAT invoices with the business's tax
+#   registration number, and payment by bank transfer against an invoice where configured (§6.10).
+#   One bank transfer may pay several invoices, so a payment is allocated across invoices (§10.11).
+# - Business accounts are the CUSTOMER module's (§15.2: "Customer: profiles, addresses, household
+#   preferences, preferred and blocked providers, business accounts"). Admin has a "Business
+#   accounts" screen (§9.1).
+# - Manual changes to payment status are maker-checker actions (§9.2); recording a bank transfer
+#   that marks invoices paid is one.
+# - Customer sign-in is phone OTP; a compromised customer account must never be one step from Admin
+#   (§15.10). Personal data is minimised and access to it limited (§12.2, §13.1).
+# - Diaspora payments (international methods, indicative conversion) are P1.X2 with decision D14,
+#   not this contract.
+#
+# MODULE OWNERSHIP (the decision of P1.X0-C, with its reasons):
+#   customer    the business account, its tax registration, sites, members with their roles and
+#               spending limits, and invitations (this file). Design §15.2 names customer, and a
+#               business user IS a customer account (phone OTP), so membership is a fact about
+#               customers.
+#   booking     business requests and SPENDING APPROVALS (booking.yaml). Approval gates the
+#               ACCEPTANCE of an offer, which is booking's (§15.2: "acceptance"), and approving
+#               accepts the offer in the same transaction, so the agreement is created exactly when
+#               the approver approves, never by an asynchronous hand-over that could fail after an
+#               approval was shown as given.
+#   billing     business billing terms, consolidated invoices, unbilled charges and bank transfers
+#               (billing.yaml): invoices, payments and their allocation are billing's (§15.2).
+#   scheduling  the agreement's recipient contact and its family-updates setting (scheduling.yaml):
+#               the parties are on the agreement (§4.3), and agreements are scheduling's.
+#   fulfilment  the family-update records, one per finished visit (fulfilment.yaml): what happened
+#               on the visit is fulfilment's.
+#   communications  sends to the recipient contact and the payer; no HTTP surface here.
+# NOT in identity: business roles are NOT identity permissions. Identity's roles and permissions
+# are STAFF permissions limited to a market (Design §9.2, `MarketPermissions`); putting a
+# business's internal roles there would mix customer and staff authorisation, and a customer
+# account must stay far from Admin (§15.10). The modules that need a business role ask customer's
+# published API for it.
+#
+# MODULE DEPENDENCIES (Spring Modulith's `ModularityTests` rejects any cycle). New edges only:
+#   booking -> customer     memberships, roles and spending limits; a site's address (copied into
+#                           the request, as a saved address is); the account's status
+#   billing -> customer     the account's status, legal name and tax registration number
+#                           (snapshotted on each invoice); FINANCE membership of the caller
+#   communications -> scheduling  the recipient contact's number and language, for messages to a
+#                           recipient without an account (main's `RecipientDirectory` adapter;
+#                           `RecipientType` gains CONTACT, Follow-ups)
+#   fulfilment -> scheduling (exists)  the agreement's family-updates setting and whether it has a
+#                           recipient contact
+#   booking -> billing (exists)  the credit check of a business on monthly terms, at acceptance
+# The customer module still calls NONE of booking, billing, fulfilment or communications, and
+# scheduling still calls none of customer, booking, billing or communications, so no cycle forms.
+# Proposed published types: `customer.BusinessAccounts` (account, status, tax details),
+# `customer.BusinessMemberships` (`requireRole(accountId, customerId, role)`,
+# `spendingLimitOf(...)`, `lockForAcceptance(...)`), `customer.BusinessSites` (`get(accountId,
+# siteId)`); `billing.BusinessCredit` (`reserve(accountId, amount, agreementId)`);
+# `scheduling.AgreementRecipients` (`contactOf(agreementId)`, `familyUpdatesOf(agreementId)`).
+#
+# WORDS.
+#   PAYER              the customer account who accepted the offer and pays its invoices
+#                      (`payerCustomerId`).
+#   RECIPIENT          who receives the service at home. Either the payer (the default), another
+#                      customer ACCOUNT of the market, or a CONTACT: a name and phone number with no
+#                      account (scheduling.yaml).
+#   FAMILY UPDATE      the summary of one finished visit, sent to the payer of an agreement that has
+#                      the option on (fulfilment.yaml).
+#   BUSINESS ACCOUNT   a business (an office, a guesthouse, a short-let host) as a customer of one
+#                      market, with a legal name, a tax registration number and a reference
+#                      (`BA-XXXX-XXXX`).
+#   SITE               a place of the business where services are delivered, with an address in the
+#                      market's address schema (as a saved address).
+#   MEMBER             a customer account that belongs to a business account, with one or more
+#                      ROLES: REQUESTER, APPROVER, FINANCE (the design's) and ACCOUNT_ADMINISTRATOR
+#                      (this contract's placeholder, Q2). A customer may be a member of several
+#                      business accounts and still book for themselves.
+#   SPENDING LIMIT     the amount up to which a requester may accept an offer without an approver
+#                      (on the member, or the account's default).
+#   SPENDING APPROVAL  booking's record that an offer version over the requester's limit waits for an
+#                      approver (booking.yaml).
+#   BILLING TERMS      how billing invoices the account: PER_INVOICE (each agreement's invoices, paid
+#                      at checkout as any customer's) or MONTHLY_CONSOLIDATED (one invoice per month,
+#                      on credit up to a limit, payable by checkout or bank transfer) (billing.yaml).
+#
+# AUDIENCES AND PATHS.
+# - `/api/v1/customer/business-accounts` and `/api/v1/customer/business-invitations`: the signed-in
+#   CUSTOMER's own memberships and the invitations sent to their verified phone number, as the rest
+#   of `/api/v1/customer/...` (file header, "Audience and paths").
+# - `/api/v1/business-accounts/{businessAccountId}/...`: a MEMBER acting in a business account. A
+#   customer who is not an ACTIVE member of the account gets 404 for every path under it, the same
+#   as for an account that does not exist, so an ID never tells whether it exists; a member without
+#   the role an operation names gets the generic 403. Operation IDs carry `My` (the caller acts as
+#   themselves, in the account). Customers only; staff and provider tokens are 403. The account is
+#   in the market of the caller's token (an X-Market naming another market is 403).
+# - `/api/v1/markets/{code}/business-account-settings`: PUBLIC, what a market offers businesses.
+# - `/api/v1/admin/business-accounts/...`: STAFF in Admin, Admin* schemas, in the market named by
+#   `X-Market` (required: 400 without it), with the permissions each operation names (403 without
+#   them; a manage permission never implies a view permission).
+#   OPEN-QUESTION (P1.X0-C, Q1): which staff roles hold these permissions is open (Design §9.2 is
+#   illustrative). Proposed codes:
+#     customer.view-business-accounts     accounts, their members (masked phone), sites, invitations
+#     customer.manage-business-accounts   create, edit, suspend, reactivate and close an account;
+#                                         invite and remove members on the business's behalf
+#     customer.verify-business-accounts   verify or reject an account's legal name and tax number
+#     booking.view-spending-approvals     an account's spending approvals
+#     billing.view-business-billing       an account's billing terms, invoices and unbilled charges
+#     billing.manage-business-billing-terms   propose billing terms (maker)
+#     billing.approve-business-billing-terms  approve or reject them (checker, never the maker)
+#     billing.view-bank-transfers         recorded bank transfers
+#     billing.record-bank-transfers       record a received transfer and its allocations (maker)
+#     billing.approve-bank-transfers      approve or reject a recorded transfer (checker)
+#     scheduling.view-recipient-contacts  an agreement's recipient contact in full (every read
+#                                         recorded in the AuditLog as an access)
+#     scheduling.manage-recipient-contacts  stop or resume messages to a recipient on their request
+#
+# BUSINESS ROLES (Design §6.10; Q2, Q5, Q6). What each role may do, in its account only:
+#   REQUESTER       create requests at the account's sites (its `siteIds` if set), follow them
+#                   through the existing request operations (it is the request's customer), accept
+#                   an offer up to its spending limit, ask for approval above it, withdraw its own
+#                   pending approval
+#   APPROVER        see every request and spending approval of the account (its sites if
+#                   `siteIds` is set), approve or decline approvals asked by OTHER members
+#   FINANCE         the account's invoices, billing terms and receipts; pay its invoices at checkout
+#   ACCOUNT_ADMINISTRATOR (placeholder, Q2)  the account's profile and default spending limit,
+#                   sites, members and their roles, limits and sites, invitations; reads the billing
+#                   terms. The member who applies for an account gets every role.
+# A member holds at least one role. A member who is both REQUESTER and APPROVER is still bound by
+# their own spending limit: holding APPROVER never lifts it, and nobody approves their own request
+# (Q5). The last ACCOUNT_ADMINISTRATOR cannot be removed or lose the role (422
+# `last_administrator`), so an account is never left without one; staff can still invite one.
+#
+# BUSINESS ACCOUNT LIFECYCLE (`BusinessAccountStatus`, table `customer.business-account`; a
+# PLACEHOLDER table for P1.X3, Q3, Q11). Each (state, event) pair has at most one row.
+#   (start) -> PENDING_VERIFICATION [customer: `createMyBusinessAccount`; staff:
+#     `createAdminBusinessAccount`]
+#   PENDING_VERIFICATION -verify-> ACTIVE [staff with verify-business-accounts; guards:
+#     tax-number-matches-market-format, legal-name-present]
+#   PENDING_VERIFICATION -reject-> REJECTED [staff, with a reason code; final]
+#   ACTIVE -suspend-> SUSPENDED [staff, with a reason code]
+#   SUSPENDED -reactivate-> ACTIVE [staff]
+#   PENDING_VERIFICATION, ACTIVE or SUSPENDED -close-> CLOSED [staff; final. No guard on open
+#     agreements or balances: customer never calls billing or scheduling, so staff check them in
+#     Admin before closing, and booking and billing refuse new work for a CLOSED account (Q11)]
+# While PENDING_VERIFICATION, members may set up sites, members and invitations, but no request,
+# acceptance or invoice is made for the account (booking and billing: 409). While SUSPENDED, no new
+# request or acceptance, and pending approvals LAPSE; agreements already made continue and are
+# invoiced (Q11). Every transition writes StatusHistory; staff transitions are in the AuditLog.
+# Membership (`BusinessMemberStatus`): (start) -> ACTIVE [system: an accepted invitation, or the
+# applicant]; ACTIVE -remove-> REMOVED [ACCOUNT_ADMINISTRATOR, the member themselves (leaving), or
+# staff; final]. A removed member's pending approvals lapse (booking listens to
+# `BusinessMembershipChanged`); requests and agreements they made stay the account's.
+# Invitation (`BusinessInvitationStatus`): (start) -> PENDING [ACCOUNT_ADMINISTRATOR, staff];
+# PENDING -accept-> ACCEPTED [the invitee: a signed-in customer whose verified phone number is the
+# invited one; side effect: the membership]; PENDING -decline-> DECLINED [the invitee]; PENDING
+# -revoke-> REVOKED [ACCOUNT_ADMINISTRATOR, staff]; PENDING -expire-> EXPIRED [system timer,
+# `businessInvitationLifetimeHours`]. All but PENDING are final.
+#
+# TAX REGISTRATION (Design §6.10, §10.5, §13.1; Q3, Q4). The account's legal name and tax
+# registration number are what its invoices show (billing snapshots them when it issues each
+# invoice, so a later change never alters an issued invoice). The FORMAT is market configuration
+# (`businessAccounts.taxRegistration`: its label in each language, a pattern and a maximum length),
+# never a literal in code or this contract; `getMarketBusinessAccountSettings` publishes it. The
+# number is checked against the pattern (422 `invalid_format`) and verified by staff against the
+# business's documents; no automated check against a tax authority exists (none is in the design).
+# After verification only staff change the legal name or the number (`updateAdminBusinessAccount`,
+# in the AuditLog): a member asks support. Unique per market among accounts that are not REJECTED or
+# CLOSED (422 `tax_number_in_use`, which says nothing about the other account).
+#
+# SITES (Design §6.10; Q7). A site has a name and one value per field of the market's address
+# schema (AddressValues, as a saved address, with the same validation and `coverage`). A business
+# request names a site; booking COPIES the site's values into the request, so editing or archiving
+# a site never changes a request, an offer or an agreement's snapshot (as SAVED ADDRESSES AND
+# SNAPSHOTS above). An ARCHIVED site takes no new request; its agreements continue. No contact
+# person or phone number is stored for a site (Q7: data minimisation).
+#
+# INVITATIONS AND THE INVITEE'S PHONE NUMBER (Q12, Q13). An ACCOUNT_ADMINISTRATOR (or staff) invites
+# a person by phone number, with the roles, spending limit and sites they will have. The number is
+# kept only as a keyed HMAC (under a server-side secret, never a plain hash) for matching, plus its
+# last two digits for display; never in plain text, never in an event, a log or an audit detail. The
+# invitee sees it in `listMyReceivedBusinessInvitations` when they sign in with that verified number
+# (identity's), and accepts or declines. No SMS is sent by this contract (Q13): the inviter tells
+# the invitee. An invitation names the account's trading name and the inviter's first name only.
+#
+# WHO SEES WHAT INSIDE A BUSINESS (Q6, PLACEHOLDER). Members see each other's names (the customer
+# profile's first and last name) and roles; only ACCOUNT_ADMINISTRATORs see a member's phone number,
+# masked to its last two digits; nobody sees another member's personal requests, agreements,
+# invoices or saved addresses: business membership never widens what a customer sees of another
+# customer outside the account.
+#
+# LOCK ORDER (P1.X0-C, across booking, customer, scheduling and billing; as PR #86's and #98's: a
+# path may skip a step but never go back):
+#   1. booking: the request's row (acceptance's lock on main), then the offer's row
+#   2. booking: the spending-approval row
+#   3. customer: the business account's row (FOR SHARE when booking or billing read it inside their
+#      transaction; FOR UPDATE by customer's own changes to the account: verify, suspend, close,
+#      default limit)
+#   4. customer: membership rows in ID order (FOR SHARE by booking's acceptance and approval; FOR
+#      UPDATE by member changes), then invitation rows
+#   5. scheduling: the agreement's row (created at acceptance; FOR UPDATE for a recipient change or
+#      a family-updates change), then its recipient row (`agreement_recipients`)
+#   6. billing: the business's billing-account row (its terms and credit; FOR UPDATE by the credit
+#      check at acceptance, by charge creation, by the consolidated invoice run and by a terms
+#      decision)
+#   7. billing: unbilled-charge rows, in ID order
+#   8. billing: the bank-transfer row
+#   9. billing: the checkout advisory lock for each invoice, in invoice ID order, then the
+#      payment-intent locks (promotions.yaml LOCK ORDER steps 1 and 2)
+#  10. billing: invoice rows in ID order, then the market's invoice, credit-note and receipt
+#      number series
+#  11. StatusHistory and AuditLog appends
+#   Paths: a business ACCEPTANCE takes 1, 3, 4, 5, 6, 7 (monthly terms) or 10 (a first invoice), 11;
+#   an APPROVAL decision 1, 2, 3, 4, then as an acceptance; a decline or withdrawal 1, 2, 11; a
+#   lapse (booking's listener for an offer expiry, an account suspension or a member removal) 1, 2,
+#   11; customer's own changes 3, 4, 11 (customer never takes a booking, scheduling or billing
+#   lock); a RECIPIENT or FAMILY-UPDATES change 5, 11; the CONSOLIDATED RUN 6, 7, 10, 11; a BANK
+#   TRANSFER decision 8, 9, 10, 11 (a gateway payment allocated to a consolidated invoice takes 9
+#   and 10 as on main, never 6 or 8). Billing's credit check is one locked read of step 6 inside
+#   the acceptance's transaction, through `billing.BusinessCredit.reserve`, so two acceptances of
+#   one account are serialized and the credit limit is never passed by a race.
+#
+# EVENTS AND TIMERS (Design §15.8). Events carry IDs and the market, never names, phone numbers, tax
+# numbers or amounts beyond what a listener needs: customer's `BusinessAccountStatusChanged`,
+# `BusinessMembershipChanged` (memberId, accountId, removed or roles changed), `BusinessSiteChanged`;
+# booking's `BusinessSpendingApprovalRequested` and `BusinessSpendingApprovalStatusChanged` (for
+# messages to approvers and the requester, communications' REQUESTS_AND_OFFERS category);
+# billing's `BusinessBillingTermsChanged`, `BankTransferRecorded`, `BankTransferStatusChanged` (and
+# main's `InvoiceIssued`, `PaymentAllocated`); scheduling's `AgreementRecipientChanged`,
+# `AgreementFamilyUpdatesChanged`; fulfilment's `FamilyUpdateCreated`. Timers, each with an
+# idempotency key naming its record: `customer.business-invitation-expiry:<invitationId>`,
+# `billing.consolidated-invoice-run:<businessAccountId>:<yyyy-MM>`,
+# `scheduling.recipient-contact-erasure:<agreementId>`, `fulfilment.family-update-erasure:<id>`.
+#
+# AUDIT (Design §15.5). In the same transaction: `customer.business-account.created`, `.updated`
+# (by staff: the fields changed and a hash of the tax number, never the number), `.verified`,
+# `.rejected`, `.suspended`, `.reactivated`, `.closed`; `customer.business-member.removed`,
+# `.roles-changed`, `.limit-changed` (a spending limit is a financial control of the business);
+# `customer.business-invitation.created-by-staff`; booking's `booking.spending-approval.approved`
+# and `.declined`; billing's `billing.business-billing-terms.proposed`, `.approved`, `.rejected`,
+# `billing.bank-transfer.recorded`, `.approved`, `.rejected`; scheduling's
+# `scheduling.recipient-contact.viewed` (a staff access) and `.notifications-changed-by-staff`.
+# Staff notes are erasable staff notes, never in the AuditLog (booking's pattern, Q-A1b-4).
+#
+# CONFIGURATION. ILLUSTRATIVE until decided (AGENTS.md section 5); "API limit" values are technical.
+# Market configuration unless marked:
+#   businessAccounts.enabled               false until the owner turns it on for the market
+#   businessAccounts.taxRegistration       {labels, pattern, maxLength}: the market's format (Q4)
+#   businessInvitationLifetimeHours        168   (Q13)
+#   maxBusinessAccountsPerCustomer         10    API limit (422 `too_many_business_accounts`)
+#   maxBusinessSites                       200   per account, API limit (422 `too_many_sites`)
+#   maxBusinessMembers                     200   per account, counting PENDING invitations, API
+#                                                limit (422 `too_many_members`)
+#   businessInvitationsPerDay              50    per account, API limit (429)
+#   (billing.yaml and scheduling.yaml list their own.)
+#
+# OPEN QUESTIONS (P1.X0-C; AGENTS.md section 5). Each placeholder is above or in the operation or
+# file it concerns; P1.X1 and P1.X3 mark each in code with `OPEN-QUESTION:`.
+#   OPEN-QUESTION (P1.X0-C, Q1): staff roles for the permissions (AUDIENCES AND PATHS).
+#   OPEN-QUESTION (P1.X0-C, Q2): business roles. The design names requester, approver and finance
+#     but not who manages the account's users and sites. Placeholder: a fourth role,
+#     ACCOUNT_ADMINISTRATOR; the applicant gets every role; one member may hold several roles.
+#     Options: staff manage every business's users and sites (no fourth role); or the finance role
+#     manages them.
+#   OPEN-QUESTION (P1.X0-C, Q3): who may open a business account and how it is verified.
+#     Placeholder: a signed-in customer applies, or staff create one; staff verify the legal name and
+#     tax number against documents seen outside the platform, with no automated tax-authority
+#     check and no document upload in this contract (provider documents, provider.yaml, would be
+#     the pattern if one is wanted). Whether verification is a maker-checker action is open
+#     (placeholder: no, but its own permission).
+#   OPEN-QUESTION (P1.X0-C, Q4): the tax registration number (decision D6 with a tax advisor):
+#     whether every business account needs one (placeholder: yes, since VAT invoices need it), its
+#     format per market (market configuration), whether one tax number may have two accounts
+#     (placeholder: no), and how a change after verification works (placeholder: staff only, the
+#     next invoice uses the new details, issued invoices never change).
+#   OPEN-QUESTION (P1.X0-C, Q5): spending approvals (booking.yaml). Placeholders: the amount compared
+#     is the offer version's `price.total` (for a recurring plan that is ONE occurrence, booking Q9,
+#     so a plan is a weak control until Q9 is decided); the limit is in the market's currency; with
+#     no limit on the member and no default on the account, EVERY acceptance needs approval (fail
+#     closed); one approval by one approver, no tiers or amounts per approver; nobody approves their
+#     own request; approval happens at ACCEPTANCE, not at request submission (no price exists
+#     before the offer); waiting for approval never extends the offer's `expiresAt`; a declined
+#     approval is final for that offer version (the requester rejects it or asks for a revision).
+#   OPEN-QUESTION (P1.X0-C, Q6): who sees what inside a business (WHO SEES WHAT INSIDE A BUSINESS).
+#     Also: whether requesters see the account's invoices (placeholder: no, FINANCE only) and
+#     whether approvers see invoices (placeholder: no).
+#   OPEN-QUESTION (P1.X0-C, Q7): sites. Placeholders: members may be limited to some sites
+#     (`siteIds`; absent means every site); no site contact person; an archived site's agreements
+#     continue.
+#   OPEN-QUESTION (P1.X0-C, Q8): what "a consolidated monthly invoice" means for payment
+#     (billing.yaml). Placeholder: MONTHLY_CONSOLIDATED terms are CREDIT (services are delivered
+#     before the month's invoice is paid), so they exist only when staff propose them and a
+#     different staff user approves them (maker-checker), with a required credit limit and payment
+#     term; without approved terms an account is PER_INVOICE (each agreement's invoices are paid at
+#     checkout as any customer's). Also open: month boundaries (placeholder: the calendar month in
+#     the market's time zone), one invoice per account and currency per month (not per site),
+#     when a charge is dated (placeholder: when the agreement's billing schedule would have issued
+#     the invoice), charges recorded after a run go into the next month's invoice, and what an
+#     overdue consolidated invoice blocks (placeholder: new acceptances on credit, 409
+#     `business-credit-unavailable`; agreements already made continue).
+#   OPEN-QUESTION (P1.X0-C, Q9): the consolidated invoice as a tax document (D6): numbering (the
+#     market's invoice series, as every invoice), the buyer's details (placeholder: legal name and
+#     tax number only; no address until D6), the seller's details and the VAT breakdown (absent
+#     until configured, as receipts, billing.yaml W0-C Q7), e-invoicing, and credit notes against a
+#     consolidated invoice (placeholder: billing's existing credit notes, against its lines).
+#   OPEN-QUESTION (P1.X0-C, Q10): bank transfers (billing.yaml). Placeholders: offered only where
+#     the market configures a manual bank transfer AND the account's approved terms allow it; the
+#     payee bank details are market configuration; the reference to quote is the invoice number;
+#     staff record a transfer from the bank statement and a second staff user approves it
+#     (§9.2 maker-checker); allocations must add up to the transfer exactly; an over- or
+#     underpayment, a transfer with no matching invoice and a refund of a transfer are handled
+#     outside this contract (reconciliation exceptions, §10.10); a business cannot notify a
+#     transfer itself (an added operation later).
+#   OPEN-QUESTION (P1.X0-C, Q11): suspension and closure (BUSINESS ACCOUNT LIFECYCLE). What each
+#     blocks, what must be settled before closing, and how long a closed account's records are kept.
+#   OPEN-QUESTION (P1.X0-C, Q12): personal data in business accounts: members' names visible to
+#     other members, the HMAC of an invitee's number, retention of removed members and expired
+#     invitations (placeholder: an invitation's HMAC is deleted when it is final; a removed
+#     membership keeps the customer ID only, for the history).
+#   OPEN-QUESTION (P1.X0-C, Q13): invitations: lifetime (`businessInvitationLifetimeHours`), and
+#     whether the platform sends an SMS invitation (placeholder: no; one could be added with a
+#     template, never carrying more than the account's trading name).
+#   OPEN-QUESTION (P1.X0-C, Q14): a recipient without an account (scheduling.yaml). Placeholder:
+#     the agreement records a CONTACT (name, phone, language); no account is created; the first
+#     message tells the recipient who booked (the payer's first name), for what and when, and how
+#     to stop the messages (by contacting support, who record it: `setAdminRecipientNotifications`);
+#     the payer can never turn the messages on again after the recipient stopped them. The
+#     recipient's CONSENT is open: placeholder, the payer confirms they have the recipient's
+#     agreement when they change the contact (`consentConfirmed`), and P1.X1 adds the same
+#     confirmation to booking's RecipientContact at request time (Follow-ups).
+#   OPEN-QUESTION (P1.X0-C, Q15): the recipient contact's data: the payer sees the name and the
+#     number masked to its last two digits, never in full; staff see it in full with a permission and
+#     every read in the AuditLog; the assigned provider reaches the person at home under Design
+#     §12.2 through assignment's job details (Follow-ups); RETENTION placeholder: erased
+#     `recipientContactRetentionDays` after the agreement ends; ERASURE on the recipient's request
+#     while the agreement is active is open (placeholder: staff stop the messages; the contact is
+#     erased when the agreement ends).
+#   OPEN-QUESTION (P1.X0-C, Q16): what messages a recipient contact gets, and their content.
+#     Placeholder: visit messages only (the communications VISITS category: reminder, provider
+#     assigned with first name, arriving, completed, rescheduled, cancelled), by SMS (WhatsApp in
+#     Phase 2), in the contact's language, never a price, an invoice, a payment link or the payer's
+#     number; no check-in code (fulfilment.yaml Q19, P1.E0-C, stays as it is); counted against the
+#     market's SMS budget (Design §11).
+#   OPEN-QUESTION (P1.X0-C, Q17): family updates (fulfilment.yaml). Placeholders: offered where the
+#     catalogue marks the service as offering them (Follow-ups) and the agreement has a recipient
+#     who is not the payer; FREE (no price line; whether it is a paid option is a pricing question);
+#     the payer turns it on, confirming the recipient agreed (`consentConfirmed`); a summary after
+#     each COMPLETED, MISSED or NO_ACCESS visit with the times, the outcome, the lead provider's first
+#     name and the provider's note for the customer (which fulfilment already shows the payer of a
+#     gift), never photos, the check-in evidence or any other detail of the person at home; the
+#     message itself carries only a short text and a deep link; kept `familyUpdateRetentionDays`.
+#     Whether the provider's note may hold health details of an elderly person, and should be
+#     checked or structured instead, is the owner's (with D10's safeguarding procedures).
+#   OPEN-QUESTION (P1.X0-C, Q18): the recipient of a BUSINESS agreement. Placeholder: the requester
+#     is both payer (`payerCustomerId`) and recipient on the agreement, with the account's ID in
+#     `businessAccountId`; the check-in code goes to the requester. Whether a site needs its own
+#     contact for visit-day messages is Q7's.
+#   OPEN-QUESTION (P1.X0-C, Q19): who pays a business agreement's invoices (billing.yaml). The
+#     design says the business pays. Placeholder: billing copies the agreement's `businessAccountId`
+#     onto each of its invoices; such an invoice is reached only by FINANCE members of the account,
+#     through the business paths and billing's signed-in checkout (P1.X3 widens the checkout's "the
+#     caller is the payer" check to "a FINANCE member of the invoice's business account"), never
+#     through the requester's personal invoice and receipt lists; no promotion code or service
+#     credit applies to it (promotions.yaml Q21).
+#   OPEN-QUESTION (P1.X0-C, Q20): whether a business account may book for a recipient who is not
+#     at one of its sites (a gift by a business). Placeholder: no; a business request always names
+#     one of its sites and no recipient.
+#   OPEN-QUESTION (P1.X0-C, Q21): changing the recipient after acceptance (scheduling.yaml,
+#     CHANGING THE RECIPIENT). Placeholder: the payer may set, replace or remove a CONTACT while the
+#     agreement runs (never a CUSTOMER recipient, never on a business agreement); a replaced contact's
+#     data is deleted at once, and a number whose messages were stopped stays stopped.
+#
+# Problems. 409 `urn:home-service:problem:customer-state-conflict` (the account's, a member's, a
+# site's or an invitation's state does not allow this), `concurrent-change`,
+# `idempotency-request-in-progress`; 422 InvalidInputProblem with a code per problem, or
+# `idempotency-key-reused`; 429 with Retry-After.
+#
+# Examples use the currency code XTS (ISO 4217's code for testing) with two decimals, a phone
+# number with the unassigned country code +999, a map pin at 0,0, obviously fake names, tax numbers
+# and IDs, and ILLUSTRATIVE amounts: no market, currency, tax authority or value is decided here.
 openapi: 3.1.1
 info:
   title: home-service customer module
@@ -1027,6 +1427,1030 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/CustomerInvalidInput'
+  # --- Business accounts (P1.X0-C; file header, BUSINESS ACCOUNTS, GIFTS AND FAMILY UPDATES) ---
+  /api/v1/markets/{code}/business-account-settings:
+    parameters:
+      - $ref: './markets.yaml#/components/parameters/MarketCode'
+    get:
+      operationId: getMarketBusinessAccountSettings
+      x-implementation: planned
+      tags: [customer]
+      summary: What the market offers business accounts (public)
+      description: >-
+        Whether the market takes business accounts (`businessAccounts.enabled`) and the format of
+        its tax registration number: its label in each language, the pattern a number must match and
+        its maximum length (market configuration, file header TAX REGISTRATION; Q4). The website and
+        app read it to build the application form. No account or personal data. An unknown or
+        inactive market is 404. Public; may be cached for a few minutes.
+      security: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/MarketBusinessAccountSettingsOk'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/customer/business-accounts:
+    get:
+      operationId: listMyBusinessAccounts
+      x-implementation: planned
+      tags: [customer]
+      summary: The business accounts the signed-in customer belongs to
+      description: >-
+        The business accounts where the caller is an ACTIVE member, with the account's status and
+        the caller's roles, by trading name. At most `maxBusinessAccountsPerCustomer`, so the list is
+        not paginated. An empty list for a customer in no business. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/MyBusinessAccountListOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createMyBusinessAccount
+      x-implementation: planned
+      tags: [customer]
+      summary: Apply for a business account
+      description: >-
+        Records a business account PENDING_VERIFICATION, with the caller as its first member holding
+        every role (Q2), and hands it to staff for verification (Q3). The tax registration number is
+        checked against the market's format (422 `invalid_format` at `/taxRegistrationNumber`) and
+        must not belong to another open account (422 `tax_number_in_use`, which reveals nothing
+        about that account). While it is pending the caller can add sites and invite members, but
+        not request a service. 409 `customer-state-conflict` when the market takes no business
+        accounts; 422 `too_many_business_accounts` beyond `maxBusinessAccountsPerCustomer`. Carries
+        an `Idempotency-Key`, so a retry never makes a second account. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyBusinessAccountInput'
+            examples:
+              application:
+                $ref: '#/components/examples/MyBusinessAccountInputExample'
+      responses:
+        '201':
+          $ref: '#/components/responses/MyBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/customer/business-invitations:
+    get:
+      operationId: listMyReceivedBusinessInvitations
+      x-implementation: planned
+      tags: [customer]
+      summary: Invitations to join a business account
+      description: >-
+        The PENDING invitations sent to the caller's verified phone number (identity's), matched by
+        its keyed HMAC (file header, INVITATIONS), newest first. Each names only the account's
+        trading name, the inviter's first name, the roles offered and the expiry. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/ReceivedBusinessInvitationListOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/customer/business-invitations/{invitationId}/acceptance:
+    parameters:
+      - $ref: '#/components/parameters/BusinessInvitationId'
+    post:
+      operationId: acceptMyBusinessInvitation
+      x-implementation: planned
+      tags: [customer]
+      summary: Join a business account
+      description: >-
+        Accepts a PENDING invitation sent to the caller's verified phone number (PENDING -accept->
+        ACCEPTED) and makes the caller an ACTIVE member with the invitation's roles, spending limit
+        and sites, in one transaction (LOCK ORDER steps 3, 4, 11). Answers the account as the new
+        member sees it. Accepting the same invitation again answers 200 with it, so a retry needs no
+        Idempotency-Key. An invitation for another number, or that does not exist, is 404; one that
+        is no longer PENDING (declined, revoked, expired) is 409 `customer-state-conflict`; a caller
+        already a member is 409 too; an account that is REJECTED or CLOSED is 409. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/MyBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+  /api/v1/customer/business-invitations/{invitationId}/decline:
+    parameters:
+      - $ref: '#/components/parameters/BusinessInvitationId'
+    post:
+      operationId: declineMyBusinessInvitation
+      x-implementation: planned
+      tags: [customer]
+      summary: Decline an invitation to a business account
+      description: >-
+        Declines a PENDING invitation sent to the caller's verified number (PENDING -decline->
+        DECLINED); the account is not told why. Declining it again answers 200. 404 as for
+        acceptance; 409 `customer-state-conflict` for an invitation that was accepted, revoked or
+        expired. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/ReceivedBusinessInvitationOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+  /api/v1/business-accounts/{businessAccountId}:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    get:
+      operationId: getMyBusinessAccount
+      x-implementation: planned
+      tags: [customer]
+      summary: A business account the caller belongs to
+      description: >-
+        The account's reference, status, legal name, trading name, tax registration, default
+        spending limit and the caller's own membership (roles, limit, sites). Any ACTIVE member; a
+        customer who is not one gets 404 (file header, AUDIENCES AND PATHS). Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/MyBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    patch:
+      operationId: updateMyBusinessAccount
+      x-implementation: planned
+      tags: [customer]
+      summary: Change the account's trading name or default spending limit
+      description: >-
+        ACCOUNT_ADMINISTRATOR only (403 otherwise). The trading name and the default spending limit
+        (the limit of every requester who has none of their own, Q5; `null` removes it, so every
+        acceptance of such a requester needs approval). The limit is a positive amount in the
+        market's currency with its exponent (422 `invalid` at `/defaultSpendingLimit`). A changed
+        limit applies to acceptances from then on; pending approvals are not re-decided. The legal
+        name and the tax number are changed by staff only (file header, TAX REGISTRATION). A REJECTED
+        or CLOSED account is 409 `customer-state-conflict`. Recorded in the AuditLog
+        (`customer.business-member.limit-changed` for the limit).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyBusinessAccountChanges'
+            examples:
+              limit:
+                $ref: '#/components/examples/MyBusinessAccountChangesExample'
+      responses:
+        '200':
+          $ref: '#/components/responses/MyBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/business-accounts/{businessAccountId}/sites:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    get:
+      operationId: listMyBusinessSites
+      x-implementation: planned
+      tags: [customer]
+      summary: The account's sites
+      description: >-
+        The account's sites, ACTIVE first, then by name, each with its address values and coverage
+        (worked out from the market's current zones, as a saved address). Every ACTIVE member sees
+        every site (a requester limited to some sites can request only at those, Q7). At most
+        `maxBusinessSites`. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessSiteListOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    post:
+      operationId: createMyBusinessSite
+      x-implementation: planned
+      tags: [customer]
+      summary: Add a site
+      description: >-
+        ACCOUNT_ADMINISTRATOR only. A name and one value per field of the market's address schema,
+        validated as a saved address (422 with a pointer per problem); a site outside every coverage
+        zone is saved with `coverage.covered` false, and booking refuses a request there at
+        submission. 422 `too_many_sites` beyond `maxBusinessSites`; 409 for a REJECTED or CLOSED
+        account. Carries an `Idempotency-Key`. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BusinessSiteInput'
+            examples:
+              office:
+                $ref: '#/components/examples/BusinessSiteInputExample'
+      responses:
+        '201':
+          $ref: '#/components/responses/BusinessSiteOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/business-accounts/{businessAccountId}/sites/{siteId}:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/BusinessSiteId'
+    patch:
+      operationId: updateMyBusinessSite
+      x-implementation: planned
+      tags: [customer]
+      summary: Change a site's name or address
+      description: >-
+        ACCOUNT_ADMINISTRATOR only, on an ACTIVE site, with the `lockVersion` read. `values`
+        replaces every value. Requests, offers and agreements already made keep the address they
+        copied (file header, SITES). An ARCHIVED site is 409 `customer-state-conflict`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BusinessSiteChanges'
+            example:
+              lockVersion: 0
+              name: Example office, ground floor
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessSiteOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/business-accounts/{businessAccountId}/sites/{siteId}/archival:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/BusinessSiteId'
+    post:
+      operationId: archiveMyBusinessSite
+      x-implementation: planned
+      tags: [customer]
+      summary: Archive a site
+      description: >-
+        ACCOUNT_ADMINISTRATOR only. The site takes no new request from now on; its open requests,
+        offers and agreements continue with the address they copied (Q7). Archiving an ARCHIVED site
+        again answers 200. Archived sites stay listed (the account's invoices name them). Sends the
+        `lockVersion` read.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './booking.yaml#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 1
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessSiteOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+  /api/v1/business-accounts/{businessAccountId}/members:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    get:
+      operationId: listMyBusinessMembers
+      x-implementation: planned
+      tags: [customer]
+      summary: The account's members
+      description: >-
+        The account's ACTIVE members with their names, roles, spending limits and sites, by name
+        (Q6). `phoneNumberMasked` only for an ACCOUNT_ADMINISTRATOR caller; never a member's
+        customer ID or full phone number. Any ACTIVE member (an approver needs to know who asked).
+        Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessMemberListOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/business-accounts/{businessAccountId}/members/{memberId}:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/BusinessMemberId'
+    patch:
+      operationId: updateMyBusinessMember
+      x-implementation: planned
+      tags: [customer]
+      summary: Change a member's roles, spending limit or sites
+      description: >-
+        ACCOUNT_ADMINISTRATOR only, on an ACTIVE member, with the member's `lockVersion`. `roles`
+        replaces every role (at least one); `spendingLimit` `null` makes the account's default apply;
+        `siteIds` `null` gives every site. 422: `last_administrator` (the last
+        ACCOUNT_ADMINISTRATOR would lose the role), `unknown_site` at `/siteIds/n` (not an ACTIVE
+        site of the account), `invalid` at `/spendingLimit`. A change applies to what the member
+        does from then on; their pending approvals are re-checked when decided (booking.yaml).
+        Recorded in the AuditLog (`customer.business-member.roles-changed`, `.limit-changed`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BusinessMemberChanges'
+            examples:
+              requesterWithLimit:
+                $ref: '#/components/examples/BusinessMemberChangesExample'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessMemberOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/business-accounts/{businessAccountId}/members/{memberId}/removal:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/BusinessMemberId'
+    post:
+      operationId: removeMyBusinessMember
+      x-implementation: planned
+      tags: [customer]
+      summary: Remove a member, or leave the account
+      description: >-
+        An ACCOUNT_ADMINISTRATOR removes a member, or a member removes themselves (leaves): ACTIVE
+        -remove-> REMOVED, final. The member's pending spending approvals lapse (booking listens to
+        `BusinessMembershipChanged`); requests and agreements they made stay the account's. 422
+        `last_administrator` for the last ACCOUNT_ADMINISTRATOR. Removing a REMOVED member again
+        answers 200. Sends the member's `lockVersion`. In the AuditLog.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './booking.yaml#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 2
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessMemberOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/business-accounts/{businessAccountId}/invitations:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    get:
+      operationId: listMyBusinessInvitations
+      x-implementation: planned
+      tags: [customer]
+      summary: The account's invitations
+      description: >-
+        ACCOUNT_ADMINISTRATOR only. The account's invitations of the last
+        `businessInvitationLifetimeHours` and every PENDING one, newest first, with the invited
+        number masked to its last two digits. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessInvitationListOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    post:
+      operationId: createMyBusinessInvitation
+      x-implementation: planned
+      tags: [customer]
+      summary: Invite a person to the account
+      description: >-
+        ACCOUNT_ADMINISTRATOR only. Invites the holder of `phoneNumber` with the roles, spending limit
+        and sites they will have; the number is kept only as a keyed HMAC and its last two digits
+        (file header, INVITATIONS). PENDING for `businessInvitationLifetimeHours`. No SMS is sent
+        (Q13): the inviter tells the invitee to sign in. 422: `invalid` at `/phoneNumber`,
+        `already_member` (an ACTIVE member signed in with that number), `already_invited` (a PENDING
+        invitation for it exists), `unknown_site`, `too_many_members`; 409 for a REJECTED or CLOSED
+        account; 429 after `businessInvitationsPerDay`. Carries an `Idempotency-Key`. The number
+        never appears in a response, an event or a log.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BusinessInvitationInput'
+            examples:
+              requester:
+                $ref: '#/components/examples/BusinessInvitationInputExample'
+      responses:
+        '201':
+          $ref: '#/components/responses/BusinessInvitationOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+        '429':
+          $ref: '#/components/responses/CustomerTooManyRequests'
+  /api/v1/business-accounts/{businessAccountId}/invitations/{invitationId}/revocation:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/BusinessInvitationId'
+    post:
+      operationId: revokeMyBusinessInvitation
+      x-implementation: planned
+      tags: [customer]
+      summary: Revoke a pending invitation
+      description: >-
+        ACCOUNT_ADMINISTRATOR only. PENDING -revoke-> REVOKED; revoking a REVOKED one again answers
+        200; an ACCEPTED, DECLINED or EXPIRED one is 409 `customer-state-conflict` (remove the member
+        instead). No request body.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessInvitationOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+  /api/v1/admin/business-accounts:
+    get:
+      operationId: listAdminBusinessAccounts
+      x-implementation: planned
+      tags: [customer]
+      summary: Business accounts of the market (staff)
+      description: >-
+        The market's business accounts, newest first, optionally only some statuses or the one with
+        a reference (`BA-XXXX-XXXX`). Needs `customer.view-business-accounts`. A legal name or tax
+        number is never a query parameter.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/BusinessAccountStatusFilter'
+        - $ref: '#/components/parameters/BusinessAccountReferenceFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessAccountPageOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createAdminBusinessAccount
+      x-implementation: planned
+      tags: [customer]
+      summary: Create a business account for a business (staff)
+      description: >-
+        Records a business account PENDING_VERIFICATION for a business that contacted operations,
+        and invites its first ACCOUNT_ADMINISTRATOR by phone number (an invitation with every role,
+        Q2). Same validation as `createMyBusinessAccount`. Needs `customer.manage-business-accounts`
+        (with view). Carries an `Idempotency-Key`. In the AuditLog (`customer.business-account.created`,
+        `customer.business-invitation.created-by-staff`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBusinessAccountInput'
+            examples:
+              forBusiness:
+                $ref: '#/components/examples/AdminBusinessAccountInputExample'
+      responses:
+        '201':
+          $ref: '#/components/responses/AdminBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/admin/business-accounts/{businessAccountId}:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    get:
+      operationId: getAdminBusinessAccount
+      x-implementation: planned
+      tags: [customer]
+      summary: A business account with its members, sites and invitations (staff)
+      description: >-
+        The account, its members (with their customer IDs, which staff may look up), sites and
+        invitations of the last `businessInvitationLifetimeHours`. Needs
+        `customer.view-business-accounts`. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    patch:
+      operationId: updateAdminBusinessAccount
+      x-implementation: planned
+      tags: [customer]
+      summary: Correct the legal name, trading name or tax number (staff)
+      description: >-
+        Staff correct the account's details after seeing the business's documents (Q4); on an ACTIVE
+        account a new legal name or tax number counts as verified by this staff user
+        (`taxRegistration.verifiedAt`). Invoices already issued never change; the next ones use the
+        new details. Same validation as at creation. A `note` (why) is required and kept as an
+        erasable staff note. Needs `customer.verify-business-accounts` for the legal name or the tax
+        number, `customer.manage-business-accounts` for the trading name (both with view). REJECTED
+        or CLOSED is 409. In the AuditLog (`customer.business-account.updated`, with a hash of the
+        tax number).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBusinessAccountChanges'
+            example:
+              lockVersion: 3
+              taxRegistrationNumber: TEST-0000-0002
+              note: The business sent its new registration certificate.
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/admin/business-accounts/{businessAccountId}/verification:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    post:
+      operationId: decideAdminBusinessAccountVerification
+      x-implementation: planned
+      tags: [customer]
+      summary: Verify or reject a business account (staff)
+      description: >-
+        PENDING_VERIFICATION -verify-> ACTIVE (guards: the tax number matches the market's current
+        format, a legal name is present) or -reject-> REJECTED with a reason code (final; the
+        applicant sees the code, never the staff note). Needs `customer.verify-business-accounts`
+        (with view). The same decision again answers 200; another decision on a decided account is
+        409 `customer-state-conflict`. In the AuditLog.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBusinessVerificationInput'
+            examples:
+              verify:
+                summary: Verified against the documents
+                value:
+                  lockVersion: 2
+                  decision: VERIFY
+              reject:
+                summary: Rejected, details do not match
+                value:
+                  lockVersion: 2
+                  decision: REJECT
+                  reasonCode: DETAILS_DO_NOT_MATCH
+                  note: The registration certificate names another business.
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/admin/business-accounts/{businessAccountId}/suspension:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    post:
+      operationId: suspendAdminBusinessAccount
+      x-implementation: planned
+      tags: [customer]
+      summary: Suspend a business account (staff)
+      description: >-
+        ACTIVE -suspend-> SUSPENDED with a reason code: no new request or acceptance for the
+        account, and its pending spending approvals lapse; agreements already made continue and are
+        invoiced (Q11). Needs `customer.manage-business-accounts` (with view). Suspending a SUSPENDED
+        account again answers 200. In the AuditLog.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBusinessSuspensionInput'
+            example:
+              lockVersion: 4
+              reasonCode: OVERDUE_INVOICES
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+  /api/v1/admin/business-accounts/{businessAccountId}/reactivation:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    post:
+      operationId: reactivateAdminBusinessAccount
+      x-implementation: planned
+      tags: [customer]
+      summary: Reactivate a suspended business account (staff)
+      description: >-
+        SUSPENDED -reactivate-> ACTIVE. Lapsed approvals do not come back; requesters accept again.
+        Needs `customer.manage-business-accounts` (with view). Reactivating an ACTIVE account again
+        answers 200. In the AuditLog.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './booking.yaml#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 5
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+  /api/v1/admin/business-accounts/{businessAccountId}/closure:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    post:
+      operationId: closeAdminBusinessAccount
+      x-implementation: planned
+      tags: [customer]
+      summary: Close a business account (staff)
+      description: >-
+        PENDING_VERIFICATION, ACTIVE or SUSPENDED -close-> CLOSED, final. Staff first check in Admin
+        that no agreement is open and nothing is unpaid (Q11: no guard does it here, because customer
+        never calls billing or scheduling); booking and billing refuse new work for a CLOSED account,
+        and pending invitations are revoked. A `note` is required. Needs
+        `customer.manage-business-accounts` (with view). In the AuditLog.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBusinessClosureInput'
+            example:
+              lockVersion: 5
+              note: The business asked to close its account; nothing is open.
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+  /api/v1/admin/business-accounts/{businessAccountId}/invitations:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+    post:
+      operationId: createAdminBusinessInvitation
+      x-implementation: planned
+      tags: [customer]
+      summary: Invite a person to a business account (staff)
+      description: >-
+        As `createMyBusinessInvitation`, for a business that lost its last ACCOUNT_ADMINISTRATOR or
+        asked operations for help. Needs `customer.manage-business-accounts` (with view). Carries an
+        `Idempotency-Key`. In the AuditLog (`customer.business-invitation.created-by-staff`, without
+        the number).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BusinessInvitationInput'
+            examples:
+              administrator:
+                summary: A new account administrator
+                value:
+                  phoneNumber: '+99900000021'
+                  roles: [ACCOUNT_ADMINISTRATOR, FINANCE]
+      responses:
+        '201':
+          $ref: '#/components/responses/BusinessInvitationOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/admin/business-accounts/{businessAccountId}/members/{memberId}/removal:
+    parameters:
+      - $ref: '#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/BusinessMemberId'
+    post:
+      operationId: removeAdminBusinessMember
+      x-implementation: planned
+      tags: [customer]
+      summary: Remove a member on the business's behalf (staff)
+      description: >-
+        As `removeMyBusinessMember`, for example when a former employee still has access and the
+        business cannot remove them; the last ACCOUNT_ADMINISTRATOR can be removed by staff only
+        after another is invited (422 `last_administrator` otherwise). A `note` is required. Needs
+        `customer.manage-business-accounts` (with view). In the AuditLog.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBusinessMemberRemovalInput'
+            example:
+              lockVersion: 2
+              note: The business confirmed by phone that this person has left.
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessAccountOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
 components:
   parameters:
     ProviderMarkId:
@@ -1070,6 +2494,58 @@ components:
         never personal data.
       schema:
         $ref: './booking.yaml#/components/schemas/LockVersion'
+    BusinessAccountId:
+      name: businessAccountId
+      in: path
+      required: true
+      description: >-
+        The business account's ID. A customer who is not an ACTIVE member of it gets 404 (file
+        header, BUSINESS ACCOUNTS).
+      schema:
+        type: string
+        format: uuid
+    BusinessSiteId:
+      name: siteId
+      in: path
+      required: true
+      description: The site's ID, a site of the business account in the path.
+      schema:
+        type: string
+        format: uuid
+    BusinessMemberId:
+      name: memberId
+      in: path
+      required: true
+      description: The membership's ID (not the member's customer ID).
+      schema:
+        type: string
+        format: uuid
+    BusinessInvitationId:
+      name: invitationId
+      in: path
+      required: true
+      description: The invitation's ID.
+      schema:
+        type: string
+        format: uuid
+    BusinessAccountStatusFilter:
+      name: status
+      in: query
+      required: false
+      description: Only accounts in these statuses.
+      style: form
+      explode: false
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/BusinessAccountStatus'
+    BusinessAccountReferenceFilter:
+      name: reference
+      in: query
+      required: false
+      description: Only the account with this reference, as the business reads it out.
+      schema:
+        $ref: './booking.yaml#/components/schemas/Reference'
   schemas:
     CalendarDisplay:
       type: string
@@ -1475,6 +2951,672 @@ components:
           maxItems: 100
           items:
             $ref: '#/components/schemas/AdminProviderMark'
+    # --- Business accounts (P1.X0-C) ---
+    BusinessRole:
+      type: string
+      description: >-
+        A member's role in a business account (file header, BUSINESS ROLES). REQUESTER, APPROVER and
+        FINANCE are the design's (§6.10); ACCOUNT_ADMINISTRATOR is this contract's placeholder (Q2).
+      enum: [REQUESTER, APPROVER, FINANCE, ACCOUNT_ADMINISTRATOR]
+    BusinessRoles:
+      type: array
+      minItems: 1
+      maxItems: 4
+      uniqueItems: true
+      items:
+        $ref: '#/components/schemas/BusinessRole'
+    BusinessAccountStatus:
+      type: string
+      description: The account's lifecycle (file header, BUSINESS ACCOUNT LIFECYCLE; Q3, Q11).
+      enum: [PENDING_VERIFICATION, ACTIVE, SUSPENDED, REJECTED, CLOSED]
+    BusinessMemberStatus:
+      type: string
+      enum: [ACTIVE, REMOVED]
+    BusinessInvitationStatus:
+      type: string
+      enum: [PENDING, ACCEPTED, DECLINED, REVOKED, EXPIRED]
+    BusinessSiteStatus:
+      type: string
+      description: An ARCHIVED site takes no new request; its agreements continue (Q7).
+      enum: [ACTIVE, ARCHIVED]
+    BusinessLegalName:
+      type: string
+      minLength: 1
+      maxLength: 200
+      description: The business's registered name, as its invoices show it.
+    BusinessTradingName:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: The name the business is known by, shown in the apps and to invited members.
+    TaxRegistrationNumber:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^[A-Za-z0-9][A-Za-z0-9 ./-]*$'
+      description: >-
+        The business's tax registration number (Design §6.10). Its exact format is the market's
+        (`getMarketBusinessAccountSettings`, Q4); this pattern only bounds the characters.
+    BusinessSiteIds:
+      type: array
+      maxItems: 200
+      uniqueItems: true
+      description: The ACTIVE sites a member may request at; absent means every site (Q7).
+      items:
+        type: string
+        format: uuid
+    PhoneNumberMasked:
+      type: string
+      maxLength: 20
+      description: A phone number with every digit but the last two masked, as billing's.
+    MarketTaxRegistrationFormat:
+      type: object
+      required: [labels, pattern, maxLength]
+      additionalProperties: false
+      properties:
+        labels:
+          $ref: './markets.yaml#/components/schemas/LocalizedNames'
+        pattern:
+          type: string
+          maxLength: 200
+          description: >-
+            An ECMAScript regular expression the whole number must match. Clients may check it
+            before sending; the backend always does.
+        maxLength:
+          type: integer
+          minimum: 1
+          maximum: 64
+    MarketBusinessAccountSettings:
+      type: object
+      description: What the market offers businesses (market configuration; Q4).
+      required: [marketCode, available]
+      additionalProperties: false
+      properties:
+        marketCode:
+          type: string
+          pattern: '^[A-Z]{2}$'
+        available:
+          type: boolean
+          description: Whether the market takes business accounts (`businessAccounts.enabled`).
+        taxRegistration:
+          $ref: '#/components/schemas/MarketTaxRegistrationFormat'
+    BusinessTaxRegistration:
+      type: object
+      description: >-
+        The account's tax registration. `verifiedAt` is absent until staff verified it (Q3, Q4).
+      required: [number]
+      additionalProperties: false
+      properties:
+        number:
+          $ref: '#/components/schemas/TaxRegistrationNumber'
+        verifiedAt:
+          type: string
+          format: date-time
+    MyBusinessMembership:
+      type: object
+      description: The caller's own membership of the account.
+      required: [memberId, roles]
+      additionalProperties: false
+      properties:
+        memberId:
+          type: string
+          format: uuid
+        roles:
+          $ref: '#/components/schemas/BusinessRoles'
+        spendingLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+          description: The member's own limit; absent when the account's default applies.
+        effectiveSpendingLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+          description: >-
+            The limit that applies now (the member's, else the account's default). Absent when
+            neither is set: every acceptance then needs an approver (Q5).
+        siteIds:
+          $ref: '#/components/schemas/BusinessSiteIds'
+    MyBusinessAccountSummary:
+      type: object
+      required: [id, reference, status, tradingName, membership]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/BusinessAccountStatus'
+        tradingName:
+          $ref: '#/components/schemas/BusinessTradingName'
+        membership:
+          $ref: '#/components/schemas/MyBusinessMembership'
+    MyBusinessAccountList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 10
+          description: At most `maxBusinessAccountsPerCustomer`.
+          items:
+            $ref: '#/components/schemas/MyBusinessAccountSummary'
+    MyBusinessAccountInput:
+      type: object
+      description: An application for a business account (Q3).
+      required: [legalName, taxRegistrationNumber]
+      additionalProperties: false
+      properties:
+        legalName:
+          $ref: '#/components/schemas/BusinessLegalName'
+        tradingName:
+          $ref: '#/components/schemas/BusinessTradingName'
+        taxRegistrationNumber:
+          $ref: '#/components/schemas/TaxRegistrationNumber'
+    MyBusinessAccount:
+      type: object
+      description: >-
+        A business account as one of its members sees it. `tradingName` is the legal name when the
+        business gave none. `rejectionReason` only on a REJECTED account.
+      required: [id, reference, status, legalName, tradingName, taxRegistration, membership, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/BusinessAccountStatus'
+        rejectionReason:
+          $ref: '#/components/schemas/BusinessAccountRejectionReason'
+        legalName:
+          $ref: '#/components/schemas/BusinessLegalName'
+        tradingName:
+          $ref: '#/components/schemas/BusinessTradingName'
+        taxRegistration:
+          $ref: '#/components/schemas/BusinessTaxRegistration'
+        defaultSpendingLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+          description: The limit of every requester without one of their own (Q5). Absent when none is set.
+        membership:
+          $ref: '#/components/schemas/MyBusinessMembership'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    MyBusinessAccountChanges:
+      type: object
+      description: The fields to change; absent fields are kept; `defaultSpendingLimit` null removes it.
+      required: [lockVersion]
+      minProperties: 2
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        tradingName:
+          $ref: '#/components/schemas/BusinessTradingName'
+        defaultSpendingLimit:
+          oneOf:
+            - $ref: './shared.yaml#/components/schemas/MoneyAmount'
+            - type: 'null'
+    BusinessSiteName:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: The business's own name for the site, for example "Head office".
+    BusinessSite:
+      type: object
+      description: >-
+        A site of the business: where its services are delivered. The address values are the
+        market's address schema's, as a saved address (customer.yaml SAVED ADDRESSES); `coverage` is
+        read from the current zones on every read.
+      required: [id, name, values, coverage, status, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          $ref: '#/components/schemas/BusinessSiteName'
+        values:
+          $ref: '#/components/schemas/AddressValues'
+        coverage:
+          $ref: '#/components/schemas/SavedAddressCoverage'
+        status:
+          $ref: '#/components/schemas/BusinessSiteStatus'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    BusinessSiteList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          description: At most `maxBusinessSites`.
+          items:
+            $ref: '#/components/schemas/BusinessSite'
+    BusinessSiteInput:
+      type: object
+      required: [name, values]
+      additionalProperties: false
+      properties:
+        name:
+          $ref: '#/components/schemas/BusinessSiteName'
+        values:
+          $ref: '#/components/schemas/AddressValues'
+    BusinessSiteChanges:
+      type: object
+      description: The fields to change; absent fields are kept. `values` replaces every value.
+      required: [lockVersion]
+      minProperties: 2
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        name:
+          $ref: '#/components/schemas/BusinessSiteName'
+        values:
+          $ref: '#/components/schemas/AddressValues'
+    BusinessMember:
+      type: object
+      description: >-
+        A member as other members of the account see them (Q6): the customer profile's names (absent
+        until the member gives them), never their customer ID; `phoneNumberMasked` only for an
+        ACCOUNT_ADMINISTRATOR caller.
+      required: [id, roles, status, isMe, joinedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          $ref: '#/components/schemas/PersonName'
+        lastName:
+          $ref: '#/components/schemas/PersonName'
+        phoneNumberMasked:
+          $ref: '#/components/schemas/PhoneNumberMasked'
+        roles:
+          $ref: '#/components/schemas/BusinessRoles'
+        spendingLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        siteIds:
+          $ref: '#/components/schemas/BusinessSiteIds'
+        status:
+          $ref: '#/components/schemas/BusinessMemberStatus'
+        isMe:
+          type: boolean
+          description: Whether this is the caller.
+        joinedAt:
+          type: string
+          format: date-time
+        removedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    BusinessMemberList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/BusinessMember'
+    BusinessMemberChanges:
+      type: object
+      description: >-
+        The fields to change; absent fields are kept. `spendingLimit` null makes the account's
+        default apply; `siteIds` null gives every site.
+      required: [lockVersion]
+      minProperties: 2
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        roles:
+          $ref: '#/components/schemas/BusinessRoles'
+        spendingLimit:
+          oneOf:
+            - $ref: './shared.yaml#/components/schemas/MoneyAmount'
+            - type: 'null'
+        siteIds:
+          oneOf:
+            - $ref: '#/components/schemas/BusinessSiteIds'
+            - type: 'null'
+    BusinessInvitationInput:
+      type: object
+      description: >-
+        Who to invite and what they will have. The number is personal data: kept only as a keyed
+        HMAC and its last two digits, never logged (file header, INVITATIONS).
+      required: [phoneNumber, roles]
+      additionalProperties: false
+      properties:
+        phoneNumber:
+          $ref: './identity.yaml#/components/schemas/PhoneNumber'
+        roles:
+          $ref: '#/components/schemas/BusinessRoles'
+        spendingLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        siteIds:
+          $ref: '#/components/schemas/BusinessSiteIds'
+    BusinessInvitedBy:
+      type: string
+      description: Whether a member of the account or staff sent the invitation.
+      enum: [MEMBER, STAFF]
+    BusinessInvitation:
+      type: object
+      description: An invitation as the account (or staff) sees it.
+      required: [id, phoneNumberMasked, roles, status, invitedBy, invitedAt, expiresAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        phoneNumberMasked:
+          $ref: '#/components/schemas/PhoneNumberMasked'
+        roles:
+          $ref: '#/components/schemas/BusinessRoles'
+        spendingLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        siteIds:
+          $ref: '#/components/schemas/BusinessSiteIds'
+        status:
+          $ref: '#/components/schemas/BusinessInvitationStatus'
+        invitedBy:
+          $ref: '#/components/schemas/BusinessInvitedBy'
+        invitedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          description: When it was accepted, declined, revoked or expired.
+    BusinessInvitationList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BusinessInvitation'
+    ReceivedBusinessInvitation:
+      type: object
+      description: >-
+        An invitation as the invitee sees it: only the account's trading name, the inviter's first
+        name (absent when staff invited, or the inviter gave none), the roles offered and the expiry.
+      required: [id, businessAccountId, tradingName, roles, status, expiresAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        businessAccountId:
+          type: string
+          format: uuid
+        tradingName:
+          $ref: '#/components/schemas/BusinessTradingName'
+        inviterFirstName:
+          $ref: '#/components/schemas/PersonName'
+        roles:
+          $ref: '#/components/schemas/BusinessRoles'
+        status:
+          $ref: '#/components/schemas/BusinessInvitationStatus'
+        expiresAt:
+          type: string
+          format: date-time
+    ReceivedBusinessInvitationList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceivedBusinessInvitation'
+    BusinessAccountRejectionReason:
+      type: string
+      description: Why staff rejected an application; the applicant sees the code (Q3).
+      enum: [DOCUMENTS_NOT_PROVIDED, DETAILS_DO_NOT_MATCH, NOT_ELIGIBLE, DUPLICATE, OTHER]
+    BusinessAccountSuspensionReason:
+      type: string
+      description: Why staff suspended an account (Q11). Shown to its members.
+      enum: [OVERDUE_INVOICES, BUSINESS_REQUEST, SUSPECTED_MISUSE, OTHER]
+    BusinessStaffNote:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >-
+        Why staff did it. Internal, never shown to the business; kept as an erasable staff note,
+        never in the history or the AuditLog, which record only that a note was given (booking
+        Q-A1b-4). Keep personal data out of it.
+    AdminBusinessAccountInput:
+      type: object
+      description: A business account staff create for a business, with its first administrator's number.
+      required: [legalName, taxRegistrationNumber, firstAdministratorPhoneNumber]
+      additionalProperties: false
+      properties:
+        legalName:
+          $ref: '#/components/schemas/BusinessLegalName'
+        tradingName:
+          $ref: '#/components/schemas/BusinessTradingName'
+        taxRegistrationNumber:
+          $ref: '#/components/schemas/TaxRegistrationNumber'
+        firstAdministratorPhoneNumber:
+          $ref: './identity.yaml#/components/schemas/PhoneNumber'
+    AdminBusinessAccountChanges:
+      type: object
+      description: The fields to change; absent fields are kept. `note` is required.
+      required: [lockVersion, note]
+      minProperties: 3
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        legalName:
+          $ref: '#/components/schemas/BusinessLegalName'
+        tradingName:
+          $ref: '#/components/schemas/BusinessTradingName'
+        taxRegistrationNumber:
+          $ref: '#/components/schemas/TaxRegistrationNumber'
+        note:
+          $ref: '#/components/schemas/BusinessStaffNote'
+    AdminBusinessVerificationInput:
+      type: object
+      description: >-
+        VERIFY or REJECT. A rejection needs `reasonCode` (422 `required` at `/reasonCode`
+        otherwise).
+      required: [lockVersion, decision]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        decision:
+          type: string
+          enum: [VERIFY, REJECT]
+        reasonCode:
+          $ref: '#/components/schemas/BusinessAccountRejectionReason'
+        note:
+          $ref: '#/components/schemas/BusinessStaffNote'
+    AdminBusinessSuspensionInput:
+      type: object
+      required: [lockVersion, reasonCode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reasonCode:
+          $ref: '#/components/schemas/BusinessAccountSuspensionReason'
+        note:
+          $ref: '#/components/schemas/BusinessStaffNote'
+    AdminBusinessClosureInput:
+      type: object
+      required: [lockVersion, note]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          $ref: '#/components/schemas/BusinessStaffNote'
+    AdminBusinessMemberRemovalInput:
+      type: object
+      description: The member's `lockVersion` and why.
+      required: [lockVersion, note]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          $ref: '#/components/schemas/BusinessStaffNote'
+    AdminBusinessMember:
+      type: object
+      description: A member as staff see them, with the customer ID staff may look up.
+      required: [id, customerId, roles, status, joinedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        roles:
+          $ref: '#/components/schemas/BusinessRoles'
+        spendingLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        siteIds:
+          $ref: '#/components/schemas/BusinessSiteIds'
+        status:
+          $ref: '#/components/schemas/BusinessMemberStatus'
+        joinedAt:
+          type: string
+          format: date-time
+        removedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminBusinessTaxRegistration:
+      type: object
+      required: [number]
+      additionalProperties: false
+      properties:
+        number:
+          $ref: '#/components/schemas/TaxRegistrationNumber'
+        verifiedAt:
+          type: string
+          format: date-time
+        verifiedBy:
+          type: string
+          format: uuid
+          description: The staff user who verified it.
+    AdminBusinessAccountSummary:
+      type: object
+      required: [id, reference, status, legalName, tradingName, taxRegistrationNumber, memberCount, siteCount, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/BusinessAccountStatus'
+        legalName:
+          $ref: '#/components/schemas/BusinessLegalName'
+        tradingName:
+          $ref: '#/components/schemas/BusinessTradingName'
+        taxRegistrationNumber:
+          $ref: '#/components/schemas/TaxRegistrationNumber'
+        memberCount:
+          type: integer
+          minimum: 0
+          description: ACTIVE members.
+        siteCount:
+          type: integer
+          minimum: 0
+          description: ACTIVE sites.
+        createdAt:
+          type: string
+          format: date-time
+    AdminBusinessAccountPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBusinessAccountSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminBusinessAccount:
+      type: object
+      description: >-
+        A business account as staff see it. `statusReason` is the rejection or suspension reason of
+        a REJECTED or SUSPENDED account. Billing terms and invoices are billing's
+        (`getAdminBusinessBillingTerms`, `listAdminBusinessInvoices`).
+      required: [id, reference, status, legalName, tradingName, taxRegistration, members, sites, invitations, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/BusinessAccountStatus'
+        statusReason:
+          type: string
+          description: A BusinessAccountRejectionReason or BusinessAccountSuspensionReason code.
+          pattern: '^[A-Z][A-Z_]{0,39}$'
+        legalName:
+          $ref: '#/components/schemas/BusinessLegalName'
+        tradingName:
+          $ref: '#/components/schemas/BusinessTradingName'
+        taxRegistration:
+          $ref: '#/components/schemas/AdminBusinessTaxRegistration'
+        defaultSpendingLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        members:
+          type: array
+          description: ACTIVE members, then REMOVED ones.
+          items:
+            $ref: '#/components/schemas/AdminBusinessMember'
+        sites:
+          type: array
+          items:
+            $ref: '#/components/schemas/BusinessSite'
+        invitations:
+          type: array
+          items:
+            $ref: '#/components/schemas/BusinessInvitation'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
   responses:
     CustomerTooManyRequests:
       description: >-
@@ -1572,6 +3714,189 @@ components:
                     code: unknown_sub_city
             idempotencyKeyReused:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+    # --- Business accounts (P1.X0-C): success responses shared by several operations ---
+    MarketBusinessAccountSettingsOk:
+      description: The market's settings for business accounts.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MarketBusinessAccountSettings'
+          examples:
+            illustrative:
+              $ref: '#/components/examples/MarketBusinessAccountSettingsExample'
+    MyBusinessAccountListOk:
+      description: The caller's business accounts.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MyBusinessAccountList'
+          examples:
+            one:
+              $ref: '#/components/examples/MyBusinessAccountListExample'
+    MyBusinessAccountOk:
+      description: The business account as the caller, a member, sees it.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MyBusinessAccount'
+          examples:
+            pending:
+              $ref: '#/components/examples/MyBusinessAccountPending'
+            active:
+              $ref: '#/components/examples/MyBusinessAccountActive'
+    ReceivedBusinessInvitationListOk:
+      description: The pending invitations to the caller's number.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReceivedBusinessInvitationList'
+          examples:
+            one:
+              $ref: '#/components/examples/ReceivedBusinessInvitationListExample'
+    ReceivedBusinessInvitationOk:
+      description: The invitation.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReceivedBusinessInvitation'
+          examples:
+            declined:
+              $ref: '#/components/examples/ReceivedBusinessInvitationDeclined'
+    BusinessSiteListOk:
+      description: The account's sites.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessSiteList'
+          examples:
+            sites:
+              $ref: '#/components/examples/BusinessSiteListExample'
+    BusinessSiteOk:
+      description: The site.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessSite'
+          examples:
+            office:
+              $ref: '#/components/examples/BusinessSiteOffice'
+    BusinessMemberListOk:
+      description: The account's members.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessMemberList'
+          examples:
+            members:
+              $ref: '#/components/examples/BusinessMemberListExample'
+    BusinessMemberOk:
+      description: The member.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessMember'
+          examples:
+            requester:
+              $ref: '#/components/examples/BusinessMemberRequester'
+    BusinessInvitationListOk:
+      description: The account's invitations.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessInvitationList'
+          examples:
+            one:
+              $ref: '#/components/examples/BusinessInvitationListExample'
+    BusinessInvitationOk:
+      description: The invitation.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessInvitation'
+          examples:
+            pending:
+              $ref: '#/components/examples/BusinessInvitationPending'
+    AdminBusinessAccountPageOk:
+      description: A page of business accounts.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminBusinessAccountPage'
+          examples:
+            page:
+              $ref: '#/components/examples/AdminBusinessAccountPageExample'
+    AdminBusinessAccountOk:
+      description: The business account as staff see it.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminBusinessAccount'
+          examples:
+            active:
+              $ref: '#/components/examples/AdminBusinessAccountActive'
   examples:
     CustomerStateConflictProblem:
       summary: The record's state does not allow this
@@ -1813,3 +4138,312 @@ components:
               source: customer-app
             markedAt: '2027-01-11T10:00:00Z'
             staffNoteRecorded: false
+    # --- Business accounts (P1.X0-C). Fake names, numbers and IDs; ILLUSTRATIVE amounts in XTS. ---
+    MarketBusinessAccountSettingsExample:
+      summary: A market that takes business accounts (illustrative format)
+      value:
+        marketCode: XA
+        available: true
+        taxRegistration:
+          labels:
+            - language: en
+              text: Tax registration number
+          pattern: '^[0-9]{10}$'
+          maxLength: 10
+    MyBusinessAccountInputExample:
+      summary: An application (fake business)
+      value:
+        legalName: Example Trading Test Company
+        tradingName: Example Offices
+        taxRegistrationNumber: '0000000001'
+    MyBusinessAccountListExample:
+      summary: One business account with every role
+      value:
+        items:
+          - id: 0196a000-0000-7000-8000-0000000000b1
+            reference: BA-7K2M-4Q9X
+            status: ACTIVE
+            tradingName: Example Offices
+            membership:
+              memberId: 0196a000-0000-7000-8000-0000000000c1
+              roles: [REQUESTER, APPROVER, FINANCE, ACCOUNT_ADMINISTRATOR]
+    MyBusinessAccountPending:
+      summary: An application waiting for verification
+      value:
+        id: 0196a000-0000-7000-8000-0000000000b1
+        reference: BA-7K2M-4Q9X
+        status: PENDING_VERIFICATION
+        legalName: Example Trading Test Company
+        tradingName: Example Offices
+        taxRegistration:
+          number: '0000000001'
+        membership:
+          memberId: 0196a000-0000-7000-8000-0000000000c1
+          roles: [REQUESTER, APPROVER, FINANCE, ACCOUNT_ADMINISTRATOR]
+        createdAt: '2027-02-01T08:00:00Z'
+        updatedAt: '2027-02-01T08:00:00Z'
+        lockVersion: 0
+    MyBusinessAccountActive:
+      summary: A verified account, as a requester with a limit sees it (illustrative amounts)
+      value:
+        id: 0196a000-0000-7000-8000-0000000000b1
+        reference: BA-7K2M-4Q9X
+        status: ACTIVE
+        legalName: Example Trading Test Company
+        tradingName: Example Offices
+        taxRegistration:
+          number: '0000000001'
+          verifiedAt: '2027-02-02T09:00:00Z'
+        defaultSpendingLimit:
+          amount: '1000.00'
+          currency: XTS
+        membership:
+          memberId: 0196a000-0000-7000-8000-0000000000c2
+          roles: [REQUESTER]
+          spendingLimit:
+            amount: '1500.00'
+            currency: XTS
+          effectiveSpendingLimit:
+            amount: '1500.00'
+            currency: XTS
+          siteIds: [0196a000-0000-7000-8000-0000000000d1]
+        createdAt: '2027-02-01T08:00:00Z'
+        updatedAt: '2027-02-02T09:00:00Z'
+        lockVersion: 3
+    MyBusinessAccountChangesExample:
+      summary: Set the default spending limit (illustrative amount)
+      value:
+        lockVersion: 2
+        defaultSpendingLimit:
+          amount: '1000.00'
+          currency: XTS
+    ReceivedBusinessInvitationListExample:
+      summary: One pending invitation
+      value:
+        items:
+          - id: 0196a000-0000-7000-8000-0000000000e1
+            businessAccountId: 0196a000-0000-7000-8000-0000000000b1
+            tradingName: Example Offices
+            inviterFirstName: Testa
+            roles: [REQUESTER]
+            status: PENDING
+            expiresAt: '2027-02-10T08:00:00Z'
+    ReceivedBusinessInvitationDeclined:
+      summary: A declined invitation
+      value:
+        id: 0196a000-0000-7000-8000-0000000000e1
+        businessAccountId: 0196a000-0000-7000-8000-0000000000b1
+        tradingName: Example Offices
+        roles: [REQUESTER]
+        status: DECLINED
+        expiresAt: '2027-02-10T08:00:00Z'
+    BusinessSiteInputExample:
+      summary: An office site (fake address; the keys come from the market's address schema)
+      value:
+        name: Example office
+        values:
+          location: '0.0010,0.0020'
+          city: 0196a000-0000-7000-8000-0000000000f1
+          street: Example Street 1
+          building: Example building, floor 3
+          landmark: Next to the example test landmark
+    BusinessSiteOffice:
+      summary: An office site, covered (fake)
+      value:
+        id: 0196a000-0000-7000-8000-0000000000d1
+        name: Example office
+        values:
+          location: '0.0010,0.0020'
+          city: 0196a000-0000-7000-8000-0000000000f1
+          street: Example Street 1
+          building: Example building, floor 3
+          landmark: Next to the example test landmark
+        coverage:
+          covered: true
+          zoneId: 0196a000-0000-7000-8000-0000000000f2
+        status: ACTIVE
+        createdAt: '2027-02-01T08:10:00Z'
+        updatedAt: '2027-02-01T08:10:00Z'
+        lockVersion: 0
+    BusinessSiteListExample:
+      summary: Two sites, one archived (fake)
+      value:
+        items:
+          - id: 0196a000-0000-7000-8000-0000000000d1
+            name: Example office
+            values:
+              location: '0.0010,0.0020'
+              city: 0196a000-0000-7000-8000-0000000000f1
+              street: Example Street 1
+            coverage:
+              covered: true
+              zoneId: 0196a000-0000-7000-8000-0000000000f2
+            status: ACTIVE
+            createdAt: '2027-02-01T08:10:00Z'
+            updatedAt: '2027-02-01T08:10:00Z'
+            lockVersion: 0
+          - id: 0196a000-0000-7000-8000-0000000000d2
+            name: Example guesthouse
+            values:
+              location: '0.0030,0.0040'
+              city: 0196a000-0000-7000-8000-0000000000f1
+              street: Example Street 2
+            coverage:
+              covered: true
+              zoneId: 0196a000-0000-7000-8000-0000000000f2
+            status: ARCHIVED
+            createdAt: '2027-02-01T08:20:00Z'
+            updatedAt: '2027-03-01T08:00:00Z'
+            lockVersion: 1
+    BusinessMemberRequester:
+      summary: A requester limited to one site (illustrative limit)
+      value:
+        id: 0196a000-0000-7000-8000-0000000000c2
+        firstName: Testa
+        lastName: Example
+        phoneNumberMasked: '+*********02'
+        roles: [REQUESTER]
+        spendingLimit:
+          amount: '1500.00'
+          currency: XTS
+        siteIds: [0196a000-0000-7000-8000-0000000000d1]
+        status: ACTIVE
+        isMe: false
+        joinedAt: '2027-02-03T10:00:00Z'
+        lockVersion: 1
+    BusinessMemberListExample:
+      summary: An administrator and a requester, as the administrator sees them
+      value:
+        items:
+          - id: 0196a000-0000-7000-8000-0000000000c1
+            firstName: Sample
+            lastName: Person
+            phoneNumberMasked: '+*********01'
+            roles: [REQUESTER, APPROVER, FINANCE, ACCOUNT_ADMINISTRATOR]
+            status: ACTIVE
+            isMe: true
+            joinedAt: '2027-02-01T08:00:00Z'
+            lockVersion: 0
+          - id: 0196a000-0000-7000-8000-0000000000c2
+            firstName: Testa
+            lastName: Example
+            phoneNumberMasked: '+*********02'
+            roles: [REQUESTER]
+            spendingLimit:
+              amount: '1500.00'
+              currency: XTS
+            siteIds: [0196a000-0000-7000-8000-0000000000d1]
+            status: ACTIVE
+            isMe: false
+            joinedAt: '2027-02-03T10:00:00Z'
+            lockVersion: 1
+    BusinessMemberChangesExample:
+      summary: Make a member a requester with a limit at one site (illustrative amount)
+      value:
+        lockVersion: 0
+        roles: [REQUESTER]
+        spendingLimit:
+          amount: '1500.00'
+          currency: XTS
+        siteIds: [0196a000-0000-7000-8000-0000000000d1]
+    BusinessInvitationInputExample:
+      summary: Invite a requester (fake number)
+      value:
+        phoneNumber: '+99900000002'
+        roles: [REQUESTER]
+        spendingLimit:
+          amount: '1500.00'
+          currency: XTS
+        siteIds: [0196a000-0000-7000-8000-0000000000d1]
+    BusinessInvitationPending:
+      summary: A pending invitation, number masked
+      value:
+        id: 0196a000-0000-7000-8000-0000000000e1
+        phoneNumberMasked: '+*********02'
+        roles: [REQUESTER]
+        spendingLimit:
+          amount: '1500.00'
+          currency: XTS
+        siteIds: [0196a000-0000-7000-8000-0000000000d1]
+        status: PENDING
+        invitedBy: MEMBER
+        invitedAt: '2027-02-03T08:00:00Z'
+        expiresAt: '2027-02-10T08:00:00Z'
+    BusinessInvitationListExample:
+      summary: One pending invitation
+      value:
+        items:
+          - id: 0196a000-0000-7000-8000-0000000000e1
+            phoneNumberMasked: '+*********02'
+            roles: [REQUESTER]
+            status: PENDING
+            invitedBy: MEMBER
+            invitedAt: '2027-02-03T08:00:00Z'
+            expiresAt: '2027-02-10T08:00:00Z'
+    AdminBusinessAccountInputExample:
+      summary: A business that called operations (fake)
+      value:
+        legalName: Example Guesthouse Test Company
+        tradingName: Example Guesthouse
+        taxRegistrationNumber: '0000000003'
+        firstAdministratorPhoneNumber: '+99900000003'
+    AdminBusinessAccountPageExample:
+      summary: One account waiting for verification
+      value:
+        items:
+          - id: 0196a000-0000-7000-8000-0000000000b2
+            reference: BA-3N8P-6T2V
+            status: PENDING_VERIFICATION
+            legalName: Example Guesthouse Test Company
+            tradingName: Example Guesthouse
+            taxRegistrationNumber: '0000000003'
+            memberCount: 0
+            siteCount: 0
+            createdAt: '2027-02-04T08:00:00Z'
+    AdminBusinessAccountActive:
+      summary: A verified account with one member, one site and an invitation (fake)
+      value:
+        id: 0196a000-0000-7000-8000-0000000000b1
+        reference: BA-7K2M-4Q9X
+        status: ACTIVE
+        legalName: Example Trading Test Company
+        tradingName: Example Offices
+        taxRegistration:
+          number: '0000000001'
+          verifiedAt: '2027-02-02T09:00:00Z'
+          verifiedBy: 0196a000-0000-7000-8000-0000000000a9
+        defaultSpendingLimit:
+          amount: '1000.00'
+          currency: XTS
+        members:
+          - id: 0196a000-0000-7000-8000-0000000000c1
+            customerId: 0196a000-0000-7000-8000-0000000000a1
+            roles: [REQUESTER, APPROVER, FINANCE, ACCOUNT_ADMINISTRATOR]
+            status: ACTIVE
+            joinedAt: '2027-02-01T08:00:00Z'
+            lockVersion: 0
+        sites:
+          - id: 0196a000-0000-7000-8000-0000000000d1
+            name: Example office
+            values:
+              location: '0.0010,0.0020'
+              city: 0196a000-0000-7000-8000-0000000000f1
+              street: Example Street 1
+            coverage:
+              covered: true
+              zoneId: 0196a000-0000-7000-8000-0000000000f2
+            status: ACTIVE
+            createdAt: '2027-02-01T08:10:00Z'
+            updatedAt: '2027-02-01T08:10:00Z'
+            lockVersion: 0
+        invitations:
+          - id: 0196a000-0000-7000-8000-0000000000e1
+            phoneNumberMasked: '+*********02'
+            roles: [REQUESTER]
+            status: PENDING
+            invitedBy: MEMBER
+            invitedAt: '2027-02-03T08:00:00Z'
+            expiresAt: '2027-02-10T08:00:00Z'
+        createdAt: '2027-02-01T08:00:00Z'
+        updatedAt: '2027-02-02T09:00:00Z'
+        lockVersion: 3
