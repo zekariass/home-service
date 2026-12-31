@@ -89,8 +89,8 @@
 #               straight to WITHDRAWN: the versions withdrawn with it (system rows below) do not
 #               fire OFFERED -offer-withdrawn-> UNDER_REVIEW on the request;
 #             SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED -decline-> DECLINED [staff].
-#             SHORTLISTING and MEET_AND_GREET are the placement steps (Design §4.2); placements are
-#             not in Phase 1a, so this contract has no operation for them yet.
+#             SHORTLISTING and MEET_AND_GREET are the placement steps (Design §4.2), in the
+#             section PLACEMENT REQUESTS: SHORTLIST AND MEET-AND-GREET below (P1.P0-C).
 #   Offer version: (create) -> DRAFT [staff; createOffer or reviseOffer, at most one open draft];
 #             DRAFT -send-> SENT [staff];
 #             SENT -supersede-> SUPERSEDED [system, when a later version is sent];
@@ -210,6 +210,103 @@
 # `urn:home-service:problem:business-credit-unavailable` (the account's billing terms cannot take
 # this acceptance on credit now: its credit limit would be passed, or a consolidated invoice is
 # OVERDUE; Q8); 422 InvalidInputProblem; 503 `booking-unavailable`.
+#
+# ==================================================================================================
+# PLACEMENT REQUESTS: SHORTLIST AND MEET-AND-GREET (Plan P1.P0-C; Design §4.2 steps 1 to 4, §8.1,
+# §8.5, §12.2, §12.4, Appendix A). P1.P1 implements it, P1.P2 (Admin: shortlist builder,
+# meet-and-greet scheduling) and P1.P3 (website and customer app: choose between shortlisted
+# candidates, meet-and-greet) build against the mock server. Every operation is
+# `x-implementation: planned`. The index of P1.P0-C (module decision, dependencies, the LOCK ORDER
+# P0 to P15, the timers, the money flows and the open questions Q1 to Q20) is scheduling.yaml's
+# section PLACEMENTS.
+# - A placement request is an ordinary request whose model is PLACEMENT; its needs are the service
+#   form's answers. Staff review it (UNDER_REVIEW), then START SHORTLISTING
+#   (`startAdminRequestShortlisting`): the request becomes SHORTLISTING and gets its one SHORTLIST
+#   (DRAFT). The request rows this adds to booking's table are in scheduling.yaml, STATUS DOMAINS.
+# - CANDIDATES. Staff find providers with assignment's candidate search (REQUEST target, recorded by
+#   `CandidateTargets` as on main's plan) and add one to three (Q17; `shortlistMaximumCandidates`
+#   3, never more without a design change). Each addition records that the provider AGREED to be
+#   considered for this placement (`providerAgreedAt`, Q11: fail closed, a provider is never shown
+#   to a customer without it) and is checked through assignment's published API (Follow-ups:
+#   `assignment.CandidateChecks.check(requestId, providerId)`): any blocker other than the
+#   meet-and-greet refuses it (422 `provider_not_assignable`, with assignment's codes, withheld as
+#   assignment withholds them), including support's safeguarding requirements other than the
+#   meet-and-greet itself (support.yaml Q6(b): an unvetted or untrained provider never meets the
+#   household). An answer that does not come refuses it (fail closed). The provider's time is not
+#   held (Q17).
+# - PRESENTATION. `presentAdminShortlist` re-runs the checks for every candidate, refuses (422)
+#   while any fails, and makes the shortlist PRESENTED: the customer is told (communications,
+#   `PlacementShortlistChanged`) and reads the CARDS (`getMyRequestShortlist`). A presented
+#   shortlist can still change: staff remove a candidate (who disappears from the customer's view
+#   at once) or add one (shown at once, after its checks), each bumping the shortlist's
+#   `lockVersion`, so a customer's choice sent from an older view is 409 `concurrent-change`.
+# - THE CARD (Design §4.2 step 2: "first name, photo, experience, languages, skills, verification
+#   badges, never contact details"; Q11). Read LIVE from the provider module's published API at
+#   each response (booking -> provider, Follow-ups: a customer-safe card read), never copied into
+#   booking: the first name, the photo as a short-lived signed URL, years of experience, languages,
+#   skills and certification levels, and BADGES, the provider checks that are SATISFIED now
+#   (provider.yaml ProviderCheckStatus; Design §12.1 "showing only completed and recorded checks"),
+#   by stage only: never HEALTH_CHECK (health data; Q11), never a validity date or an outcome.
+#   Never: the provider's ID (the customer sees the CANDIDATE's ID), last name, phone number,
+#   address, home area, distance, rating, age, documents, a check that is not satisfied, staff
+#   remarks or other customers' data. Cards are shown only while the shortlist is PRESENTED and the
+#   request SHORTLISTING, MEET_AND_GREET or OFFERED; afterwards `getMyRequestShortlist` is 404 and
+#   the placed provider is seen through assignment's `getMyPlacementCover`. Sent with
+#   `Cache-Control: no-store`.
+# - THE CHOICE. The customer (or staff on their behalf, by phone) CHOOSES one candidate: the
+#   candidate becomes CHOSEN and the request MEET_AND_GREET in one transaction (LOCK ORDER P1, P2,
+#   P15). The others stay SHORTLISTED, so a failed meet-and-greet returns to the same shortlist. The
+#   customer may instead REJECT the shortlist (`rejectMyShortlist`, with a reason): it returns to
+#   DRAFT, hidden from the customer, for staff to change and present again. No choice deadline
+#   (Q17).
+# - THE PLACEMENT MEET-AND-GREET (Design §4.2 step 3; Q12): one record per meeting of the CHOSEN
+#   candidate with the household, IN_PERSON or VIDEO, scheduled by staff
+#   (`scheduleAdminPlacementMeetAndGreet`; at most one SCHEDULED per candidate). Staff record the
+#   OUTCOME: HELD (with the provider's decision, as the provider told staff) or NOT_HELD (who did not
+#   come), or CANCEL it. The customer decides after a HELD meeting (`decideMyPlacementMeetAndGreet`,
+#   or staff record it with the outcome on the customer's behalf). The place of an in-person
+#   meeting is arranged by staff and never stored here; this record never gives the provider the
+#   household's address (Design §12.2). When either side's decision is DECLINE, or the meeting is
+#   NOT_HELD or CANCELLED without another SCHEDULED, staff or the customer may let the candidate go:
+#   the candidate becomes NOT_PROCEEDING and the request SHORTLISTING again (system, same
+#   transaction for a DECLINE decision). When both decisions are PROCEED, the candidate is
+#   `readyForOffer`.
+#   Enhanced tier (childcare, elderly assistance): the SAFEGUARDING meet-and-greet is support's
+#   record (support.yaml MEET-AND-GREET, arranged for this request: `context.requestId`), approved
+#   by the safeguarding officer; it is a separate record for the same meeting (Q12), and booking
+#   never calls support (support -> booking exists). The offer waits for it through assignment.
+# - THE OFFER. Booking's existing offer, provisionally allocated to the candidate's provider. Added
+#   to `sendOffer` for a PLACEMENT request (P1.P1; no schema change, a new 409
+#   `booking-state-conflict` case): the request must be MEET_AND_GREET, the version's provider must
+#   be the CHOSEN candidate's and `readyForOffer`, the PLACEMENT_TERMS policy must be configured
+#   for the variant (422 `placement_terms_not_configured`), and assignment's hold enforces every
+#   blocker, the meet-and-greet and support's clearance included (fail closed). The customer reads
+#   the terms with `getMyOfferPlacementTerms` before accepting (Design §4.2 step 4). At ACCEPTANCE
+#   the candidate becomes PLACED and the shortlist CLOSED, and booking passes the arrangement and
+#   the terms version to scheduling (NewAgreement, Follow-ups); a withdrawn, declined or expired
+#   request CLOSES the shortlist too.
+# - STATUS DOMAINS (proposed rows; event and actors in brackets):
+#   Shortlist: (start-shortlisting) -> DRAFT [staff]; DRAFT -present-> PRESENTED [staff; guard: 1 to
+#     3 candidates SHORTLISTED or CHOSEN, every check passed]; PRESENTED -reject-> DRAFT [customer,
+#     staff]; DRAFT or PRESENTED -close-> CLOSED [system: acceptance, withdrawal, decline]. CLOSED
+#     is final.
+#   Candidate: (add) -> SHORTLISTED [staff]; SHORTLISTED -choose-> CHOSEN [customer, staff; guard:
+#     the shortlist PRESENTED, no other CHOSEN]; CHOSEN -not-proceeding-> NOT_PROCEEDING [customer,
+#     staff, system]; SHORTLISTED or CHOSEN -remove-> REMOVED [staff, a reason code; a CHOSEN
+#     candidate's removal also returns the request to SHORTLISTING]; CHOSEN -placed-> PLACED [system,
+#     at acceptance]. NOT_PROCEEDING, REMOVED and PLACED are final; a provider removed may be added
+#     again as a new candidate.
+#   Placement meet-and-greet: (schedule) -> SCHEDULED [staff]; SCHEDULED -record-held-> HELD
+#     [staff]; SCHEDULED -record-not-held-> NOT_HELD [staff]; SCHEDULED -cancel-> CANCELLED [staff,
+#     system when its candidate is no longer CHOSEN]. HELD, NOT_HELD and CANCELLED are final; the
+#     decisions on a HELD record are fields, each set once.
+# - Problems: 409 `urn:home-service:problem:shortlist-state-conflict` (the request, shortlist,
+#   candidate or meeting is not in a state that allows this; retrying does not help),
+#   `concurrent-change`, `idempotency-request-in-progress`; 422 InvalidInputProblem or
+#   `idempotency-key-reused`. Permissions `booking.view-placement-shortlists` and
+#   `booking.manage-placement-shortlists` (scheduling.yaml, PERMISSIONS; Q1). The customer's paths
+#   answer the request's customer (as `getMyRequest`; any other customer, and a request that is not
+#   a placement, 404; staff and provider tokens 403).
 openapi: 3.1.1
 info:
   title: home-service booking module
@@ -2029,6 +2126,795 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/requests/{requestId}/shortlist:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: getMyRequestShortlist
+      x-implementation: planned
+      tags: [booking]
+      summary: Get the shortlisted candidates for a placement request
+      description: >-
+        The PRESENTED shortlist of the customer's placement request: the candidates' anonymised
+        CARDS (file section PLACEMENT REQUESTS, THE CARD; Q11), which one the customer chose, and
+        the meet-and-greets of the chosen candidate. REMOVED and NOT_PROCEEDING candidates are left
+        out. 404 while the shortlist is not PRESENTED (DRAFT or CLOSED), once the request is no
+        longer SHORTLISTING, MEET_AND_GREET or OFFERED, for a request that is not a placement, and
+        for another customer's request. Customers only (403 for staff and provider tokens). Sent
+        with `Cache-Control: no-store`: photo URLs are short-lived secrets.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The shortlist.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerShortlist'
+              examples:
+                presented:
+                  $ref: '#/components/examples/CustomerShortlistPresented'
+                chosen:
+                  $ref: '#/components/examples/CustomerShortlistChosen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/requests/{requestId}/shortlist/choice:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: chooseMyShortlistCandidate
+      x-implementation: planned
+      tags: [booking]
+      summary: Choose one of the shortlisted candidates
+      description: >-
+        The customer chooses the candidate they want to meet (Design §4.2 steps 2 and 3): the
+        candidate becomes CHOSEN and the request MEET_AND_GREET, in one transaction (LOCK ORDER P1,
+        P2, P15), and Operations arrange the meet-and-greet. `lockVersion` is the shortlist's, as
+        read: a shortlist changed since (a candidate removed or added) is 409 `concurrent-change`, so
+        the customer never chooses from a list they did not see. 409 `shortlist-state-conflict` when
+        the shortlist is not PRESENTED, the request is not SHORTLISTING, or another candidate is
+        CHOSEN. Choosing the candidate already CHOSEN answers 200 with the shortlist, so a retry
+        needs no Idempotency-Key. Customers only; another customer's request 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShortlistChoiceInput'
+            examples:
+              choose:
+                $ref: '#/components/examples/ShortlistChoiceInputExample'
+      responses:
+        '200':
+          description: The shortlist, with the candidate CHOSEN.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerShortlist'
+              examples:
+                chosen:
+                  $ref: '#/components/examples/CustomerShortlistChosen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+        '422':
+          $ref: '#/components/responses/ShortlistInvalidInput'
+  /api/v1/requests/{requestId}/shortlist/rejection:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: rejectMyShortlist
+      x-implementation: planned
+      tags: [booking]
+      summary: Ask for other candidates
+      description: >-
+        The customer turns down the presented candidates, with a reason code and an optional
+        comment: the shortlist returns to DRAFT and is hidden from the customer until staff present
+        it again; the request stays SHORTLISTING. Only while no candidate is CHOSEN (409
+        `shortlist-state-conflict` otherwise; the customer lets a chosen candidate go after the
+        meet-and-greet instead). `lockVersion` is the shortlist's. The comment is the customer's own
+        text, kept with the shortlist for staff, never shown to providers. Customers only; another
+        customer's request 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShortlistRejectionInput'
+            examples:
+              reject:
+                $ref: '#/components/examples/ShortlistRejectionInputExample'
+      responses:
+        '204':
+          description: Turned down; the shortlist is no longer shown until it is presented again.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+        '422':
+          $ref: '#/components/responses/ShortlistInvalidInput'
+  /api/v1/placement-meet-and-greets/{meetAndGreetId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/PlacementMeetAndGreetId'
+    post:
+      operationId: decideMyPlacementMeetAndGreet
+      x-implementation: planned
+      tags: [booking]
+      summary: Say whether to go ahead after a meet-and-greet
+      description: >-
+        After a HELD meet-and-greet, the customer says whether they want to go ahead with the
+        candidate (PROCEED) or not (DECLINE, with a reason code). PROCEED with the provider's
+        PROCEED makes the candidate `readyForOffer`, and Operations prepare the offer. DECLINE makes
+        the candidate NOT_PROCEEDING and the request SHORTLISTING again, in one transaction (LOCK
+        ORDER P1, P2, P15). 409 `shortlist-state-conflict` when the meeting is not HELD or the
+        customer has already decided differently; the same decision again answers 200, so a retry
+        needs no Idempotency-Key. Customers only; a meeting of another customer's request 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlacementMeetAndGreetDecisionInput'
+            examples:
+              proceed:
+                $ref: '#/components/examples/PlacementMeetAndGreetDecisionInputExample'
+      responses:
+        '200':
+          description: The meet-and-greet with the customer's decision.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacementMeetAndGreet'
+              examples:
+                proceed:
+                  $ref: '#/components/examples/CustomerPlacementMeetAndGreetProceed'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+        '422':
+          $ref: '#/components/responses/ShortlistInvalidInput'
+  /api/v1/offers/{offerId}/placement-terms:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    get:
+      operationId: getMyOfferPlacementTerms
+      x-implementation: planned
+      tags: [booking]
+      summary: Get the placement terms of an offer version
+      description: >-
+        The terms a placement offer version carries (Design §4.2 step 4: "the monthly fee, the
+        working terms, the trial period and the replacement terms"), resolved from its policy
+        versions (scheduling.yaml PlacementTerms): what the customer accepts with `acceptOffer`. The
+        weekly days and hours are the version's `schedule` (`getMyOffer`). `version` defaults to the
+        acceptable version. 404 for an offer that is not for a placement, a version the customer
+        was never sent, and another customer's offer. Customers only, the request's customer.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/OfferVersionQuery'
+      responses:
+        '200':
+          description: The placement terms.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferPlacementTerms'
+              examples:
+                liveOut:
+                  $ref: '#/components/examples/OfferPlacementTermsExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/requests/{requestId}/shortlisting:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: startAdminRequestShortlisting
+      x-implementation: planned
+      tags: [booking]
+      summary: Start shortlisting candidates for a placement request (staff)
+      description: >-
+        UNDER_REVIEW -start-shortlisting-> SHORTLISTING for a request whose model is PLACEMENT (409
+        `shortlist-state-conflict` for another model or status), and creates its shortlist, DRAFT,
+        in one transaction (LOCK ORDER P1, P2, P15). `lockVersion` is the request's. Answers the new
+        shortlist; the request's status is read with `getAdminRequest`. Staff, in the market named
+        by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and
+        `booking.view-placement-shortlists`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 2
+      responses:
+        '201':
+          description: The request's shortlist, DRAFT.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Location:
+              description: The shortlist's path.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminShortlist'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminShortlistDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+  /api/v1/admin/requests/{requestId}/shortlist:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      operationId: getAdminRequestShortlist
+      x-implementation: planned
+      tags: [booking]
+      summary: Get a placement request's shortlist (staff)
+      description: >-
+        The shortlist with every candidate (removed and not proceeding ones too), each with the
+        provider's ID, the card as the customer sees it (so staff check what will be shown), the
+        last check's result, who added it and when the provider agreed, and every placement
+        meet-and-greet. The customer's rejection comment is included. Staff, in the market named by
+        `X-Market` (400 without the header): `booking.view-placement-shortlists`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The shortlist.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminShortlist'
+              examples:
+                withMeetAndGreet:
+                  $ref: '#/components/examples/AdminShortlistWithMeetAndGreet'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/requests/{requestId}/shortlist/candidates:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: addAdminShortlistCandidate
+      x-implementation: planned
+      tags: [booking]
+      summary: Add a candidate to a placement shortlist (staff)
+      description: >-
+        Adds a provider as a SHORTLISTED candidate (file section PLACEMENT REQUESTS, CANDIDATES).
+        Refused with 422: `provider_not_assignable` (assignment's check found a blocker other than
+        the meet-and-greet, or did not answer; its codes are withheld as assignment withholds them),
+        `provider_unknown`, `provider_agreement_missing` (`providerAgreedAt` absent or in the
+        future), `already_shortlisted` (the provider is SHORTLISTED or CHOSEN here). 409
+        `shortlist-state-conflict` when the shortlist is CLOSED or already has
+        `shortlistMaximumCandidates` (ILLUSTRATIVE 3, Q17) SHORTLISTED or CHOSEN. `lockVersion` is
+        the shortlist's. On a PRESENTED shortlist the candidate is shown to the customer at once. A
+        `note` is kept as an erasable staff note. Idempotent with the `Idempotency-Key` header.
+        Staff, in the market named by `X-Market` (400 without the header):
+        `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShortlistCandidateInput'
+            examples:
+              add:
+                $ref: '#/components/examples/ShortlistCandidateInputExample'
+      responses:
+        '201':
+          description: The shortlist with the new candidate.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminShortlist'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminShortlistDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+        '422':
+          $ref: '#/components/responses/ShortlistInvalidInput'
+  /api/v1/admin/requests/{requestId}/shortlist/candidates/{candidateId}/removal:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ShortlistCandidateId'
+    post:
+      operationId: removeAdminShortlistCandidate
+      x-implementation: planned
+      tags: [booking]
+      summary: Remove a candidate from a placement shortlist (staff)
+      description: >-
+        SHORTLISTED or CHOSEN -remove-> REMOVED with a reason code; the candidate disappears from
+        the customer's view at once. Removing the CHOSEN candidate cancels their SCHEDULED
+        meet-and-greet and returns the request to SHORTLISTING in the same transaction (LOCK ORDER
+        P1, P2, P15). 409 `shortlist-state-conflict` for a candidate already final or a CLOSED
+        shortlist. `lockVersion` is the shortlist's. A `note` is kept as an erasable staff note.
+        Staff, in the market named by `X-Market` (400 without the header):
+        `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShortlistCandidateRemovalInput'
+            examples:
+              withdrew:
+                $ref: '#/components/examples/ShortlistCandidateRemovalInputExample'
+      responses:
+        '200':
+          description: The shortlist after the removal.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminShortlist'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminShortlistDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+  /api/v1/admin/requests/{requestId}/shortlist/presentation:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: presentAdminShortlist
+      x-implementation: planned
+      tags: [booking]
+      summary: Show the shortlist to the customer (staff)
+      description: >-
+        DRAFT -present-> PRESENTED, after running every candidate's check again (422
+        `provider_not_assignable` with a pointer to each candidate that fails, and nothing changes;
+        staff remove it or wait). Needs one to `shortlistMaximumCandidates` candidates SHORTLISTED
+        (409 `shortlist-state-conflict` otherwise). The customer is told (communications, from
+        `PlacementShortlistChanged`). `lockVersion` is the shortlist's. Recorded in the AuditLog
+        (`booking.placement-shortlist.presented`, with the candidate IDs). Staff, in the market
+        named by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and
+        `booking.view-placement-shortlists`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 3
+      responses:
+        '200':
+          description: The shortlist, PRESENTED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminShortlist'
+              examples:
+                withMeetAndGreet:
+                  $ref: '#/components/examples/AdminShortlistWithMeetAndGreet'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+        '422':
+          $ref: '#/components/responses/ShortlistInvalidInput'
+  /api/v1/admin/requests/{requestId}/shortlist/choice:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: chooseShortlistCandidateOnBehalf
+      x-implementation: planned
+      tags: [booking]
+      summary: Record the customer's choice of a candidate (staff)
+      description: >-
+        As `chooseMyShortlistCandidate`, recorded for the customer (for example by phone), with a
+        required `note` (what the customer said), kept as an erasable staff note. Recorded in the
+        AuditLog (`booking.placement-candidate.chosen-on-behalf`, with the candidate ID, never the
+        note). Staff, in the market named by `X-Market` (400 without the header):
+        `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminShortlistChoiceInput'
+            examples:
+              byPhone:
+                $ref: '#/components/examples/AdminShortlistChoiceInputExample'
+      responses:
+        '200':
+          description: The shortlist, with the candidate CHOSEN.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminShortlist'
+              examples:
+                withMeetAndGreet:
+                  $ref: '#/components/examples/AdminShortlistWithMeetAndGreet'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+        '422':
+          $ref: '#/components/responses/ShortlistInvalidInput'
+  /api/v1/admin/requests/{requestId}/shortlist/candidates/{candidateId}/meet-and-greets:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ShortlistCandidateId'
+    post:
+      operationId: scheduleAdminPlacementMeetAndGreet
+      x-implementation: planned
+      tags: [booking]
+      summary: Schedule a placement meet-and-greet with the chosen candidate (staff)
+      description: >-
+        Arranges the meeting of the CHOSEN candidate with the household, IN_PERSON or VIDEO
+        (Design §4.2 step 3; Q12). No place or address is stored (file section PLACEMENT REQUESTS).
+        Refused with 422 `in_past`, `ends_before_start`, `too_long` (more than 4 hours, a technical
+        bound). 409 `shortlist-state-conflict` when the candidate is not CHOSEN or already has a
+        SCHEDULED meeting. For an enhanced-tier service, staff also schedule support's
+        safeguarding meet-and-greet (`scheduleAdminMeetAndGreet`, context `requestId`); this record
+        does not replace it. The customer and the provider are told (communications, from
+        `PlacementMeetAndGreetChanged`). A `note` is kept as an erasable staff note. Idempotent with
+        the `Idempotency-Key` header. Staff, in the market named by `X-Market` (400 without the
+        header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlacementMeetAndGreetScheduleInput'
+            examples:
+              video:
+                $ref: '#/components/examples/PlacementMeetAndGreetScheduleInputExample'
+      responses:
+        '201':
+          description: The meet-and-greet, SCHEDULED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementMeetAndGreet'
+              examples:
+                scheduled:
+                  $ref: '#/components/examples/AdminPlacementMeetAndGreetScheduled'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+        '422':
+          $ref: '#/components/responses/ShortlistInvalidInput'
+  /api/v1/admin/placement-meet-and-greets/{meetAndGreetId}/outcome:
+    parameters:
+      - $ref: '#/components/parameters/PlacementMeetAndGreetId'
+    post:
+      operationId: recordAdminPlacementMeetAndGreetOutcome
+      x-implementation: planned
+      tags: [booking]
+      summary: Record how a placement meet-and-greet went (staff)
+      description: >-
+        SCHEDULED -record-held-> HELD, with when it was held, the provider's decision (PROVIDER said
+        PROCEED or DECLINE) and, when the customer told staff, the customer's decision; or SCHEDULED
+        -record-not-held-> NOT_HELD with who did not come. A DECLINE by either side makes the
+        candidate NOT_PROCEEDING and the request SHORTLISTING in the same transaction (LOCK ORDER P1,
+        P2, P15). A HELD meeting with only the provider's decision waits for the customer's
+        (`decideMyPlacementMeetAndGreet`). 409 `shortlist-state-conflict` when it is not SCHEDULED.
+        Refused with 422 `in_future` (`heldAt` later than now), `before_start` (more than an hour
+        before the scheduled start). A `note` is kept as an erasable staff note (never what the
+        household or the provider said about each other in detail; no health or child details).
+        `lockVersion` is the meeting's. Staff, in the market named by `X-Market` (400 without the
+        header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlacementMeetAndGreetOutcomeInput'
+            examples:
+              held:
+                $ref: '#/components/examples/PlacementMeetAndGreetOutcomeInputExample'
+      responses:
+        '200':
+          description: The meet-and-greet with its outcome.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementMeetAndGreet'
+              examples:
+                held:
+                  $ref: '#/components/examples/AdminPlacementMeetAndGreetHeld'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+        '422':
+          $ref: '#/components/responses/ShortlistInvalidInput'
+  /api/v1/admin/placement-meet-and-greets/{meetAndGreetId}/cancellation:
+    parameters:
+      - $ref: '#/components/parameters/PlacementMeetAndGreetId'
+    post:
+      operationId: cancelAdminPlacementMeetAndGreet
+      x-implementation: planned
+      tags: [booking]
+      summary: Cancel a scheduled placement meet-and-greet (staff)
+      description: >-
+        SCHEDULED -cancel-> CANCELLED with a reason code. The candidate stays CHOSEN, so staff can
+        schedule another meeting; when the customer or the provider no longer wants to meet, staff
+        set `candidateNotProceeding`, which also makes the candidate NOT_PROCEEDING and the request
+        SHORTLISTING in the same transaction. The customer and the provider are told. 409
+        `shortlist-state-conflict` when it is not SCHEDULED. `lockVersion` is the meeting's. Staff,
+        in the market named by `X-Market` (400 without the header):
+        `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlacementMeetAndGreetCancellationInput'
+            examples:
+              household:
+                $ref: '#/components/examples/PlacementMeetAndGreetCancellationInputExample'
+      responses:
+        '200':
+          description: The meet-and-greet, CANCELLED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementMeetAndGreet'
+              examples:
+                scheduled:
+                  $ref: '#/components/examples/AdminPlacementMeetAndGreetScheduled'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ShortlistConflict'
+  /api/v1/admin/offers/{offerId}/placement-terms:
+    parameters:
+      - $ref: '#/components/parameters/OfferId'
+    get:
+      operationId: getAdminOfferPlacementTerms
+      x-implementation: planned
+      tags: [booking]
+      summary: Get the placement terms of an offer version (staff)
+      description: >-
+        As `getMyOfferPlacementTerms`, for any version, drafts included (`version` defaults to the
+        latest), so staff check what the customer will accept before sending. A draft whose variant
+        has no PLACEMENT_TERMS version is answered 200 with `configured: false` and no `terms`
+        (sending it is refused, 422 `placement_terms_not_configured`). Staff, in the market named by
+        `X-Market` (400 without the header): `booking.view-requests`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/OfferVersionQuery'
+      responses:
+        '200':
+          description: The placement terms.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferPlacementTerms'
+              examples:
+                liveOut:
+                  $ref: '#/components/examples/OfferPlacementTermsExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
 components:
   parameters:
     RequestId:
@@ -2122,6 +3008,30 @@ components:
       schema:
         type: string
         format: uuid
+    ShortlistCandidateId:
+      name: candidateId
+      in: path
+      required: true
+      description: A shortlist candidate's ID (not the provider's).
+      schema:
+        type: string
+        format: uuid
+    PlacementMeetAndGreetId:
+      name: meetAndGreetId
+      in: path
+      required: true
+      description: A placement meet-and-greet's ID.
+      schema:
+        type: string
+        format: uuid
+    OfferVersionQuery:
+      name: version
+      in: query
+      required: false
+      description: The offer version. Absent, the default the operation names.
+      schema:
+        type: integer
+        minimum: 1
   schemas:
     RequestStatus:
       type: string
@@ -3887,6 +4797,517 @@ components:
         mapping:
           ACCEPTED: '#/components/schemas/BusinessOfferAccepted'
           APPROVAL_PENDING: '#/components/schemas/BusinessOfferApprovalPending'
+    # --- Placement requests: shortlist and meet-and-greet (P1.P0-C) ---
+    ShortlistStatus:
+      type: string
+      description: >-
+        DRAFT (staff build it; the customer does not see it), PRESENTED (the customer sees the
+        cards), CLOSED (final: the offer was accepted, or the request withdrawn, declined or
+        expired). File section PLACEMENT REQUESTS, STATUS DOMAINS.
+      enum: [DRAFT, PRESENTED, CLOSED]
+    ShortlistCandidateStatus:
+      type: string
+      description: >-
+        SHORTLISTED, CHOSEN (the customer's choice, at most one), NOT_PROCEEDING (after a
+        meet-and-greet), REMOVED (by staff), PLACED (the accepted offer's provider).
+        NOT_PROCEEDING, REMOVED and PLACED are final.
+      enum: [SHORTLISTED, CHOSEN, NOT_PROCEEDING, REMOVED, PLACED]
+    ShortlistCandidateRemovalReason:
+      type: string
+      description: Why staff removed a candidate.
+      enum: [PROVIDER_WITHDREW, NO_LONGER_ASSIGNABLE, CUSTOMER_ASKED, STAFF_DECISION]
+    ShortlistRejectionReason:
+      type: string
+      description: Why the customer asked for other candidates.
+      enum: [EXPERIENCE, LANGUAGES, SKILLS, AVAILABILITY, OTHER]
+    CandidateBadge:
+      type: string
+      description: >-
+        A provider check that is satisfied now (provider.yaml ProviderCheckStatus), shown as a
+        verification badge (Design §4.2 step 2, §12.1). Only these stages are ever badges, and only
+        satisfied ones; never HEALTH_CHECK (health data), never an outcome or a validity date
+        (Q11).
+      enum:
+        - IDENTITY_AND_DOCUMENT_VERIFICATION
+        - REFERENCE_CHECKS
+        - POLICE_CLEARANCE
+        - TRAINING
+    CandidateSkill:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        certificationLevel:
+          $ref: './provider.yaml#/components/schemas/CertificationLevelCode'
+    CandidateCard:
+      type: object
+      description: >-
+        What a customer sees of a shortlisted provider (Design §4.2 step 2: "first name, photo,
+        experience, languages, skills, verification badges, never contact details"; Q11). Read live
+        from the provider module at each response, never stored in booking. Never the provider's
+        ID, last name, contact details, address, home area, distance, rating, age or documents.
+      required: [firstName, languages, skills, badges]
+      additionalProperties: false
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        photoUrl:
+          type: string
+          format: uri
+          description: >-
+            A short-lived signed URL of the provider's approved photo; absent when there is none.
+            Do not store it.
+        yearsOfExperience:
+          $ref: './provider.yaml#/components/schemas/YearsOfExperience'
+        languages:
+          type: array
+          maxItems: 20
+          items:
+            $ref: './provider.yaml#/components/schemas/LanguageCode'
+        skills:
+          type: array
+          maxItems: 50
+          description: The provider's skills that the request's service needs, with their levels.
+          items:
+            $ref: '#/components/schemas/CandidateSkill'
+        badges:
+          type: array
+          maxItems: 4
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/CandidateBadge'
+    PlacementMeetAndGreetFormat:
+      type: string
+      enum: [IN_PERSON, VIDEO]
+    PlacementMeetAndGreetStatus:
+      type: string
+      description: SCHEDULED, then HELD, NOT_HELD or CANCELLED (final).
+      enum: [SCHEDULED, HELD, NOT_HELD, CANCELLED]
+    PlacementMeetAndGreetDecision:
+      type: string
+      enum: [PROCEED, DECLINE]
+    PlacementMeetAndGreetDeclineReason:
+      type: string
+      description: Why a side does not want to go ahead. Never free text about the other side.
+      enum: [NOT_A_FIT, SCHEDULE, CONDITIONS, CHANGED_PLANS, OTHER]
+    PlacementMeetAndGreetAbsentSide:
+      type: string
+      description: Who did not come to a meeting recorded NOT_HELD.
+      enum: [CUSTOMER, PROVIDER, BOTH, NEITHER]
+    PlacementMeetAndGreetCancellationReason:
+      type: string
+      enum: [CUSTOMER_ASKED, PROVIDER_ASKED, CANDIDATE_REMOVED, STAFF_DECISION]
+    PlacementMeetAndGreetSideDecision:
+      type: object
+      required: [decision, decidedAt]
+      additionalProperties: false
+      properties:
+        decision:
+          $ref: '#/components/schemas/PlacementMeetAndGreetDecision'
+        reasonCode:
+          $ref: '#/components/schemas/PlacementMeetAndGreetDeclineReason'
+        decidedAt:
+          type: string
+          format: date-time
+    CustomerPlacementMeetAndGreet:
+      type: object
+      description: >-
+        A placement meet-and-greet as the customer sees it. The provider's own decision is not
+        shown; `readyForOffer` says when both sides chose to go ahead.
+      required: [id, candidateId, status, format, startsAt, endsAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        candidateId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PlacementMeetAndGreetStatus'
+        format:
+          $ref: '#/components/schemas/PlacementMeetAndGreetFormat'
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        heldAt:
+          type: string
+          format: date-time
+        customerDecision:
+          $ref: '#/components/schemas/PlacementMeetAndGreetSideDecision'
+        readyForOffer:
+          type: boolean
+          description: Both sides chose PROCEED; the offer comes next.
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    AdminPlacementMeetAndGreet:
+      type: object
+      description: A placement meet-and-greet as staff see it.
+      required: [id, requestId, candidateId, providerId, status, format, startsAt, endsAt, scheduledBy, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        candidateId:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PlacementMeetAndGreetStatus'
+        format:
+          $ref: '#/components/schemas/PlacementMeetAndGreetFormat'
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        scheduledBy:
+          type: string
+          format: uuid
+          description: The staff member's ID.
+        heldAt:
+          type: string
+          format: date-time
+        absentSide:
+          $ref: '#/components/schemas/PlacementMeetAndGreetAbsentSide'
+        providerDecision:
+          $ref: '#/components/schemas/PlacementMeetAndGreetSideDecision'
+        customerDecision:
+          $ref: '#/components/schemas/PlacementMeetAndGreetSideDecision'
+        cancellationReason:
+          $ref: '#/components/schemas/PlacementMeetAndGreetCancellationReason'
+        readyForOffer:
+          type: boolean
+        safeguardingMeetAndGreetRequired:
+          type: boolean
+          description: >-
+            The service is enhanced tier, so support's safeguarding meet-and-greet is needed as
+            well (support.yaml); its state is read there.
+        note:
+          type: string
+          maxLength: 500
+          description: The staff note, while it has not been erased.
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    CustomerShortlistCandidate:
+      type: object
+      required: [id, status, card]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The candidate's ID (never the provider's).
+        status:
+          $ref: '#/components/schemas/ShortlistCandidateStatus'
+        card:
+          $ref: '#/components/schemas/CandidateCard'
+        meetAndGreets:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/CustomerPlacementMeetAndGreet'
+    CustomerShortlist:
+      type: object
+      description: >-
+        A PRESENTED shortlist as the customer sees it: SHORTLISTED and CHOSEN candidates only.
+      required: [requestId, status, candidates, lockVersion]
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ShortlistStatus'
+        candidates:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/CustomerShortlistCandidate'
+        presentedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    CandidateCheckResult:
+      type: object
+      description: >-
+        The last result of assignment's check for the candidate (`CandidateChecks`). Blocker codes
+        are assignment's, withheld as assignment withholds them for the caller.
+      required: [checkedAt, assignable]
+      additionalProperties: false
+      properties:
+        checkedAt:
+          type: string
+          format: date-time
+        assignable:
+          type: boolean
+          description: Nothing blocks the candidate except the meet-and-greet.
+        blockers:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            pattern: '^[a-z][a-z0-9_]{0,63}$'
+    AdminShortlistCandidate:
+      type: object
+      required: [id, providerId, status, card, providerAgreedAt, addedBy, addedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ShortlistCandidateStatus'
+        card:
+          $ref: '#/components/schemas/CandidateCard'
+        providerAgreedAt:
+          type: string
+          format: date-time
+          description: When the provider agreed to be considered for this placement, as staff recorded it.
+        addedBy:
+          type: string
+          format: uuid
+        addedAt:
+          type: string
+          format: date-time
+        lastCheck:
+          $ref: '#/components/schemas/CandidateCheckResult'
+        removalReason:
+          $ref: '#/components/schemas/ShortlistCandidateRemovalReason'
+        note:
+          type: string
+          maxLength: 500
+          description: The staff note, while it has not been erased.
+        meetAndGreets:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/AdminPlacementMeetAndGreet'
+    AdminShortlistRejection:
+      type: object
+      description: The customer's latest request for other candidates.
+      required: [reasonCode, rejectedAt]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          $ref: '#/components/schemas/ShortlistRejectionReason'
+        comment:
+          type: string
+          maxLength: 500
+          description: The customer's own words, while not erased. Never shown to providers.
+        rejectedAt:
+          type: string
+          format: date-time
+    AdminShortlist:
+      type: object
+      required: [id, requestId, status, maximumCandidates, candidates, createdAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ShortlistStatus'
+        maximumCandidates:
+          type: integer
+          minimum: 1
+          maximum: 3
+          description: >-
+            `shortlistMaximumCandidates` from market configuration (ILLUSTRATIVE 3, Q17): how many
+            SHORTLISTED or CHOSEN candidates the shortlist may hold.
+        candidates:
+          type: array
+          maxItems: 50
+          description: Every candidate, the final ones included, oldest first.
+          items:
+            $ref: '#/components/schemas/AdminShortlistCandidate'
+        presentedAt:
+          type: string
+          format: date-time
+        lastRejection:
+          $ref: '#/components/schemas/AdminShortlistRejection'
+        createdAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    ShortlistChoiceInput:
+      type: object
+      required: [candidateId, lockVersion]
+      additionalProperties: false
+      properties:
+        candidateId:
+          type: string
+          format: uuid
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    AdminShortlistChoiceInput:
+      type: object
+      required: [candidateId, lockVersion, note]
+      additionalProperties: false
+      properties:
+        candidateId:
+          type: string
+          format: uuid
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: What the customer said, kept as an erasable staff note.
+    ShortlistRejectionInput:
+      type: object
+      required: [reasonCode, lockVersion]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          $ref: '#/components/schemas/ShortlistRejectionReason'
+        comment:
+          type: string
+          maxLength: 500
+          description: The customer's own words, if they give any. No details about the providers' persons.
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    ShortlistCandidateInput:
+      type: object
+      required: [providerId, providerAgreedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        providerId:
+          type: string
+          format: uuid
+        providerAgreedAt:
+          type: string
+          format: date-time
+          description: When the provider agreed to be considered (not in the future).
+        note:
+          type: string
+          maxLength: 500
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    ShortlistCandidateRemovalInput:
+      type: object
+      required: [reasonCode, lockVersion]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          $ref: '#/components/schemas/ShortlistCandidateRemovalReason'
+        note:
+          type: string
+          maxLength: 500
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    PlacementMeetAndGreetScheduleInput:
+      type: object
+      required: [format, startsAt, endsAt]
+      additionalProperties: false
+      properties:
+        format:
+          $ref: '#/components/schemas/PlacementMeetAndGreetFormat'
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+          maxLength: 500
+          description: Arrangements for staff only. Never an address.
+    PlacementMeetAndGreetOutcomeInput:
+      type: object
+      description: >-
+        `held: true` with `heldAt` and the provider's decision (and the customer's, when staff
+        record it for them); `held: false` with `absentSide`.
+      required: [held, lockVersion]
+      additionalProperties: false
+      properties:
+        held:
+          type: boolean
+        heldAt:
+          type: string
+          format: date-time
+        absentSide:
+          $ref: '#/components/schemas/PlacementMeetAndGreetAbsentSide'
+        providerDecision:
+          $ref: '#/components/schemas/PlacementMeetAndGreetDecision'
+        providerReasonCode:
+          $ref: '#/components/schemas/PlacementMeetAndGreetDeclineReason'
+        customerDecision:
+          $ref: '#/components/schemas/PlacementMeetAndGreetDecision'
+        customerReasonCode:
+          $ref: '#/components/schemas/PlacementMeetAndGreetDeclineReason'
+        note:
+          type: string
+          maxLength: 500
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    PlacementMeetAndGreetDecisionInput:
+      type: object
+      required: [decision, lockVersion]
+      additionalProperties: false
+      properties:
+        decision:
+          $ref: '#/components/schemas/PlacementMeetAndGreetDecision'
+        reasonCode:
+          $ref: '#/components/schemas/PlacementMeetAndGreetDeclineReason'
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    PlacementMeetAndGreetCancellationInput:
+      type: object
+      required: [reasonCode, candidateNotProceeding, lockVersion]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          $ref: '#/components/schemas/PlacementMeetAndGreetCancellationReason'
+        candidateNotProceeding:
+          type: boolean
+          description: Also let the candidate go (NOT_PROCEEDING) and return the request to SHORTLISTING.
+        note:
+          type: string
+          maxLength: 500
+        lockVersion:
+          $ref: '#/components/schemas/LockVersion'
+    OfferPlacementTerms:
+      type: object
+      description: >-
+        The placement terms of one offer version (scheduling.yaml PlacementTerms). `configured:
+        false` (staff only, a draft) means the variant has no PLACEMENT_TERMS policy version yet.
+      required: [offerId, version, configured]
+      additionalProperties: false
+      properties:
+        offerId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        configured:
+          type: boolean
+        terms:
+          $ref: './scheduling.yaml#/components/schemas/PlacementTerms'
   responses:
     BookingConflict:
       description: >-
@@ -4030,6 +5451,57 @@ components:
           examples:
             approved:
               $ref: '#/components/examples/BusinessSpendingApprovalApproved'
+    ShortlistConflict:
+      description: >-
+        409, with one of three problem types. `urn:home-service:problem:shortlist-state-conflict`:
+        the request, shortlist, candidate or meet-and-greet is not in a state that allows this;
+        retrying does not help, reload to see the state. `urn:home-service:problem:concurrent-change`
+        (the shared ConcurrentChange response): a stale `lockVersion`; reload and retry.
+        `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is
+        still being handled.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/ShortlistStateConflictProblem'
+            concurrentChange:
+              $ref: '#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    ShortlistInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with a pointer and a code per
+        problem (InvalidInputProblem): `provider_not_assignable`, `provider_unknown`,
+        `provider_agreement_missing`, `already_shortlisted`, `in_past`, `in_future`,
+        `ends_before_start`, `too_long`, `before_start`, `reason_required` or `invalid`. Or
+        `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            notAssignable:
+              summary: Assignment's check found a blocker
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The provider cannot be shortlisted for this request.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /providerId
+                    code: provider_not_assignable
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
   examples:
     StateConflictProblem:
       summary: The record's state does not allow this; retrying does not help
@@ -5369,3 +6841,328 @@ components:
           sentAt: '2027-03-02T08:30:00Z'
           expiresAt: '2027-03-03T09:00:00Z'
           decidedAt: '2027-03-02T11:00:00Z'
+    # --- Placement requests: shortlist and meet-and-greet (P1.P0-C) ---
+    CustomerShortlistPresented:
+      summary: Two candidates shown to the customer
+      value:
+        requestId: 01950c00-0000-7000-8000-00000000b001
+        status: PRESENTED
+        presentedAt: '2027-01-12T10:00:00Z'
+        lockVersion: 4
+        candidates:
+          - id: 01950c00-0000-7000-8000-00000000b021
+            status: SHORTLISTED
+            card:
+              firstName: Example
+              photoUrl: https://files.example.test/photos/fake-provider.jpg?signature=fake
+              yearsOfExperience: 6
+              languages: [en]
+              skills:
+                - code: housekeeping
+                  certificationLevel: level-2
+              badges: [IDENTITY_AND_DOCUMENT_VERIFICATION, REFERENCE_CHECKS, POLICE_CLEARANCE, TRAINING]
+          - id: 01950c00-0000-7000-8000-00000000b022
+            status: SHORTLISTED
+            card:
+              firstName: Sample
+              yearsOfExperience: 3
+              languages: [en, fr]
+              skills:
+                - code: housekeeping
+                  certificationLevel: level-1
+              badges: [IDENTITY_AND_DOCUMENT_VERIFICATION, REFERENCE_CHECKS, TRAINING]
+    CustomerShortlistChosen:
+      summary: The customer chose a candidate; the meet-and-greet is scheduled
+      value:
+        requestId: 01950c00-0000-7000-8000-00000000b001
+        status: PRESENTED
+        presentedAt: '2027-01-12T10:00:00Z'
+        lockVersion: 5
+        candidates:
+          - id: 01950c00-0000-7000-8000-00000000b021
+            status: CHOSEN
+            card:
+              firstName: Example
+              photoUrl: https://files.example.test/photos/fake-provider.jpg?signature=fake
+              yearsOfExperience: 6
+              languages: [en]
+              skills:
+                - code: housekeeping
+                  certificationLevel: level-2
+              badges: [IDENTITY_AND_DOCUMENT_VERIFICATION, REFERENCE_CHECKS, POLICE_CLEARANCE, TRAINING]
+            meetAndGreets:
+              - id: 01950c00-0000-7000-8000-00000000b031
+                candidateId: 01950c00-0000-7000-8000-00000000b021
+                status: SCHEDULED
+                format: VIDEO
+                startsAt: '2027-01-15T09:00:00Z'
+                endsAt: '2027-01-15T09:45:00Z'
+                lockVersion: 0
+          - id: 01950c00-0000-7000-8000-00000000b022
+            status: SHORTLISTED
+            card:
+              firstName: Sample
+              yearsOfExperience: 3
+              languages: [en, fr]
+              skills:
+                - code: housekeeping
+                  certificationLevel: level-1
+              badges: [IDENTITY_AND_DOCUMENT_VERIFICATION, REFERENCE_CHECKS, TRAINING]
+    ShortlistChoiceInputExample:
+      summary: Choose the first candidate
+      value:
+        candidateId: 01950c00-0000-7000-8000-00000000b021
+        lockVersion: 4
+    ShortlistRejectionInputExample:
+      summary: Ask for candidates with other languages
+      value:
+        reasonCode: LANGUAGES
+        comment: We would like someone who also speaks French.
+        lockVersion: 4
+    PlacementMeetAndGreetDecisionInputExample:
+      summary: Go ahead with the candidate
+      value:
+        decision: PROCEED
+        lockVersion: 1
+    CustomerPlacementMeetAndGreetProceed:
+      summary: Held; both sides want to go ahead
+      value:
+        id: 01950c00-0000-7000-8000-00000000b031
+        candidateId: 01950c00-0000-7000-8000-00000000b021
+        status: HELD
+        format: VIDEO
+        startsAt: '2027-01-15T09:00:00Z'
+        endsAt: '2027-01-15T09:45:00Z'
+        heldAt: '2027-01-15T09:02:00Z'
+        customerDecision:
+          decision: PROCEED
+          decidedAt: '2027-01-15T12:30:00Z'
+        readyForOffer: true
+        lockVersion: 2
+    OfferPlacementTermsExample:
+      summary: The terms of a live-out placement offer (ILLUSTRATIVE values only)
+      value:
+        offerId: 01950c00-0000-7000-8000-00000000b041
+        version: 1
+        configured: true
+        terms:
+          arrangement: LIVE_OUT
+          monthlyFee:
+            amount: '9000.00'
+            currency: XTS
+          trial:
+            trialDays: 14
+            endsAt: '2027-02-15T08:00:00Z'
+          replacement:
+            guaranteeWithin: P7D
+            afterTrialOutcome: FEE
+            afterTrialFee:
+              amount: '900.00'
+              currency: XTS
+            gapCreditRule: PRO_RATA
+            gapCreditUnit: SHIFT
+          notice:
+            customer: 30
+            platform: 30
+            duringTrial: 0
+          providerNoticeDays: 14
+          attendance:
+            mode: CHECK_IN
+            confirmationDays: 3
+            disputeDays: 7
+          settlement:
+            unusedPrepaid: PRO_RATA_SHIFTS
+          policies:
+            replacement:
+              kind: REPLACEMENT
+              key: example-housekeeping-live-out
+              version: 1
+            refund:
+              kind: REFUND
+              key: example-housekeeping-live-out
+              version: 1
+            placementTerms:
+              key: example-housekeeping-live-out
+              version: 1
+    AdminShortlistDraft:
+      summary: A draft shortlist with one candidate
+      value:
+        id: 01950c00-0000-7000-8000-00000000b011
+        requestId: 01950c00-0000-7000-8000-00000000b001
+        status: DRAFT
+        maximumCandidates: 3
+        createdAt: '2027-01-11T08:00:00Z'
+        lockVersion: 1
+        candidates:
+          - id: 01950c00-0000-7000-8000-00000000b021
+            providerId: 01950c00-0000-7000-8000-00000000d001
+            status: SHORTLISTED
+            card:
+              firstName: Example
+              photoUrl: https://files.example.test/photos/fake-provider.jpg?signature=fake
+              yearsOfExperience: 6
+              languages: [en]
+              skills:
+                - code: housekeeping
+                  certificationLevel: level-2
+              badges: [IDENTITY_AND_DOCUMENT_VERIFICATION, REFERENCE_CHECKS, POLICE_CLEARANCE, TRAINING]
+            providerAgreedAt: '2027-01-11T07:30:00Z'
+            addedBy: 01950c00-0000-7000-8000-00000000f001
+            addedAt: '2027-01-11T08:05:00Z'
+            lastCheck:
+              checkedAt: '2027-01-11T08:05:00Z'
+              assignable: true
+    AdminShortlistWithMeetAndGreet:
+      summary: A presented shortlist; the chosen candidate's meet-and-greet is scheduled
+      value:
+        id: 01950c00-0000-7000-8000-00000000b011
+        requestId: 01950c00-0000-7000-8000-00000000b001
+        status: PRESENTED
+        maximumCandidates: 3
+        presentedAt: '2027-01-12T10:00:00Z'
+        createdAt: '2027-01-11T08:00:00Z'
+        lockVersion: 5
+        candidates:
+          - id: 01950c00-0000-7000-8000-00000000b021
+            providerId: 01950c00-0000-7000-8000-00000000d001
+            status: CHOSEN
+            card:
+              firstName: Example
+              photoUrl: https://files.example.test/photos/fake-provider.jpg?signature=fake
+              yearsOfExperience: 6
+              languages: [en]
+              skills:
+                - code: housekeeping
+                  certificationLevel: level-2
+              badges: [IDENTITY_AND_DOCUMENT_VERIFICATION, REFERENCE_CHECKS, POLICE_CLEARANCE, TRAINING]
+            providerAgreedAt: '2027-01-11T07:30:00Z'
+            addedBy: 01950c00-0000-7000-8000-00000000f001
+            addedAt: '2027-01-11T08:05:00Z'
+            lastCheck:
+              checkedAt: '2027-01-12T09:58:00Z'
+              assignable: true
+            meetAndGreets:
+              - id: 01950c00-0000-7000-8000-00000000b031
+                requestId: 01950c00-0000-7000-8000-00000000b001
+                candidateId: 01950c00-0000-7000-8000-00000000b021
+                providerId: 01950c00-0000-7000-8000-00000000d001
+                status: SCHEDULED
+                format: VIDEO
+                startsAt: '2027-01-15T09:00:00Z'
+                endsAt: '2027-01-15T09:45:00Z'
+                scheduledBy: 01950c00-0000-7000-8000-00000000f001
+                safeguardingMeetAndGreetRequired: false
+                lockVersion: 0
+          - id: 01950c00-0000-7000-8000-00000000b022
+            providerId: 01950c00-0000-7000-8000-00000000d002
+            status: SHORTLISTED
+            card:
+              firstName: Sample
+              yearsOfExperience: 3
+              languages: [en, fr]
+              skills:
+                - code: housekeeping
+                  certificationLevel: level-1
+              badges: [IDENTITY_AND_DOCUMENT_VERIFICATION, REFERENCE_CHECKS, TRAINING]
+            providerAgreedAt: '2027-01-11T09:00:00Z'
+            addedBy: 01950c00-0000-7000-8000-00000000f001
+            addedAt: '2027-01-11T09:10:00Z'
+            lastCheck:
+              checkedAt: '2027-01-12T09:58:00Z'
+              assignable: true
+          - id: 01950c00-0000-7000-8000-00000000b023
+            providerId: 01950c00-0000-7000-8000-00000000d003
+            status: REMOVED
+            card:
+              firstName: Demo
+              yearsOfExperience: 2
+              languages: [en]
+              skills:
+                - code: housekeeping
+              badges: [IDENTITY_AND_DOCUMENT_VERIFICATION]
+            providerAgreedAt: '2027-01-11T09:20:00Z'
+            addedBy: 01950c00-0000-7000-8000-00000000f001
+            addedAt: '2027-01-11T09:25:00Z'
+            lastCheck:
+              checkedAt: '2027-01-12T09:58:00Z'
+              assignable: false
+              blockers: [training_incomplete]
+            removalReason: NO_LONGER_ASSIGNABLE
+    ShortlistCandidateInputExample:
+      summary: Add a provider who agreed to be considered
+      value:
+        providerId: 01950c00-0000-7000-8000-00000000d001
+        providerAgreedAt: '2027-01-11T07:30:00Z'
+        note: Agreed by phone to be considered.
+        lockVersion: 0
+    ShortlistCandidateRemovalInputExample:
+      summary: The provider withdrew
+      value:
+        reasonCode: PROVIDER_WITHDREW
+        lockVersion: 2
+    AdminShortlistChoiceInputExample:
+      summary: The customer chose by phone
+      value:
+        candidateId: 01950c00-0000-7000-8000-00000000b021
+        lockVersion: 4
+        note: Customer called and chose the first candidate.
+    PlacementMeetAndGreetScheduleInputExample:
+      summary: A video meeting
+      value:
+        format: VIDEO
+        startsAt: '2027-01-15T09:00:00Z'
+        endsAt: '2027-01-15T09:45:00Z'
+    AdminPlacementMeetAndGreetScheduled:
+      summary: Scheduled
+      value:
+        id: 01950c00-0000-7000-8000-00000000b031
+        requestId: 01950c00-0000-7000-8000-00000000b001
+        candidateId: 01950c00-0000-7000-8000-00000000b021
+        providerId: 01950c00-0000-7000-8000-00000000d001
+        status: SCHEDULED
+        format: VIDEO
+        startsAt: '2027-01-15T09:00:00Z'
+        endsAt: '2027-01-15T09:45:00Z'
+        scheduledBy: 01950c00-0000-7000-8000-00000000f001
+        safeguardingMeetAndGreetRequired: false
+        lockVersion: 0
+    PlacementMeetAndGreetOutcomeInputExample:
+      summary: Held; the provider wants to go ahead
+      value:
+        held: true
+        heldAt: '2027-01-15T09:02:00Z'
+        providerDecision: PROCEED
+        lockVersion: 0
+    AdminPlacementMeetAndGreetHeld:
+      summary: Held, waiting for the customer's decision
+      value:
+        id: 01950c00-0000-7000-8000-00000000b031
+        requestId: 01950c00-0000-7000-8000-00000000b001
+        candidateId: 01950c00-0000-7000-8000-00000000b021
+        providerId: 01950c00-0000-7000-8000-00000000d001
+        status: HELD
+        format: VIDEO
+        startsAt: '2027-01-15T09:00:00Z'
+        endsAt: '2027-01-15T09:45:00Z'
+        scheduledBy: 01950c00-0000-7000-8000-00000000f001
+        heldAt: '2027-01-15T09:02:00Z'
+        providerDecision:
+          decision: PROCEED
+          decidedAt: '2027-01-15T10:00:00Z'
+        readyForOffer: false
+        safeguardingMeetAndGreetRequired: false
+        lockVersion: 1
+    PlacementMeetAndGreetCancellationInputExample:
+      summary: The household asked to move it; the candidate stays chosen
+      value:
+        reasonCode: CUSTOMER_ASKED
+        candidateNotProceeding: false
+        lockVersion: 0
+    ShortlistStateConflictProblem:
+      summary: The shortlist does not allow this now; retrying does not help
+      value:
+        type: urn:home-service:problem:shortlist-state-conflict
+        title: Shortlist change not possible
+        status: 409
+        detail: Another candidate is already chosen.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e

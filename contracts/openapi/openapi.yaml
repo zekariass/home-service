@@ -754,6 +754,96 @@ paths:
     $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1customers~1%7BcustomerId%7D~1referrals'
   /api/v1/admin/referrals/{referralId}/voiding:
     $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1referrals~1%7BreferralId%7D~1voiding'
+  /api/v1/requests/{requestId}/shortlist:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests~1%7BrequestId%7D~1shortlist'
+  /api/v1/requests/{requestId}/shortlist/choice:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests~1%7BrequestId%7D~1shortlist~1choice'
+  /api/v1/requests/{requestId}/shortlist/rejection:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1requests~1%7BrequestId%7D~1shortlist~1rejection'
+  /api/v1/placement-meet-and-greets/{meetAndGreetId}/decision:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1placement-meet-and-greets~1%7BmeetAndGreetId%7D~1decision'
+  /api/v1/offers/{offerId}/placement-terms:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1offers~1%7BofferId%7D~1placement-terms'
+  /api/v1/admin/requests/{requestId}/shortlisting:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1shortlisting'
+  /api/v1/admin/requests/{requestId}/shortlist:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1shortlist'
+  /api/v1/admin/requests/{requestId}/shortlist/candidates:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1shortlist~1candidates'
+  /api/v1/admin/requests/{requestId}/shortlist/candidates/{candidateId}/removal:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1shortlist~1candidates~1%7BcandidateId%7D~1removal'
+  /api/v1/admin/requests/{requestId}/shortlist/presentation:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1shortlist~1presentation'
+  /api/v1/admin/requests/{requestId}/shortlist/choice:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1shortlist~1choice'
+  /api/v1/admin/requests/{requestId}/shortlist/candidates/{candidateId}/meet-and-greets:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1requests~1%7BrequestId%7D~1shortlist~1candidates~1%7BcandidateId%7D~1meet-and-greets'
+  /api/v1/admin/placement-meet-and-greets/{meetAndGreetId}/outcome:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1placement-meet-and-greets~1%7BmeetAndGreetId%7D~1outcome'
+  /api/v1/admin/placement-meet-and-greets/{meetAndGreetId}/cancellation:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1placement-meet-and-greets~1%7BmeetAndGreetId%7D~1cancellation'
+  /api/v1/admin/offers/{offerId}/placement-terms:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D~1placement-terms'
+  /api/v1/agreements/{agreementId}/placement:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1placement'
+  /api/v1/agreements/{agreementId}/placement/notice:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1placement~1notice'
+  /api/v1/agreements/{agreementId}/placement/notice/withdrawal:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1placement~1notice~1withdrawal'
+  /api/v1/agreements/{agreementId}/placement/replacement-option:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1placement~1replacement-option'
+  /api/v1/agreements/{agreementId}/placement/replacement-requests:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1placement~1replacement-requests'
+  /api/v1/admin/placements:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1placements'
+  /api/v1/admin/agreements/{agreementId}/placement:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1placement'
+  /api/v1/admin/agreements/{agreementId}/placement/notice:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1placement~1notice'
+  /api/v1/admin/agreements/{agreementId}/placement/notice/withdrawal:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1placement~1notice~1withdrawal'
+  /api/v1/admin/agreements/{agreementId}/placement/replacement-requests:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1placement~1replacement-requests'
+  /api/v1/admin/placement-staffing/{agreementId}:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1placement-staffing~1%7BagreementId%7D'
+  /api/v1/admin/placement-staffing/{agreementId}/assignments:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1placement-staffing~1%7BagreementId%7D~1assignments'
+  /api/v1/admin/placement-assignments/{assignmentId}/ending:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1placement-assignments~1%7BassignmentId%7D~1ending'
+  /api/v1/admin/placement-assignments/{assignmentId}/cancellation:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1placement-assignments~1%7BassignmentId%7D~1cancellation'
+  /api/v1/admin/placement-cover-gaps:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1admin~1placement-cover-gaps'
+  /api/v1/agreements/{agreementId}/placement-cover:
+    $ref: './modules/assignment.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1placement-cover'
+  /api/v1/agreements/{agreementId}/attendance:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1attendance'
+  /api/v1/agreements/{agreementId}/attendance/confirmation:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1attendance~1confirmation'
+  /api/v1/agreements/{agreementId}/attendance/{occurrenceId}/dispute:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1attendance~1%7BoccurrenceId%7D~1dispute'
+  /api/v1/admin/agreements/{agreementId}/attendance:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1attendance'
+  /api/v1/admin/attendance/{occurrenceId}:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1attendance~1%7BoccurrenceId%7D'
+  /api/v1/admin/attendance-disputes:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1attendance-disputes'
+  /api/v1/admin/attendance-disputes/{disputeId}/resolution:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1admin~1attendance-disputes~1%7BdisputeId%7D~1resolution'
+  /api/v1/agreements/{agreementId}/placement-billing:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1placement-billing'
+  /api/v1/agreements/{agreementId}/placement-settlement:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1placement-settlement'
+  /api/v1/admin/agreements/{agreementId}/placement-billing:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1placement-billing'
+  /api/v1/admin/placement-settlements:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1placement-settlements'
+  /api/v1/admin/placement-settlements/{settlementId}:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1placement-settlements~1%7BsettlementId%7D'
+  /api/v1/admin/placement-settlements/{settlementId}/recalculation:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1placement-settlements~1%7BsettlementId%7D~1recalculation'
+  /api/v1/admin/placement-settlements/{settlementId}/decision:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1placement-settlements~1%7BsettlementId%7D~1decision'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:

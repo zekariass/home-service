@@ -472,7 +472,7 @@
 # board (placeholder: P1.G3 adds an alert kind, shown first, with its location behind a support
 # permission; the board's own items never carry coordinates) is P1.G3's to settle with the owner.
 # Also out: overtime extensions and tips (now in VISIT EXTRAS below, P1.V0-C), "report an issue"
-# (support cases, P1.G3), placement attendance (Phase 2), and the provider's en-route location
+# (support cases, P1.G3), placement attendance (now in PLACEMENT ATTENDANCE below, P1.P0-C), and the provider's en-route location
 # sharing with the customer (Design §6.5). OPEN-QUESTION (P1.E0-C, Q15): live location sharing
 # while en route is a privacy question (what is shared, with whom, for how long). Placeholder:
 # none; EN_ROUTE is a status only.
@@ -974,6 +974,75 @@
 # OPEN-QUESTION (P1.E0-C, Q19) keeps its placeholder; P1.X1 only changes how a visit with a
 # recipient without an account is recognised: by the agreement's recipient type CONTACT
 # (scheduling.yaml) instead of the booking request's RecipientContact.
+#
+# ==================================================================================================
+# PLACEMENT ATTENDANCE (Plan P1.P0-C; Design §4.2 step 6, §4.3, §6.5, §8.5, §15.2: "fulfilment:
+# ... attendance for placements"). P1.P1 implements it, P1.P2 (Admin: attendance) and P1.P3
+# (website and customer app: attendance) build against the mock server. Every operation is
+# `x-implementation: planned`. The index of P1.P0-C (module decision, dependencies, the LOCK ORDER
+# P0 to P15, the timers, the money flows and the open questions Q1 to Q20) is scheduling.yaml's
+# section PLACEMENTS; the steps named P0 to P15 below are its steps.
+# - ONE ATTENDANCE RECORD PER SHIFT: a shift is an occurrence of a placement agreement (Design
+#   §4.3), and its attendance is fulfilment's, kept with the visit record of the occurrence
+#   (`occurrenceId`), with its own `lockVersion`. It is created for each generated shift
+#   (`OccurrencesGenerated`), PENDING, and is derived first from the facts (Q8):
+#     PRESENT     the placed provider worked the shift: CHECK_IN mode, the occurrence COMPLETED by
+#                 the placed provider's derived assignment; CUSTOMER_CONFIRMATION mode, the week
+#                 confirmed (or final) with the shift not otherwise recorded
+#     COVERED     a temporary provider's ordinary occurrence assignment completed it
+#     LEAVE       approved leave of the placed provider covers it (provider module's leave
+#                 requests; Q7), and no temporary provider completed it
+#     UNCOVERED   its start falls in a cover gap (assignment) and nobody completed it
+#     ABSENT      the placed provider did not work it (CHECK_IN mode: the occurrence MISSED or not
+#                 completed; or a staff record; or an upheld dispute)
+#   Shifts that are skipped, rescheduled or cancelled have no attendance (their record is
+#   withdrawn). The PLACEMENT_TERMS `attendance.mode` (ILLUSTRATIVE: CHECK_IN for LIVE_OUT,
+#   CUSTOMER_CONFIRMATION for LIVE_IN) says which facts come first; staff can record any shift.
+# - ATTENDANCE WEEKS: seven days from the placement's `startsOn` (local, at the service location).
+#   A week is OPEN until its `finalAt`: its end plus `confirmationDays` (CUSTOMER_CONFIRMATION) or
+#   `disputeDays` (CHECK_IN), stored when the week's first shift is created, with the timer
+#   `fulfilment.placement-attendance-week-final:<agreementId>:<weekStartsOn>` at it. Until then the
+#   household may CONFIRM the week (`confirmMyPlacementAttendance`: CONFIRMED, final at once, the
+#   timer cancelled first, P0) or DISPUTE a shift (`disputeMyPlacementAttendance`). At `finalAt`
+#   the week becomes FINAL as recorded. A shift is FINAL when its week is CONFIRMED or FINAL and it
+#   has no OPEN dispute; then fulfilment publishes `PlacementAttendanceFinal` (per shift: the
+#   occurrence ID, the status, the provider ID for PRESENT; for P1.F1's earnings, Q10) and the
+#   status no longer changes (Follow-ups: corrections after final).
+# - DISPUTES. The household disputes one shift with the status it claims (PRESENT or ABSENT), a
+#   reason code and an optional comment (its own words, never shown to the provider; no health
+#   details). One OPEN dispute per shift. Staff RESOLVE it: UPHELD (the claimed status is set) or
+#   NOT_UPHELD (unchanged), with a note. An ABSENT shift gives no automatic credit (Q8); staff
+#   may issue a goodwill credit note through billing's existing path. The provider's own account
+#   of a disputed shift is taken by operations outside the app (Follow-ups: the provider app's
+#   placement views, a provider-app task).
+# - STAFF RECORD a shift's status with a reason code while its week is not final
+#   (`recordAdminPlacementAttendance`), for example a live-in household that reports by phone.
+#   Recorded in the AuditLog (`fulfilment.placement-attendance.corrected`) when it changes a
+#   status the facts or the household set; dispute resolutions as
+#   `fulfilment.placement-attendance.dispute-resolved`.
+# - STATUS DOMAINS (proposed rows; event and actors in brackets):
+#   Attendance week: (create) -> OPEN [system]; OPEN -confirm-> CONFIRMED [customer, staff
+#     recording the customer's confirmation]; OPEN -window-passed-> FINAL [system, the week-final
+#     timer]. CONFIRMED and FINAL are final.
+#   Attendance dispute: (open) -> OPEN [customer; guard: the week OPEN, no other OPEN dispute on
+#     the shift]; OPEN -uphold-> UPHELD, OPEN -not-uphold-> NOT_UPHELD [staff]. A shift's status is
+#     a field set by facts, staff and upheld disputes, with its history recorded (StatusHistory,
+#     record type `placement-attendance`).
+# - LOCKS (scheduling.yaml LOCK ORDER P10): the attendance-week row, then attendance rows in
+#   occurrence ID order, then dispute rows; a check-in takes fulfilment's visit-day locks first.
+#   Confirmation: P0 (the week-final timer cancelled), P10, P15. The week-final timer: P0 (its own
+#   row), P10, P15. Facts arriving by event (occurrence completed, leave approved, gap opened) are
+#   recorded in the listener's transaction at P10, and change nothing on a FINAL shift.
+# - Billing reads final attendance for the settlement through its SPI
+#   `billing.PlacementAttendanceFacts`, which fulfilment implements (fulfilment -> billing exists;
+#   billing never calls fulfilment).
+# - Customer paths answer the agreement's customer (payer, and recipient, Q16), 404 for anyone
+#   else; staff and provider tokens 403. Staff permissions `fulfilment.view-attendance` and
+#   `fulfilment.manage-attendance` (scheduling.yaml, PERMISSIONS; Q1). Problems: 409
+#   `urn:home-service:problem:attendance-state-conflict` (the week is final, the shift has an open
+#   dispute, or the dispute is resolved; retrying does not help), `concurrent-change`,
+#   `idempotency-request-in-progress`; 422 InvalidInputProblem (`not_a_placement`,
+#   `shift_not_ended`, `range_too_long`, `reason_required`, `invalid`) or `idempotency-key-reused`.
 openapi: 3.1.1
 info:
   title: home-service fulfilment module
@@ -3305,6 +3374,350 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/agreements/{agreementId}/attendance:
+    parameters:
+      - $ref: '#/components/parameters/AttendanceAgreementId'
+    get:
+      operationId: listMyPlacementAttendance
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: See a placement's attendance, week by week
+      description: >-
+        The attendance weeks of the customer's placement that overlap `from` to `to` (at most 13
+        weeks; default the last four weeks), newest first, each with its shifts, their status, and
+        whether the week can still be confirmed or disputed (file section PLACEMENT ATTENDANCE).
+        Provider names are not shown; the shift's status says whether the placed provider, a
+        temporary provider or nobody worked it. 404 for an agreement that is not a placement and for
+        anyone but its customer. Customers only (403 for staff and provider tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/AttendanceFrom'
+        - $ref: '#/components/parameters/AttendanceTo'
+      responses:
+        '200':
+          description: The attendance weeks.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacementAttendance'
+              examples:
+                weekOpen:
+                  $ref: '#/components/examples/CustomerPlacementAttendanceWeekOpen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/AttendanceInvalidInput'
+  /api/v1/agreements/{agreementId}/attendance/confirmation:
+    parameters:
+      - $ref: '#/components/parameters/AttendanceAgreementId'
+    post:
+      operationId: confirmMyPlacementAttendance
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Confirm a week's attendance
+      description: >-
+        The household confirms an OPEN attendance week as shown: the week becomes CONFIRMED and its
+        shifts without an open dispute final (the week-final timer is cancelled first). Shifts still
+        PENDING in CUSTOMER_CONFIRMATION mode become PRESENT. `lockVersion` is the week's: a week
+        changed since it was read (a shift recorded) is 409 `concurrent-change`. 409
+        `attendance-state-conflict` for a week already CONFIRMED or FINAL, or that has not ended
+        (422 `shift_not_ended`). Confirming a week already CONFIRMED by this customer answers 200,
+        so a retry needs no Idempotency-Key. Customers only; anyone but the agreement's customer
+        404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlacementAttendanceConfirmationInput'
+            examples:
+              confirm:
+                $ref: '#/components/examples/PlacementAttendanceConfirmationInputExample'
+      responses:
+        '200':
+          description: The week, CONFIRMED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacementAttendanceWeek'
+              examples:
+                confirmed:
+                  $ref: '#/components/examples/CustomerPlacementAttendanceWeekConfirmed'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AttendanceConflict'
+        '422':
+          $ref: '#/components/responses/AttendanceInvalidInput'
+  /api/v1/agreements/{agreementId}/attendance/{occurrenceId}/dispute:
+    parameters:
+      - $ref: '#/components/parameters/AttendanceAgreementId'
+      - $ref: '#/components/parameters/OccurrenceId'
+    post:
+      operationId: disputeMyPlacementAttendance
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Dispute a shift's attendance
+      description: >-
+        The household says a shift's attendance is wrong, with the status it claims, a reason code
+        and an optional comment (file section PLACEMENT ATTENDANCE, DISPUTES). The shift stays as
+        recorded until staff resolve the dispute, and is not final meanwhile. 409
+        `attendance-state-conflict` when the week is CONFIRMED or FINAL or the shift already has an
+        OPEN dispute. Refused with 422 `shift_not_ended` and `invalid` (the claimed status is the
+        current one). Idempotent with the `Idempotency-Key` header. Customers only; anyone but the
+        agreement's customer 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlacementAttendanceDisputeInput'
+            examples:
+              absent:
+                $ref: '#/components/examples/PlacementAttendanceDisputeInputExample'
+      responses:
+        '201':
+          description: The dispute, OPEN.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacementAttendanceDispute'
+              examples:
+                open:
+                  $ref: '#/components/examples/CustomerPlacementAttendanceDisputeOpen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AttendanceConflict'
+        '422':
+          $ref: '#/components/responses/AttendanceInvalidInput'
+  /api/v1/admin/agreements/{agreementId}/attendance:
+    parameters:
+      - $ref: '#/components/parameters/AttendanceAgreementId'
+    get:
+      operationId: listAdminPlacementAttendance
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: See a placement's attendance (staff)
+      description: >-
+        As `listMyPlacementAttendance`, with the provider who worked each shift, how each status
+        was set and by whom, the disputes and the staff notes. Staff, in the market named by
+        `X-Market` (400 without the header): `fulfilment.view-attendance`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/AttendanceFrom'
+        - $ref: '#/components/parameters/AttendanceTo'
+      responses:
+        '200':
+          description: The attendance weeks.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementAttendance'
+              examples:
+                disputed:
+                  $ref: '#/components/examples/AdminPlacementAttendanceDisputed'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/AttendanceInvalidInput'
+  /api/v1/admin/attendance/{occurrenceId}:
+    parameters:
+      - $ref: '#/components/parameters/OccurrenceId'
+    put:
+      operationId: recordAdminPlacementAttendance
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Record or correct a shift's attendance (staff)
+      description: >-
+        Sets a shift's status with a reason code while its week is OPEN (409
+        `attendance-state-conflict` once it is CONFIRMED or FINAL, or while the shift has an OPEN
+        dispute: resolve it instead). PRESENT and COVERED need the shift to have ended (422
+        `shift_not_ended`). A `note` is kept as an erasable staff note. `lockVersion` is the
+        shift's. Recorded in the AuditLog when it changes a status set by the facts or the
+        household. Staff, in the market named by `X-Market` (400 without the header):
+        `fulfilment.manage-attendance` and `fulfilment.view-attendance`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPlacementAttendanceInput'
+            examples:
+              byPhone:
+                $ref: '#/components/examples/AdminPlacementAttendanceInputExample'
+      responses:
+        '200':
+          description: The shift's attendance.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementShiftAttendance'
+              examples:
+                present:
+                  $ref: '#/components/examples/AdminPlacementShiftAttendancePresent'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AttendanceConflict'
+        '422':
+          $ref: '#/components/responses/AttendanceInvalidInput'
+  /api/v1/admin/attendance-disputes:
+    get:
+      operationId: listAdminAttendanceDisputes
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: List attendance disputes (staff)
+      description: >-
+        The market's attendance disputes, OPEN by default, oldest first. Staff, in the market named
+        by `X-Market` (400 without the header): `fulfilment.view-attendance`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/AttendanceDisputeStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of disputes.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementAttendanceDisputePage'
+              examples:
+                open:
+                  $ref: '#/components/examples/AdminPlacementAttendanceDisputePageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/attendance-disputes/{disputeId}/resolution:
+    parameters:
+      - $ref: '#/components/parameters/AttendanceDisputeId'
+    post:
+      operationId: resolveAdminAttendanceDispute
+      x-implementation: planned
+      tags: [fulfilment]
+      summary: Resolve an attendance dispute (staff)
+      description: >-
+        OPEN -uphold-> UPHELD (the shift gets the claimed status) or OPEN -not-uphold-> NOT_UPHELD,
+        with a note (an erasable staff note). If the week is CONFIRMED or FINAL, the shift becomes
+        final now. 409 `attendance-state-conflict` for a dispute already resolved. `lockVersion` is
+        the dispute's. Recorded in the AuditLog
+        (`fulfilment.placement-attendance.dispute-resolved`, with the outcome). Staff, in the market
+        named by `X-Market` (400 without the header): `fulfilment.manage-attendance` and
+        `fulfilment.view-attendance`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminAttendanceDisputeResolutionInput'
+            examples:
+              upheld:
+                $ref: '#/components/examples/AdminAttendanceDisputeResolutionInputExample'
+      responses:
+        '200':
+          description: The dispute, resolved.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementAttendanceDispute'
+              examples:
+                upheld:
+                  $ref: '#/components/examples/AdminPlacementAttendanceDisputeUpheld'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AttendanceConflict'
 components:
   parameters:
     VisitPeriod:
@@ -3390,6 +3803,45 @@ components:
       schema:
         type: string
         format: uuid
+    AttendanceAgreementId:
+      name: agreementId
+      in: path
+      required: true
+      description: The placement agreement's ID.
+      schema:
+        type: string
+        format: uuid
+    AttendanceDisputeId:
+      name: disputeId
+      in: path
+      required: true
+      description: An attendance dispute's ID.
+      schema:
+        type: string
+        format: uuid
+    AttendanceFrom:
+      name: from
+      in: query
+      required: false
+      description: First local date. Absent, four weeks before `to`.
+      schema:
+        type: string
+        format: date
+    AttendanceTo:
+      name: to
+      in: query
+      required: false
+      description: Last local date. Absent, today at the service location. At most 13 weeks after `from` (422 `range_too_long`).
+      schema:
+        type: string
+        format: date
+    AttendanceDisputeStatusFilter:
+      name: status
+      in: query
+      required: false
+      description: Only disputes with this status. Absent, OPEN.
+      schema:
+        $ref: '#/components/schemas/PlacementAttendanceDisputeStatus'
   schemas:
     CustomerVisitSummary:
       type: object
@@ -5366,6 +5818,325 @@ components:
         nextCursor:
           type: string
           description: Pass it as `cursor` for the next page. Absent on the last page.
+    # --- Placement attendance (P1.P0-C) ---
+    PlacementAttendanceStatus:
+      type: string
+      description: >-
+        A shift's attendance (file section PLACEMENT ATTENDANCE): PENDING (nothing recorded yet),
+        PRESENT, COVERED (a temporary provider worked it), LEAVE, UNCOVERED (in a cover gap),
+        ABSENT.
+      enum: [PENDING, PRESENT, COVERED, LEAVE, UNCOVERED, ABSENT]
+    PlacementAttendanceSource:
+      type: string
+      description: What set the current status.
+      enum: [CHECK_IN, VISIT_COMPLETION, LEAVE, COVER_GAP, CUSTOMER_CONFIRMATION, STAFF, DISPUTE]
+    PlacementAttendanceWeekStatus:
+      type: string
+      enum: [OPEN, CONFIRMED, FINAL]
+    PlacementAttendanceDisputeStatus:
+      type: string
+      enum: [OPEN, UPHELD, NOT_UPHELD]
+    PlacementAttendanceDisputeReason:
+      type: string
+      enum: [PROVIDER_DID_NOT_COME, PROVIDER_LEFT_EARLY, PROVIDER_DID_COME, WRONG_DAY, OTHER]
+    PlacementAttendanceStaffReason:
+      type: string
+      enum: [REPORTED_BY_HOUSEHOLD, REPORTED_BY_PROVIDER, CHECK_IN_FAILED, LEAVE_RECORDED_LATE, CORRECTION]
+    CustomerPlacementAttendanceDispute:
+      type: object
+      required: [id, occurrenceId, status, claimedStatus, reasonCode, openedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PlacementAttendanceDisputeStatus'
+        claimedStatus:
+          type: string
+          enum: [PRESENT, ABSENT]
+        reasonCode:
+          $ref: '#/components/schemas/PlacementAttendanceDisputeReason'
+        comment:
+          type: string
+          maxLength: 500
+        openedAt:
+          type: string
+          format: date-time
+        resolvedAt:
+          type: string
+          format: date-time
+    CustomerPlacementShift:
+      type: object
+      required: [occurrenceId, date, startsAt, endsAt, status, final]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+          description: The shift's local date at the service location.
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/PlacementAttendanceStatus'
+        final:
+          type: boolean
+        dispute:
+          $ref: '#/components/schemas/CustomerPlacementAttendanceDispute'
+    CustomerPlacementAttendanceWeek:
+      type: object
+      required: [weekStartsOn, weekEndsOn, status, finalAt, shifts, lockVersion]
+      additionalProperties: false
+      properties:
+        weekStartsOn:
+          type: string
+          format: date
+        weekEndsOn:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/PlacementAttendanceWeekStatus'
+        finalAt:
+          type: string
+          format: date-time
+          description: When the week becomes final as recorded, unless confirmed earlier.
+        confirmedAt:
+          type: string
+          format: date-time
+        shifts:
+          type: array
+          maxItems: 14
+          items:
+            $ref: '#/components/schemas/CustomerPlacementShift'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    CustomerPlacementAttendance:
+      type: object
+      required: [agreementId, mode, weeks]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        mode:
+          $ref: './scheduling.yaml#/components/schemas/PlacementAttendanceMode'
+        weeks:
+          type: array
+          maxItems: 14
+          description: Newest first.
+          items:
+            $ref: '#/components/schemas/CustomerPlacementAttendanceWeek'
+    AdminPlacementAttendanceDispute:
+      type: object
+      required: [id, agreementId, occurrenceId, status, claimedStatus, reasonCode, openedBy, openedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PlacementAttendanceDisputeStatus'
+        claimedStatus:
+          type: string
+          enum: [PRESENT, ABSENT]
+        reasonCode:
+          $ref: '#/components/schemas/PlacementAttendanceDisputeReason'
+        comment:
+          type: string
+          maxLength: 500
+          description: The household's words, while not erased. Never shown to the provider.
+        openedBy:
+          type: string
+          format: uuid
+          description: The customer's ID.
+        openedAt:
+          type: string
+          format: date-time
+        resolvedBy:
+          type: string
+          format: uuid
+        resolvedAt:
+          type: string
+          format: date-time
+        resolutionNote:
+          $ref: '#/components/schemas/StaffNote'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminPlacementShiftAttendance:
+      type: object
+      required: [occurrenceId, agreementId, date, startsAt, endsAt, status, final, lockVersion]
+      additionalProperties: false
+      properties:
+        occurrenceId:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/PlacementAttendanceStatus'
+        source:
+          $ref: '#/components/schemas/PlacementAttendanceSource'
+        workedByProviderId:
+          type: string
+          format: uuid
+          description: For PRESENT and COVERED, the provider who worked it.
+        recordedBy:
+          type: string
+          format: uuid
+          description: The staff member's ID, for source STAFF.
+        recordedAt:
+          type: string
+          format: date-time
+        staffReasonCode:
+          $ref: '#/components/schemas/PlacementAttendanceStaffReason'
+        note:
+          $ref: '#/components/schemas/StaffNote'
+        final:
+          type: boolean
+        disputes:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/AdminPlacementAttendanceDispute'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminPlacementAttendanceWeek:
+      type: object
+      required: [weekStartsOn, weekEndsOn, status, finalAt, shifts, lockVersion]
+      additionalProperties: false
+      properties:
+        weekStartsOn:
+          type: string
+          format: date
+        weekEndsOn:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/PlacementAttendanceWeekStatus'
+        finalAt:
+          type: string
+          format: date-time
+        confirmedAt:
+          type: string
+          format: date-time
+        confirmedBy:
+          type: string
+          format: uuid
+          description: The customer's ID, or the staff member's who recorded the confirmation.
+        shifts:
+          type: array
+          maxItems: 14
+          items:
+            $ref: '#/components/schemas/AdminPlacementShiftAttendance'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminPlacementAttendance:
+      type: object
+      required: [agreementId, mode, weeks]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        mode:
+          $ref: './scheduling.yaml#/components/schemas/PlacementAttendanceMode'
+        weeks:
+          type: array
+          maxItems: 14
+          description: Newest first.
+          items:
+            $ref: '#/components/schemas/AdminPlacementAttendanceWeek'
+    AdminPlacementAttendanceDisputePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPlacementAttendanceDispute'
+        nextCursor:
+          type: string
+    PlacementAttendanceConfirmationInput:
+      type: object
+      required: [weekStartsOn, lockVersion]
+      additionalProperties: false
+      properties:
+        weekStartsOn:
+          type: string
+          format: date
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    PlacementAttendanceDisputeInput:
+      type: object
+      required: [claimedStatus, reasonCode]
+      additionalProperties: false
+      properties:
+        claimedStatus:
+          type: string
+          enum: [PRESENT, ABSENT]
+        reasonCode:
+          $ref: '#/components/schemas/PlacementAttendanceDisputeReason'
+        comment:
+          type: string
+          maxLength: 500
+          description: The household's own words, if any. No health details.
+    AdminPlacementAttendanceInput:
+      type: object
+      required: [status, reasonCode, lockVersion]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [PRESENT, COVERED, LEAVE, ABSENT]
+        reasonCode:
+          $ref: '#/components/schemas/PlacementAttendanceStaffReason'
+        workedByProviderId:
+          type: string
+          format: uuid
+          description: Required for COVERED (400 without it); for PRESENT, the placed provider.
+        note:
+          $ref: '#/components/schemas/StaffNote'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminAttendanceDisputeResolutionInput:
+      type: object
+      required: [outcome, note, lockVersion]
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum: [UPHELD, NOT_UPHELD]
+        note:
+          $ref: '#/components/schemas/StaffNote'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
   responses:
     FulfilmentConflict:
       description: >-
@@ -5558,6 +6329,55 @@ components:
             status: 403
             detail: Only the person who pays for this booking can approve or decline extra time.
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    AttendanceConflict:
+      description: >-
+        409, with one of three problem types. `urn:home-service:problem:attendance-state-conflict`:
+        the week is CONFIRMED or FINAL, the shift has an OPEN dispute, or the dispute is resolved;
+        retrying does not help. `urn:home-service:problem:concurrent-change` (the shared
+        ConcurrentChange response): a stale `lockVersion`; reload and retry.
+        `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is
+        still being handled.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/AttendanceStateConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: '#/components/examples/IdempotencyInProgressProblem'
+    AttendanceInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable (booking's InvalidInputProblem):
+        `not_a_placement`, `shift_not_ended`, `range_too_long`, `reason_required` or `invalid`. Or
+        `urn:home-service:problem:idempotency-key-reused` (a plain Problem).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: '#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            notEnded:
+              summary: The shift has not ended yet
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: This shift has not ended yet.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /status
+                    code: shift_not_ended
+            idempotencyKeyReused:
+              $ref: '#/components/examples/IdempotencyKeyReusedProblem'
   examples:
     CustomerVisitPageUpcoming:
       summary: This week's visits of a weekly plan, one with its provider confirmed
@@ -6598,3 +7418,192 @@ components:
             leadProviderFirstName: Testprovider
             noteForCustomer: Kitchen and living room cleaned; laundry folded.
             createdAt: '2027-02-03T09:50:00Z'
+    # --- Placement attendance (P1.P0-C) ---
+    CustomerPlacementAttendanceWeekOpen:
+      summary: A live-out week that can still be disputed (its first three shifts)
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        mode: CHECK_IN
+        weeks:
+          - weekStartsOn: '2027-03-01'
+            weekEndsOn: '2027-03-07'
+            status: OPEN
+            finalAt: '2027-03-15T00:00:00Z'
+            lockVersion: 3
+            shifts:
+              - occurrenceId: 01950c00-0000-7000-8000-00000000a301
+                date: '2027-03-01'
+                startsAt: '2027-03-01T08:00:00Z'
+                endsAt: '2027-03-01T16:00:00Z'
+                status: PRESENT
+                final: false
+              - occurrenceId: 01950c00-0000-7000-8000-00000000a302
+                date: '2027-03-02'
+                startsAt: '2027-03-02T08:00:00Z'
+                endsAt: '2027-03-02T16:00:00Z'
+                status: ABSENT
+                final: false
+                dispute:
+                  id: 01950c00-0000-7000-8000-00000000a401
+                  occurrenceId: 01950c00-0000-7000-8000-00000000a302
+                  status: OPEN
+                  claimedStatus: PRESENT
+                  reasonCode: PROVIDER_DID_COME
+                  comment: The check-in did not work that morning.
+                  openedAt: '2027-03-03T18:00:00Z'
+              - occurrenceId: 01950c00-0000-7000-8000-00000000a303
+                date: '2027-03-03'
+                startsAt: '2027-03-03T08:00:00Z'
+                endsAt: '2027-03-03T16:00:00Z'
+                status: LEAVE
+                final: false
+    CustomerPlacementAttendanceWeekConfirmed:
+      summary: A week confirmed by the household (its first shift)
+      value:
+        weekStartsOn: '2027-02-22'
+        weekEndsOn: '2027-02-28'
+        status: CONFIRMED
+        finalAt: '2027-03-08T00:00:00Z'
+        confirmedAt: '2027-03-01T19:00:00Z'
+        lockVersion: 4
+        shifts:
+          - occurrenceId: 01950c00-0000-7000-8000-00000000a201
+            date: '2027-02-22'
+            startsAt: '2027-02-22T08:00:00Z'
+            endsAt: '2027-02-22T16:00:00Z'
+            status: PRESENT
+            final: true
+    PlacementAttendanceConfirmationInputExample:
+      summary: Confirm the week of 22 February
+      value:
+        weekStartsOn: '2027-02-22'
+        lockVersion: 3
+    PlacementAttendanceDisputeInputExample:
+      summary: The provider did come, though recorded absent
+      value:
+        claimedStatus: PRESENT
+        reasonCode: PROVIDER_DID_COME
+        comment: The check-in did not work that morning.
+    CustomerPlacementAttendanceDisputeOpen:
+      summary: An open dispute
+      value:
+        id: 01950c00-0000-7000-8000-00000000a401
+        occurrenceId: 01950c00-0000-7000-8000-00000000a302
+        status: OPEN
+        claimedStatus: PRESENT
+        reasonCode: PROVIDER_DID_COME
+        comment: The check-in did not work that morning.
+        openedAt: '2027-03-03T18:00:00Z'
+    AdminPlacementAttendanceDisputed:
+      summary: A week with a disputed shift (its first two shifts)
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        mode: CHECK_IN
+        weeks:
+          - weekStartsOn: '2027-03-01'
+            weekEndsOn: '2027-03-07'
+            status: OPEN
+            finalAt: '2027-03-15T00:00:00Z'
+            lockVersion: 3
+            shifts:
+              - occurrenceId: 01950c00-0000-7000-8000-00000000a301
+                agreementId: 01950c00-0000-7000-8000-00000000a101
+                date: '2027-03-01'
+                startsAt: '2027-03-01T08:00:00Z'
+                endsAt: '2027-03-01T16:00:00Z'
+                status: PRESENT
+                source: VISIT_COMPLETION
+                workedByProviderId: 01950c00-0000-7000-8000-00000000d001
+                recordedAt: '2027-03-01T16:02:00Z'
+                final: false
+                lockVersion: 2
+              - occurrenceId: 01950c00-0000-7000-8000-00000000a302
+                agreementId: 01950c00-0000-7000-8000-00000000a101
+                date: '2027-03-02'
+                startsAt: '2027-03-02T08:00:00Z'
+                endsAt: '2027-03-02T16:00:00Z'
+                status: ABSENT
+                source: CHECK_IN
+                recordedAt: '2027-03-02T09:00:00Z'
+                final: false
+                lockVersion: 2
+                disputes:
+                  - id: 01950c00-0000-7000-8000-00000000a401
+                    agreementId: 01950c00-0000-7000-8000-00000000a101
+                    occurrenceId: 01950c00-0000-7000-8000-00000000a302
+                    status: OPEN
+                    claimedStatus: PRESENT
+                    reasonCode: PROVIDER_DID_COME
+                    comment: The check-in did not work that morning.
+                    openedBy: 01950c00-0000-7000-8000-00000000c001
+                    openedAt: '2027-03-03T18:00:00Z'
+                    lockVersion: 0
+    AdminPlacementAttendanceInputExample:
+      summary: The household reported by phone that the provider worked
+      value:
+        status: PRESENT
+        reasonCode: REPORTED_BY_HOUSEHOLD
+        workedByProviderId: 01950c00-0000-7000-8000-00000000d001
+        note: Household called to confirm the day.
+        lockVersion: 2
+    AdminPlacementShiftAttendancePresent:
+      summary: Recorded present by staff
+      value:
+        occurrenceId: 01950c00-0000-7000-8000-00000000a304
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        date: '2027-03-04'
+        startsAt: '2027-03-04T08:00:00Z'
+        endsAt: '2027-03-04T16:00:00Z'
+        status: PRESENT
+        source: STAFF
+        workedByProviderId: 01950c00-0000-7000-8000-00000000d001
+        recordedBy: 01950c00-0000-7000-8000-00000000f001
+        recordedAt: '2027-03-05T10:00:00Z'
+        staffReasonCode: REPORTED_BY_HOUSEHOLD
+        note: Household called to confirm the day.
+        final: false
+        lockVersion: 3
+    AdminPlacementAttendanceDisputePageExample:
+      summary: One open dispute
+      value:
+        items:
+          - id: 01950c00-0000-7000-8000-00000000a401
+            agreementId: 01950c00-0000-7000-8000-00000000a101
+            occurrenceId: 01950c00-0000-7000-8000-00000000a302
+            status: OPEN
+            claimedStatus: PRESENT
+            reasonCode: PROVIDER_DID_COME
+            comment: The check-in did not work that morning.
+            openedBy: 01950c00-0000-7000-8000-00000000c001
+            openedAt: '2027-03-03T18:00:00Z'
+            lockVersion: 0
+    AdminAttendanceDisputeResolutionInputExample:
+      summary: Upheld after checking with the provider
+      value:
+        outcome: UPHELD
+        note: Provider confirmed by phone; the code entry failed.
+        lockVersion: 0
+    AdminPlacementAttendanceDisputeUpheld:
+      summary: Upheld; the shift is PRESENT
+      value:
+        id: 01950c00-0000-7000-8000-00000000a401
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        occurrenceId: 01950c00-0000-7000-8000-00000000a302
+        status: UPHELD
+        claimedStatus: PRESENT
+        reasonCode: PROVIDER_DID_COME
+        comment: The check-in did not work that morning.
+        openedBy: 01950c00-0000-7000-8000-00000000c001
+        openedAt: '2027-03-03T18:00:00Z'
+        resolvedBy: 01950c00-0000-7000-8000-00000000f001
+        resolvedAt: '2027-03-04T11:00:00Z'
+        resolutionNote: Provider confirmed by phone; the code entry failed.
+        lockVersion: 1
+    AttendanceStateConflictProblem:
+      summary: The attendance cannot change now; retrying does not help
+      value:
+        type: urn:home-service:problem:attendance-state-conflict
+        title: Attendance change not possible
+        status: 409
+        detail: This week is final.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e

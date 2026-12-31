@@ -722,6 +722,102 @@
 # (above, as the checkout's), `concurrent-change`,
 # `idempotency-request-in-progress`; 422 InvalidInputProblem (booking's) or
 # `idempotency-key-reused`. Examples use XTS, fake bank details and ILLUSTRATIVE amounts.
+#
+# ==================================================================================================
+# PLACEMENT BILLING, GAP CREDITS AND FINAL SETTLEMENT (Plan P1.P0-C; Design §4.2 steps 6 to 8,
+# §5.6, §9.2, §10.6 to §10.11, §15.5, §15.8). P1.P1 implements it [critical], P1.P2 (Admin:
+# replacement and settlement) and P1.P3 (website and customer app: monthly payments) build against
+# the mock server. Every operation is `x-implementation: planned`. The index of P1.P0-C (module
+# decision, dependencies, the LOCK ORDER P0 to P15, the timers, the money flows and the open
+# questions Q1 to Q20) is scheduling.yaml's section PLACEMENTS; the steps named P0 to P15 below are
+# its steps. Every amount is a MoneyAmount computed by the backend; every value is ILLUSTRATIVE.
+# - MONTHLY INVOICES are main's: the billing schedule of a placement has cadence MONTH (anniversary
+#   months from `startsOn`, main's BillingPeriods), each PERIOD invoice has one MONTHLY_FEE line,
+#   issued `issueLeadTime` before its month, with main's reminders; the first is billing's first
+#   invoice at acceptance (Q9). Nothing about issuing changes; this section adds reads, the gap
+#   credits and the settlement. An overdue month does not pause or end the placement (Q9).
+# - GAP CREDITS (Design §4.2 step 7, §10.11: "placement gap credits ... become credit notes"; Q4).
+#   For each cover gap (assignment.yaml, COVER GAPS) and each billing period it overlaps (a
+#   SEGMENT: the gap's part inside the period), billing issues one credit note of reason
+#   PLACEMENT_GAP (main) against that period's invoice, once the segment is complete: at the
+#   period's end (timer `billing.placement-gap-period-end:<gapId>:<periodNumber>`, scheduled when
+#   the gap opens or reaches the period, at the period's stored end) or when the gap closes
+#   (listener of `PlacementCoverGapClosed`, which first cancels the gap's pending period-end timer,
+#   P0). The handler of a period-end timer schedules the next period's timer if the gap is still
+#   open (an insert; it never ends another timer). Computed in one transaction:
+#     period shifts   the slot dates of the period (main's `slotDates` of the agreement's schedule
+#                     rule, the shifts the month's fee pays for; never 0, else no credit)
+#     uncovered       shifts of the period whose start falls in a gap segment of the period that is
+#                     complete (this one and earlier ones of any gap), less those COMPLETED (or
+#                     ARRIVED or IN_PROGRESS) by a temporary provider's occurrence assignment
+#                     (facts from assignment's `PlacementCover` and scheduling's occurrences, plain
+#                     reads)
+#     basis           the invoice's MONTHLY_FEE line less credit notes of other reasons on the same
+#                     invoice (as #96 and #98: the invoiced amount less earlier credit notes)
+#     target          main's REFUND policy, case PLACEMENT_COVER_GAP, rule PRO_RATA
+#                     (`RefundBasis.withCoverGap(uncovered, periodShifts)`): basis x uncovered /
+#                     period shifts, rounded by the policy's rounding, capped at the basis
+#     credit          target less PLACEMENT_GAP credit notes already on the invoice; nothing when 0
+#                     or less
+#   Source key `placement-gap:<gapId>:<periodNumber>` with a UNIQUE index (Follow-ups), so a
+#   retried timer or a repeated event issues nothing twice. A period with no invoice (the schedule
+#   ended) gets no credit; an invoice credited in full becomes VOID or is refunded as main's credit
+#   notes are. A credit note on a paid invoice is refunded to the original payment method through
+#   billing's refund path (N0-C Q2's placeholder: maker-checker above its threshold); no service
+#   credit (Q4). An invoice issued while a gap is open is issued in full.
+#   Worked example (ILLUSTRATIVE, XTS, rounding half-up to the currency's minor unit): month 2
+#   (2027-03-01 to 2027-04-01) of a Monday-to-Saturday placement has 27 shifts; the gap from
+#   2027-03-10T00:00:00Z to 2027-03-15T08:00:00Z covers the 4 shifts of 10 to 13 March; basis
+#   9000.00; credit 9000.00 x 4 / 27 = 1333.33.
+# - THE FINAL SETTLEMENT (Design §4.2 step 8; Q6). One per placement agreement, created by
+#   billing's listener of `AgreementStatusChanged` to COMPLETED or CANCELLED (kind PLACEMENT),
+#   SCHEDULED, with the timer `billing.placement-settlement-calculation:<agreementId>` at its
+#   stored `calculateAt`: the end plus the last attendance week's window (fulfilment.yaml). At it
+#   (or at a staff recalculation) billing computes the LINES, as placeholders (Q6):
+#     CUSTOMER  UNUSED_PREPAID_CREDIT    per invoiced period after the end: basis x shifts starting
+#                                        at or after the end / period shifts (the gap credit's
+#                                        basis and rounding; `settlement.unusedPrepaid`
+#                                        PRO_RATA_SHIFTS; NONE gives no line); a credit note each
+#               UNPAID_INVOICE           each invoice of the agreement still owing, listed with its
+#                                        amount due and left due (no write-off)
+#     PROVIDER  PENDING_EARNINGS         earnings of final attended shifts not yet paid out (read
+#                                        from the ledger), listed; they are paid by the payout
+#                                        schedule, not by the settlement
+#               LEAVE_OWED               only when the PLACEMENT_TERMS version has `leave` (none
+#                                        does, Q7): an earning per day owed
+#   No fees, deductions or charges are configured (Q6), so the placeholder never produces an
+#   ADDITIONAL invoice or a provider deduction; the schema keeps the line kinds open for P1.P1
+#   when the owner decides. Lines that rest on attendance not yet final (an open dispute) are
+#   marked `awaitingAttendance`, and the settlement cannot be approved until a recalculation
+#   clears them (fulfilment's attendance read through billing's SPI `PlacementAttendanceFacts`).
+# - MAKER-CHECKER (Design §9.2, as billing's business terms): the calculation is PENDING_APPROVAL;
+#   a second staff member APPROVES it (never the one who last recalculated it; a system
+#   calculation has no maker) or REJECTS it with a reason (it waits for a recalculation). On
+#   approval, in one transaction (P12, P13, P14, P15): each customer credit line becomes a credit
+#   note (Follow-ups: CreditNoteReason PLACEMENT_SETTLEMENT, an implemented enum, added with its
+#   Java enum by P1.P1; until then the contract shows the line, not the reason) with source key
+#   `placement-settlement:<settlementId>:<lineId>`, each provider LEAVE_OWED line an earning
+#   posted through the ledger with the same source-key form, and the refunds follow billing's
+#   refund path. The settlement is then POSTED (final). A recalculation of a POSTED settlement is
+#   refused; a later correction is a manual credit note or adjustment (Follow-ups).
+#   Lifecycle: (agreement ended) -> SCHEDULED [system]; SCHEDULED -calculate-> PENDING_APPROVAL
+#   [system timer, staff recalculation]; PENDING_APPROVAL -recalculate-> PENDING_APPROVAL [staff,
+#   maker]; PENDING_APPROVAL -approve-> POSTED [staff checker, not the maker; guard: no line
+#   awaiting attendance]; PENDING_APPROVAL -reject-> REJECTED [staff checker]; REJECTED
+#   -recalculate-> PENDING_APPROVAL [staff]. POSTED is final.
+# - CUSTOMER VIEWS. The payer reads the placement's months, their invoices and gap credits
+#   (`getMyPlacementBilling`) and, once POSTED, the settlement's customer lines
+#   (`getMyPlacementSettlement`; before that only that it is being prepared). Never provider lines,
+#   pay, or the provider's name. The recipient (Q16) sees no billing.
+# - PERMISSIONS (scheduling.yaml, PERMISSIONS; Q1): `billing.view-placement-billing`,
+#   `billing.view-placement-settlements`, `billing.manage-placement-settlements` (recalculate),
+#   `billing.approve-placement-settlements` (decide), `billing.view-placement-settlement-pay`
+#   (provider lines; withheld otherwise, `withheld: [PROVIDER_LINES]`). Audit:
+#   `billing.placement-settlement.recalculated`, `.approved`, `.rejected` (with the totals' IDs,
+#   never notes).
+# - Problems: 409 `urn:home-service:problem:placement-settlement-state-conflict` (the settlement's
+#   status does not allow this, the checker is the maker, or a line awaits attendance; retrying
+#   does not help), `concurrent-change`; 422 InvalidInputProblem (`reason_required`, `invalid`).
 openapi: 3.1.1
 info:
   title: home-service billing module
@@ -2521,6 +2617,318 @@ paths:
           $ref: '#/components/responses/BusinessBillingConflict'
         '422':
           $ref: '#/components/responses/BusinessBillingInvalidInput'
+  /api/v1/agreements/{agreementId}/placement-billing:
+    parameters:
+      - $ref: '#/components/parameters/PlacementBillingAgreementId'
+    get:
+      operationId: getMyPlacementBilling
+      x-implementation: planned
+      tags: [billing]
+      summary: See a placement's months, invoices and gap credits
+      description: >-
+        The payer's view of a placement's billing (file section PLACEMENT BILLING, GAP CREDITS AND
+        FINAL SETTLEMENT): each billing month, newest first, with its invoice (number, status,
+        total and amount due) and the gap credits issued on it (uncovered and paid shifts, the
+        credit note's number and amount). Pay the invoice through the checkout
+        (`getMyInvoiceCheckout`). 404 for an agreement that is not a placement and for anyone but its payer.
+        Customers only (403 for staff and provider tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The placement's billing.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacementBilling'
+              examples:
+                gapCredited:
+                  $ref: '#/components/examples/CustomerPlacementBillingGapCredited'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/agreements/{agreementId}/placement-settlement:
+    parameters:
+      - $ref: '#/components/parameters/PlacementBillingAgreementId'
+    get:
+      operationId: getMyPlacementSettlement
+      x-implementation: planned
+      tags: [billing]
+      summary: See the final settlement of an ended placement
+      description: >-
+        The customer lines of the placement's final settlement once it is POSTED (credits for
+        unused prepaid shifts with their credit notes, invoices still owing), or
+        `IN_PREPARATION` before that. 404 while the placement has not ended, for an agreement that
+        is not a placement, and for anyone but its payer. Customers only (403 for staff and
+        provider tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The settlement.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacementSettlement'
+              examples:
+                issued:
+                  $ref: '#/components/examples/CustomerPlacementSettlementIssued'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/agreements/{agreementId}/placement-billing:
+    parameters:
+      - $ref: '#/components/parameters/PlacementBillingAgreementId'
+    get:
+      operationId: getAdminPlacementBilling
+      x-implementation: planned
+      tags: [billing]
+      summary: See a placement's months, invoices and gap credits (staff)
+      description: >-
+        As `getMyPlacementBilling`, with each gap credit's gap ID, source key and basis, and the
+        period-end timers still pending. Staff, in the market named by `X-Market` (400 without the
+        header): `billing.view-placement-billing`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The placement's billing.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementBilling'
+              examples:
+                gapCredited:
+                  $ref: '#/components/examples/AdminPlacementBillingGapCredited'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/placement-settlements:
+    get:
+      operationId: listAdminPlacementSettlements
+      x-implementation: planned
+      tags: [billing]
+      summary: List placement settlements (staff)
+      description: >-
+        The market's placement settlements, PENDING_APPROVAL by default, oldest first. Staff, in the
+        market named by `X-Market` (400 without the header): `billing.view-placement-settlements`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/PlacementSettlementStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of settlements.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementSettlementPage'
+              examples:
+                pending:
+                  $ref: '#/components/examples/AdminPlacementSettlementPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/placement-settlements/{settlementId}:
+    parameters:
+      - $ref: '#/components/parameters/PlacementSettlementId'
+    get:
+      operationId: getAdminPlacementSettlement
+      x-implementation: planned
+      tags: [billing]
+      summary: Get a placement settlement (staff)
+      description: >-
+        The settlement with its customer lines and, with `billing.view-placement-settlement-pay`,
+        its provider lines (otherwise `withheld: [PROVIDER_LINES]`), who calculated it and when,
+        and the decision. Staff, in the market named by `X-Market` (400 without the header):
+        `billing.view-placement-settlements`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The settlement.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementSettlement'
+              examples:
+                pending:
+                  $ref: '#/components/examples/AdminPlacementSettlementPending'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/placement-settlements/{settlementId}/recalculation:
+    parameters:
+      - $ref: '#/components/parameters/PlacementSettlementId'
+    post:
+      operationId: recalculateAdminPlacementSettlement
+      x-implementation: planned
+      tags: [billing]
+      summary: Recalculate a placement settlement (staff)
+      description: >-
+        Computes the lines again from the current facts (SCHEDULED, PENDING_APPROVAL or REJECTED ->
+        PENDING_APPROVAL; a SCHEDULED settlement's calculation timer is cancelled first, P0); the
+        caller becomes its maker, so another staff member decides it. 409
+        `placement-settlement-state-conflict` for a POSTED settlement. `lockVersion` is the
+        settlement's. A `note` is kept as an erasable staff note. Recorded in the AuditLog
+        (`billing.placement-settlement.recalculated`). Staff, in the market named by `X-Market` (400
+        without the header): `billing.manage-placement-settlements` and
+        `billing.view-placement-settlements`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPlacementSettlementRecalculationInput'
+            examples:
+              afterDispute:
+                $ref: '#/components/examples/AdminPlacementSettlementRecalculationInputExample'
+      responses:
+        '200':
+          description: The settlement, PENDING_APPROVAL.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementSettlement'
+              examples:
+                pending:
+                  $ref: '#/components/examples/AdminPlacementSettlementPending'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlacementSettlementConflict'
+  /api/v1/admin/placement-settlements/{settlementId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/PlacementSettlementId'
+    post:
+      operationId: decideAdminPlacementSettlement
+      x-implementation: planned
+      tags: [billing]
+      summary: Approve or reject a placement settlement (staff checker)
+      description: >-
+        The checker approves (PENDING_APPROVAL -approve-> POSTED: the credit notes are issued and the
+        ledger postings made, each with its source key, and refunds follow billing's refund path) or
+        rejects with a reason (-> REJECTED, waiting for a recalculation). 409
+        `placement-settlement-state-conflict` when it is not PENDING_APPROVAL, the caller is its
+        maker, or a line awaits attendance. `lockVersion` is the settlement's: one recalculated
+        since it was read is 409 `concurrent-change`, so the checker never approves amounts they
+        did not see. Recorded in the AuditLog (`billing.placement-settlement.approved` or
+        `.rejected`). Staff, in the market named by `X-Market` (400 without the header):
+        `billing.approve-placement-settlements`, `billing.view-placement-settlements` and
+        `billing.view-placement-settlement-pay` (the checker sees every line).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPlacementSettlementDecisionInput'
+            examples:
+              approve:
+                $ref: '#/components/examples/AdminPlacementSettlementDecisionInputExample'
+      responses:
+        '200':
+          description: The settlement after the decision.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementSettlement'
+              examples:
+                posted:
+                  $ref: '#/components/examples/AdminPlacementSettlementPosted'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlacementSettlementConflict'
+        '422':
+          $ref: '#/components/responses/PlacementSettlementInvalidInput'
 components:
   parameters:
     AttemptId:
@@ -2610,6 +3018,29 @@ components:
       schema:
         type: string
         format: uuid
+    PlacementBillingAgreementId:
+      name: agreementId
+      in: path
+      required: true
+      description: The placement agreement's ID.
+      schema:
+        type: string
+        format: uuid
+    PlacementSettlementId:
+      name: settlementId
+      in: path
+      required: true
+      description: A placement settlement's ID.
+      schema:
+        type: string
+        format: uuid
+    PlacementSettlementStatusFilter:
+      name: status
+      in: query
+      required: false
+      description: Only settlements with this status. Absent, PENDING_APPROVAL.
+      schema:
+        $ref: '#/components/schemas/PlacementSettlementStatus'
   headers:
     ReferrerPolicyNoReferrer:
       description: >-
@@ -3126,6 +3557,48 @@ components:
                     code: allocation_mismatch
             idempotencyKeyReused:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+    PlacementSettlementConflict:
+      description: >-
+        409, with one of two problem types.
+        `urn:home-service:problem:placement-settlement-state-conflict`: the settlement's status does
+        not allow this, the checker is its maker, or a line awaits attendance; retrying does not
+        help. `urn:home-service:problem:concurrent-change`: a stale `lockVersion` or a concurrent
+        change; reload and retry.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/PlacementSettlementStateConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+    PlacementSettlementInvalidInput:
+      description: >-
+        422, well-formed but not acceptable (booking's InvalidInputProblem): `reason_required` or
+        `invalid`.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+          example:
+            title: Unprocessable Content
+            status: 422
+            detail: The input is not acceptable.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            errors:
+              - pointer: /reason
+                code: reason_required
   schemas:
     InvoiceKind:
       type: string
@@ -4784,6 +5257,456 @@ components:
           type: string
           minLength: 1
           maxLength: 500
+    # --- Placement billing, gap credits and final settlement (P1.P0-C) ---
+    PlacementPeriodInvoice:
+      type: object
+      description: A placement month's PERIOD invoice, without its lines.
+      required: [invoiceId, status, total, amountDue]
+      additionalProperties: false
+      properties:
+        invoiceId:
+          type: string
+          format: uuid
+        number:
+          type: string
+          maxLength: 32
+          description: Absent while it is a draft.
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        amountDue:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        dueAt:
+          type: string
+          format: date-time
+    CustomerPlacementGapCredit:
+      type: object
+      description: >-
+        A gap credit on a month's invoice (file section PLACEMENT BILLING, GAP CREDITS AND FINAL
+        SETTLEMENT): uncovered shifts of the month's paid shifts, and the credit note.
+      required: [creditNoteId, creditNoteNumber, amount, uncoveredShifts, periodShifts, issuedAt]
+      additionalProperties: false
+      properties:
+        creditNoteId:
+          type: string
+          format: uuid
+        creditNoteNumber:
+          type: string
+          maxLength: 32
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        uncoveredShifts:
+          type: integer
+          minimum: 1
+          description: Uncovered shifts this credit note pays for.
+        periodShifts:
+          type: integer
+          minimum: 1
+        issuedAt:
+          type: string
+          format: date-time
+    CustomerPlacementBillingPeriod:
+      type: object
+      required: [periodNumber, startsOn, endsBefore, gapCredits]
+      additionalProperties: false
+      properties:
+        periodNumber:
+          type: integer
+          minimum: 1
+        startsOn:
+          type: string
+          format: date
+        endsBefore:
+          type: string
+          format: date
+          description: The first day of the next month (exclusive).
+        invoice:
+          $ref: '#/components/schemas/PlacementPeriodInvoice'
+        gapCredits:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/CustomerPlacementGapCredit'
+    CustomerPlacementBilling:
+      type: object
+      required: [agreementId, monthlyFee, periods]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        monthlyFee:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        periods:
+          type: array
+          maxItems: 120
+          description: Newest first.
+          items:
+            $ref: '#/components/schemas/CustomerPlacementBillingPeriod'
+    AdminPlacementGapCredit:
+      type: object
+      required: [creditNoteId, creditNoteNumber, gapId, sourceKey, basis, amount, uncoveredShifts, periodShifts, issuedAt]
+      additionalProperties: false
+      properties:
+        creditNoteId:
+          type: string
+          format: uuid
+        creditNoteNumber:
+          type: string
+          maxLength: 32
+        gapId:
+          type: string
+          format: uuid
+        sourceKey:
+          type: string
+          maxLength: 200
+          description: '`placement-gap:<gapId>:<periodNumber>`, unique.'
+        basis:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        uncoveredShifts:
+          type: integer
+          minimum: 1
+          description: The month's uncovered shifts counted for this credit, all segments so far.
+        periodShifts:
+          type: integer
+          minimum: 1
+        issuedAt:
+          type: string
+          format: date-time
+    AdminPlacementPendingGapCredit:
+      type: object
+      description: A gap segment not credited yet, and when it will be.
+      required: [gapId, periodNumber, dueAt]
+      additionalProperties: false
+      properties:
+        gapId:
+          type: string
+          format: uuid
+        periodNumber:
+          type: integer
+          minimum: 1
+        dueAt:
+          type: string
+          format: date-time
+          description: The period-end timer's due time, or the gap's close.
+    AdminPlacementBillingPeriod:
+      type: object
+      required: [periodNumber, startsOn, endsBefore, periodShifts, gapCredits]
+      additionalProperties: false
+      properties:
+        periodNumber:
+          type: integer
+          minimum: 1
+        startsOn:
+          type: string
+          format: date
+        endsBefore:
+          type: string
+          format: date
+        periodShifts:
+          type: integer
+          minimum: 0
+        invoice:
+          $ref: '#/components/schemas/PlacementPeriodInvoice'
+        gapCredits:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/AdminPlacementGapCredit'
+        pendingGapCredits:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/AdminPlacementPendingGapCredit'
+    AdminPlacementBilling:
+      type: object
+      required: [agreementId, agreementReference, monthlyFee, periods]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        monthlyFee:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        settlementId:
+          type: string
+          format: uuid
+        periods:
+          type: array
+          maxItems: 120
+          description: Newest first.
+          items:
+            $ref: '#/components/schemas/AdminPlacementBillingPeriod'
+    PlacementSettlementStatus:
+      type: string
+      description: >-
+        SCHEDULED (waiting for the attendance window), PENDING_APPROVAL, REJECTED (waiting for a
+        recalculation), POSTED (final: issued and posted).
+      enum: [SCHEDULED, PENDING_APPROVAL, REJECTED, POSTED]
+    PlacementSettlementCustomerLineKind:
+      type: string
+      description: >-
+        UNUSED_PREPAID_CREDIT: a credit note for shifts paid for after the end. UNPAID_INVOICE: an
+        invoice still owing, listed (Q6).
+      enum: [UNUSED_PREPAID_CREDIT, UNPAID_INVOICE]
+    PlacementSettlementProviderLineKind:
+      type: string
+      description: >-
+        PENDING_EARNINGS: earnings not yet paid out, listed. LEAVE_OWED: an earning for leave owed,
+        only when leave is configured (Q7).
+      enum: [PENDING_EARNINGS, LEAVE_OWED]
+    PlacementSettlementCustomerLine:
+      type: object
+      required: [id, kind, invoiceId, amount]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/PlacementSettlementCustomerLineKind'
+        invoiceId:
+          type: string
+          format: uuid
+        invoiceNumber:
+          type: string
+          maxLength: 32
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        unusedShifts:
+          type: integer
+          minimum: 1
+          description: For UNUSED_PREPAID_CREDIT.
+        periodShifts:
+          type: integer
+          minimum: 1
+          description: For UNUSED_PREPAID_CREDIT.
+        creditNoteId:
+          type: string
+          format: uuid
+          description: Once POSTED, for UNUSED_PREPAID_CREDIT.
+        creditNoteNumber:
+          type: string
+          maxLength: 32
+    AdminPlacementSettlementCustomerLine:
+      type: object
+      required: [line, awaitingAttendance]
+      additionalProperties: false
+      properties:
+        line:
+          $ref: '#/components/schemas/PlacementSettlementCustomerLine'
+        basis:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        sourceKey:
+          type: string
+          maxLength: 200
+        awaitingAttendance:
+          type: boolean
+    AdminPlacementSettlementProviderLine:
+      type: object
+      required: [id, kind, providerId, amount, awaitingAttendance]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/PlacementSettlementProviderLineKind'
+        providerId:
+          type: string
+          format: uuid
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        shifts:
+          type: integer
+          minimum: 0
+        sourceKey:
+          type: string
+          maxLength: 200
+          description: For LEAVE_OWED, the ledger posting's source key.
+        awaitingAttendance:
+          type: boolean
+    PlacementSettlementWithheldSection:
+      type: string
+      description: A section left out because the caller lacks `billing.view-placement-settlement-pay`.
+      enum: [PROVIDER_LINES]
+    AdminPlacementSettlementDecision:
+      type: object
+      required: [outcome, decidedBy, decidedAt]
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum: [APPROVED, REJECTED]
+        decidedBy:
+          type: string
+          format: uuid
+        decidedAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          maxLength: 500
+          description: For REJECTED, the checker's reason, while not erased.
+    AdminPlacementSettlement:
+      type: object
+      required: [id, agreementId, agreementReference, status, agreementEndedAt, calculateAt, customerLines, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/PlacementSettlementStatus'
+        agreementEndedAt:
+          type: string
+          format: date-time
+        calculateAt:
+          type: string
+          format: date-time
+          description: When the calculation timer runs (the end plus the last attendance week's window).
+        calculatedAt:
+          type: string
+          format: date-time
+        calculatedBy:
+          type: string
+          format: uuid
+          description: The maker, the staff member who last recalculated it; absent for the timer's calculation.
+        termsVersion:
+          $ref: './scheduling.yaml#/components/schemas/PlacementTermsVersionRef'
+        customerLines:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/AdminPlacementSettlementCustomerLine'
+        customerCreditTotal:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        providerLines:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/AdminPlacementSettlementProviderLine'
+        decision:
+          $ref: '#/components/schemas/AdminPlacementSettlementDecision'
+        postedAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+          maxLength: 500
+          description: The maker's staff note, while not erased.
+        withheld:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PlacementSettlementWithheldSection'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminPlacementSettlementSummary:
+      type: object
+      required: [id, agreementId, agreementReference, status, agreementEndedAt, calculateAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/PlacementSettlementStatus'
+        agreementEndedAt:
+          type: string
+          format: date-time
+        calculateAt:
+          type: string
+          format: date-time
+        customerCreditTotal:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        awaitingAttendance:
+          type: boolean
+    AdminPlacementSettlementPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPlacementSettlementSummary'
+        nextCursor:
+          type: string
+    CustomerPlacementSettlement:
+      type: object
+      description: >-
+        `IN_PREPARATION` until the settlement is POSTED, without lines; then `ISSUED` with the
+        customer lines.
+      required: [agreementId, state]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [IN_PREPARATION, ISSUED]
+        issuedAt:
+          type: string
+          format: date-time
+        lines:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/PlacementSettlementCustomerLine'
+        creditTotal:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    AdminPlacementSettlementRecalculationInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          type: string
+          maxLength: 500
+    AdminPlacementSettlementDecisionInput:
+      type: object
+      description: '`reason` is required with REJECT (400).'
+      required: [decision, lockVersion]
+      additionalProperties: false
+      if:
+        required: [decision]
+        properties:
+          decision:
+            const: REJECT
+      then:
+        required: [reason]
+        properties:
+          reason:
+            minLength: 1
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
   examples:
     CustomerInvoicePageDue:
       summary: "Payments due: the next cycle of a weekly plan (illustrative amounts)"
@@ -5328,3 +6251,233 @@ components:
             recordedAt: '2027-04-01T09:30:00Z'
             approvalId: 0196a000-0000-7000-8000-000000000946
             lockVersion: 0
+    # --- Placement billing, gap credits and final settlement (P1.P0-C) ---
+    CustomerPlacementBillingGapCredited:
+      summary: Month 2 credited for 4 uncovered shifts of 27 (ILLUSTRATIVE amounts)
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        monthlyFee:
+          amount: '9000.00'
+          currency: XTS
+        periods:
+          - periodNumber: 2
+            startsOn: '2027-03-01'
+            endsBefore: '2027-04-01'
+            invoice:
+              invoiceId: 01950c00-0000-7000-8000-00000000a602
+              number: EX-2027-000102
+              status: PAID
+              total:
+                amount: '9000.00'
+                currency: XTS
+              amountDue:
+                amount: '0.00'
+                currency: XTS
+              dueAt: '2027-03-01T00:00:00Z'
+            gapCredits:
+              - creditNoteId: 01950c00-0000-7000-8000-00000000a701
+                creditNoteNumber: EXC-2027-000017
+                amount:
+                  amount: '1333.33'
+                  currency: XTS
+                uncoveredShifts: 4
+                periodShifts: 27
+                issuedAt: '2027-03-15T08:00:05Z'
+          - periodNumber: 1
+            startsOn: '2027-02-01'
+            endsBefore: '2027-03-01'
+            invoice:
+              invoiceId: 01950c00-0000-7000-8000-00000000a601
+              number: EX-2027-000041
+              status: PAID
+              total:
+                amount: '9000.00'
+                currency: XTS
+              amountDue:
+                amount: '0.00'
+                currency: XTS
+              dueAt: '2027-01-31T00:00:00Z'
+            gapCredits: []
+    AdminPlacementBillingGapCredited:
+      summary: Month 2 credited for the gap (ILLUSTRATIVE amounts)
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        agreementReference: PM-7Q2W-4E6R
+        monthlyFee:
+          amount: '9000.00'
+          currency: XTS
+        periods:
+          - periodNumber: 2
+            startsOn: '2027-03-01'
+            endsBefore: '2027-04-01'
+            periodShifts: 27
+            invoice:
+              invoiceId: 01950c00-0000-7000-8000-00000000a602
+              number: EX-2027-000102
+              status: PAID
+              total:
+                amount: '9000.00'
+                currency: XTS
+              amountDue:
+                amount: '0.00'
+                currency: XTS
+              dueAt: '2027-03-01T00:00:00Z'
+            gapCredits:
+              - creditNoteId: 01950c00-0000-7000-8000-00000000a701
+                creditNoteNumber: EXC-2027-000017
+                gapId: 01950c00-0000-7000-8000-00000000e201
+                sourceKey: placement-gap:01950c00-0000-7000-8000-00000000e201:2
+                basis:
+                  amount: '9000.00'
+                  currency: XTS
+                amount:
+                  amount: '1333.33'
+                  currency: XTS
+                uncoveredShifts: 4
+                periodShifts: 27
+                issuedAt: '2027-03-15T08:00:05Z'
+            pendingGapCredits: []
+    CustomerPlacementSettlementIssued:
+      summary: The unused part of the last month credited (ILLUSTRATIVE amounts)
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        state: ISSUED
+        issuedAt: '2027-04-13T10:00:00Z'
+        creditTotal:
+          amount: '7961.54'
+          currency: XTS
+        lines:
+          - id: 01950c00-0000-7000-8000-00000000a511
+            kind: UNUSED_PREPAID_CREDIT
+            invoiceId: 01950c00-0000-7000-8000-00000000a603
+            invoiceNumber: EX-2027-000177
+            amount:
+              amount: '7961.54'
+              currency: XTS
+            unusedShifts: 23
+            periodShifts: 26
+            creditNoteId: 01950c00-0000-7000-8000-00000000a702
+            creditNoteNumber: EXC-2027-000031
+    AdminPlacementSettlementPageExample:
+      summary: One settlement waiting for approval
+      value:
+        items:
+          - id: 01950c00-0000-7000-8000-00000000a501
+            agreementId: 01950c00-0000-7000-8000-00000000a101
+            agreementReference: PM-7Q2W-4E6R
+            status: PENDING_APPROVAL
+            agreementEndedAt: '2027-04-04T00:00:00Z'
+            calculateAt: '2027-04-12T00:00:00Z'
+            customerCreditTotal:
+              amount: '7961.54'
+              currency: XTS
+            awaitingAttendance: false
+    AdminPlacementSettlementPending:
+      summary: Calculated by the timer, waiting for a checker (ILLUSTRATIVE amounts)
+      value:
+        id: 01950c00-0000-7000-8000-00000000a501
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        agreementReference: PM-7Q2W-4E6R
+        status: PENDING_APPROVAL
+        agreementEndedAt: '2027-04-04T00:00:00Z'
+        calculateAt: '2027-04-12T00:00:00Z'
+        calculatedAt: '2027-04-12T00:00:02Z'
+        termsVersion:
+          key: example-housekeeping-live-out
+          version: 1
+        customerCreditTotal:
+          amount: '7961.54'
+          currency: XTS
+        customerLines:
+          - line:
+              id: 01950c00-0000-7000-8000-00000000a511
+              kind: UNUSED_PREPAID_CREDIT
+              invoiceId: 01950c00-0000-7000-8000-00000000a603
+              invoiceNumber: EX-2027-000177
+              amount:
+                amount: '7961.54'
+                currency: XTS
+              unusedShifts: 23
+              periodShifts: 26
+            basis:
+              amount: '9000.00'
+              currency: XTS
+            sourceKey: placement-settlement:01950c00-0000-7000-8000-00000000a501:01950c00-0000-7000-8000-00000000a511
+            awaitingAttendance: false
+        providerLines:
+          - id: 01950c00-0000-7000-8000-00000000a521
+            kind: PENDING_EARNINGS
+            providerId: 01950c00-0000-7000-8000-00000000d004
+            amount:
+              amount: '1050.00'
+              currency: XTS
+            shifts: 3
+            awaitingAttendance: false
+        lockVersion: 1
+    AdminPlacementSettlementRecalculationInputExample:
+      summary: Recalculate after a dispute was resolved
+      value:
+        lockVersion: 1
+        note: Recalculated after the last dispute was resolved.
+    AdminPlacementSettlementDecisionInputExample:
+      summary: Approve
+      value:
+        decision: APPROVE
+        lockVersion: 1
+    AdminPlacementSettlementPosted:
+      summary: Approved and posted (ILLUSTRATIVE amounts)
+      value:
+        id: 01950c00-0000-7000-8000-00000000a501
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        agreementReference: PM-7Q2W-4E6R
+        status: POSTED
+        agreementEndedAt: '2027-04-04T00:00:00Z'
+        calculateAt: '2027-04-12T00:00:00Z'
+        calculatedAt: '2027-04-12T00:00:02Z'
+        termsVersion:
+          key: example-housekeeping-live-out
+          version: 1
+        customerCreditTotal:
+          amount: '7961.54'
+          currency: XTS
+        customerLines:
+          - line:
+              id: 01950c00-0000-7000-8000-00000000a511
+              kind: UNUSED_PREPAID_CREDIT
+              invoiceId: 01950c00-0000-7000-8000-00000000a603
+              invoiceNumber: EX-2027-000177
+              amount:
+                amount: '7961.54'
+                currency: XTS
+              unusedShifts: 23
+              periodShifts: 26
+              creditNoteId: 01950c00-0000-7000-8000-00000000a702
+              creditNoteNumber: EXC-2027-000031
+            basis:
+              amount: '9000.00'
+              currency: XTS
+            sourceKey: placement-settlement:01950c00-0000-7000-8000-00000000a501:01950c00-0000-7000-8000-00000000a511
+            awaitingAttendance: false
+        providerLines:
+          - id: 01950c00-0000-7000-8000-00000000a521
+            kind: PENDING_EARNINGS
+            providerId: 01950c00-0000-7000-8000-00000000d004
+            amount:
+              amount: '1050.00'
+              currency: XTS
+            shifts: 3
+            awaitingAttendance: false
+        decision:
+          outcome: APPROVED
+          decidedBy: 01950c00-0000-7000-8000-00000000f002
+          decidedAt: '2027-04-13T10:00:00Z'
+        postedAt: '2027-04-13T10:00:00Z'
+        lockVersion: 2
+    PlacementSettlementStateConflictProblem:
+      summary: The settlement does not allow this now; retrying does not help
+      value:
+        type: urn:home-service:problem:placement-settlement-state-conflict
+        title: Settlement change not possible
+        status: 409
+        detail: The maker of a settlement cannot approve it.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e

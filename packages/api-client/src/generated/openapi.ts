@@ -8102,6 +8102,1012 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/requests/{requestId}/shortlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the shortlisted candidates for a placement request
+         * @description The PRESENTED shortlist of the customer's placement request: the candidates' anonymised CARDS (file section PLACEMENT REQUESTS, THE CARD; Q11), which one the customer chose, and the meet-and-greets of the chosen candidate. REMOVED and NOT_PROCEEDING candidates are left out. 404 while the shortlist is not PRESENTED (DRAFT or CLOSED), once the request is no longer SHORTLISTING, MEET_AND_GREET or OFFERED, for a request that is not a placement, and for another customer's request. Customers only (403 for staff and provider tokens). Sent with `Cache-Control: no-store`: photo URLs are short-lived secrets.
+         */
+        get: operations["getMyRequestShortlist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/{requestId}/shortlist/choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose one of the shortlisted candidates
+         * @description The customer chooses the candidate they want to meet (Design §4.2 steps 2 and 3): the candidate becomes CHOSEN and the request MEET_AND_GREET, in one transaction (LOCK ORDER P1, P2, P15), and Operations arrange the meet-and-greet. `lockVersion` is the shortlist's, as read: a shortlist changed since (a candidate removed or added) is 409 `concurrent-change`, so the customer never chooses from a list they did not see. 409 `shortlist-state-conflict` when the shortlist is not PRESENTED, the request is not SHORTLISTING, or another candidate is CHOSEN. Choosing the candidate already CHOSEN answers 200 with the shortlist, so a retry needs no Idempotency-Key. Customers only; another customer's request 404.
+         */
+        post: operations["chooseMyShortlistCandidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/{requestId}/shortlist/rejection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for other candidates
+         * @description The customer turns down the presented candidates, with a reason code and an optional comment: the shortlist returns to DRAFT and is hidden from the customer until staff present it again; the request stays SHORTLISTING. Only while no candidate is CHOSEN (409 `shortlist-state-conflict` otherwise; the customer lets a chosen candidate go after the meet-and-greet instead). `lockVersion` is the shortlist's. The comment is the customer's own text, kept with the shortlist for staff, never shown to providers. Customers only; another customer's request 404.
+         */
+        post: operations["rejectMyShortlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/placement-meet-and-greets/{meetAndGreetId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A placement meet-and-greet's ID. */
+                meetAndGreetId: components["parameters"]["PlacementMeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say whether to go ahead after a meet-and-greet
+         * @description After a HELD meet-and-greet, the customer says whether they want to go ahead with the candidate (PROCEED) or not (DECLINE, with a reason code). PROCEED with the provider's PROCEED makes the candidate `readyForOffer`, and Operations prepare the offer. DECLINE makes the candidate NOT_PROCEEDING and the request SHORTLISTING again, in one transaction (LOCK ORDER P1, P2, P15). 409 `shortlist-state-conflict` when the meeting is not HELD or the customer has already decided differently; the same decision again answers 200, so a retry needs no Idempotency-Key. Customers only; a meeting of another customer's request 404.
+         */
+        post: operations["decideMyPlacementMeetAndGreet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/offers/{offerId}/placement-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the placement terms of an offer version
+         * @description The terms a placement offer version carries (Design §4.2 step 4: "the monthly fee, the working terms, the trial period and the replacement terms"), resolved from its policy versions (scheduling.yaml PlacementTerms): what the customer accepts with `acceptOffer`. The weekly days and hours are the version's `schedule` (`getMyOffer`). `version` defaults to the acceptable version. 404 for an offer that is not for a placement, a version the customer was never sent, and another customer's offer. Customers only, the request's customer.
+         */
+        get: operations["getMyOfferPlacementTerms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/shortlisting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start shortlisting candidates for a placement request (staff)
+         * @description UNDER_REVIEW -start-shortlisting-> SHORTLISTING for a request whose model is PLACEMENT (409 `shortlist-state-conflict` for another model or status), and creates its shortlist, DRAFT, in one transaction (LOCK ORDER P1, P2, P15). `lockVersion` is the request's. Answers the new shortlist; the request's status is read with `getAdminRequest`. Staff, in the market named by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+         */
+        post: operations["startAdminRequestShortlisting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/shortlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a placement request's shortlist (staff)
+         * @description The shortlist with every candidate (removed and not proceeding ones too), each with the provider's ID, the card as the customer sees it (so staff check what will be shown), the last check's result, who added it and when the provider agreed, and every placement meet-and-greet. The customer's rejection comment is included. Staff, in the market named by `X-Market` (400 without the header): `booking.view-placement-shortlists`.
+         */
+        get: operations["getAdminRequestShortlist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/shortlist/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a candidate to a placement shortlist (staff)
+         * @description Adds a provider as a SHORTLISTED candidate (file section PLACEMENT REQUESTS, CANDIDATES). Refused with 422: `provider_not_assignable` (assignment's check found a blocker other than the meet-and-greet, or did not answer; its codes are withheld as assignment withholds them), `provider_unknown`, `provider_agreement_missing` (`providerAgreedAt` absent or in the future), `already_shortlisted` (the provider is SHORTLISTED or CHOSEN here). 409 `shortlist-state-conflict` when the shortlist is CLOSED or already has `shortlistMaximumCandidates` (ILLUSTRATIVE 3, Q17) SHORTLISTED or CHOSEN. `lockVersion` is the shortlist's. On a PRESENTED shortlist the candidate is shown to the customer at once. A `note` is kept as an erasable staff note. Idempotent with the `Idempotency-Key` header. Staff, in the market named by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+         */
+        post: operations["addAdminShortlistCandidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/shortlist/candidates/{candidateId}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+                /** @description A shortlist candidate's ID (not the provider's). */
+                candidateId: components["parameters"]["ShortlistCandidateId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a candidate from a placement shortlist (staff)
+         * @description SHORTLISTED or CHOSEN -remove-> REMOVED with a reason code; the candidate disappears from the customer's view at once. Removing the CHOSEN candidate cancels their SCHEDULED meet-and-greet and returns the request to SHORTLISTING in the same transaction (LOCK ORDER P1, P2, P15). 409 `shortlist-state-conflict` for a candidate already final or a CLOSED shortlist. `lockVersion` is the shortlist's. A `note` is kept as an erasable staff note. Staff, in the market named by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+         */
+        post: operations["removeAdminShortlistCandidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/shortlist/presentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show the shortlist to the customer (staff)
+         * @description DRAFT -present-> PRESENTED, after running every candidate's check again (422 `provider_not_assignable` with a pointer to each candidate that fails, and nothing changes; staff remove it or wait). Needs one to `shortlistMaximumCandidates` candidates SHORTLISTED (409 `shortlist-state-conflict` otherwise). The customer is told (communications, from `PlacementShortlistChanged`). `lockVersion` is the shortlist's. Recorded in the AuditLog (`booking.placement-shortlist.presented`, with the candidate IDs). Staff, in the market named by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+         */
+        post: operations["presentAdminShortlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/shortlist/choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the customer's choice of a candidate (staff)
+         * @description As `chooseMyShortlistCandidate`, recorded for the customer (for example by phone), with a required `note` (what the customer said), kept as an erasable staff note. Recorded in the AuditLog (`booking.placement-candidate.chosen-on-behalf`, with the candidate ID, never the note). Staff, in the market named by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+         */
+        post: operations["chooseShortlistCandidateOnBehalf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{requestId}/shortlist/candidates/{candidateId}/meet-and-greets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["RequestId"];
+                /** @description A shortlist candidate's ID (not the provider's). */
+                candidateId: components["parameters"]["ShortlistCandidateId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Schedule a placement meet-and-greet with the chosen candidate (staff)
+         * @description Arranges the meeting of the CHOSEN candidate with the household, IN_PERSON or VIDEO (Design §4.2 step 3; Q12). No place or address is stored (file section PLACEMENT REQUESTS). Refused with 422 `in_past`, `ends_before_start`, `too_long` (more than 4 hours, a technical bound). 409 `shortlist-state-conflict` when the candidate is not CHOSEN or already has a SCHEDULED meeting. For an enhanced-tier service, staff also schedule support's safeguarding meet-and-greet (`scheduleAdminMeetAndGreet`, context `requestId`); this record does not replace it. The customer and the provider are told (communications, from `PlacementMeetAndGreetChanged`). A `note` is kept as an erasable staff note. Idempotent with the `Idempotency-Key` header. Staff, in the market named by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+         */
+        post: operations["scheduleAdminPlacementMeetAndGreet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-meet-and-greets/{meetAndGreetId}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A placement meet-and-greet's ID. */
+                meetAndGreetId: components["parameters"]["PlacementMeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record how a placement meet-and-greet went (staff)
+         * @description SCHEDULED -record-held-> HELD, with when it was held, the provider's decision (PROVIDER said PROCEED or DECLINE) and, when the customer told staff, the customer's decision; or SCHEDULED -record-not-held-> NOT_HELD with who did not come. A DECLINE by either side makes the candidate NOT_PROCEEDING and the request SHORTLISTING in the same transaction (LOCK ORDER P1, P2, P15). A HELD meeting with only the provider's decision waits for the customer's (`decideMyPlacementMeetAndGreet`). 409 `shortlist-state-conflict` when it is not SCHEDULED. Refused with 422 `in_future` (`heldAt` later than now), `before_start` (more than an hour before the scheduled start). A `note` is kept as an erasable staff note (never what the household or the provider said about each other in detail; no health or child details). `lockVersion` is the meeting's. Staff, in the market named by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+         */
+        post: operations["recordAdminPlacementMeetAndGreetOutcome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-meet-and-greets/{meetAndGreetId}/cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A placement meet-and-greet's ID. */
+                meetAndGreetId: components["parameters"]["PlacementMeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a scheduled placement meet-and-greet (staff)
+         * @description SCHEDULED -cancel-> CANCELLED with a reason code. The candidate stays CHOSEN, so staff can schedule another meeting; when the customer or the provider no longer wants to meet, staff set `candidateNotProceeding`, which also makes the candidate NOT_PROCEEDING and the request SHORTLISTING in the same transaction. The customer and the provider are told. 409 `shortlist-state-conflict` when it is not SCHEDULED. `lockVersion` is the meeting's. Staff, in the market named by `X-Market` (400 without the header): `booking.manage-placement-shortlists` and `booking.view-placement-shortlists`.
+         */
+        post: operations["cancelAdminPlacementMeetAndGreet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/offers/{offerId}/placement-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the placement terms of an offer version (staff)
+         * @description As `getMyOfferPlacementTerms`, for any version, drafts included (`version` defaults to the latest), so staff check what the customer will accept before sending. A draft whose variant has no PLACEMENT_TERMS version is answered 200 with `configured: false` and no `terms` (sending it is refused, 422 `placement_terms_not_configured`). Staff, in the market named by `X-Market` (400 without the header): `booking.view-requests`.
+         */
+        get: operations["getAdminOfferPlacementTerms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/placement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the placement of one of the signed-in customer's agreements
+         * @description The placement record of an agreement of kind PLACEMENT (file section PLACEMENTS): the arrangement, the start, the trial and its end, the notice if one was given, the end, and the placement terms the agreement keeps (PlacementTerms: the trial, the replacement guarantee, notice, attendance and settlement, resolved from its policy versions). Who works there and whether cover is interrupted is assignment's `getMyPlacementCover`; invoices are billing's `listMyInvoices` with `agreementId`, and attendance fulfilment's `listMyPlacementAttendance`. The payer and the recipient customer see it (Q16; any other customer, and an agreement that is not a placement, 404); `terms.replacement.afterTrialFee` is the payer's only (`withheld: [PRICE]` for a recipient who is not the payer). Customers only (403 for staff and provider tokens). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyPlacement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/placement/notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give notice to end a placement
+         * @description Ends the placement on `endsOn`, its last day (Design §4.2 step 8: "the configured notice period"): ACTIVE or TRIAL -give-notice-> NOTICE_PERIOD (file section PLACEMENTS, STATUS DOMAINS). `endsOn` is at least today plus the terms' `noticeDays.customer` (`noticeDays.duringTrial` while TRIAL) in the service location's time zone; without it, it is that earliest day. Refused with 422 `notice_too_short` (earlier than that, with the earliest day in `detail`), `in_past`. 409 `placement-state-conflict` when the agreement is not ACTIVE or TRIAL, or already has a notice. In one transaction (LOCK ORDER P4, P5, P15) it records the notice, schedules its timer `scheduling.placement-notice-end:<noticeId>` and publishes `PlacementNoticeChanged`; billing plans the final settlement and assignment the end of cover from the agreement's end (`AgreementStatusChanged` to COMPLETED). Every value is ILLUSTRATIVE (Q5); no fee is charged. The payer only (403 `payer-only`, ChangeRequestForbidden, for a recipient who is not the payer; another customer 404). A second notice with the same `Idempotency-Key` answers the first.
+         */
+        post: operations["giveMyPlacementNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/placement/notice/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw the notice the customer gave
+         * @description Withdraws the customer's own notice before its `endsOn` (ILLUSTRATIVE placeholder, Q5): NOTICE_PERIOD -withdraw-notice-> ACTIVE, or TRIAL when the notice was given during a trial that has not ended. In one transaction (LOCK ORDER P0, P4, P5, P15) it cancels the notice's timer FIRST, then records the withdrawal. A notice the platform gave is withdrawn only by staff (409 `placement-state-conflict`, as for a placement without a notice or on its last day or later). The notice's `lockVersion` is the placement's. Withdrawing a notice already withdrawn by this customer answers 200 with the placement. The payer only (403 `payer-only`; another customer 404).
+         */
+        post: operations["withdrawMyPlacementNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/placement/replacement-option": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What asking for a replacement provider would cost now
+         * @description Evaluates main's REPLACEMENT policy version of the agreement now (`PolicyService .customerReplacement`): FREE within the trial, otherwise the `afterTrial` charge as a fee, or NOT_ALLOWED; with the trial's end and `resultChangesAt`, the instant the answer would change (the trial's end while in the trial). Nothing is stored and nothing changes (a GET). The customer shows it before `requestMyPlacementReplacement`, which sends back the `outcome` and `fee` seen. `available` is false with a reason when no replacement can be asked for now (the agreement is not TRIAL, ACTIVE or NOTICE_PERIOD, a replacement request is already being applied, the limit of Q3 is reached, or the agreement has no REPLACEMENT policy). The payer only (403 `payer-only`; another customer 404). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyPlacementReplacementOption"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/placement/replacement-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a replacement provider
+         * @description Records a REPLACEMENT change request (main's ChangeRequestKind) with a reason code, after evaluating the REPLACEMENT policy again: when its `outcome` or `fee` is not the `expectedOutcome` and `expectedFee` the customer saw (`getMyPlacementReplacementOption`), nothing is recorded and the answer is 409 `placement-replacement-terms-changed`, so a request never applies a result the customer did not see. NOT_ALLOWED is 409 `placement-state-conflict`. Otherwise, in one transaction (LOCK ORDER P4, P5, P15), it is approved by the system and APPLIED (N0-C Q8's placeholder; Q14), answering status APPLIED with `charge`. Then, after commit: billing invoices a FEE as an ADDITIONAL invoice (file section PLACEMENTS, MONEY FLOWS), and assignment marks the placement as needing a replacement (assignment.yaml): the current provider keeps working until the replacement's cover starts (Q14). At most one REPLACEMENT request is open or being staffed per placement (409 `placement-state-conflict`). The payer only (403 `payer-only`; another customer 404). Idempotent with the `Idempotency-Key` header.
+         */
+        post: operations["requestMyPlacementReplacement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List placements (staff)
+         * @description The market's placements, newest first, optionally only those in some agreement statuses, or those whose notice ends by a date (the pipeline of Plan P1.P2 from acceptance to the end; the requests before acceptance are booking's `listAdminRequests` with SHORTLISTING and MEET_AND_GREET). Scheduling's facts only: cover and gaps are assignment's (`listAdminPlacementCoverGaps`), billing and settlement billing's; Admin puts them together. Staff, in the market named by `X-Market` (400 without the header): `scheduling.view-placements`.
+         */
+        get: operations["listAdminPlacements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/placement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a placement (staff)
+         * @description The placement as staff see it: the customer's view plus the payer and recipient customer IDs, who gave the notice (side, actor type and channel), whether a staff note was given with it (its text is not returned), and the replacement requests' IDs. An agreement that is not a placement, or of another market, is 404. Staff, in the market named by `X-Market` (400 without the header): `scheduling.view-placements`.
+         */
+        get: operations["getAdminPlacement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/placement/notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give notice on the customer's behalf or the platform's (staff)
+         * @description As `giveMyPlacementNotice`, with a `side`: CUSTOMER (recorded on the customer's behalf, for example by phone) or PLATFORM (home-service ends the placement, Q18), each with its own `noticeDays`. Staff may set an `endsOn` earlier than the notice allows only with `shortenedNoticeReason` (ILLUSTRATIVE placeholder, Q5), and never before today. A `note` is kept as an erasable staff note. Recorded in the AuditLog (`scheduling.placement-notice.given-by-staff`, with the side, the reason code, `endsOn` and whether it was shortened, never the note). An immediate end for safety is main's cancel, not a notice (Q18). Staff, in the market named by `X-Market` (400 without the header): `scheduling.manage-placements` and `scheduling.view-placements`. Idempotent with the `Idempotency-Key` header.
+         */
+        post: operations["giveAdminPlacementNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/placement/notice/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a placement's notice (staff)
+         * @description As `withdrawMyPlacementNotice`, for a notice of either side (the customer's on their request). A `note` is kept as an erasable staff note. Recorded in the AuditLog (`scheduling.placement-notice.withdrawn-by-staff`). Staff, in the market named by `X-Market` (400 without the header): `scheduling.manage-placements` and `scheduling.view-placements`.
+         */
+        post: operations["withdrawAdminPlacementNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/placement/replacement-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a replacement provider on the customer's behalf (staff)
+         * @description As `requestMyPlacementReplacement`, recorded for the customer (for example by phone), with the same expected outcome and fee check and a required `note` (why: what the customer said), kept as an erasable staff note of the change request. Answers the staff view of the change request. A provider leaving or removed is NOT a change request: staff end the placement assignment (assignment.yaml, `endAdminPlacementAssignment`), and the platform's guarantee applies. Recorded in the AuditLog (`scheduling.placement-replacement.requested-on-behalf`, with the request ID, the reason code and the outcome). Staff, in the market named by `X-Market` (400 without the header): `scheduling.manage-placements` and `scheduling.view-placements`. Idempotent with the `Idempotency-Key` header.
+         */
+        post: operations["requestPlacementReplacementOnBehalf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-staffing/{agreementId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementStaffingAgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a placement's staffing, cover and gaps (staff)
+         * @description The placement staffing record of a placement agreement (file section PLACEMENT STAFFING, COVER AND REPLACEMENT): every placement assignment, newest first, the cover gaps with their guarantee, whether the customer asked for a replacement, and the record's `lockVersion`. 404 for an agreement that is not a placement. No pay: a provider earns per attended shift (Q10), shown on the shift's own assignment. Staff, in the market named by `X-Market` (400 without the header): `assignment.view-assignments`.
+         */
+        get: operations["getAdminPlacementStaffing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-staffing/{agreementId}/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementStaffingAgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign a (replacement) provider to a placement (staff)
+         * @description Records a placement assignment, SCHEDULED, whose cover starts at `coverStartsAt` (its cover-start timer is scheduled). The provider agreed outside the app (`response`, as RECORD_ACCEPTANCE on main). Refused with 422: `provider_not_assignable` with one error per blocker (every blocker of the placement's shifts from `coverStartsAt`, support's clearance for this household included; fail closed), `cover_overlaps` (another assignment's cover overlaps), `in_past`, `agreement_not_open` (the agreement is not TRIAL, ACTIVE or NOTICE_PERIOD), `override_reason_required`. 409 `provider-hold-conflict` when the provider's time is committed elsewhere. A flagged provider needs `override` (maker-checker for the enhanced tier, as on main). `lockVersion` is the staffing record's. Idempotent with the `Idempotency-Key` header. Recorded in the AuditLog (`assignment.placement-assignment.created`). Staff, in the market named by `X-Market` (400 without the header): `assignment.manage-assignments` and `assignment.view-assignments`.
+         */
+        post: operations["createAdminPlacementAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-assignments/{assignmentId}/ending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignmentId: components["parameters"]["AssignmentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a provider's cover of a placement (staff)
+         * @description Sets the end of an ACTIVE placement assignment's cover, now or later, with a reason code (the provider resigned, is unavailable, was removed, or a safety reason). At `coverEndsAt` it becomes ENDED, the derived assignments of later shifts are released, and a cover gap opens unless a replacement's cover starts at that instant (file section PLACEMENT STAFFING, COVER AND REPLACEMENT). Sent again for an assignment whose end is in the future, it moves the end (not before now). 409 `assignment-state-conflict` for an assignment that is not ACTIVE. Refused with 422 `in_past` and `ends_before_start`. `lockVersion` is the staffing record's. A `note` is kept as an erasable staff note. Recorded in the AuditLog (`assignment.placement-assignment.ended`, with the reason code). Staff, in the market named by `X-Market` (400 without the header): `assignment.manage-assignments` and `assignment.view-assignments`.
+         */
+        post: operations["endAdminPlacementAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-assignments/{assignmentId}/cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                assignmentId: components["parameters"]["AssignmentId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a placement assignment that has not started (staff)
+         * @description SCHEDULED -cancel-> CANCELLED with a reason code, before its cover starts (its cover-start timer is cancelled first, P0). A gap it was to close stays OPEN, its guarantee unchanged. 409 `assignment-state-conflict` once the cover started (end it instead). `lockVersion` is the staffing record's. Staff, in the market named by `X-Market` (400 without the header): `assignment.manage-assignments` and `assignment.view-assignments`.
+         */
+        post: operations["cancelAdminPlacementAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-cover-gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List placement cover gaps (staff)
+         * @description Cover gaps of the market's placements, OPEN by default, soonest `replacementDueBy` first (operations' replacement queue, Design §8.3). Filter by status and guarantee. Staff, in the market named by `X-Market` (400 without the header): `assignment.view-assignments`.
+         */
+        get: operations["listAdminPlacementCoverGaps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/placement-cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementStaffingAgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * See who works for the household and any gap in cover
+         * @description The customer's view of a placement's cover (file section PLACEMENT STAFFING, COVER AND REPLACEMENT, CUSTOMER VIEW): the current and the next provider (first name and photo only), cover dates, and open and past gaps with their guarantee. Never the provider's ID, contact details, pay or why a provider left. 404 for an agreement that is not a placement and for anyone but its payer (and recipient, Q16). Customers only (403 for staff and provider tokens). Sent with `Cache-Control: no-store`.
+         */
+        get: operations["getMyPlacementCover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["AttendanceAgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * See a placement's attendance, week by week
+         * @description The attendance weeks of the customer's placement that overlap `from` to `to` (at most 13 weeks; default the last four weeks), newest first, each with its shifts, their status, and whether the week can still be confirmed or disputed (file section PLACEMENT ATTENDANCE). Provider names are not shown; the shift's status says whether the placed provider, a temporary provider or nobody worked it. 404 for an agreement that is not a placement and for anyone but its customer. Customers only (403 for staff and provider tokens).
+         */
+        get: operations["listMyPlacementAttendance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/attendance/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["AttendanceAgreementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a week's attendance
+         * @description The household confirms an OPEN attendance week as shown: the week becomes CONFIRMED and its shifts without an open dispute final (the week-final timer is cancelled first). Shifts still PENDING in CUSTOMER_CONFIRMATION mode become PRESENT. `lockVersion` is the week's: a week changed since it was read (a shift recorded) is 409 `concurrent-change`. 409 `attendance-state-conflict` for a week already CONFIRMED or FINAL, or that has not ended (422 `shift_not_ended`). Confirming a week already CONFIRMED by this customer answers 200, so a retry needs no Idempotency-Key. Customers only; anyone but the agreement's customer 404.
+         */
+        post: operations["confirmMyPlacementAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/attendance/{occurrenceId}/dispute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["AttendanceAgreementId"];
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dispute a shift's attendance
+         * @description The household says a shift's attendance is wrong, with the status it claims, a reason code and an optional comment (file section PLACEMENT ATTENDANCE, DISPUTES). The shift stays as recorded until staff resolve the dispute, and is not final meanwhile. 409 `attendance-state-conflict` when the week is CONFIRMED or FINAL or the shift already has an OPEN dispute. Refused with 422 `shift_not_ended` and `invalid` (the claimed status is the current one). Idempotent with the `Idempotency-Key` header. Customers only; anyone but the agreement's customer 404.
+         */
+        post: operations["disputeMyPlacementAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["AttendanceAgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * See a placement's attendance (staff)
+         * @description As `listMyPlacementAttendance`, with the provider who worked each shift, how each status was set and by whom, the disputes and the staff notes. Staff, in the market named by `X-Market` (400 without the header): `fulfilment.view-attendance`.
+         */
+        get: operations["listAdminPlacementAttendance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/attendance/{occurrenceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record or correct a shift's attendance (staff)
+         * @description Sets a shift's status with a reason code while its week is OPEN (409 `attendance-state-conflict` once it is CONFIRMED or FINAL, or while the shift has an OPEN dispute: resolve it instead). PRESENT and COVERED need the shift to have ended (422 `shift_not_ended`). A `note` is kept as an erasable staff note. `lockVersion` is the shift's. Recorded in the AuditLog when it changes a status set by the facts or the household. Staff, in the market named by `X-Market` (400 without the header): `fulfilment.manage-attendance` and `fulfilment.view-attendance`.
+         */
+        put: operations["recordAdminPlacementAttendance"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/attendance-disputes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List attendance disputes (staff)
+         * @description The market's attendance disputes, OPEN by default, oldest first. Staff, in the market named by `X-Market` (400 without the header): `fulfilment.view-attendance`.
+         */
+        get: operations["listAdminAttendanceDisputes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/attendance-disputes/{disputeId}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description An attendance dispute's ID. */
+                disputeId: components["parameters"]["AttendanceDisputeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve an attendance dispute (staff)
+         * @description OPEN -uphold-> UPHELD (the shift gets the claimed status) or OPEN -not-uphold-> NOT_UPHELD, with a note (an erasable staff note). If the week is CONFIRMED or FINAL, the shift becomes final now. 409 `attendance-state-conflict` for a dispute already resolved. `lockVersion` is the dispute's. Recorded in the AuditLog (`fulfilment.placement-attendance.dispute-resolved`, with the outcome). Staff, in the market named by `X-Market` (400 without the header): `fulfilment.manage-attendance` and `fulfilment.view-attendance`.
+         */
+        post: operations["resolveAdminAttendanceDispute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/placement-billing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementBillingAgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * See a placement's months, invoices and gap credits
+         * @description The payer's view of a placement's billing (file section PLACEMENT BILLING, GAP CREDITS AND FINAL SETTLEMENT): each billing month, newest first, with its invoice (number, status, total and amount due) and the gap credits issued on it (uncovered and paid shifts, the credit note's number and amount). Pay the invoice through the checkout (`getMyInvoiceCheckout`). 404 for an agreement that is not a placement and for anyone but its payer. Customers only (403 for staff and provider tokens).
+         */
+        get: operations["getMyPlacementBilling"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/placement-settlement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementBillingAgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * See the final settlement of an ended placement
+         * @description The customer lines of the placement's final settlement once it is POSTED (credits for unused prepaid shifts with their credit notes, invoices still owing), or `IN_PREPARATION` before that. 404 while the placement has not ended, for an agreement that is not a placement, and for anyone but its payer. Customers only (403 for staff and provider tokens).
+         */
+        get: operations["getMyPlacementSettlement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agreements/{agreementId}/placement-billing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementBillingAgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * See a placement's months, invoices and gap credits (staff)
+         * @description As `getMyPlacementBilling`, with each gap credit's gap ID, source key and basis, and the period-end timers still pending. Staff, in the market named by `X-Market` (400 without the header): `billing.view-placement-billing`.
+         */
+        get: operations["getAdminPlacementBilling"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-settlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List placement settlements (staff)
+         * @description The market's placement settlements, PENDING_APPROVAL by default, oldest first. Staff, in the market named by `X-Market` (400 without the header): `billing.view-placement-settlements`.
+         */
+        get: operations["listAdminPlacementSettlements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-settlements/{settlementId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A placement settlement's ID. */
+                settlementId: components["parameters"]["PlacementSettlementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a placement settlement (staff)
+         * @description The settlement with its customer lines and, with `billing.view-placement-settlement-pay`, its provider lines (otherwise `withheld: [PROVIDER_LINES]`), who calculated it and when, and the decision. Staff, in the market named by `X-Market` (400 without the header): `billing.view-placement-settlements`.
+         */
+        get: operations["getAdminPlacementSettlement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-settlements/{settlementId}/recalculation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A placement settlement's ID. */
+                settlementId: components["parameters"]["PlacementSettlementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recalculate a placement settlement (staff)
+         * @description Computes the lines again from the current facts (SCHEDULED, PENDING_APPROVAL or REJECTED -> PENDING_APPROVAL; a SCHEDULED settlement's calculation timer is cancelled first, P0); the caller becomes its maker, so another staff member decides it. 409 `placement-settlement-state-conflict` for a POSTED settlement. `lockVersion` is the settlement's. A `note` is kept as an erasable staff note. Recorded in the AuditLog (`billing.placement-settlement.recalculated`). Staff, in the market named by `X-Market` (400 without the header): `billing.manage-placement-settlements` and `billing.view-placement-settlements`.
+         */
+        post: operations["recalculateAdminPlacementSettlement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/placement-settlements/{settlementId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A placement settlement's ID. */
+                settlementId: components["parameters"]["PlacementSettlementId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject a placement settlement (staff checker)
+         * @description The checker approves (PENDING_APPROVAL -approve-> POSTED: the credit notes are issued and the ledger postings made, each with its source key, and refunds follow billing's refund path) or rejects with a reason (-> REJECTED, waiting for a recalculation). 409 `placement-settlement-state-conflict` when it is not PENDING_APPROVAL, the caller is its maker, or a line awaits attendance. `lockVersion` is the settlement's: one recalculated since it was read is 409 `concurrent-change`, so the checker never approves amounts they did not see. Recorded in the AuditLog (`billing.placement-settlement.approved` or `.rejected`). Staff, in the market named by `X-Market` (400 without the header): `billing.approve-placement-settlements`, `billing.view-placement-settlements` and `billing.view-placement-settlement-pay` (the checker sees every line).
+         */
+        post: operations["decideAdminPlacementSettlement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -14673,6 +15679,18 @@ export interface components {
          */
         ChangeRequestKind: "RESCHEDULE" | "SKIP" | "PAUSE" | "RESUME" | "EXTENSION" | "SCOPE_CHANGE" | "REPLACEMENT";
         /**
+         * @description Why the customer asks for another provider. SAFETY_CONCERN is recorded like any other reason, and the client also shows the way to reach Operations at once (Q14).
+         * @enum {string}
+         */
+        PlacementReplacementReasonCode: "NOT_A_GOOD_FIT" | "SKILLS" | "RELIABILITY" | "COMMUNICATION" | "SAFETY_CONCERN" | "OTHER";
+        /** @description A REPLACEMENT change request's own facts (placements, P1.P0-C). */
+        PlacementReplacementDetails: {
+            reasonCode: components["schemas"]["PlacementReplacementReasonCode"];
+            withinTrial: boolean;
+            /** Format: date-time */
+            trialEndsAt: string;
+        };
+        /**
          * @description `PRICE`: the outcome, the fee and the credit, left out for a recipient who is not the payer (the outcome too, since FEE would tell that something was charged).
          * @enum {string}
          */
@@ -14728,6 +15746,7 @@ export interface components {
             charge?: components["schemas"]["ChangeCharge"];
             credit?: components["schemas"]["ChangeCredit"];
             effects?: components["schemas"]["ChangeEffects"];
+            placementReplacement?: components["schemas"]["PlacementReplacementDetails"];
             /** @description Every section left out for the caller. Absent when nothing is withheld. */
             withheld?: components["schemas"]["ChangeRequestWithheldSection"][];
         };
@@ -14791,6 +15810,7 @@ export interface components {
             charge?: components["schemas"]["ChangeCharge"];
             credit?: components["schemas"]["ChangeCredit"];
             effects?: components["schemas"]["ChangeEffects"];
+            placementReplacement?: components["schemas"]["PlacementReplacementDetails"];
             /** @description The policy tier owes the released provider their late-cancellation share (P0.22; its amount is the pay book's, never shown here). RESCHEDULE and SKIP only. Never shown to the customer. */
             providerCompensated?: boolean;
             /** @description A staff note was given with it (an on-behalf confirmation). */
@@ -17527,6 +18547,1185 @@ export interface components {
             reason: components["schemas"]["ReferralVoidReason"];
             note?: components["schemas"]["PromotionsStaffNote"];
         };
+        /**
+         * @description DRAFT (staff build it; the customer does not see it), PRESENTED (the customer sees the cards), CLOSED (final: the offer was accepted, or the request withdrawn, declined or expired). File section PLACEMENT REQUESTS, STATUS DOMAINS.
+         * @enum {string}
+         */
+        ShortlistStatus: "DRAFT" | "PRESENTED" | "CLOSED";
+        /**
+         * @description SHORTLISTED, CHOSEN (the customer's choice, at most one), NOT_PROCEEDING (after a meet-and-greet), REMOVED (by staff), PLACED (the accepted offer's provider). NOT_PROCEEDING, REMOVED and PLACED are final.
+         * @enum {string}
+         */
+        ShortlistCandidateStatus: "SHORTLISTED" | "CHOSEN" | "NOT_PROCEEDING" | "REMOVED" | "PLACED";
+        CandidateSkill: {
+            code: components["schemas"]["Code"];
+            certificationLevel?: components["schemas"]["CertificationLevelCode"];
+        };
+        /**
+         * @description A provider check that is satisfied now (provider.yaml ProviderCheckStatus), shown as a verification badge (Design §4.2 step 2, §12.1). Only these stages are ever badges, and only satisfied ones; never HEALTH_CHECK (health data), never an outcome or a validity date (Q11).
+         * @enum {string}
+         */
+        CandidateBadge: "IDENTITY_AND_DOCUMENT_VERIFICATION" | "REFERENCE_CHECKS" | "POLICE_CLEARANCE" | "TRAINING";
+        /** @description What a customer sees of a shortlisted provider (Design §4.2 step 2: "first name, photo, experience, languages, skills, verification badges, never contact details"; Q11). Read live from the provider module at each response, never stored in booking. Never the provider's ID, last name, contact details, address, home area, distance, rating, age or documents. */
+        CandidateCard: {
+            firstName: string;
+            /**
+             * Format: uri
+             * @description A short-lived signed URL of the provider's approved photo; absent when there is none. Do not store it.
+             */
+            photoUrl?: string;
+            yearsOfExperience?: components["schemas"]["YearsOfExperience"];
+            languages: components["schemas"]["LanguageCode"][];
+            /** @description The provider's skills that the request's service needs, with their levels. */
+            skills: components["schemas"]["CandidateSkill"][];
+            badges: components["schemas"]["CandidateBadge"][];
+        };
+        /**
+         * @description SCHEDULED, then HELD, NOT_HELD or CANCELLED (final).
+         * @enum {string}
+         */
+        PlacementMeetAndGreetStatus: "SCHEDULED" | "HELD" | "NOT_HELD" | "CANCELLED";
+        /** @enum {string} */
+        PlacementMeetAndGreetFormat: "IN_PERSON" | "VIDEO";
+        /** @enum {string} */
+        PlacementMeetAndGreetDecision: "PROCEED" | "DECLINE";
+        /**
+         * @description Why a side does not want to go ahead. Never free text about the other side.
+         * @enum {string}
+         */
+        PlacementMeetAndGreetDeclineReason: "NOT_A_FIT" | "SCHEDULE" | "CONDITIONS" | "CHANGED_PLANS" | "OTHER";
+        PlacementMeetAndGreetSideDecision: {
+            decision: components["schemas"]["PlacementMeetAndGreetDecision"];
+            reasonCode?: components["schemas"]["PlacementMeetAndGreetDeclineReason"];
+            /** Format: date-time */
+            decidedAt: string;
+        };
+        /** @description A placement meet-and-greet as the customer sees it. The provider's own decision is not shown; `readyForOffer` says when both sides chose to go ahead. */
+        CustomerPlacementMeetAndGreet: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            candidateId: string;
+            status: components["schemas"]["PlacementMeetAndGreetStatus"];
+            format: components["schemas"]["PlacementMeetAndGreetFormat"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** Format: date-time */
+            heldAt?: string;
+            customerDecision?: components["schemas"]["PlacementMeetAndGreetSideDecision"];
+            /** @description Both sides chose PROCEED; the offer comes next. */
+            readyForOffer?: boolean;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        CustomerShortlistCandidate: {
+            /**
+             * Format: uuid
+             * @description The candidate's ID (never the provider's).
+             */
+            id: string;
+            status: components["schemas"]["ShortlistCandidateStatus"];
+            card: components["schemas"]["CandidateCard"];
+            meetAndGreets?: components["schemas"]["CustomerPlacementMeetAndGreet"][];
+        };
+        /** @description A PRESENTED shortlist as the customer sees it: SHORTLISTED and CHOSEN candidates only. */
+        CustomerShortlist: {
+            /** Format: uuid */
+            requestId: string;
+            status: components["schemas"]["ShortlistStatus"];
+            candidates: components["schemas"]["CustomerShortlistCandidate"][];
+            /** Format: date-time */
+            presentedAt?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        ShortlistChoiceInput: {
+            /** Format: uuid */
+            candidateId: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /**
+         * @description Why the customer asked for other candidates.
+         * @enum {string}
+         */
+        ShortlistRejectionReason: "EXPERIENCE" | "LANGUAGES" | "SKILLS" | "AVAILABILITY" | "OTHER";
+        ShortlistRejectionInput: {
+            reasonCode: components["schemas"]["ShortlistRejectionReason"];
+            /** @description The customer's own words, if they give any. No details about the providers' persons. */
+            comment?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        PlacementMeetAndGreetDecisionInput: {
+            decision: components["schemas"]["PlacementMeetAndGreetDecision"];
+            reasonCode?: components["schemas"]["PlacementMeetAndGreetDeclineReason"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /**
+         * @description Whether the provider lives in the household (LIVE_IN) or comes for each shift (LIVE_OUT), from the catalogue variant (Q15).
+         * @enum {string}
+         */
+        PlacementArrangement: "LIVE_IN" | "LIVE_OUT";
+        PlacementTrialTerms: {
+            /** @description Main's REPLACEMENT policy `trialDays` (ILLUSTRATIVE, Q2). */
+            trialDays: number;
+            /**
+             * Format: date-time
+             * @description When the trial ends (exclusive), once the start is known.
+             */
+            endsAt?: string;
+        };
+        /**
+         * @description The REFUND policy's rule for PLACEMENT_COVER_GAP (main allows PRO_RATA only).
+         * @enum {string}
+         */
+        PlacementGapCreditRule: "PRO_RATA";
+        /**
+         * @description What a gap's credit counts (Q4): SHIFT, the schedule's shifts whose start falls in the gap and that no temporary provider completed, against the month's shifts.
+         * @enum {string}
+         */
+        PlacementCoverGapUnit: "SHIFT";
+        /** @description The replacement guarantee and what a customer-requested replacement costs (main's REPLACEMENT policy), and how a gap in cover is credited (main's REFUND policy, case PLACEMENT_COVER_GAP). ILLUSTRATIVE values (Q3, Q4). */
+        PlacementReplacementTerms: {
+            /**
+             * @description `replacementWithin`: how long Operations have to start a replacement after cover ends, an ISO-8601 duration.
+             * @example P7D
+             */
+            guaranteeWithin: string;
+            afterTrialOutcome: components["schemas"]["ChangeQuoteOutcome"];
+            /** @description The fee of a replacement the customer asks for after the trial, when the outcome is FEE (a percentage of the monthly fee is resolved to an amount). The payer only. */
+            afterTrialFee?: components["schemas"]["MoneyAmount"];
+            /** @description How many replacements the customer may ask for; absent when there is no limit (Q3). */
+            maximumCustomerReplacements?: number;
+            gapCreditRule: components["schemas"]["PlacementGapCreditRule"];
+            gapCreditUnit: components["schemas"]["PlacementCoverGapUnit"];
+        };
+        /** @description The minimum notice of each side, in whole calendar days at the service location (ILLUSTRATIVE, Q5). `duringTrial` applies while the agreement is TRIAL, to either side. */
+        PlacementNoticeDays: {
+            customer: number;
+            platform: number;
+            duringTrial: number;
+        };
+        /**
+         * @description How a shift's attendance is recorded first (Q8): CHECK_IN, the provider's check-in at the shift (fulfilment's visit day); CUSTOMER_CONFIRMATION, the household confirms the week. Staff can record or correct either.
+         * @enum {string}
+         */
+        PlacementAttendanceMode: "CHECK_IN" | "CUSTOMER_CONFIRMATION";
+        /** @description How attendance is recorded and disputed (ILLUSTRATIVE, Q8). */
+        PlacementAttendanceTerms: {
+            mode: components["schemas"]["PlacementAttendanceMode"];
+            /** @description CUSTOMER_CONFIRMATION: days after an attendance week ends (weeks of seven days from the placement's `startsOn`, local) within which the household confirms it or disputes its shifts; afterwards the week is final as recorded. */
+            confirmationDays: number;
+            /** @description CHECK_IN: days after an attendance week ends within which the household may dispute its shifts (or confirm it early); afterwards the week is final as recorded. */
+            disputeDays: number;
+        };
+        /** @description A leave entitlement, when the market configures one (Q7). Absent on every placeholder version: no balance is kept and nothing is settled. */
+        PlacementLeaveTerms: {
+            /** @description Leave days accrued per month of the placement assignment, a decimal string. */
+            accrualDaysPerMonth: string;
+        };
+        /**
+         * @description What the settlement does with the shifts of the last invoiced month after the end (Q6): PRO_RATA_SHIFTS credits them on the gap's basis; NONE credits nothing.
+         * @enum {string}
+         */
+        PlacementUnusedPrepaid: "PRO_RATA_SHIFTS" | "NONE";
+        PlacementSettlementTerms: {
+            unusedPrepaid: components["schemas"]["PlacementUnusedPrepaid"];
+        };
+        /** @description The PLACEMENT_TERMS policy version (file section PLACEMENTS, PLACEMENT TERMS): the key it is configured under (the variant's policy key) and its version. Its own schema until booking's copied PolicyKind lists PLACEMENT_TERMS (Follow-ups). */
+        PlacementTermsVersionRef: {
+            key: string;
+            version: number;
+        };
+        /** @description The policy versions the terms come from, kept by the agreement (Design §15.7). */
+        PlacementTermPolicies: {
+            replacement: components["schemas"]["PolicyVersionRef"];
+            refund: components["schemas"]["PolicyVersionRef"];
+            placementTerms: components["schemas"]["PlacementTermsVersionRef"];
+        };
+        /** @description What the customer accepts with a placement offer and the agreement keeps (Design §4.2 step 4; file section PLACEMENTS, PLACEMENT TERMS): the monthly fee, the working terms (the arrangement here; days and hours are the offer's or agreement's schedule), the trial, the replacement guarantee, the notice, attendance, leave and settlement. Resolved by the backend from the policy versions; clients display it and never calculate from it. `monthlyFee` and `replacement.afterTrialFee` are the payer's only. */
+        PlacementTerms: {
+            arrangement: components["schemas"]["PlacementArrangement"];
+            /** @description The agreed price of one month, from the price snapshot (Q10). */
+            monthlyFee?: components["schemas"]["MoneyAmount"];
+            trial: components["schemas"]["PlacementTrialTerms"];
+            replacement: components["schemas"]["PlacementReplacementTerms"];
+            notice: components["schemas"]["PlacementNoticeDays"];
+            /** @description What home-service asks of a provider who resigns from the placement, to plan the replacement (Q5); never enforced on the provider here. */
+            providerNoticeDays?: number;
+            attendance: components["schemas"]["PlacementAttendanceTerms"];
+            leave?: components["schemas"]["PlacementLeaveTerms"];
+            settlement: components["schemas"]["PlacementSettlementTerms"];
+            policies: components["schemas"]["PlacementTermPolicies"];
+        };
+        /** @description The placement terms of one offer version (scheduling.yaml PlacementTerms). `configured: false` (staff only, a draft) means the variant has no PLACEMENT_TERMS policy version yet. */
+        OfferPlacementTerms: {
+            /** Format: uuid */
+            offerId: string;
+            version: number;
+            configured: boolean;
+            terms?: components["schemas"]["PlacementTerms"];
+        };
+        /** @description The last result of assignment's check for the candidate (`CandidateChecks`). Blocker codes are assignment's, withheld as assignment withholds them for the caller. */
+        CandidateCheckResult: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** @description Nothing blocks the candidate except the meet-and-greet. */
+            assignable: boolean;
+            blockers?: string[];
+        };
+        /**
+         * @description Why staff removed a candidate.
+         * @enum {string}
+         */
+        ShortlistCandidateRemovalReason: "PROVIDER_WITHDREW" | "NO_LONGER_ASSIGNABLE" | "CUSTOMER_ASKED" | "STAFF_DECISION";
+        /**
+         * @description Who did not come to a meeting recorded NOT_HELD.
+         * @enum {string}
+         */
+        PlacementMeetAndGreetAbsentSide: "CUSTOMER" | "PROVIDER" | "BOTH" | "NEITHER";
+        /** @enum {string} */
+        PlacementMeetAndGreetCancellationReason: "CUSTOMER_ASKED" | "PROVIDER_ASKED" | "CANDIDATE_REMOVED" | "STAFF_DECISION";
+        /** @description A placement meet-and-greet as staff see it. */
+        AdminPlacementMeetAndGreet: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            candidateId: string;
+            /** Format: uuid */
+            providerId: string;
+            status: components["schemas"]["PlacementMeetAndGreetStatus"];
+            format: components["schemas"]["PlacementMeetAndGreetFormat"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /**
+             * Format: uuid
+             * @description The staff member's ID.
+             */
+            scheduledBy: string;
+            /** Format: date-time */
+            heldAt?: string;
+            absentSide?: components["schemas"]["PlacementMeetAndGreetAbsentSide"];
+            providerDecision?: components["schemas"]["PlacementMeetAndGreetSideDecision"];
+            customerDecision?: components["schemas"]["PlacementMeetAndGreetSideDecision"];
+            cancellationReason?: components["schemas"]["PlacementMeetAndGreetCancellationReason"];
+            readyForOffer?: boolean;
+            /** @description The service is enhanced tier, so support's safeguarding meet-and-greet is needed as well (support.yaml); its state is read there. */
+            safeguardingMeetAndGreetRequired?: boolean;
+            /** @description The staff note, while it has not been erased. */
+            note?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminShortlistCandidate: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            status: components["schemas"]["ShortlistCandidateStatus"];
+            card: components["schemas"]["CandidateCard"];
+            /**
+             * Format: date-time
+             * @description When the provider agreed to be considered for this placement, as staff recorded it.
+             */
+            providerAgreedAt: string;
+            /** Format: uuid */
+            addedBy: string;
+            /** Format: date-time */
+            addedAt: string;
+            lastCheck?: components["schemas"]["CandidateCheckResult"];
+            removalReason?: components["schemas"]["ShortlistCandidateRemovalReason"];
+            /** @description The staff note, while it has not been erased. */
+            note?: string;
+            meetAndGreets?: components["schemas"]["AdminPlacementMeetAndGreet"][];
+        };
+        /** @description The customer's latest request for other candidates. */
+        AdminShortlistRejection: {
+            reasonCode: components["schemas"]["ShortlistRejectionReason"];
+            /** @description The customer's own words, while not erased. Never shown to providers. */
+            comment?: string;
+            /** Format: date-time */
+            rejectedAt: string;
+        };
+        AdminShortlist: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            requestId: string;
+            status: components["schemas"]["ShortlistStatus"];
+            /** @description `shortlistMaximumCandidates` from market configuration (ILLUSTRATIVE 3, Q17): how many SHORTLISTED or CHOSEN candidates the shortlist may hold. */
+            maximumCandidates: number;
+            /** @description Every candidate, the final ones included, oldest first. */
+            candidates: components["schemas"]["AdminShortlistCandidate"][];
+            /** Format: date-time */
+            presentedAt?: string;
+            lastRejection?: components["schemas"]["AdminShortlistRejection"];
+            /** Format: date-time */
+            createdAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        ShortlistCandidateInput: {
+            /** Format: uuid */
+            providerId: string;
+            /**
+             * Format: date-time
+             * @description When the provider agreed to be considered (not in the future).
+             */
+            providerAgreedAt: string;
+            note?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        ShortlistCandidateRemovalInput: {
+            reasonCode: components["schemas"]["ShortlistCandidateRemovalReason"];
+            note?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminShortlistChoiceInput: {
+            /** Format: uuid */
+            candidateId: string;
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description What the customer said, kept as an erasable staff note. */
+            note: string;
+        };
+        PlacementMeetAndGreetScheduleInput: {
+            format: components["schemas"]["PlacementMeetAndGreetFormat"];
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @description Arrangements for staff only. Never an address. */
+            note?: string;
+        };
+        /** @description `held: true` with `heldAt` and the provider's decision (and the customer's, when staff record it for them); `held: false` with `absentSide`. */
+        PlacementMeetAndGreetOutcomeInput: {
+            held: boolean;
+            /** Format: date-time */
+            heldAt?: string;
+            absentSide?: components["schemas"]["PlacementMeetAndGreetAbsentSide"];
+            providerDecision?: components["schemas"]["PlacementMeetAndGreetDecision"];
+            providerReasonCode?: components["schemas"]["PlacementMeetAndGreetDeclineReason"];
+            customerDecision?: components["schemas"]["PlacementMeetAndGreetDecision"];
+            customerReasonCode?: components["schemas"]["PlacementMeetAndGreetDeclineReason"];
+            note?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        PlacementMeetAndGreetCancellationInput: {
+            reasonCode: components["schemas"]["PlacementMeetAndGreetCancellationReason"];
+            /** @description Also let the candidate go (NOT_PROCEEDING) and return the request to SHORTLISTING. */
+            candidateNotProceeding: boolean;
+            note?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /**
+         * @description Who ends the placement: the CUSTOMER (themselves, or staff on their behalf) or the PLATFORM (home-service, Q18). A provider who resigns ends their placement assignment, not the placement (assignment.yaml).
+         * @enum {string}
+         */
+        PlacementNoticeSide: "CUSTOMER" | "PLATFORM";
+        /**
+         * @description Why notice was given. NON_PAYMENT, NO_SUITABLE_PROVIDER and SAFEGUARDING_CONCERN are the PLATFORM's only (422 `reason_not_for_side` otherwise). FOUND_OTHER_ARRANGEMENT is one of the leakage signals Operations follow up (Design §1.4), never used against anyone automatically.
+         * @enum {string}
+         */
+        PlacementNoticeReasonCode: "NO_LONGER_NEEDED" | "MOVING_AWAY" | "NOT_SATISFIED" | "COST" | "FOUND_OTHER_ARRANGEMENT" | "NON_PAYMENT" | "NO_SUITABLE_PROVIDER" | "SAFEGUARDING_CONCERN" | "OTHER";
+        /** @description A notice given to end the placement. `endsOn` is its last day; the agreement completes at `endsAt`, the start of the next day at the service location. */
+        PlacementNotice: {
+            /** Format: uuid */
+            id: string;
+            side: components["schemas"]["PlacementNoticeSide"];
+            reasonCode: components["schemas"]["PlacementNoticeReasonCode"];
+            /** Format: date-time */
+            givenAt: string;
+            givenBy: components["schemas"]["ChangeRequestActorType"];
+            /** Format: date */
+            endsOn: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @description Staff set an `endsOn` earlier than the notice allows, with a reason (Q5). */
+            shortened: boolean;
+        };
+        /**
+         * @description `PRICE`: the monthly fee and the replacement fee, for a recipient who is not the payer (Q16).
+         * @enum {string}
+         */
+        PlacementWithheldSection: "PRICE";
+        /** @description A placement as its payer or recipient customer sees it (file section PLACEMENTS). `status` is the agreement's. Dates are local to `timeZone`, the service location's. */
+        CustomerPlacement: {
+            /** Format: uuid */
+            agreementId: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["SchedulingAgreementStatus"];
+            role: components["schemas"]["AgreementPartyRole"];
+            arrangement: components["schemas"]["PlacementArrangement"];
+            /** Format: date */
+            startsOn: string;
+            /**
+             * Format: date-time
+             * @description The first shift's start.
+             */
+            startsAt: string;
+            /** Format: date-time */
+            trialEndsAt: string;
+            /**
+             * @description IANA time zone of the service location.
+             * @example Etc/UTC
+             */
+            timeZone: string;
+            terms: components["schemas"]["PlacementTerms"];
+            notice?: components["schemas"]["PlacementNotice"];
+            /**
+             * Format: date-time
+             * @description When the agreement completed or was cancelled.
+             */
+            endedAt?: string;
+            /** @description The placement record's optimistic-lock version, sent with a notice or its withdrawal. */
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Every section left out for the caller. Absent when nothing is withheld. */
+            withheld?: components["schemas"]["PlacementWithheldSection"][];
+        };
+        MyPlacementNoticeInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: date
+             * @description The placement's last day; at least today plus the notice. Absent for the earliest day.
+             */
+            endsOn?: string;
+            reasonCode: components["schemas"]["PlacementNoticeReasonCode"];
+        };
+        PlacementNoticeWithdrawalInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /**
+         * @description AGREEMENT_NOT_OPEN: not TRIAL, ACTIVE or NOTICE_PERIOD. REPLACEMENT_IN_PROGRESS: a replacement is already being staffed (assignment.yaml). LIMIT_REACHED: Q3's limit. POLICY_NOT_CONFIGURED: the agreement holds no REPLACEMENT policy.
+         * @enum {string}
+         */
+        PlacementReplacementUnavailableReason: "AGREEMENT_NOT_OPEN" | "REPLACEMENT_IN_PROGRESS" | "LIMIT_REACHED" | "POLICY_NOT_CONFIGURED";
+        /** @description What a replacement the customer asks for costs now (main's REPLACEMENT policy). `outcome`, `fee` and `policy` are present exactly when `available` is true; `fee` is zero when FREE. */
+        PlacementReplacementOption: {
+            /** Format: uuid */
+            agreementId: string;
+            available: boolean;
+            unavailableReason?: components["schemas"]["PlacementReplacementUnavailableReason"];
+            /** Format: date-time */
+            evaluatedAt: string;
+            withinTrial: boolean;
+            /** Format: date-time */
+            trialEndsAt: string;
+            outcome?: components["schemas"]["ChangeQuoteOutcome"];
+            fee?: components["schemas"]["MoneyAmount"];
+            policy?: components["schemas"]["PolicyVersionRef"];
+            /**
+             * Format: date-time
+             * @description When the answer would change (the trial's end, while in the trial).
+             */
+            resultChangesAt?: string;
+            /**
+             * @description How long Operations have to start the replacement, an ISO-8601 duration.
+             * @example P7D
+             */
+            guaranteeWithin?: string;
+        };
+        MyPlacementReplacementInput: {
+            reasonCode: components["schemas"]["PlacementReplacementReasonCode"];
+            expectedOutcome: components["schemas"]["ChangeQuoteOutcome"];
+            /** @description The `fee` the customer was shown (zero when FREE). */
+            expectedFee: components["schemas"]["MoneyAmount"];
+        };
+        AdminPlacementSummary: {
+            /** Format: uuid */
+            agreementId: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["SchedulingAgreementStatus"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            /** Format: uuid */
+            payerCustomerId: string;
+            arrangement: components["schemas"]["PlacementArrangement"];
+            /** Format: date */
+            startsOn: string;
+            /** Format: date-time */
+            trialEndsAt: string;
+            /** Format: date */
+            noticeEndsOn?: string;
+            noticeSide?: components["schemas"]["PlacementNoticeSide"];
+        };
+        AdminPlacementPage: {
+            items: components["schemas"]["AdminPlacementSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description The notice as staff see it, with who gave it through which channel. */
+        AdminPlacementNotice: {
+            notice: components["schemas"]["PlacementNotice"];
+            requestedBy: components["schemas"]["ChangeRequestRequester"];
+            /** @description Why staff shortened it (internal; no personal details). */
+            shortenedNoticeReason?: string;
+            staffNoteRecorded: boolean;
+        };
+        /** @description A placement as staff see it: the customer's view (never withheld), the parties, the notice's requester, and the REPLACEMENT change requests (`getAdminChangeRequest`). */
+        AdminPlacement: {
+            /** Format: uuid */
+            agreementId: string;
+            reference: components["schemas"]["Reference"];
+            status: components["schemas"]["SchedulingAgreementStatus"];
+            serviceCode: components["schemas"]["Code"];
+            variantCode?: components["schemas"]["Code"];
+            /** Format: uuid */
+            payerCustomerId: string;
+            /** Format: uuid */
+            recipientCustomerId: string;
+            /** Format: uuid */
+            businessAccountId?: string;
+            arrangement: components["schemas"]["PlacementArrangement"];
+            /** Format: date */
+            startsOn: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            trialEndsAt: string;
+            /** @example Etc/UTC */
+            timeZone: string;
+            terms: components["schemas"]["PlacementTerms"];
+            notice?: components["schemas"]["AdminPlacementNotice"];
+            /** @description The placement's REPLACEMENT change requests, newest first. */
+            replacementRequestIds: string[];
+            /** Format: date-time */
+            endedAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminPlacementNoticeInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            side: components["schemas"]["PlacementNoticeSide"];
+            /** Format: date */
+            endsOn?: string;
+            reasonCode: components["schemas"]["PlacementNoticeReasonCode"];
+            /** @description Required when `endsOn` is earlier than the side's notice allows (422 `reason_required`). */
+            shortenedNoticeReason?: string;
+            /** @description Internal, kept as an erasable staff note; no contact or health details. */
+            note?: string;
+        };
+        AdminPlacementNoticeWithdrawalInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why, for example what the customer said. Internal, an erasable staff note. */
+            note: string;
+        };
+        AdminPlacementReplacementInput: {
+            reasonCode: components["schemas"]["PlacementReplacementReasonCode"];
+            expectedOutcome: components["schemas"]["ChangeQuoteOutcome"];
+            expectedFee: components["schemas"]["MoneyAmount"];
+            /** @description What the customer said. Internal, an erasable staff note of the change request. */
+            note: string;
+        };
+        /**
+         * @description SCHEDULED (cover not started), ACTIVE (covering), ENDED, CANCELLED (never started). File section PLACEMENT STAFFING, COVER AND REPLACEMENT, STATUS DOMAINS.
+         * @enum {string}
+         */
+        PlacementAssignmentStatus: "SCHEDULED" | "ACTIVE" | "ENDED" | "CANCELLED";
+        /**
+         * @description HOLD_CONVERSION: the offer's provider, at the first payment. STAFF: created by staff (a replacement, or after a failed conversion).
+         * @enum {string}
+         */
+        PlacementAssignmentOrigin: "HOLD_CONVERSION" | "STAFF";
+        /**
+         * @description Why a placement assignment's cover ends. PROVIDER_RESIGNED, PROVIDER_UNAVAILABLE (for example long illness, without detail), REMOVED_BY_OPERATIONS, SAFETY_CONCERN (no detail here; support's records hold it), CUSTOMER_ASKED_TO_STOP, CUSTOMER_REPLACEMENT (the customer's replacement request, set by the system when the replacement starts), AGREEMENT_ENDED (system), PROVIDER_NOT_ELIGIBLE (system, as on main).
+         * @enum {string}
+         */
+        PlacementAssignmentEndReason: "PROVIDER_RESIGNED" | "PROVIDER_UNAVAILABLE" | "REMOVED_BY_OPERATIONS" | "SAFETY_CONCERN" | "CUSTOMER_ASKED_TO_STOP" | "CUSTOMER_REPLACEMENT" | "AGREEMENT_ENDED" | "PROVIDER_NOT_ELIGIBLE";
+        /** @enum {string} */
+        PlacementAssignmentCancellationReason: "PROVIDER_WITHDREW" | "PROVIDER_NO_LONGER_ASSIGNABLE" | "STAFF_DECISION" | "AGREEMENT_ENDED";
+        AdminPlacementAssignment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            providerFirstName: components["schemas"]["FirstName"];
+            status: components["schemas"]["PlacementAssignmentStatus"];
+            origin: components["schemas"]["PlacementAssignmentOrigin"];
+            /** Format: date-time */
+            coverStartsAt: string;
+            /**
+             * Format: date-time
+             * @description Set once the end is known (a staff end or the agreement's end).
+             */
+            coverEndsAt?: string;
+            endReason?: components["schemas"]["PlacementAssignmentEndReason"];
+            cancellationReason?: components["schemas"]["PlacementAssignmentCancellationReason"];
+            response?: components["schemas"]["AdminRecordedAcceptance"];
+            override?: components["schemas"]["AdminAssignmentOverride"];
+            /**
+             * Format: uuid
+             * @description The gap this assignment's cover start closes.
+             */
+            closesGapId?: string;
+            /**
+             * Format: uuid
+             * @description The staff member's ID; absent for HOLD_CONVERSION.
+             */
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            note?: components["schemas"]["AssignmentStaffNote"];
+        };
+        /** @enum {string} */
+        PlacementCoverGapStatus: "OPEN" | "CLOSED";
+        /**
+         * @description What opened the gap: an assignment's end (its reason) or HOLD_CONVERSION_FAILED (the offer's provider could not be assigned at the first payment).
+         * @enum {string}
+         */
+        PlacementCoverGapCause: "PROVIDER_RESIGNED" | "PROVIDER_UNAVAILABLE" | "REMOVED_BY_OPERATIONS" | "SAFETY_CONCERN" | "CUSTOMER_ASKED_TO_STOP" | "PROVIDER_NOT_ELIGIBLE" | "HOLD_CONVERSION_FAILED";
+        /**
+         * @description PENDING until the gap closes or `replacementDueBy` passes; MET (a replacement's cover started by `replacementDueBy`), MISSED, NOT_APPLICABLE (the agreement ended first). Q3.
+         * @enum {string}
+         */
+        PlacementReplacementGuarantee: "PENDING" | "MET" | "MISSED" | "NOT_APPLICABLE";
+        AdminPlacementCoverGap: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agreementId: string;
+            agreementReference: components["schemas"]["Reference"];
+            status: components["schemas"]["PlacementCoverGapStatus"];
+            cause: components["schemas"]["PlacementCoverGapCause"];
+            /**
+             * Format: uuid
+             * @description The assignment whose end opened the gap; absent for HOLD_CONVERSION_FAILED.
+             */
+            endedAssignmentId?: string;
+            /** Format: date-time */
+            openedAt: string;
+            /**
+             * Format: date-time
+             * @description `openedAt` plus the REPLACEMENT policy's `replacementWithin` (ILLUSTRATIVE, Q3).
+             */
+            replacementDueBy: string;
+            guarantee: components["schemas"]["PlacementReplacementGuarantee"];
+            /** Format: date-time */
+            closedAt?: string;
+            /** Format: uuid */
+            closedByAssignmentId?: string;
+            /**
+             * Format: date-time
+             * @description The cover start of a SCHEDULED replacement that will close the gap.
+             */
+            replacementScheduledAt?: string;
+        };
+        /** @description The customer's replacement request, from scheduling (Q14). */
+        AdminPlacementReplacementRequested: {
+            /** Format: uuid */
+            changeRequestId: string;
+            /** Format: date-time */
+            requestedAt: string;
+        };
+        /** @description A placement agreement's staffing record (file section PLACEMENT STAFFING, COVER AND REPLACEMENT). */
+        AdminPlacementStaffing: {
+            /** Format: uuid */
+            agreementId: string;
+            agreementReference: components["schemas"]["Reference"];
+            agreementStatus: components["schemas"]["AgreementStatus"];
+            holdConversion?: components["schemas"]["AdminHoldConversion"];
+            /** @description Newest first. */
+            assignments: components["schemas"]["AdminPlacementAssignment"][];
+            /** @description Newest first. */
+            coverGaps: components["schemas"]["AdminPlacementCoverGap"][];
+            replacementRequested?: components["schemas"]["AdminPlacementReplacementRequested"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description A placement assignment; the provider already agreed outside the app (`response`). `lockVersion` is the staffing record's. */
+        AdminPlacementAssignmentInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: uuid */
+            providerId: string;
+            /**
+             * Format: date-time
+             * @description Not in the past; usually the start of a shift.
+             */
+            coverStartsAt: string;
+            response: components["schemas"]["AdminRecordedAcceptance"];
+            override?: components["schemas"]["AdminOverrideInput"];
+            note?: components["schemas"]["AssignmentStaffNote"];
+        };
+        /**
+         * @description The end reasons staff may give.
+         * @enum {string}
+         */
+        PlacementAssignmentStaffEndReason: "PROVIDER_RESIGNED" | "PROVIDER_UNAVAILABLE" | "REMOVED_BY_OPERATIONS" | "SAFETY_CONCERN" | "CUSTOMER_ASKED_TO_STOP";
+        /** @description `coverEndsAt` absent: now. */
+        AdminPlacementAssignmentEndInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            reasonCode: components["schemas"]["PlacementAssignmentStaffEndReason"];
+            /** Format: date-time */
+            coverEndsAt?: string;
+            note?: components["schemas"]["AssignmentStaffNote"];
+        };
+        AdminPlacementAssignmentCancellationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            reasonCode: "PROVIDER_WITHDREW" | "PROVIDER_NO_LONGER_ASSIGNABLE" | "STAFF_DECISION";
+            note?: components["schemas"]["AssignmentStaffNote"];
+        };
+        AdminPlacementCoverGapPage: {
+            items: components["schemas"]["AdminPlacementCoverGap"][];
+            nextCursor?: string;
+        };
+        /** @description What the household sees of a placed provider. Never the ID or contact details. */
+        PlacementCoverProvider: {
+            firstName: components["schemas"]["FirstName"];
+            /**
+             * Format: uri
+             * @description A short-lived signed URL; absent when there is no photo. Do not store it.
+             */
+            photoUrl?: string;
+        };
+        CustomerPlacementCoverPeriod: {
+            provider: components["schemas"]["PlacementCoverProvider"];
+            /** Format: date-time */
+            coverStartsAt: string;
+            /** Format: date-time */
+            coverEndsAt?: string;
+        };
+        /** @description A gap in cover as the household sees it, without its cause. */
+        CustomerPlacementCoverGap: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["PlacementCoverGapStatus"];
+            /** Format: date-time */
+            openedAt: string;
+            /** Format: date-time */
+            replacementDueBy: string;
+            guarantee: components["schemas"]["PlacementReplacementGuarantee"];
+            /** Format: date-time */
+            closedAt?: string;
+        };
+        CustomerPlacementCover: {
+            /** Format: uuid */
+            agreementId: string;
+            current?: components["schemas"]["CustomerPlacementCoverPeriod"];
+            next?: components["schemas"]["CustomerPlacementCoverPeriod"];
+            /** @description Newest first. */
+            coverGaps: components["schemas"]["CustomerPlacementCoverGap"][];
+        };
+        /** @enum {string} */
+        PlacementAttendanceWeekStatus: "OPEN" | "CONFIRMED" | "FINAL";
+        /**
+         * @description A shift's attendance (file section PLACEMENT ATTENDANCE): PENDING (nothing recorded yet), PRESENT, COVERED (a temporary provider worked it), LEAVE, UNCOVERED (in a cover gap), ABSENT.
+         * @enum {string}
+         */
+        PlacementAttendanceStatus: "PENDING" | "PRESENT" | "COVERED" | "LEAVE" | "UNCOVERED" | "ABSENT";
+        /** @enum {string} */
+        PlacementAttendanceDisputeStatus: "OPEN" | "UPHELD" | "NOT_UPHELD";
+        /** @enum {string} */
+        PlacementAttendanceDisputeReason: "PROVIDER_DID_NOT_COME" | "PROVIDER_LEFT_EARLY" | "PROVIDER_DID_COME" | "WRONG_DAY" | "OTHER";
+        CustomerPlacementAttendanceDispute: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            status: components["schemas"]["PlacementAttendanceDisputeStatus"];
+            /** @enum {string} */
+            claimedStatus: "PRESENT" | "ABSENT";
+            reasonCode: components["schemas"]["PlacementAttendanceDisputeReason"];
+            comment?: string;
+            /** Format: date-time */
+            openedAt: string;
+            /** Format: date-time */
+            resolvedAt?: string;
+        };
+        CustomerPlacementShift: {
+            /** Format: uuid */
+            occurrenceId: string;
+            /**
+             * Format: date
+             * @description The shift's local date at the service location.
+             */
+            date: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            status: components["schemas"]["PlacementAttendanceStatus"];
+            final: boolean;
+            dispute?: components["schemas"]["CustomerPlacementAttendanceDispute"];
+        };
+        CustomerPlacementAttendanceWeek: {
+            /** Format: date */
+            weekStartsOn: string;
+            /** Format: date */
+            weekEndsOn: string;
+            status: components["schemas"]["PlacementAttendanceWeekStatus"];
+            /**
+             * Format: date-time
+             * @description When the week becomes final as recorded, unless confirmed earlier.
+             */
+            finalAt: string;
+            /** Format: date-time */
+            confirmedAt?: string;
+            shifts: components["schemas"]["CustomerPlacementShift"][];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        CustomerPlacementAttendance: {
+            /** Format: uuid */
+            agreementId: string;
+            mode: components["schemas"]["PlacementAttendanceMode"];
+            /** @description Newest first. */
+            weeks: components["schemas"]["CustomerPlacementAttendanceWeek"][];
+        };
+        PlacementAttendanceConfirmationInput: {
+            /** Format: date */
+            weekStartsOn: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        PlacementAttendanceDisputeInput: {
+            /** @enum {string} */
+            claimedStatus: "PRESENT" | "ABSENT";
+            reasonCode: components["schemas"]["PlacementAttendanceDisputeReason"];
+            /** @description The household's own words, if any. No health details. */
+            comment?: string;
+        };
+        /**
+         * @description What set the current status.
+         * @enum {string}
+         */
+        PlacementAttendanceSource: "CHECK_IN" | "VISIT_COMPLETION" | "LEAVE" | "COVER_GAP" | "CUSTOMER_CONFIRMATION" | "STAFF" | "DISPUTE";
+        /** @enum {string} */
+        PlacementAttendanceStaffReason: "REPORTED_BY_HOUSEHOLD" | "REPORTED_BY_PROVIDER" | "CHECK_IN_FAILED" | "LEAVE_RECORDED_LATE" | "CORRECTION";
+        AdminPlacementAttendanceDispute: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agreementId: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            status: components["schemas"]["PlacementAttendanceDisputeStatus"];
+            /** @enum {string} */
+            claimedStatus: "PRESENT" | "ABSENT";
+            reasonCode: components["schemas"]["PlacementAttendanceDisputeReason"];
+            /** @description The household's words, while not erased. Never shown to the provider. */
+            comment?: string;
+            /**
+             * Format: uuid
+             * @description The customer's ID.
+             */
+            openedBy: string;
+            /** Format: date-time */
+            openedAt: string;
+            /** Format: uuid */
+            resolvedBy?: string;
+            /** Format: date-time */
+            resolvedAt?: string;
+            resolutionNote?: components["schemas"]["StaffNote"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminPlacementShiftAttendance: {
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            /** Format: date */
+            date: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            status: components["schemas"]["PlacementAttendanceStatus"];
+            source?: components["schemas"]["PlacementAttendanceSource"];
+            /**
+             * Format: uuid
+             * @description For PRESENT and COVERED, the provider who worked it.
+             */
+            workedByProviderId?: string;
+            /**
+             * Format: uuid
+             * @description The staff member's ID, for source STAFF.
+             */
+            recordedBy?: string;
+            /** Format: date-time */
+            recordedAt?: string;
+            staffReasonCode?: components["schemas"]["PlacementAttendanceStaffReason"];
+            note?: components["schemas"]["StaffNote"];
+            final: boolean;
+            disputes?: components["schemas"]["AdminPlacementAttendanceDispute"][];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminPlacementAttendanceWeek: {
+            /** Format: date */
+            weekStartsOn: string;
+            /** Format: date */
+            weekEndsOn: string;
+            status: components["schemas"]["PlacementAttendanceWeekStatus"];
+            /** Format: date-time */
+            finalAt: string;
+            /** Format: date-time */
+            confirmedAt?: string;
+            /**
+             * Format: uuid
+             * @description The customer's ID, or the staff member's who recorded the confirmation.
+             */
+            confirmedBy?: string;
+            shifts: components["schemas"]["AdminPlacementShiftAttendance"][];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminPlacementAttendance: {
+            /** Format: uuid */
+            agreementId: string;
+            mode: components["schemas"]["PlacementAttendanceMode"];
+            /** @description Newest first. */
+            weeks: components["schemas"]["AdminPlacementAttendanceWeek"][];
+        };
+        AdminPlacementAttendanceInput: {
+            /** @enum {string} */
+            status: "PRESENT" | "COVERED" | "LEAVE" | "ABSENT";
+            reasonCode: components["schemas"]["PlacementAttendanceStaffReason"];
+            /**
+             * Format: uuid
+             * @description Required for COVERED (400 without it); for PRESENT, the placed provider.
+             */
+            workedByProviderId?: string;
+            note?: components["schemas"]["StaffNote"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminPlacementAttendanceDisputePage: {
+            items: components["schemas"]["AdminPlacementAttendanceDispute"][];
+            nextCursor?: string;
+        };
+        AdminAttendanceDisputeResolutionInput: {
+            /** @enum {string} */
+            outcome: "UPHELD" | "NOT_UPHELD";
+            note: components["schemas"]["StaffNote"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description A placement month's PERIOD invoice, without its lines. */
+        PlacementPeriodInvoice: {
+            /** Format: uuid */
+            invoiceId: string;
+            /** @description Absent while it is a draft. */
+            number?: string;
+            status: components["schemas"]["InvoiceStatus"];
+            total: components["schemas"]["MoneyAmount"];
+            amountDue: components["schemas"]["MoneyAmount"];
+            /** Format: date-time */
+            dueAt?: string;
+        };
+        /** @description A gap credit on a month's invoice (file section PLACEMENT BILLING, GAP CREDITS AND FINAL SETTLEMENT): uncovered shifts of the month's paid shifts, and the credit note. */
+        CustomerPlacementGapCredit: {
+            /** Format: uuid */
+            creditNoteId: string;
+            creditNoteNumber: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /** @description Uncovered shifts this credit note pays for. */
+            uncoveredShifts: number;
+            periodShifts: number;
+            /** Format: date-time */
+            issuedAt: string;
+        };
+        CustomerPlacementBillingPeriod: {
+            periodNumber: number;
+            /** Format: date */
+            startsOn: string;
+            /**
+             * Format: date
+             * @description The first day of the next month (exclusive).
+             */
+            endsBefore: string;
+            invoice?: components["schemas"]["PlacementPeriodInvoice"];
+            gapCredits: components["schemas"]["CustomerPlacementGapCredit"][];
+        };
+        CustomerPlacementBilling: {
+            /** Format: uuid */
+            agreementId: string;
+            monthlyFee: components["schemas"]["MoneyAmount"];
+            /** @description Newest first. */
+            periods: components["schemas"]["CustomerPlacementBillingPeriod"][];
+        };
+        /**
+         * @description UNUSED_PREPAID_CREDIT: a credit note for shifts paid for after the end. UNPAID_INVOICE: an invoice still owing, listed (Q6).
+         * @enum {string}
+         */
+        PlacementSettlementCustomerLineKind: "UNUSED_PREPAID_CREDIT" | "UNPAID_INVOICE";
+        PlacementSettlementCustomerLine: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["PlacementSettlementCustomerLineKind"];
+            /** Format: uuid */
+            invoiceId: string;
+            invoiceNumber?: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /** @description For UNUSED_PREPAID_CREDIT. */
+            unusedShifts?: number;
+            /** @description For UNUSED_PREPAID_CREDIT. */
+            periodShifts?: number;
+            /**
+             * Format: uuid
+             * @description Once POSTED, for UNUSED_PREPAID_CREDIT.
+             */
+            creditNoteId?: string;
+            creditNoteNumber?: string;
+        };
+        /** @description `IN_PREPARATION` until the settlement is POSTED, without lines; then `ISSUED` with the customer lines. */
+        CustomerPlacementSettlement: {
+            /** Format: uuid */
+            agreementId: string;
+            /** @enum {string} */
+            state: "IN_PREPARATION" | "ISSUED";
+            /** Format: date-time */
+            issuedAt?: string;
+            lines?: components["schemas"]["PlacementSettlementCustomerLine"][];
+            creditTotal?: components["schemas"]["MoneyAmount"];
+        };
+        AdminPlacementGapCredit: {
+            /** Format: uuid */
+            creditNoteId: string;
+            creditNoteNumber: string;
+            /** Format: uuid */
+            gapId: string;
+            /** @description `placement-gap:<gapId>:<periodNumber>`, unique. */
+            sourceKey: string;
+            basis: components["schemas"]["MoneyAmount"];
+            amount: components["schemas"]["MoneyAmount"];
+            /** @description The month's uncovered shifts counted for this credit, all segments so far. */
+            uncoveredShifts: number;
+            periodShifts: number;
+            /** Format: date-time */
+            issuedAt: string;
+        };
+        /** @description A gap segment not credited yet, and when it will be. */
+        AdminPlacementPendingGapCredit: {
+            /** Format: uuid */
+            gapId: string;
+            periodNumber: number;
+            /**
+             * Format: date-time
+             * @description The period-end timer's due time, or the gap's close.
+             */
+            dueAt: string;
+        };
+        AdminPlacementBillingPeriod: {
+            periodNumber: number;
+            /** Format: date */
+            startsOn: string;
+            /** Format: date */
+            endsBefore: string;
+            periodShifts: number;
+            invoice?: components["schemas"]["PlacementPeriodInvoice"];
+            gapCredits: components["schemas"]["AdminPlacementGapCredit"][];
+            pendingGapCredits?: components["schemas"]["AdminPlacementPendingGapCredit"][];
+        };
+        AdminPlacementBilling: {
+            /** Format: uuid */
+            agreementId: string;
+            agreementReference: components["schemas"]["Reference"];
+            monthlyFee: components["schemas"]["MoneyAmount"];
+            /** Format: uuid */
+            settlementId?: string;
+            /** @description Newest first. */
+            periods: components["schemas"]["AdminPlacementBillingPeriod"][];
+        };
+        /**
+         * @description SCHEDULED (waiting for the attendance window), PENDING_APPROVAL, REJECTED (waiting for a recalculation), POSTED (final: issued and posted).
+         * @enum {string}
+         */
+        PlacementSettlementStatus: "SCHEDULED" | "PENDING_APPROVAL" | "REJECTED" | "POSTED";
+        AdminPlacementSettlementSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agreementId: string;
+            agreementReference: components["schemas"]["Reference"];
+            status: components["schemas"]["PlacementSettlementStatus"];
+            /** Format: date-time */
+            agreementEndedAt: string;
+            /** Format: date-time */
+            calculateAt: string;
+            customerCreditTotal?: components["schemas"]["MoneyAmount"];
+            awaitingAttendance?: boolean;
+        };
+        AdminPlacementSettlementPage: {
+            items: components["schemas"]["AdminPlacementSettlementSummary"][];
+            nextCursor?: string;
+        };
+        AdminPlacementSettlementCustomerLine: {
+            line: components["schemas"]["PlacementSettlementCustomerLine"];
+            basis?: components["schemas"]["MoneyAmount"];
+            sourceKey?: string;
+            awaitingAttendance: boolean;
+        };
+        /**
+         * @description PENDING_EARNINGS: earnings not yet paid out, listed. LEAVE_OWED: an earning for leave owed, only when leave is configured (Q7).
+         * @enum {string}
+         */
+        PlacementSettlementProviderLineKind: "PENDING_EARNINGS" | "LEAVE_OWED";
+        AdminPlacementSettlementProviderLine: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["PlacementSettlementProviderLineKind"];
+            /** Format: uuid */
+            providerId: string;
+            amount: components["schemas"]["MoneyAmount"];
+            shifts?: number;
+            /** @description For LEAVE_OWED, the ledger posting's source key. */
+            sourceKey?: string;
+            awaitingAttendance: boolean;
+        };
+        AdminPlacementSettlementDecision: {
+            /** @enum {string} */
+            outcome: "APPROVED" | "REJECTED";
+            /** Format: uuid */
+            decidedBy: string;
+            /** Format: date-time */
+            decidedAt: string;
+            /** @description For REJECTED, the checker's reason, while not erased. */
+            reason?: string;
+        };
+        /**
+         * @description A section left out because the caller lacks `billing.view-placement-settlement-pay`.
+         * @enum {string}
+         */
+        PlacementSettlementWithheldSection: "PROVIDER_LINES";
+        AdminPlacementSettlement: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            agreementId: string;
+            agreementReference: components["schemas"]["Reference"];
+            status: components["schemas"]["PlacementSettlementStatus"];
+            /** Format: date-time */
+            agreementEndedAt: string;
+            /**
+             * Format: date-time
+             * @description When the calculation timer runs (the end plus the last attendance week's window).
+             */
+            calculateAt: string;
+            /** Format: date-time */
+            calculatedAt?: string;
+            /**
+             * Format: uuid
+             * @description The maker, the staff member who last recalculated it; absent for the timer's calculation.
+             */
+            calculatedBy?: string;
+            termsVersion?: components["schemas"]["PlacementTermsVersionRef"];
+            customerLines: components["schemas"]["AdminPlacementSettlementCustomerLine"][];
+            customerCreditTotal?: components["schemas"]["MoneyAmount"];
+            providerLines?: components["schemas"]["AdminPlacementSettlementProviderLine"][];
+            decision?: components["schemas"]["AdminPlacementSettlementDecision"];
+            /** Format: date-time */
+            postedAt?: string;
+            /** @description The maker's staff note, while not erased. */
+            note?: string;
+            withheld?: components["schemas"]["PlacementSettlementWithheldSection"][];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminPlacementSettlementRecalculationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            note?: string;
+        };
+        /** @description `reason` is required with REJECT (400). */
+        AdminPlacementSettlementDecisionInput: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            reason?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -18848,6 +21047,102 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
             };
         };
+        /** @description 409, with one of three problem types. `urn:home-service:problem:shortlist-state-conflict`: the request, shortlist, candidate or meet-and-greet is not in a state that allows this; retrying does not help, reload to see the state. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
+        ShortlistConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with a pointer and a code per problem (InvalidInputProblem): `provider_not_assignable`, `provider_unknown`, `provider_agreement_missing`, `already_shortlisted`, `in_past`, `in_future`, `ends_before_start`, `too_long`, `before_start`, `reason_required` or `invalid`. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem). */
+        ShortlistInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 409, with one of four problem types. `urn:home-service:problem:placement-state-conflict`: the agreement's status or notice does not allow this, or a replacement is already in progress; retrying does not help. `urn:home-service:problem:placement-replacement-terms-changed`: the replacement's outcome or fee is not the one sent; read the option again and show it. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the placement at the same time; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
+        PlacementConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with a pointer and a code per problem (booking's InvalidInputProblem): `notice_too_short`, `in_past`, `reason_not_for_side`, `reason_required` or `invalid`. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem). */
+        PlacementInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable (booking's InvalidInputProblem): `not_a_placement`, `shift_not_ended`, `range_too_long`, `reason_required` or `invalid`. Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem). */
+        AttendanceInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 409, with one of three problem types. `urn:home-service:problem:attendance-state-conflict`: the week is CONFIRMED or FINAL, the shift has an OPEN dispute, or the dispute is resolved; retrying does not help. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
+        AttendanceConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409, with one of two problem types. `urn:home-service:problem:placement-settlement-state-conflict`: the settlement's status does not allow this, the checker is its maker, or a line awaits attendance; retrying does not help. `urn:home-service:problem:concurrent-change`: a stale `lockVersion` or a concurrent change; reload and retry. */
+        PlacementSettlementConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, well-formed but not acceptable (booking's InvalidInputProblem): `reason_required` or `invalid`. */
+        PlacementSettlementInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Unprocessable Content",
+                 *       "status": 422,
+                 *       "detail": "The input is not acceptable.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+                 *       "errors": [
+                 *         {
+                 *           "pointer": "/reason",
+                 *           "code": "reason_required"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -19112,6 +21407,36 @@ export interface components {
         GrantId: string;
         /** @description ID of the referral. */
         ReferralId: string;
+        /** @description A placement meet-and-greet's ID. */
+        PlacementMeetAndGreetId: string;
+        /** @description The offer version. Absent, the default the operation names. */
+        OfferVersionQuery: number;
+        /** @description A shortlist candidate's ID (not the provider's). */
+        ShortlistCandidateId: string;
+        /** @description Only placements whose notice ends on or before this local date. */
+        NoticeEndsByFilter: string;
+        /** @description The placement agreement's ID. */
+        PlacementStaffingAgreementId: string;
+        /** @description Only gaps with this status. Absent, OPEN. */
+        CoverGapStatusFilter: components["schemas"]["PlacementCoverGapStatus"];
+        /** @description Only gaps whose guarantee is this. */
+        CoverGapGuaranteeFilter: components["schemas"]["PlacementReplacementGuarantee"];
+        /** @description The placement agreement's ID. */
+        AttendanceAgreementId: string;
+        /** @description First local date. Absent, four weeks before `to`. */
+        AttendanceFrom: string;
+        /** @description Last local date. Absent, today at the service location. At most 13 weeks after `from` (422 `range_too_long`). */
+        AttendanceTo: string;
+        /** @description Only disputes with this status. Absent, OPEN. */
+        AttendanceDisputeStatusFilter: components["schemas"]["PlacementAttendanceDisputeStatus"];
+        /** @description An attendance dispute's ID. */
+        AttendanceDisputeId: string;
+        /** @description The placement agreement's ID. */
+        PlacementBillingAgreementId: string;
+        /** @description Only settlements with this status. Absent, PENDING_APPROVAL. */
+        PlacementSettlementStatusFilter: components["schemas"]["PlacementSettlementStatus"];
+        /** @description A placement settlement's ID. */
+        PlacementSettlementId: string;
     };
     requestBodies: never;
     headers: {
@@ -36477,6 +38802,1733 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["PromotionsConflict"];
+        };
+    };
+    getMyRequestShortlist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shortlist. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerShortlist"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    chooseMyShortlistCandidate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShortlistChoiceInput"];
+            };
+        };
+        responses: {
+            /** @description The shortlist, with the candidate CHOSEN. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerShortlist"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+            422: components["responses"]["ShortlistInvalidInput"];
+        };
+    };
+    rejectMyShortlist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShortlistRejectionInput"];
+            };
+        };
+        responses: {
+            /** @description Turned down; the shortlist is no longer shown until it is presented again. */
+            204: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+            422: components["responses"]["ShortlistInvalidInput"];
+        };
+    };
+    decideMyPlacementMeetAndGreet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description A placement meet-and-greet's ID. */
+                meetAndGreetId: components["parameters"]["PlacementMeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlacementMeetAndGreetDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet with the customer's decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacementMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+            422: components["responses"]["ShortlistInvalidInput"];
+        };
+    };
+    getMyOfferPlacementTerms: {
+        parameters: {
+            query?: {
+                /** @description The offer version. Absent, the default the operation names. */
+                version?: components["parameters"]["OfferVersionQuery"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The placement terms. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferPlacementTerms"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startAdminRequestShortlisting: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The request's shortlist, DRAFT. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    /** @description The shortlist's path. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminShortlist"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+        };
+    };
+    getAdminRequestShortlist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shortlist. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminShortlist"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addAdminShortlistCandidate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShortlistCandidateInput"];
+            };
+        };
+        responses: {
+            /** @description The shortlist with the new candidate. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminShortlist"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+            422: components["responses"]["ShortlistInvalidInput"];
+        };
+    };
+    removeAdminShortlistCandidate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+                /** @description A shortlist candidate's ID (not the provider's). */
+                candidateId: components["parameters"]["ShortlistCandidateId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShortlistCandidateRemovalInput"];
+            };
+        };
+        responses: {
+            /** @description The shortlist after the removal. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminShortlist"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+        };
+    };
+    presentAdminShortlist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The shortlist, PRESENTED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminShortlist"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+            422: components["responses"]["ShortlistInvalidInput"];
+        };
+    };
+    chooseShortlistCandidateOnBehalf: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminShortlistChoiceInput"];
+            };
+        };
+        responses: {
+            /** @description The shortlist, with the candidate CHOSEN. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminShortlist"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+            422: components["responses"]["ShortlistInvalidInput"];
+        };
+    };
+    scheduleAdminPlacementMeetAndGreet: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                requestId: components["parameters"]["RequestId"];
+                /** @description A shortlist candidate's ID (not the provider's). */
+                candidateId: components["parameters"]["ShortlistCandidateId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlacementMeetAndGreetScheduleInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet, SCHEDULED. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+            422: components["responses"]["ShortlistInvalidInput"];
+        };
+    };
+    recordAdminPlacementMeetAndGreetOutcome: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description A placement meet-and-greet's ID. */
+                meetAndGreetId: components["parameters"]["PlacementMeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlacementMeetAndGreetOutcomeInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet with its outcome. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+            422: components["responses"]["ShortlistInvalidInput"];
+        };
+    };
+    cancelAdminPlacementMeetAndGreet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description A placement meet-and-greet's ID. */
+                meetAndGreetId: components["parameters"]["PlacementMeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlacementMeetAndGreetCancellationInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet, CANCELLED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ShortlistConflict"];
+        };
+    };
+    getAdminOfferPlacementTerms: {
+        parameters: {
+            query?: {
+                /** @description The offer version. Absent, the default the operation names. */
+                version?: components["parameters"]["OfferVersionQuery"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                offerId: components["parameters"]["OfferId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The placement terms. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferPlacementTerms"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyPlacement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The placement. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    giveMyPlacementNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyPlacementNoticeInput"];
+            };
+        };
+        responses: {
+            /** @description The placement, in its notice period. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PlacementConflict"];
+            422: components["responses"]["PlacementInvalidInput"];
+        };
+    };
+    withdrawMyPlacementNotice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlacementNoticeWithdrawalInput"];
+            };
+        };
+        responses: {
+            /** @description The placement, without a notice. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PlacementConflict"];
+        };
+    };
+    getMyPlacementReplacementOption: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The replacement option now. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacementReplacementOption"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    requestMyPlacementReplacement: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyPlacementReplacementInput"];
+            };
+        };
+        responses: {
+            /** @description The replacement request, APPLIED. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    /** @description The change request's path (`getMyChangeRequest`). */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerChangeRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ChangeRequestForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PlacementConflict"];
+            422: components["responses"]["PlacementInvalidInput"];
+        };
+    };
+    listAdminPlacements: {
+        parameters: {
+            query?: {
+                /** @description Only agreements in one of these statuses. */
+                status?: components["parameters"]["AgreementStatusFilter"];
+                /** @description Only placements whose notice ends on or before this local date. */
+                noticeEndsBy?: components["parameters"]["NoticeEndsByFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of placements. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminPlacement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The placement. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    giveAdminPlacementNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlacementNoticeInput"];
+            };
+        };
+        responses: {
+            /** @description The placement, in its notice period. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PlacementConflict"];
+            422: components["responses"]["PlacementInvalidInput"];
+        };
+    };
+    withdrawAdminPlacementNotice: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlacementNoticeWithdrawalInput"];
+            };
+        };
+        responses: {
+            /** @description The placement, without a notice. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PlacementConflict"];
+        };
+    };
+    requestPlacementReplacementOnBehalf: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlacementReplacementInput"];
+            };
+        };
+        responses: {
+            /** @description The replacement request, APPLIED. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    /** @description The change request's path (`getAdminChangeRequest`). */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminChangeRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PlacementConflict"];
+            422: components["responses"]["PlacementInvalidInput"];
+        };
+    };
+    getAdminPlacementStaffing: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementStaffingAgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The placement's staffing. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementStaffing"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminPlacementAssignment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementStaffingAgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlacementAssignmentInput"];
+            };
+        };
+        responses: {
+            /** @description The staffing record with the new assignment. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementStaffing"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AssignmentConflict"];
+            422: components["responses"]["AssignmentInvalidInput"];
+        };
+    };
+    endAdminPlacementAssignment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                assignmentId: components["parameters"]["AssignmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlacementAssignmentEndInput"];
+            };
+        };
+        responses: {
+            /** @description The staffing record after the change. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementStaffing"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AssignmentConflict"];
+            422: components["responses"]["AssignmentInvalidInput"];
+        };
+    };
+    cancelAdminPlacementAssignment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                assignmentId: components["parameters"]["AssignmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlacementAssignmentCancellationInput"];
+            };
+        };
+        responses: {
+            /** @description The staffing record after the change. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementStaffing"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AssignmentConflict"];
+        };
+    };
+    listAdminPlacementCoverGaps: {
+        parameters: {
+            query?: {
+                /** @description Only gaps with this status. Absent, OPEN. */
+                status?: components["parameters"]["CoverGapStatusFilter"];
+                /** @description Only gaps whose guarantee is this. */
+                guarantee?: components["parameters"]["CoverGapGuaranteeFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of cover gaps. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementCoverGapPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMyPlacementCover: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementStaffingAgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The placement's cover. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacementCover"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMyPlacementAttendance: {
+        parameters: {
+            query?: {
+                /** @description First local date. Absent, four weeks before `to`. */
+                from?: components["parameters"]["AttendanceFrom"];
+                /** @description Last local date. Absent, today at the service location. At most 13 weeks after `from` (422 `range_too_long`). */
+                to?: components["parameters"]["AttendanceTo"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["AttendanceAgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attendance weeks. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacementAttendance"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["AttendanceInvalidInput"];
+        };
+    };
+    confirmMyPlacementAttendance: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["AttendanceAgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlacementAttendanceConfirmationInput"];
+            };
+        };
+        responses: {
+            /** @description The week, CONFIRMED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacementAttendanceWeek"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttendanceConflict"];
+            422: components["responses"]["AttendanceInvalidInput"];
+        };
+    };
+    disputeMyPlacementAttendance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["AttendanceAgreementId"];
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlacementAttendanceDisputeInput"];
+            };
+        };
+        responses: {
+            /** @description The dispute, OPEN. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacementAttendanceDispute"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttendanceConflict"];
+            422: components["responses"]["AttendanceInvalidInput"];
+        };
+    };
+    listAdminPlacementAttendance: {
+        parameters: {
+            query?: {
+                /** @description First local date. Absent, four weeks before `to`. */
+                from?: components["parameters"]["AttendanceFrom"];
+                /** @description Last local date. Absent, today at the service location. At most 13 weeks after `from` (422 `range_too_long`). */
+                to?: components["parameters"]["AttendanceTo"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["AttendanceAgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attendance weeks. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementAttendance"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["AttendanceInvalidInput"];
+        };
+    };
+    recordAdminPlacementAttendance: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlacementAttendanceInput"];
+            };
+        };
+        responses: {
+            /** @description The shift's attendance. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementShiftAttendance"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttendanceConflict"];
+            422: components["responses"]["AttendanceInvalidInput"];
+        };
+    };
+    listAdminAttendanceDisputes: {
+        parameters: {
+            query?: {
+                /** @description Only disputes with this status. Absent, OPEN. */
+                status?: components["parameters"]["AttendanceDisputeStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of disputes. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementAttendanceDisputePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    resolveAdminAttendanceDispute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description An attendance dispute's ID. */
+                disputeId: components["parameters"]["AttendanceDisputeId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminAttendanceDisputeResolutionInput"];
+            };
+        };
+        responses: {
+            /** @description The dispute, resolved. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementAttendanceDispute"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttendanceConflict"];
+        };
+    };
+    getMyPlacementBilling: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementBillingAgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The placement's billing. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacementBilling"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyPlacementSettlement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementBillingAgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settlement. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPlacementSettlement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getAdminPlacementBilling: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The placement agreement's ID. */
+                agreementId: components["parameters"]["PlacementBillingAgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The placement's billing. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementBilling"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminPlacementSettlements: {
+        parameters: {
+            query?: {
+                /** @description Only settlements with this status. Absent, PENDING_APPROVAL. */
+                status?: components["parameters"]["PlacementSettlementStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of settlements. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementSettlementPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminPlacementSettlement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description A placement settlement's ID. */
+                settlementId: components["parameters"]["PlacementSettlementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settlement. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementSettlement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    recalculateAdminPlacementSettlement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description A placement settlement's ID. */
+                settlementId: components["parameters"]["PlacementSettlementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlacementSettlementRecalculationInput"];
+            };
+        };
+        responses: {
+            /** @description The settlement, PENDING_APPROVAL. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementSettlement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PlacementSettlementConflict"];
+        };
+    };
+    decideAdminPlacementSettlement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description A placement settlement's ID. */
+                settlementId: components["parameters"]["PlacementSettlementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPlacementSettlementDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The settlement after the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlacementSettlement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PlacementSettlementConflict"];
+            422: components["responses"]["PlacementSettlementInvalidInput"];
         };
     };
 }

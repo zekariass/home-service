@@ -19,7 +19,7 @@
 #   window, the pay shown to the provider, its override and approval, the response and who
 #   recorded it, and its own `lockVersion`, which changes with every transition, whoever or
 #   whatever causes it. Placements (Design §4.2: an assignment to the agreement for a period) are
-#   Phase 2 and not in this contract.
+#   in the section PLACEMENT STAFFING, COVER AND REPLACEMENT (P1.P0-C) at the end of this header.
 # - The STAFFING RECORD of an occurrence, identified by the occurrence's ID (hence
 #   `/admin/occurrence-staffing/{occurrenceId}`), holds the team slots, the escalation timer and a
 #   `lockVersion` that changes with every change of its slots or of any of its assignments.
@@ -1412,6 +1412,98 @@
 #
 # Every name, coordinate, reference, ID and amount in the examples is fake; amounts are
 # ILLUSTRATIVE (Design §5.2).
+#
+# ==================================================================================================
+# PLACEMENT STAFFING, COVER AND REPLACEMENT (Plan P1.P0-C; Design §4.2 steps 4 and 7, §4.3, §8.1,
+# §8.3, §8.5, §8.6, §12.2 to §12.4, §15.2). P1.P1 implements it, P1.P2 (Admin: placement pipeline,
+# replacement) and P1.P3 (customer: who is working for them) build against the mock server. Every
+# operation is `x-implementation: planned`. The index of P1.P0-C (module decision, dependencies,
+# the LOCK ORDER P0 to P15, the timers, the money flows and the open questions Q1 to Q20) is
+# scheduling.yaml's section PLACEMENTS; the steps named P0 to P15 below are its steps.
+# - A PLACEMENT ASSIGNMENT links one provider to a placement agreement for a period, its COVER
+#   (Design §4.3: an assignment "for placements to the agreement for a period"): `coverStartsAt`
+#   and, once known, `coverEndsAt`. It lives on the agreement's PLACEMENT STAFFING record
+#   (`/admin/placement-staffing/{agreementId}`, one per placement agreement, with its own
+#   `lockVersion` that changes with every change of its assignments and gaps). At most one
+#   assignment is ACTIVE at a time, and covers never overlap (a replacement's cover starts at or
+#   after the current one's end; 422 `cover_overlaps`).
+# - THE FIRST ASSIGNMENT. Assignment's listener of scheduling's `AgreementStatusChanged` to TRIAL
+#   (the first payment, main's START_TRIAL) CONVERTS booking's hold of the offer's provisionally
+#   allocated provider into the first placement assignment (ACCEPTED at the offer's acceptance:
+#   the provider agreed at the meet-and-greet), cover from the later of the placement's `startsAt`
+#   and the payment's confirmation (Q13). A conversion that fails (the provider is no longer
+#   assignable, fail closed) records `HoldConversionFailureReason` as on main and leaves the
+#   placement without an assignment: an OPEN cover gap from the cover start, which staff fill with
+#   `createAdminPlacementAssignment` (the guarantee applies, Q3).
+# - DERIVED SHIFT ASSIGNMENTS. While a placement assignment's cover runs, every shift (occurrence)
+#   of the agreement whose start falls in the cover gets an occurrence assignment of the same
+#   provider, LEAD slot, ACCEPTED, created by the system (no offer, no response window, the pay
+#   shown on the placement assignment instead): at cover start for the shifts already generated,
+#   and on `OccurrencesGenerated` for later ones. Check-in, job details (with the household's
+#   address once assigned, Design §12.2), the provider's work schedule, the exclusion constraint on
+#   provider time (COMMITMENT blocks) and attendance work for shifts unchanged. At cover end, the
+#   derived assignments of later shifts are released (`AGREEMENT_ENDED` when the agreement ended,
+#   `PLACEMENT_COVER_ENDED` otherwise, Follow-ups) and their slots become OPEN: the queue shows them
+#   with escalation as for any visit, so operations can staff TEMPORARY COVER with ordinary
+#   occurrence assignments.
+# - ENDING. Staff end a placement assignment (`endAdminPlacementAssignment`) with a reason code
+#   and the end of cover (now or later; when the provider resigns with notice, the last day they
+#   work, Q5). At `coverEndsAt` (its timer, or at once) it becomes ENDED. A SCHEDULED replacement
+#   that does not start is CANCELLED (`cancelAdminPlacementAssignment`). When the agreement
+#   completes or is cancelled, the listener ends the ACTIVE assignment and cancels SCHEDULED ones
+#   (reason AGREEMENT_ENDED) and closes an open gap at the agreement's end.
+# - COVER GAPS. A gap opens when an ACTIVE assignment's cover ends, for a reason other than
+#   AGREEMENT_ENDED, without a replacement whose cover starts at the same instant (and when the
+#   first assignment's conversion fails). It records `openedAt` (the end of cover), the cause,
+#   `replacementDueBy` = `openedAt` + the REPLACEMENT policy's `replacementWithin` (the guarantee,
+#   Q3) and a timer at it, and is OPEN until a replacement's cover starts (`closedAt` = its
+#   `coverStartsAt`) or the agreement ends. Its GUARANTEE is PENDING, then MET (closed by a
+#   replacement starting by `replacementDueBy`), MISSED (the timer finds it still open, or it closes
+#   later: `PlacementReplacementOverdue` escalates to operations; no other automatic effect, Q3) or
+#   NOT_APPLICABLE (closed by the agreement's end before the deadline). A gap caused by the
+#   customer's own replacement request never opens (the current provider works until the
+#   replacement starts, Q14); one opened because the household asked for the provider to stop at
+#   once is an ordinary gap. Billing credits each gap pro rata (billing.yaml, GAP CREDITS, Q4) from
+#   `PlacementCoverGapOpened` and `PlacementCoverGapClosed` and the facts of `PlacementCover`
+#   (Follow-ups: a published read with the gap's interval and the shifts COMPLETED by temporary
+#   cover, read from scheduling); assignment never calls billing.
+# - REPLACEMENTS are chosen by operations (Q3): staff search candidates (an OCCURRENCE target on the
+#   placement's next shift, or the request target of the placement's request), and create the
+#   replacement with RECORD_ACCEPTANCE only (the provider agreed outside the app: `response`); no
+#   offer through the provider app (Follow-ups: placement job offers in the provider app, a
+#   provider-app task). Every blocker refuses it (422 `provider_not_assignable`, fail closed),
+#   flags need an override as on main, and for the enhanced tier support's clearance for THIS
+#   household is a blocker (MEET_AND_GREET_NOT_RECORDED, support.yaml; Q12). The customer's
+#   replacement request (scheduling's change request REPLACEMENT, APPLIED) puts the staffing
+#   record in the queue with `replacementRequested` (listener of `ChangeRequestStatusChanged`).
+# - STATUS DOMAINS (proposed rows; event and actors in brackets):
+#   Placement assignment: (convert-hold) -> SCHEDULED [system]; (create) -> SCHEDULED [staff;
+#     guard: no blocker, covers not overlapping]; SCHEDULED -cover-start-> ACTIVE [system, timer
+#     `assignment.placement-cover-start:<assignmentId>` at `coverStartsAt`]; ACTIVE -end-> ACTIVE
+#     with `coverEndsAt` set [staff, a reason code] and ACTIVE -cover-end-> ENDED [system, timer
+#     `assignment.placement-cover-end:<assignmentId>` at `coverEndsAt`, or at once when it is now];
+#     SCHEDULED -cancel-> CANCELLED [staff, system: agreement ended]; ACTIVE -agreement-ended->
+#     ENDED [system]. ENDED and CANCELLED are final. Moving `coverEndsAt` of an ACTIVE assignment
+#     later or earlier (not before now) reschedules its timer (P0 first).
+#   Cover gap: (open) -> OPEN [system]; OPEN -close-> CLOSED [system: a replacement's cover starts,
+#     or the agreement ends]. Its guarantee field: PENDING -met-> MET, PENDING -missed-> MISSED
+#     [system, timer `assignment.placement-replacement-due:<gapId>`, or at close after the
+#     deadline], PENDING -not-applicable-> NOT_APPLICABLE [system]; each set once.
+# - CUSTOMER VIEW (`getMyPlacementCover`): who works for the household now and who is next (first
+#   name and photo only, as fulfilment's visit view), the cover dates, and open and past gaps with
+#   their guarantee. Never the provider's ID, contact details, pay or the end reason; never a
+#   candidate who was not placed. The payer and (Q16) the recipient see it.
+# - LOCKS (scheduling.yaml LOCK ORDER): creating, ending or cancelling a placement assignment takes
+#   P0 (its own timers first), then scheduling's P4 and P5 through
+#   `PlacementAgreements.lockForCoverChange` before any assignment lock, then P6 (this record, then
+#   its gaps), P7, P8, P9 (through the occurrence entry points), P15. The cover-start and
+#   cover-end timers take P4 and P5 with NOWAIT and retry; the replacement-due timer takes only P0,
+#   P6 and P15.
+# - Problems: as the rest of this file (AssignmentConflict, AssignmentInvalidInput), with the 422
+#   codes `provider_not_assignable` (one error more per blocker), `cover_overlaps`, `in_past`,
+#   `not_a_placement`, `agreement_not_open` and `ends_before_start`. Permissions
+#   `assignment.view-assignments` and `assignment.manage-assignments` (existing); the customer's
+#   path answers the agreement's payer (and recipient, Q16), 404 for anyone else.
 openapi: 3.1.1
 info:
   title: home-service assignment module
@@ -3168,6 +3260,307 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/AutomaticRunConflict'
+  /api/v1/admin/placement-staffing/{agreementId}:
+    parameters:
+      - $ref: '#/components/parameters/PlacementStaffingAgreementId'
+    get:
+      operationId: getAdminPlacementStaffing
+      x-implementation: planned
+      tags: [assignment]
+      summary: Get a placement's staffing, cover and gaps (staff)
+      description: >-
+        The placement staffing record of a placement agreement (file section PLACEMENT STAFFING,
+        COVER AND REPLACEMENT): every placement assignment, newest first, the cover gaps with their
+        guarantee, whether the customer asked for a replacement, and the record's `lockVersion`.
+        404 for an agreement that is not a placement. No pay: a provider earns per attended shift
+        (Q10), shown on the shift's own assignment. Staff, in the market named by `X-Market` (400
+        without the header): `assignment.view-assignments`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The placement's staffing.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementStaffing'
+              examples:
+                gapOpen:
+                  $ref: '#/components/examples/AdminPlacementStaffingGapOpen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/placement-staffing/{agreementId}/assignments:
+    parameters:
+      - $ref: '#/components/parameters/PlacementStaffingAgreementId'
+    post:
+      operationId: createAdminPlacementAssignment
+      x-implementation: planned
+      tags: [assignment]
+      summary: Assign a (replacement) provider to a placement (staff)
+      description: >-
+        Records a placement assignment, SCHEDULED, whose cover starts at `coverStartsAt` (its
+        cover-start timer is scheduled). The provider agreed outside the app (`response`, as
+        RECORD_ACCEPTANCE on main). Refused with 422: `provider_not_assignable` with one error per
+        blocker (every blocker of the placement's shifts from `coverStartsAt`, support's clearance
+        for this household included; fail closed), `cover_overlaps` (another assignment's cover
+        overlaps), `in_past`, `agreement_not_open` (the agreement is not TRIAL, ACTIVE or
+        NOTICE_PERIOD), `override_reason_required`. 409 `provider-hold-conflict` when the provider's
+        time is committed elsewhere. A flagged provider needs `override` (maker-checker for the
+        enhanced tier, as on main). `lockVersion` is the staffing record's. Idempotent with the
+        `Idempotency-Key` header. Recorded in the AuditLog
+        (`assignment.placement-assignment.created`). Staff, in the market named by `X-Market` (400
+        without the header): `assignment.manage-assignments` and `assignment.view-assignments`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPlacementAssignmentInput'
+            examples:
+              replacement:
+                $ref: '#/components/examples/AdminPlacementAssignmentInputExample'
+      responses:
+        '201':
+          description: The staffing record with the new assignment.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementStaffing'
+              examples:
+                replacementScheduled:
+                  $ref: '#/components/examples/AdminPlacementStaffingReplacementScheduled'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AssignmentConflict'
+        '422':
+          $ref: '#/components/responses/AssignmentInvalidInput'
+  /api/v1/admin/placement-assignments/{assignmentId}/ending:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentId'
+    post:
+      operationId: endAdminPlacementAssignment
+      x-implementation: planned
+      tags: [assignment]
+      summary: End a provider's cover of a placement (staff)
+      description: >-
+        Sets the end of an ACTIVE placement assignment's cover, now or later, with a reason code
+        (the provider resigned, is unavailable, was removed, or a safety reason). At `coverEndsAt`
+        it becomes ENDED, the derived assignments of later shifts are released, and a cover gap
+        opens unless a replacement's cover starts at that instant (file section PLACEMENT STAFFING,
+        COVER AND REPLACEMENT). Sent again for an assignment whose end is in the future, it moves the
+        end (not before now). 409 `assignment-state-conflict` for an assignment that is not ACTIVE.
+        Refused with 422 `in_past` and `ends_before_start`. `lockVersion` is the staffing record's.
+        A `note` is kept as an erasable staff note. Recorded in the AuditLog
+        (`assignment.placement-assignment.ended`, with the reason code). Staff, in the market named
+        by `X-Market` (400 without the header): `assignment.manage-assignments` and
+        `assignment.view-assignments`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPlacementAssignmentEndInput'
+            examples:
+              resigned:
+                $ref: '#/components/examples/AdminPlacementAssignmentEndInputExample'
+      responses:
+        '200':
+          description: The staffing record after the change.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementStaffing'
+              examples:
+                gapOpen:
+                  $ref: '#/components/examples/AdminPlacementStaffingGapOpen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AssignmentConflict'
+        '422':
+          $ref: '#/components/responses/AssignmentInvalidInput'
+  /api/v1/admin/placement-assignments/{assignmentId}/cancellation:
+    parameters:
+      - $ref: '#/components/parameters/AssignmentId'
+    post:
+      operationId: cancelAdminPlacementAssignment
+      x-implementation: planned
+      tags: [assignment]
+      summary: Cancel a placement assignment that has not started (staff)
+      description: >-
+        SCHEDULED -cancel-> CANCELLED with a reason code, before its cover starts (its cover-start
+        timer is cancelled first, P0). A gap it was to close stays OPEN, its guarantee unchanged. 409
+        `assignment-state-conflict` once the cover started (end it instead). `lockVersion` is the
+        staffing record's. Staff, in the market named by `X-Market` (400 without the header):
+        `assignment.manage-assignments` and `assignment.view-assignments`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPlacementAssignmentCancellationInput'
+            examples:
+              withdrew:
+                $ref: '#/components/examples/AdminPlacementAssignmentCancellationInputExample'
+      responses:
+        '200':
+          description: The staffing record after the change.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementStaffing'
+              examples:
+                gapOpen:
+                  $ref: '#/components/examples/AdminPlacementStaffingGapOpen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AssignmentConflict'
+  /api/v1/admin/placement-cover-gaps:
+    get:
+      operationId: listAdminPlacementCoverGaps
+      x-implementation: planned
+      tags: [assignment]
+      summary: List placement cover gaps (staff)
+      description: >-
+        Cover gaps of the market's placements, OPEN by default, soonest `replacementDueBy` first
+        (operations' replacement queue, Design §8.3). Filter by status and guarantee. Staff, in the
+        market named by `X-Market` (400 without the header): `assignment.view-assignments`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/CoverGapStatusFilter'
+        - $ref: '#/components/parameters/CoverGapGuaranteeFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of cover gaps.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementCoverGapPage'
+              examples:
+                open:
+                  $ref: '#/components/examples/AdminPlacementCoverGapPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/agreements/{agreementId}/placement-cover:
+    parameters:
+      - $ref: '#/components/parameters/PlacementStaffingAgreementId'
+    get:
+      operationId: getMyPlacementCover
+      x-implementation: planned
+      tags: [assignment]
+      summary: See who works for the household and any gap in cover
+      description: >-
+        The customer's view of a placement's cover (file section PLACEMENT STAFFING, COVER AND
+        REPLACEMENT, CUSTOMER VIEW): the current and the next provider (first name and photo
+        only), cover dates, and open and past gaps with their guarantee. Never the provider's ID,
+        contact details, pay or why a provider left. 404 for an agreement that is not a placement
+        and for anyone but its payer (and recipient, Q16). Customers only (403 for staff and
+        provider tokens). Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The placement's cover.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacementCover'
+              examples:
+                replacementComing:
+                  $ref: '#/components/examples/CustomerPlacementCoverReplacementComing'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
 components:
   parameters:
     AssignmentId:
@@ -3274,6 +3667,28 @@ components:
       schema:
         type: string
         format: uuid
+    PlacementStaffingAgreementId:
+      name: agreementId
+      in: path
+      required: true
+      description: The placement agreement's ID.
+      schema:
+        type: string
+        format: uuid
+    CoverGapStatusFilter:
+      name: status
+      in: query
+      required: false
+      description: Only gaps with this status. Absent, OPEN.
+      schema:
+        $ref: '#/components/schemas/PlacementCoverGapStatus'
+    CoverGapGuaranteeFilter:
+      name: guarantee
+      in: query
+      required: false
+      description: Only gaps whose guarantee is this.
+      schema:
+        $ref: '#/components/schemas/PlacementReplacementGuarantee'
   schemas:
     AssignmentStatus:
       type: string
@@ -5880,6 +6295,321 @@ components:
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
+    # --- Placement staffing, cover and replacement (P1.P0-C) ---
+    PlacementAssignmentStatus:
+      type: string
+      description: >-
+        SCHEDULED (cover not started), ACTIVE (covering), ENDED, CANCELLED (never started). File
+        section PLACEMENT STAFFING, COVER AND REPLACEMENT, STATUS DOMAINS.
+      enum: [SCHEDULED, ACTIVE, ENDED, CANCELLED]
+    PlacementAssignmentOrigin:
+      type: string
+      description: >-
+        HOLD_CONVERSION: the offer's provider, at the first payment. STAFF: created by staff (a
+        replacement, or after a failed conversion).
+      enum: [HOLD_CONVERSION, STAFF]
+    PlacementAssignmentEndReason:
+      type: string
+      description: >-
+        Why a placement assignment's cover ends. PROVIDER_RESIGNED, PROVIDER_UNAVAILABLE (for
+        example long illness, without detail), REMOVED_BY_OPERATIONS, SAFETY_CONCERN (no detail
+        here; support's records hold it), CUSTOMER_ASKED_TO_STOP, CUSTOMER_REPLACEMENT (the
+        customer's replacement request, set by the system when the replacement starts),
+        AGREEMENT_ENDED (system), PROVIDER_NOT_ELIGIBLE (system, as on main).
+      enum:
+        - PROVIDER_RESIGNED
+        - PROVIDER_UNAVAILABLE
+        - REMOVED_BY_OPERATIONS
+        - SAFETY_CONCERN
+        - CUSTOMER_ASKED_TO_STOP
+        - CUSTOMER_REPLACEMENT
+        - AGREEMENT_ENDED
+        - PROVIDER_NOT_ELIGIBLE
+    PlacementAssignmentStaffEndReason:
+      type: string
+      description: The end reasons staff may give.
+      enum: [PROVIDER_RESIGNED, PROVIDER_UNAVAILABLE, REMOVED_BY_OPERATIONS, SAFETY_CONCERN, CUSTOMER_ASKED_TO_STOP]
+    PlacementAssignmentCancellationReason:
+      type: string
+      enum: [PROVIDER_WITHDREW, PROVIDER_NO_LONGER_ASSIGNABLE, STAFF_DECISION, AGREEMENT_ENDED]
+    PlacementCoverGapStatus:
+      type: string
+      enum: [OPEN, CLOSED]
+    PlacementReplacementGuarantee:
+      type: string
+      description: >-
+        PENDING until the gap closes or `replacementDueBy` passes; MET (a replacement's cover
+        started by `replacementDueBy`), MISSED, NOT_APPLICABLE (the agreement ended first). Q3.
+      enum: [PENDING, MET, MISSED, NOT_APPLICABLE]
+    PlacementCoverGapCause:
+      type: string
+      description: >-
+        What opened the gap: an assignment's end (its reason) or HOLD_CONVERSION_FAILED (the
+        offer's provider could not be assigned at the first payment).
+      enum:
+        - PROVIDER_RESIGNED
+        - PROVIDER_UNAVAILABLE
+        - REMOVED_BY_OPERATIONS
+        - SAFETY_CONCERN
+        - CUSTOMER_ASKED_TO_STOP
+        - PROVIDER_NOT_ELIGIBLE
+        - HOLD_CONVERSION_FAILED
+    AdminPlacementAssignment:
+      type: object
+      required: [id, providerId, providerFirstName, status, origin, coverStartsAt, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        providerFirstName:
+          $ref: './provider.yaml#/components/schemas/FirstName'
+        status:
+          $ref: '#/components/schemas/PlacementAssignmentStatus'
+        origin:
+          $ref: '#/components/schemas/PlacementAssignmentOrigin'
+        coverStartsAt:
+          type: string
+          format: date-time
+        coverEndsAt:
+          type: string
+          format: date-time
+          description: Set once the end is known (a staff end or the agreement's end).
+        endReason:
+          $ref: '#/components/schemas/PlacementAssignmentEndReason'
+        cancellationReason:
+          $ref: '#/components/schemas/PlacementAssignmentCancellationReason'
+        response:
+          $ref: '#/components/schemas/AdminRecordedAcceptance'
+        override:
+          $ref: '#/components/schemas/AdminAssignmentOverride'
+        closesGapId:
+          type: string
+          format: uuid
+          description: The gap this assignment's cover start closes.
+        createdBy:
+          type: string
+          format: uuid
+          description: The staff member's ID; absent for HOLD_CONVERSION.
+        createdAt:
+          type: string
+          format: date-time
+        note:
+          $ref: '#/components/schemas/AssignmentStaffNote'
+    AdminPlacementCoverGap:
+      type: object
+      required: [id, agreementId, agreementReference, status, cause, openedAt, replacementDueBy, guarantee]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/PlacementCoverGapStatus'
+        cause:
+          $ref: '#/components/schemas/PlacementCoverGapCause'
+        endedAssignmentId:
+          type: string
+          format: uuid
+          description: The assignment whose end opened the gap; absent for HOLD_CONVERSION_FAILED.
+        openedAt:
+          type: string
+          format: date-time
+        replacementDueBy:
+          type: string
+          format: date-time
+          description: '`openedAt` plus the REPLACEMENT policy''s `replacementWithin` (ILLUSTRATIVE, Q3).'
+        guarantee:
+          $ref: '#/components/schemas/PlacementReplacementGuarantee'
+        closedAt:
+          type: string
+          format: date-time
+        closedByAssignmentId:
+          type: string
+          format: uuid
+        replacementScheduledAt:
+          type: string
+          format: date-time
+          description: The cover start of a SCHEDULED replacement that will close the gap.
+    AdminPlacementReplacementRequested:
+      type: object
+      description: The customer's replacement request, from scheduling (Q14).
+      required: [changeRequestId, requestedAt]
+      additionalProperties: false
+      properties:
+        changeRequestId:
+          type: string
+          format: uuid
+        requestedAt:
+          type: string
+          format: date-time
+    AdminPlacementStaffing:
+      type: object
+      description: >-
+        A placement agreement's staffing record (file section PLACEMENT STAFFING, COVER AND
+        REPLACEMENT).
+      required: [agreementId, agreementReference, agreementStatus, assignments, coverGaps, lockVersion]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        agreementStatus:
+          $ref: './booking.yaml#/components/schemas/AgreementStatus'
+        holdConversion:
+          $ref: '#/components/schemas/AdminHoldConversion'
+        assignments:
+          type: array
+          maxItems: 100
+          description: Newest first.
+          items:
+            $ref: '#/components/schemas/AdminPlacementAssignment'
+        coverGaps:
+          type: array
+          maxItems: 100
+          description: Newest first.
+          items:
+            $ref: '#/components/schemas/AdminPlacementCoverGap'
+        replacementRequested:
+          $ref: '#/components/schemas/AdminPlacementReplacementRequested'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminPlacementCoverGapPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPlacementCoverGap'
+        nextCursor:
+          type: string
+    AdminPlacementAssignmentInput:
+      type: object
+      description: >-
+        A placement assignment; the provider already agreed outside the app (`response`).
+        `lockVersion` is the staffing record's.
+      required: [lockVersion, providerId, coverStartsAt, response]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        providerId:
+          type: string
+          format: uuid
+        coverStartsAt:
+          type: string
+          format: date-time
+          description: Not in the past; usually the start of a shift.
+        response:
+          $ref: '#/components/schemas/AdminRecordedAcceptance'
+        override:
+          $ref: '#/components/schemas/AdminOverrideInput'
+        note:
+          $ref: '#/components/schemas/AssignmentStaffNote'
+    AdminPlacementAssignmentEndInput:
+      type: object
+      description: '`coverEndsAt` absent: now.'
+      required: [lockVersion, reasonCode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reasonCode:
+          $ref: '#/components/schemas/PlacementAssignmentStaffEndReason'
+        coverEndsAt:
+          type: string
+          format: date-time
+        note:
+          $ref: '#/components/schemas/AssignmentStaffNote'
+    AdminPlacementAssignmentCancellationInput:
+      type: object
+      required: [lockVersion, reasonCode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reasonCode:
+          type: string
+          enum: [PROVIDER_WITHDREW, PROVIDER_NO_LONGER_ASSIGNABLE, STAFF_DECISION]
+        note:
+          $ref: '#/components/schemas/AssignmentStaffNote'
+    PlacementCoverProvider:
+      type: object
+      description: What the household sees of a placed provider. Never the ID or contact details.
+      required: [firstName]
+      additionalProperties: false
+      properties:
+        firstName:
+          $ref: './provider.yaml#/components/schemas/FirstName'
+        photoUrl:
+          type: string
+          format: uri
+          description: A short-lived signed URL; absent when there is no photo. Do not store it.
+    CustomerPlacementCoverPeriod:
+      type: object
+      required: [provider, coverStartsAt]
+      additionalProperties: false
+      properties:
+        provider:
+          $ref: '#/components/schemas/PlacementCoverProvider'
+        coverStartsAt:
+          type: string
+          format: date-time
+        coverEndsAt:
+          type: string
+          format: date-time
+    CustomerPlacementCoverGap:
+      type: object
+      description: A gap in cover as the household sees it, without its cause.
+      required: [id, status, openedAt, replacementDueBy, guarantee]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PlacementCoverGapStatus'
+        openedAt:
+          type: string
+          format: date-time
+        replacementDueBy:
+          type: string
+          format: date-time
+        guarantee:
+          $ref: '#/components/schemas/PlacementReplacementGuarantee'
+        closedAt:
+          type: string
+          format: date-time
+    CustomerPlacementCover:
+      type: object
+      required: [agreementId, coverGaps]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        current:
+          $ref: '#/components/schemas/CustomerPlacementCoverPeriod'
+        next:
+          $ref: '#/components/schemas/CustomerPlacementCoverPeriod'
+        coverGaps:
+          type: array
+          maxItems: 100
+          description: Newest first.
+          items:
+            $ref: '#/components/schemas/CustomerPlacementCoverGap'
   responses:
     AssignmentConflict:
       description: >-
@@ -8181,3 +8911,119 @@ components:
             reasonCode: SPECIFIC_PROVIDER_NEEDED
         withheld: [CANDIDATE_DETAILS]
         lockVersion: 4
+    # --- Placement staffing, cover and replacement (P1.P0-C) ---
+    AdminPlacementStaffingGapOpen:
+      summary: The provider resigned; a gap is open and the guarantee runs
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        agreementReference: PM-7Q2W-4E6R
+        agreementStatus: ACTIVE
+        lockVersion: 6
+        assignments:
+          - id: 01950c00-0000-7000-8000-00000000e101
+            providerId: 01950c00-0000-7000-8000-00000000d001
+            providerFirstName: Example
+            status: ENDED
+            origin: HOLD_CONVERSION
+            coverStartsAt: '2027-02-01T08:00:00Z'
+            coverEndsAt: '2027-03-10T00:00:00Z'
+            endReason: PROVIDER_RESIGNED
+            createdAt: '2027-01-25T10:00:00Z'
+        coverGaps:
+          - id: 01950c00-0000-7000-8000-00000000e201
+            agreementId: 01950c00-0000-7000-8000-00000000a101
+            agreementReference: PM-7Q2W-4E6R
+            status: OPEN
+            cause: PROVIDER_RESIGNED
+            endedAssignmentId: 01950c00-0000-7000-8000-00000000e101
+            openedAt: '2027-03-10T00:00:00Z'
+            replacementDueBy: '2027-03-17T00:00:00Z'
+            guarantee: PENDING
+    AdminPlacementStaffingReplacementScheduled:
+      summary: A replacement is assigned and will close the gap
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        agreementReference: PM-7Q2W-4E6R
+        agreementStatus: ACTIVE
+        lockVersion: 7
+        assignments:
+          - id: 01950c00-0000-7000-8000-00000000e102
+            providerId: 01950c00-0000-7000-8000-00000000d004
+            providerFirstName: Sample
+            status: SCHEDULED
+            origin: STAFF
+            coverStartsAt: '2027-03-15T08:00:00Z'
+            response:
+              channel: PHONE
+              respondedAt: '2027-03-11T09:00:00Z'
+            closesGapId: 01950c00-0000-7000-8000-00000000e201
+            createdBy: 01950c00-0000-7000-8000-00000000f001
+            createdAt: '2027-03-11T09:15:00Z'
+          - id: 01950c00-0000-7000-8000-00000000e101
+            providerId: 01950c00-0000-7000-8000-00000000d001
+            providerFirstName: Example
+            status: ENDED
+            origin: HOLD_CONVERSION
+            coverStartsAt: '2027-02-01T08:00:00Z'
+            coverEndsAt: '2027-03-10T00:00:00Z'
+            endReason: PROVIDER_RESIGNED
+            createdAt: '2027-01-25T10:00:00Z'
+        coverGaps:
+          - id: 01950c00-0000-7000-8000-00000000e201
+            agreementId: 01950c00-0000-7000-8000-00000000a101
+            agreementReference: PM-7Q2W-4E6R
+            status: OPEN
+            cause: PROVIDER_RESIGNED
+            endedAssignmentId: 01950c00-0000-7000-8000-00000000e101
+            openedAt: '2027-03-10T00:00:00Z'
+            replacementDueBy: '2027-03-17T00:00:00Z'
+            guarantee: PENDING
+            replacementScheduledAt: '2027-03-15T08:00:00Z'
+    AdminPlacementAssignmentInputExample:
+      summary: A replacement who agreed by phone
+      value:
+        lockVersion: 6
+        providerId: 01950c00-0000-7000-8000-00000000d004
+        coverStartsAt: '2027-03-15T08:00:00Z'
+        response:
+          channel: PHONE
+          respondedAt: '2027-03-11T09:00:00Z'
+    AdminPlacementAssignmentEndInputExample:
+      summary: The provider resigned; their last day is 9 March
+      value:
+        lockVersion: 5
+        reasonCode: PROVIDER_RESIGNED
+        coverEndsAt: '2027-03-10T00:00:00Z'
+    AdminPlacementAssignmentCancellationInputExample:
+      summary: The replacement withdrew before starting
+      value:
+        lockVersion: 7
+        reasonCode: PROVIDER_WITHDREW
+    AdminPlacementCoverGapPageExample:
+      summary: One open gap
+      value:
+        items:
+          - id: 01950c00-0000-7000-8000-00000000e201
+            agreementId: 01950c00-0000-7000-8000-00000000a101
+            agreementReference: PM-7Q2W-4E6R
+            status: OPEN
+            cause: PROVIDER_RESIGNED
+            endedAssignmentId: 01950c00-0000-7000-8000-00000000e101
+            openedAt: '2027-03-10T00:00:00Z'
+            replacementDueBy: '2027-03-17T00:00:00Z'
+            guarantee: PENDING
+            replacementScheduledAt: '2027-03-15T08:00:00Z'
+    CustomerPlacementCoverReplacementComing:
+      summary: A gap is open; the replacement starts on 15 March
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        next:
+          provider:
+            firstName: Sample
+          coverStartsAt: '2027-03-15T08:00:00Z'
+        coverGaps:
+          - id: 01950c00-0000-7000-8000-00000000e201
+            status: OPEN
+            openedAt: '2027-03-10T00:00:00Z'
+            replacementDueBy: '2027-03-17T00:00:00Z'
+            guarantee: PENDING
