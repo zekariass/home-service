@@ -1,6 +1,7 @@
 package com.homeservice.api.assignment;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -283,8 +284,10 @@ public class ProviderJobService {
 
 	/**
 	 * Withdraws from an accepted job ({@code withdrawFromMyJob}): only while the occurrence is
-	 * SCHEDULED or PROVIDER_CONFIRMED and before its start.
-	 * @throws AssignmentNotFoundException if it is not the provider's ACCEPTED assignment
+	 * SCHEDULED or PROVIDER_CONFIRMED and before its start. A retry with the key of a withdrawal that
+	 * succeeded answers as the first did, although the assignment is no longer ACCEPTED.
+	 * @throws AssignmentNotFoundException if it is not the provider's assignment, or, for a new key,
+	 * not their ACCEPTED one
 	 * @throws InvalidAssignmentInputException if {@code recordedAt} is in the future
 	 * @throws AssignmentStateConflictException when it is too late to withdraw in the app
 	 */
@@ -462,8 +465,13 @@ public class ProviderJobService {
 		return row;
 	}
 
+	/**
+	 * A device time later than the server's, beyond the market's {@code recordedAtMaxClockSkew}
+	 * (ILLUSTRATIVE), is refused; a phone whose clock is a little fast is not.
+	 */
 	private void requireNotInFuture(@Nullable Instant recordedAt) {
-		if (recordedAt != null && recordedAt.isAfter(this.clock.instant())) {
+		Duration skew = this.markets.current().settings().jobs().recordedAtMaxClockSkew();
+		if (recordedAt != null && recordedAt.isAfter(this.clock.instant().plus(skew))) {
 			throw new InvalidAssignmentInputException("The time is in the future.", "/recordedAt", "in_future");
 		}
 	}

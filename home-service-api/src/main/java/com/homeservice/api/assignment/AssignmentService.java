@@ -912,8 +912,10 @@ public class AssignmentService {
 	 * The provider withdraws from an accepted job ({@code withdrawFromMyJob}): RELEASED with reason
 	 * PROVIDER_WITHDREW, only while the occurrence is SCHEDULED or PROVIDER_CONFIRMED and before
 	 * {@code startsAt} (the table's {@code withdrawable} guard, decided under the occurrence's lock).
-	 * A pending replacement of it stays the slot's pending offer.
-	 * @throws AssignmentNotFoundException if it is not this provider's ACCEPTED assignment
+	 * A pending replacement of it stays the slot's pending offer. The transition is applied from the
+	 * status read under the row's lock, so one that changed after the unlocked read is refused.
+	 * @throws AssignmentNotFoundException if it is not this provider's ACCEPTED assignment, as read under
+	 * its lock
 	 * @throws AssignmentStateConflictException if it is too late to withdraw in the app
 	 */
 	void withdrawByProvider(UUID assignmentId, UUID providerId, UUID accountId, JobWithdrawalReasonCode reasonCode,
@@ -936,7 +938,7 @@ public class AssignmentService {
 			Actor provider = provider(accountId);
 			AssignmentLifecycle.Context context = new AssignmentLifecycle.Context(false, approvalSettled(row.override()),
 					false, true, withdrawable(occurrence, now));
-			apply(AssignmentStatus.ACCEPTED, AssignmentEvent.WITHDRAW, provider, context);
+			apply(AssignmentStatus.valueOf(row.status()), AssignmentEvent.WITHDRAW, provider, context);
 			boolean stillAssigned = this.assignments.forOccurrence(row.occurrenceId())
 				.stream()
 				.anyMatch(other -> !other.id().equals(row.id())

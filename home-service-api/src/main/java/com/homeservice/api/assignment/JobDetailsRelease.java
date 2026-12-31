@@ -2,6 +2,7 @@ package com.homeservice.api.assignment;
 
 import java.time.Instant;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -112,28 +113,40 @@ class JobDetailsRelease {
 	}
 
 	/**
-	 * The customer's notes with every run that looks like a phone number masked, digit by digit: at
-	 * least {@code minDigits} digits, with spaces, dots, dashes, slashes or brackets between them and
-	 * an optional leading plus (assignment.yaml MyJobDetails {@code customerNotes}; the provider never
-	 * gets the customer's contact details).
+	 * The customer's notes with what looks like contact details masked (assignment.yaml MyJobDetails
+	 * {@code customerNotes}; the provider never gets the customer's contact details): every email
+	 * address, letter by letter, and every run of at least {@code minDigits} digits, digit by digit.
+	 * A run is decimal digits of any script, with an optional leading plus and the separators people
+	 * write in phone numbers between them: spaces of any kind, dots, commas, underscores, slashes,
+	 * brackets and dashes of any kind. The rule is ILLUSTRATIVE ({@link AssignmentProperties.Jobs}).
 	 */
 	static @Nullable String maskPhoneNumbers(@Nullable String notes, int minDigits) {
 		if (notes == null) {
 			return null;
 		}
-		Matcher matcher = PHONE_LIKE.matcher(notes);
-		StringBuilder masked = new StringBuilder();
+		String withoutEmails = replaceEach(EMAIL, notes, email -> email.replaceAll("[^@.]", "*"));
+		return replaceEach(PHONE_LIKE, withoutEmails, run -> {
+			long digits = run.codePoints().filter(Character::isDigit).count();
+			return (digits >= minDigits) ? run.replaceAll("\\p{Nd}", "*") : run;
+		});
+	}
+
+	private static String replaceEach(Pattern pattern, String text, UnaryOperator<String> replacement) {
+		Matcher matcher = pattern.matcher(text);
+		StringBuilder replaced = new StringBuilder();
 		while (matcher.find()) {
-			String run = matcher.group();
-			long digits = run.chars().filter(Character::isDigit).count();
-			String replacement = (digits >= minDigits) ? run.replaceAll("\\d", "*") : run;
-			matcher.appendReplacement(masked, Matcher.quoteReplacement(replacement));
+			matcher.appendReplacement(replaced, Matcher.quoteReplacement(replacement.apply(matcher.group())));
 		}
-		matcher.appendTail(masked);
-		return masked.toString();
+		matcher.appendTail(replaced);
+		return replaced.toString();
 	}
 
 	/** A run of digits with the separators people write in phone numbers between them. */
-	private static final Pattern PHONE_LIKE = Pattern.compile("\\+?\\d(?:[\\s.\\-/()]*\\d)*");
+	private static final Pattern PHONE_LIKE = Pattern
+		.compile("\\+?\\p{Nd}(?:[\\p{Zs}\\s.,_/()\\p{Pd}]*\\p{Nd})*");
+
+	/** An email address: a local part, an at sign and a domain with at least one dot. */
+	private static final Pattern EMAIL = Pattern
+		.compile("[\\p{L}\\p{N}._%+\\-]+@[\\p{L}\\p{N}\\-]+(?:\\.[\\p{L}\\p{N}\\-]+)+");
 
 }

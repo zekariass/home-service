@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
@@ -68,6 +69,9 @@ class ProviderJobServiceIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	TransactionTemplate transactions;
 
 	StaffingTestData data;
 
@@ -243,11 +247,21 @@ class ProviderJobServiceIntegrationTest {
 	}
 
 	@Test
+	void aDeviceTimeAheadOfTheServerIsAcceptedWithinTheTolerance() {
+		AssignmentView offered = offer(this.provider);
+
+		accept(offered.id(), NOW.plus(Duration.ofMinutes(2)), "test-key-" + UuidV7.next());
+
+		assertThat(get(offered.id()).response().deviceRecordedAt()).isEqualTo(NOW.plus(Duration.ofMinutes(2)));
+	}
+
+	@Test
 	void aDeviceTimeInTheFutureIsRefused() {
 		AssignmentView offered = offer(this.provider);
 
 		assertThatExceptionOfType(InvalidAssignmentInputException.class)
-			.isThrownBy(() -> accept(offered.id(), NOW.plusSeconds(1), "test-key-" + UuidV7.next()))
+			.isThrownBy(() -> accept(offered.id(), NOW.plus(Duration.ofMinutes(2)).plusSeconds(1),
+					"test-key-" + UuidV7.next()))
 			.satisfies(ex -> assertThat(ex.errors()).extracting(InvalidAssignmentInputException.InputError::code)
 				.containsExactly("in_future"));
 	}
@@ -300,15 +314,40 @@ class ProviderJobServiceIntegrationTest {
 
 	@Test
 	void aSuspendedProviderGetsNoDetails() {
-		AssignmentView offered = offer(this.provider);
-		accept(offered.id(), null, "test-key-" + UuidV7.next());
+		UUID job = releasedJob();
 		this.jdbc.sql("UPDATE providers SET status = 'SUSPENDED' WHERE id = :id").param("id", this.provider).update();
-		this.clock.fixAt(STARTS.minus(Duration.ofHours(1)));
 
-		MyJobView job = inMarket(() -> this.jobs.job(this.account, offered.id()));
+		assertWithheld(job);
+	}
 
-		assertThat(job.detailsStatus()).isEqualTo(MyJobDetailsStatus.WITHHELD);
-		assertThat(job.details()).isNull();
+	@Test
+	void aProviderNoLongerEligibleForTheServiceGetsNoDetails() {
+		UUID job = releasedJob();
+		this.jdbc.sql("""
+				UPDATE provider_category_activations
+				SET active = false, deactivated_at = now(), deactivated_by_type = 'STAFF'
+				WHERE provider_id = :id""")
+			.param("id", this.provider)
+			.update();
+
+		assertWithheld(job);
+	}
+
+	@Test
+	void theDetailsOfAVisitOnATierThatNeedsAMeetAndGreetAreWithheld() {
+		UUID job = releasedJob();
+		// The agreement's snapshot never changes (scheduling's trigger); as the erasure job would, this
+		// test disables the trigger for its own update only, in one transaction.
+		this.transactions.executeWithoutResult(status -> {
+			this.jdbc.sql("ALTER TABLE agreements DISABLE TRIGGER agreements_keep_job_details").update();
+			this.jdbc.sql("UPDATE agreements SET risk_tier_code = 'enhanced-safeguarding' "
+					+ "WHERE id = (SELECT agreement_id FROM occurrences WHERE id = :id)")
+				.param("id", this.occurrence)
+				.update();
+			this.jdbc.sql("ALTER TABLE agreements ENABLE TRIGGER agreements_keep_job_details").update();
+		});
+
+		assertWithheld(job);
 	}
 
 	@Test
@@ -455,6 +494,27 @@ class ProviderJobServiceIntegrationTest {
 	}
 
 	@Test
+	void aReleasedAssignmentCannotBeReplaced() {
+		AssignmentView accepted = recordAccepted(this.provider);
+		AssignmentView released = inMarket(() -> this.assignments.release(accepted.id(),
+				new AssignmentEnding(accepted.lockVersion(), StaffEndReasonCode.STAFFING_CHANGED, null), this.staff));
+
+		assertThatExceptionOfType(AssignmentStateConflictException.class)
+			.isThrownBy(() -> replace(released, this.data.cleaner("Other", 300, NOW), AssignmentMode.OFFER, null));
+		assertThat(assignmentsOfOccurrence()).isEqualTo(1);
+	}
+
+	@Test
+	void aDeclinedAssignmentCannotBeReplaced() {
+		AssignmentView offered = offer(this.provider);
+		inMarket(() -> this.jobs.decline(this.account, offered.id(), null, null, "test-key-" + UuidV7.next(), PATH));
+
+		assertThatExceptionOfType(AssignmentStateConflictException.class).isThrownBy(
+				() -> replace(get(offered.id()), this.data.cleaner("Other", 300, NOW), AssignmentMode.OFFER, null));
+		assertThat(assignmentsOfOccurrence()).isEqualTo(1);
+	}
+
+	@Test
 	void onlyAnAcceptedAssignmentCanBeReplaced() {
 		AssignmentView offered = offer(this.provider);
 
@@ -463,6 +523,36 @@ class ProviderJobServiceIntegrationTest {
 	}
 
 	// ---- Helpers ----
+
+	/**
+	 * An accepted job of the provider on a visit whose job card has a fake first name and notes, with
+	 * the clock inside its release window and the details shown: what the withholding tests change.
+	 */
+	private UUID releasedJob() {
+		this.occurrence = this.data.occurrence(VISIT_DAY.plusDays(1), LocalTime.of(10, 0), Duration.ofHours(2), true,
+				"Example", "Ring the example bell");
+		AssignmentView offered = offer(this.provider);
+		accept(offered.id(), null, "test-key-" + UuidV7.next());
+		this.clock.fixAt(STARTS.plus(Duration.ofDays(1)).minus(Duration.ofHours(1)));
+		assertThat(inMarket(() -> this.jobs.job(this.account, offered.id())).detailsStatus())
+			.isEqualTo(MyJobDetailsStatus.RELEASED);
+		return offered.id();
+	}
+
+	private void assertWithheld(UUID assignmentId) {
+		MyJobView job = inMarket(() -> this.jobs.job(this.account, assignmentId));
+		assertThat(job.detailsStatus()).isEqualTo(MyJobDetailsStatus.WITHHELD);
+		assertThat(job.details()).isNull();
+		assertThat(inMarket(() -> this.jobs.jobs(this.account, null, null))).singleElement()
+			.satisfies(listed -> assertThat(listed.details()).isNull());
+	}
+
+	private long assignmentsOfOccurrence() {
+		return this.jdbc.sql("SELECT count(*) FROM assignments WHERE occurrence_id = :id")
+			.param("id", this.occurrence)
+			.query(Long.class)
+			.single();
+	}
 
 	/** Links the provider record to a fresh fake account ID, as the provider's sign-in would. */
 	private UUID link(UUID providerId) {

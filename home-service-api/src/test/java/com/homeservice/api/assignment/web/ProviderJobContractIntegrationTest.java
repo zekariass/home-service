@@ -175,7 +175,7 @@ class ProviderJobContractIntegrationTest {
 		assertThat(withoutKey.status()).isEqualTo(400);
 		call(HttpMethod.POST, acceptance, OFFER + "/acceptance", body("extra", 1), token, 400, key());
 		Map<String, Object> future = call(HttpMethod.POST, acceptance, OFFER + "/acceptance",
-				body("recordedAt", NOW.plusSeconds(60).toString()), token, 422, key());
+				body("recordedAt", NOW.plus(Duration.ofMinutes(3)).toString()), token, 422, key());
 		assertThat(future.get("errors")).isEqualTo(List.of(body("pointer", "/recordedAt", "code", "in_future")));
 		call(HttpMethod.GET, JOBS + "?from=2033-05-03&to=2033-05-02", JOBS, null, token, 400, Map.of());
 

@@ -208,10 +208,15 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 	 * <p>
 	 * OPEN-QUESTION (P1.C0-C, Q8, Q13; https://github.com/zekariass/home-service/pull/50): when the
 	 * job details are released, how long the app may keep them, how late a withdrawal is escalated,
-	 * and what in a customer's notes counts as a phone number are privacy and fair-work rules the
-	 * design does not settle. Placeholder: the contract's ILLUSTRATIVE values, and a run of at least
-	 * {@code notesPhoneMinDigits} digits (with spaces, dots, dashes, brackets or a leading plus
-	 * between them) is masked.
+	 * what in a customer's notes counts as contact details, and how far a phone's clock may run ahead
+	 * of the server's are privacy and fair-work rules the design does not settle. Placeholder: the
+	 * contract's ILLUSTRATIVE values; in the notes, every email address is masked, and so is every run
+	 * of at least {@code notesPhoneMinDigits} digits (any script's decimal digits, with an optional
+	 * leading plus and, between them, spaces of any kind, dots, commas, underscores, slashes,
+	 * brackets or dashes of any kind, for example {@code 0911,234,567}, {@code 0911_234_567},
+	 * {@code 0911–234–567} or Arabic-Indic digits); a run of fewer digits, such as a room number, is
+	 * kept. A device time up to {@code recordedAtMaxClockSkew} ahead of the server is accepted
+	 * (ILLUSTRATIVE, as fulfilment's {@code gpsFixMaxClockSkew}).
 	 *
 	 * @param detailsReleaseBefore how long before the start the details are released
 	 * ({@code jobDetailsReleaseHoursBefore})
@@ -221,14 +226,17 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 	 * ({@code lateWithdrawalHoursBefore}; the escalation comes with P1.C1b-2c)
 	 * @param notesPhoneMinDigits the fewest digits of a run in the customer's notes that is masked as
 	 * a phone number
+	 * @param recordedAtMaxClockSkew how far a provider's device time ({@code recordedAt}) may be ahead
+	 * of the server's before it is refused as in the future
 	 */
 	record Jobs(Duration detailsReleaseBefore, Duration detailsRetainAfterVisit, Duration lateWithdrawalBefore,
-			int notesPhoneMinDigits) {
+			int notesPhoneMinDigits, Duration recordedAtMaxClockSkew) {
 
 		Jobs {
 			notNegative(detailsReleaseBefore, "details-release-before");
 			notNegative(detailsRetainAfterVisit, "details-retain-after-visit");
 			notNegative(lateWithdrawalBefore, "late-withdrawal-before");
+			notNegative(recordedAtMaxClockSkew, "recorded-at-max-clock-skew");
 			if (notesPhoneMinDigits < 1) {
 				throw new IllegalArgumentException(
 						"home-service.assignment.markets.*.jobs.notes-phone-min-digits is at least 1");
