@@ -48,9 +48,9 @@ tags:
   - name: assignment
     description: Assignment queue, team slots, candidate search, holds, assignments with overrides, job offers and provider responses, assignment settings and automatic runs (assignment module)
   - name: customer
-    description: The customer's profile, language and display preferences, saved addresses and data-protection requests (customer module)
+    description: The customer's profile, language and display preferences, saved addresses, data-protection requests and provider marks (customer module)
   - name: scheduling
-    description: The customer's agreements, the orders and plans they bought (scheduling and agreements module)
+    description: The customer's agreements, the orders and plans they bought, and their change requests (scheduling and agreements module)
   - name: communications
     description: Notification preferences and push-device registration (notifications and communications module)
   - name: training
@@ -440,10 +440,36 @@ paths:
     $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1data-requests'
   /api/v1/customer/data-requests/{dataRequestId}/cancellation:
     $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1data-requests~1%7BdataRequestId%7D~1cancellation'
+  /api/v1/customer/provider-marks:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1provider-marks'
+  /api/v1/customer/provider-marks/{markId}:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1provider-marks~1%7BmarkId%7D'
+  /api/v1/admin/customers/{customerId}/provider-marks:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1customers~1%7BcustomerId%7D~1provider-marks'
+  /api/v1/admin/customers/{customerId}/provider-marks/{markId}/removal:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1customers~1%7BcustomerId%7D~1provider-marks~1%7BmarkId%7D~1removal'
   /api/v1/agreements:
     $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements'
   /api/v1/agreements/{agreementId}:
     $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D'
+  /api/v1/agreements/{agreementId}/change-options:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1change-options'
+  /api/v1/agreements/{agreementId}/change-quotes:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1change-quotes'
+  /api/v1/change-quotes/{quoteId}/confirmation:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1change-quotes~1%7BquoteId%7D~1confirmation'
+  /api/v1/agreements/{agreementId}/change-requests:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1change-requests'
+  /api/v1/change-requests/{changeRequestId}:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1change-requests~1%7BchangeRequestId%7D'
+  /api/v1/admin/agreements/{agreementId}/change-requests:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1change-requests'
+  /api/v1/admin/change-requests/{changeRequestId}:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1change-requests~1%7BchangeRequestId%7D'
+  /api/v1/admin/agreements/{agreementId}/change-quotes:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1change-quotes'
+  /api/v1/admin/change-quotes/{quoteId}/confirmation:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1change-quotes~1%7BquoteId%7D~1confirmation'
   /api/v1/visits:
     $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits'
   /api/v1/invoices:

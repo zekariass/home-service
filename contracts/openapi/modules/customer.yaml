@@ -25,8 +25,12 @@
 # MODULE DEPENDENCIES (Spring Modulith's `ModularityTests` rejects any cycle). The customer module
 # calls only markets (the address schema, cities, sub-cities and coverage zones, to validate and
 # resolve a saved address), identity (the account and its phone number), administration
-# (StatusHistory, AuditLog) and shared. It never calls booking, scheduling, assignment, fulfilment,
-# billing or communications. Modules that need customer facts call the customer module's published
+# (StatusHistory, AuditLog) and shared. It never calls booking, fulfilment, billing or
+# communications. For the provider marks only (PROVIDER MARKS below, Plan P1.N0-C) it also calls
+# scheduling (whether an occurrence belongs to an agreement the customer is party to, and its
+# status), assignment (who was assigned to that occurrence, and the SPIs it publishes for marks) and
+# provider (the first name and photo shown on the customer's list); none of them calls customer, so
+# no cycle forms. Modules that need customer facts call the customer module's published
 # service (booking, communications) or listen to its events; assignment and scheduling never depend
 # on it (assignment.yaml, MODULE DEPENDENCIES: preferred and blocked providers reach assignment
 # through SPIs assignment publishes). Events carry IDs and the names of changed fields, never
@@ -133,8 +137,9 @@
 #   OPEN-QUESTION (P1.W0-C, Q9): how a signed-in customer switches market (Design §13.1, a diaspora
 #   customer) is identity's and is not settled. Placeholder: the profile shows the market; a switch
 #   is a sign-in in the other market.
-# - Household preferences and the preferred and blocked provider lists (Design §6.1 step 18, §6.4)
-#   are also the customer module's (Design §15.2), but P1.R1's, not this contract's.
+# - Household preferences (Design §6.1 step 18) are also the customer module's (Design §15.2), but
+#   P1.R1's, not this contract's. The preferred and "don't send again" provider marks (Design §6.4)
+#   are in PROVIDER MARKS below.
 #
 # DATA-PROTECTION REQUESTS (Design §13.1, §16 "consent records, data-subject requests, retention
 # schedules", §19 item 7). A customer can ask, from the app or the website, for a copy of their data
@@ -169,7 +174,64 @@
 #   At most one open (RECEIVED or IN_PROGRESS) request of each kind per customer: a second is 409
 #   `customer-state-conflict`.
 #
+# PROVIDER MARKS (Plan P1.N0-C; Design §4.1, §6.1 step 18, §6.4, §8.2, §12.3, §15.2). After a visit
+# the customer can mark a provider PREFERRED, or ask not to have them sent again (DO_NOT_SEND, "without
+# giving a reason", Design §6.4), in the app or website or by asking operations. P1.N1 implements
+# it, P1.N2 (website and customer app) builds against the mock server.
+# - MODULE: the customer module's (Design §15.2: "preferred and blocked providers"), not
+#   assignment's (which ranks and filters but keeps no customer wishes) and not scheduling's (a plan
+#   keeps no list of its own: a mark is about the household, across every agreement and service, and
+#   continuity on one plan is already assignment's ranking of the providers who served it). Assignment
+#   reads the marks through the SPIs it publishes (assignment.yaml MODULE DEPENDENCIES,
+#   `PreferredProviderSource` and `HouseholdBlockSource`), which the customer module implements, so
+#   assignment never depends on customer: PREFERRED feeds the CONTINUITY ranking component
+#   (`preferredByCustomer`), never as a guarantee; DO_NOT_SEND is the blocker HOUSEHOLD_BLOCK in both
+#   manual and automatic assignment (Design §8.2), which shares its code with upheld unsafe-household
+#   flags, so no searcher can tell a customer's wish from a safeguarding flag (assignment Q16). When a
+#   DO_NOT_SEND is added, the customer module tells assignment through a published assignment entry
+#   point, and assignment flags the provider's ACCEPTED assignments on the customer's upcoming visits
+#   for staff to replace (assignment Q16, Q7); the customer is told of the new provider as for any
+#   replacement.
+# - WHICH PROVIDER. The customer never sees a provider's ID. A mark names a visit (`occurrenceId`)
+#   of an agreement where the customer is payer or recipient, and the provider assigned to it: the
+#   visit's lead, or the one named by `providerKey`, an opaque key of the provider for this customer
+#   only (the same provider has a different key for every customer, so keys cannot be compared
+#   across customers). Fulfilment adds the key to the visit's providers (Follow-ups:
+#   fulfilment.yaml CustomerVisitProvider); until then a mark names the lead only, and a visit with
+#   more than one provider answers 422 `provider_ambiguous` without a key.
+#   OPEN-QUESTION (P1.N0-C, Q13): which visits qualify. Placeholder: PREFERRED after a COMPLETED
+#   visit with that provider ("after a good visit"); DO_NOT_SEND after any visit the provider was
+#   assigned to (ACCEPTED), an upcoming one included, so a customer can refuse a provider before they
+#   come. No business limit on how many marks a customer has (API limit `maxProviderMarks`); whether
+#   one is needed (a customer refusing every provider of a zone) is for the owner.
+# - ONE MARK PER PROVIDER: a provider is preferred, or not to be sent, or neither. Marking with the
+#   other kind changes the mark; marking again with the same kind returns it unchanged (natural
+#   idempotency on the customer and the provider, so no `Idempotency-Key`). Removing it makes the
+#   provider neither.
+#   OPEN-QUESTION (P1.N0-C, Q6): whether a mark is per service or global. Placeholder: global, for
+#   the customer across every service, agreement and address, because "don't send again" is about
+#   who enters the home. Also open: on a gift (Design §6.9), whose marks count. Placeholder: the
+#   marks of every customer party of the agreement, payer and recipient (today always one person,
+#   booking Q14).
+# - PRIVACY (Design §12.2). The provider is never told that they were marked, by whom or why: no
+#   notification, nothing in any provider operation, and a job released because of a DO_NOT_SEND
+#   shows no reason (as every release, assignment.yaml). The customer gives no reason; a safety
+#   concern goes to "report an issue" (support), not here.
+#   OPEN-QUESTION (P1.N0-C, Q5): whether a provider is ever told why they are no longer sent to a
+#   household (for example a fair-work review of repeated DO_NOT_SEND marks, Design §7.5).
+#   Placeholder: never, and only staff with `customer.view-provider-marks` see the marks of a
+#   customer. Events carry IDs only: `CustomerProviderMarkChanged` (markId, customerId, providerId,
+#   kind, or removed). A staff mark or removal carries a NOTE (why: what the customer said), kept
+#   as an erasable staff note of the mark, never in the AuditLog, which records the action
+#   (`customer.provider-mark.created-on-behalf`, `customer.provider-mark.removed-on-behalf`) with
+#   the mark ID and kind and only that a note was given (booking's pattern, booking Q-A1b-4).
+# - Staff (Design §6.4: "ask operations"), in the market named by `X-Market` (400 without it):
+#     customer.view-provider-marks     a customer's marks
+#     customer.manage-provider-marks   mark and remove on the customer's behalf (with view-provider-marks)
+#   Which roles hold them is open, as for the other customer permissions (P1.W0-C, Q11; P1.N0-C, Q12).
+#
 # Configuration (ILLUSTRATIVE values, market configuration or API limits):
+#   maxProviderMarks           100    per customer (API limit; 422 `too_many_marks` beyond it; Q13)
 #   maxSavedAddresses          20     per customer (API limit; 422 `too_many_addresses` beyond it)
 #   addressWritesPerHour       30     address creates and deletes per customer (API limit; 429)
 #   dataRequestCreatesPerDay   3      per customer (API limit; 429)
@@ -655,8 +717,314 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/CustomerConflict'
+  /api/v1/customer/provider-marks:
+    get:
+      operationId: listMyProviderMarks
+      x-implementation: planned
+      tags: [customer]
+      summary: List the providers the customer marked preferred or not to be sent again
+      description: >-
+        The customer's provider marks (file header, PROVIDER MARKS), newest first, the ones staff
+        recorded for them included: the provider's first name and photo as on a visit, and the
+        customer-scoped `providerKey`, never the provider's ID. Customers only. Sent with
+        `Cache-Control: no-store` (signed photo URLs).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The customer's marks.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerProviderMarkList'
+              examples:
+                twoMarks:
+                  $ref: '#/components/examples/CustomerProviderMarkListExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createMyProviderMark
+      x-implementation: planned
+      tags: [customer]
+      summary: Mark a provider of a visit preferred, or ask not to have them sent again
+      description: >-
+        Marks the provider of `occurrenceId` (the visit's lead, or the one `providerKey` names) as
+        PREFERRED or DO_NOT_SEND, for every future visit of the customer (Q6 placeholder: global).
+        PREFERRED is favoured in assignment when the provider is available, never guaranteed;
+        DO_NOT_SEND keeps them from every assignment to the customer, manual or automatic, and gets
+        their upcoming visits with the customer re-staffed (file header). The provider is never told
+        (Q5). No reason is asked. One mark per provider: the same kind again answers 200 with the
+        mark unchanged, the other kind changes it (200); a new mark answers 201. 422 with one code per
+        problem: `unknown_occurrence` (not a visit of an agreement where the customer is payer or
+        recipient, whether or not it exists), `provider_not_on_visit` (the key names no provider
+        assigned to it), `provider_ambiguous` (a visit with several providers and no key),
+        `visit_not_completed` (PREFERRED before the visit is COMPLETED, Q13), `too_many_marks`.
+        Customers only. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerProviderMarkInput'
+            examples:
+              preferred:
+                $ref: '#/components/examples/CustomerProviderMarkInputPreferred'
+              doNotSend:
+                $ref: '#/components/examples/CustomerProviderMarkInputDoNotSend'
+      responses:
+        '201':
+          description: The new mark.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerProviderMark'
+              examples:
+                preferred:
+                  $ref: '#/components/examples/CustomerProviderMarkPreferred'
+        '200':
+          description: The provider was already marked; the mark, with the kind now asked for.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerProviderMark'
+              examples:
+                changedToDoNotSend:
+                  $ref: '#/components/examples/CustomerProviderMarkDoNotSend'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/customer/provider-marks/{markId}:
+    parameters:
+      - $ref: '#/components/parameters/ProviderMarkId'
+    delete:
+      operationId: deleteMyProviderMark
+      x-implementation: planned
+      tags: [customer]
+      summary: Remove a provider mark
+      description: >-
+        The provider is neither preferred nor refused any more, from now on (an assignment already
+        made is not changed back). A mark staff recorded for the customer can be removed too. A mark
+        that is not the customer's, or no longer exists, is answered with 404. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '204':
+          description: Removed.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/customers/{customerId}/provider-marks:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+    get:
+      operationId: listAdminCustomerProviderMarks
+      x-implementation: planned
+      tags: [customer]
+      summary: List a customer's provider marks (staff)
+      description: >-
+        The customer's marks with the provider's ID and reference, who made each and whether a staff
+        note was given (never its text). Staff: `customer.view-provider-marks` in the market named
+        by `X-Market` (400 without the header). A customer of another market is answered with 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The customer's marks.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProviderMarkList'
+              examples:
+                oneMark:
+                  $ref: '#/components/examples/AdminProviderMarkListExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    post:
+      operationId: createAdminCustomerProviderMark
+      x-implementation: planned
+      tags: [customer]
+      summary: Record a provider mark the customer asked for by phone (staff)
+      description: >-
+        As `createMyProviderMark`, for a customer who asked operations (Design §6.4), naming the
+        provider by ID, with the same qualifying rules (422 `provider_not_served_customer` when the
+        provider was never assigned to one of the customer's visits, `visit_not_completed` for
+        PREFERRED without a completed visit, Q13) and the same answers (201, or 200 for a provider
+        already marked). The `note` is kept as an erasable staff note of the mark, never in the
+        AuditLog, which records `customer.provider-mark.created-on-behalf`. A note that is only
+        spaces or has a NUL character (U+0000) is 422 `invalid` at `/note`. Staff:
+        `customer.manage-provider-marks` and `customer.view-provider-marks` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminProviderMarkInput'
+            example:
+              kind: DO_NOT_SEND
+              providerId: 0195c0de-0000-7000-8000-000000000801
+              note: The customer called and asked not to have this provider again.
+      responses:
+        '201':
+          description: The new mark.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProviderMark'
+              examples:
+                doNotSend:
+                  $ref: '#/components/examples/AdminProviderMarkDoNotSend'
+        '200':
+          description: The provider was already marked; the mark, with the kind now asked for.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProviderMark'
+              examples:
+                doNotSend:
+                  $ref: '#/components/examples/AdminProviderMarkDoNotSend'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CustomerConflict'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
+  /api/v1/admin/customers/{customerId}/provider-marks/{markId}/removal:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/ProviderMarkId'
+    post:
+      operationId: removeAdminCustomerProviderMark
+      x-implementation: planned
+      tags: [customer]
+      summary: Remove a provider mark at the customer's wish (staff)
+      description: >-
+        As `deleteMyProviderMark`, with a `note` of why, kept as an erasable staff note, and the
+        AuditLog entry `customer.provider-mark.removed-on-behalf`. A POST, so the note is never in a
+        query string. A mark already removed, or of another customer, is answered with 404. Staff:
+        `customer.manage-provider-marks` and `customer.view-provider-marks` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminProviderMarkRemovalInput'
+            example:
+              note: The customer called and would like this provider again.
+      responses:
+        '204':
+          description: Removed.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/CustomerInvalidInput'
 components:
   parameters:
+    ProviderMarkId:
+      name: markId
+      in: path
+      required: true
+      description: The provider mark's ID.
+      schema:
+        type: string
+        format: uuid
+    CustomerId:
+      name: customerId
+      in: path
+      required: true
+      description: The customer's ID, which is their identity account ID (file header).
+      schema:
+        type: string
+        format: uuid
     AddressId:
       name: addressId
       in: path
@@ -939,6 +1307,152 @@ components:
           maxItems: 100
           items:
             $ref: '#/components/schemas/DataRequest'
+    ProviderMarkKind:
+      type: string
+      description: >-
+        PREFERRED: favour this provider for the customer's visits when available, never guaranteed
+        (Design §6.4). DO_NOT_SEND: never assign this provider to the customer (assignment's
+        HOUSEHOLD_BLOCK).
+      enum: [PREFERRED, DO_NOT_SEND]
+    CustomerProviderKey:
+      type: string
+      description: >-
+        An opaque key of a provider for the signed-in customer only: stable for that customer,
+        different for every other customer, and never the provider's ID (file header, PROVIDER
+        MARKS). From the providers of a visit (Follow-ups: fulfilment's CustomerVisitProvider).
+      pattern: '^[A-Za-z0-9_-]{16,64}$'
+      example: pk_7Hc2Qm9TzXa4LwPe
+    ProviderMarkActorType:
+      type: string
+      description: Who made the mark. The customer sees only the type.
+      enum: [CUSTOMER, STAFF]
+    CustomerProviderMarkInput:
+      type: object
+      required: [kind, occurrenceId]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/ProviderMarkKind'
+        occurrenceId:
+          type: string
+          format: uuid
+          description: A visit of the customer's that the provider was assigned to.
+        providerKey:
+          $ref: '#/components/schemas/CustomerProviderKey'
+    CustomerProviderMark:
+      type: object
+      description: A provider mark as the customer sees it. Personal data of the provider (first name, photo).
+      required: [id, kind, providerKey, firstName, markedBy, markedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/ProviderMarkKind'
+        providerKey:
+          $ref: '#/components/schemas/CustomerProviderKey'
+        firstName:
+          $ref: './provider.yaml#/components/schemas/FirstName'
+        photoUrl:
+          type: string
+          format: uri
+          description: A short-lived signed URL of the profile photo; absent without a photo. Never log it.
+        markedBy:
+          $ref: '#/components/schemas/ProviderMarkActorType'
+        markedAt:
+          type: string
+          format: date-time
+          description: When the mark was made, or last changed to its kind.
+    CustomerProviderMarkList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerProviderMark'
+    AdminProviderMarkInput:
+      type: object
+      required: [kind, providerId, note]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/ProviderMarkKind'
+        providerId:
+          type: string
+          format: uuid
+        note:
+          $ref: '#/components/schemas/ProviderMarkNote'
+    AdminProviderMarkRemovalInput:
+      type: object
+      required: [note]
+      additionalProperties: false
+      properties:
+        note:
+          $ref: '#/components/schemas/ProviderMarkNote'
+    ProviderMarkNote:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >-
+        Why, for example what the customer said on the phone. Internal: never shown to the customer
+        or the provider. Kept as an erasable staff note of the mark, not in the AuditLog, which
+        records only that a note was given. No contact or health details, no ID numbers.
+    ProviderMarkMadeBy:
+      type: object
+      required: [actorType]
+      additionalProperties: false
+      properties:
+        actorType:
+          $ref: '#/components/schemas/ProviderMarkActorType'
+        actorId:
+          type: string
+          format: uuid
+          description: The staff user, for STAFF.
+        source:
+          type: string
+          maxLength: 64
+          description: The channel, for example `customer-app`, `website` or `admin`.
+    AdminProviderMark:
+      type: object
+      description: A provider mark as staff see it, with the provider's ID and reference.
+      required: [id, kind, providerId, providerReference, markedBy, markedAt, staffNoteRecorded]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/ProviderMarkKind'
+        providerId:
+          type: string
+          format: uuid
+        providerReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        fromOccurrenceId:
+          type: string
+          format: uuid
+          description: The visit the customer marked from. Absent for a staff mark.
+        markedBy:
+          $ref: '#/components/schemas/ProviderMarkMadeBy'
+        markedAt:
+          type: string
+          format: date-time
+        staffNoteRecorded:
+          type: boolean
+    AdminProviderMarkList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AdminProviderMark'
   responses:
     CustomerTooManyRequests:
       description: >-
@@ -1195,3 +1709,85 @@ components:
             createdAt: '2027-01-02T09:00:00Z'
             updatedAt: '2027-01-04T12:00:00Z'
             lockVersion: 2
+    CustomerProviderMarkInputPreferred:
+      summary: Mark the lead provider of a completed visit preferred
+      value:
+        kind: PREFERRED
+        occurrenceId: 0195c0de-0000-7000-8000-000000000301
+    CustomerProviderMarkInputDoNotSend:
+      summary: Ask not to have a helper of a visit sent again
+      value:
+        kind: DO_NOT_SEND
+        occurrenceId: 0195c0de-0000-7000-8000-000000000302
+        providerKey: pk_9Rv4Nd2KsWq7YbTe
+    CustomerProviderMarkPreferred:
+      summary: A preferred provider (fake name)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000701
+        kind: PREFERRED
+        providerKey: pk_7Hc2Qm9TzXa4LwPe
+        firstName: Example
+        markedBy: CUSTOMER
+        markedAt: '2027-01-11T10:00:00Z'
+    CustomerProviderMarkDoNotSend:
+      summary: A provider the customer asked not to have sent again (fake name)
+      value:
+        id: 0195c0de-0000-7000-8000-000000000702
+        kind: DO_NOT_SEND
+        providerKey: pk_9Rv4Nd2KsWq7YbTe
+        firstName: Sample
+        markedBy: CUSTOMER
+        markedAt: '2027-01-16T12:00:00Z'
+    CustomerProviderMarkListExample:
+      summary: One preferred provider and one not to be sent again (fake names)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-000000000702
+            kind: DO_NOT_SEND
+            providerKey: pk_9Rv4Nd2KsWq7YbTe
+            firstName: Sample
+            markedBy: STAFF
+            markedAt: '2027-01-16T12:00:00Z'
+          - id: 0195c0de-0000-7000-8000-000000000701
+            kind: PREFERRED
+            providerKey: pk_7Hc2Qm9TzXa4LwPe
+            firstName: Example
+            markedBy: CUSTOMER
+            markedAt: '2027-01-11T10:00:00Z'
+    AdminProviderMarkDoNotSend:
+      summary: A mark an operator recorded for a customer who called
+      value:
+        id: 0195c0de-0000-7000-8000-000000000702
+        kind: DO_NOT_SEND
+        providerId: 0195c0de-0000-7000-8000-000000000801
+        providerReference: PR-3K7M-2QXD
+        markedBy:
+          actorType: STAFF
+          actorId: 0195c0de-0000-7000-8000-000000000901
+          source: admin
+        markedAt: '2027-01-16T12:00:00Z'
+        staffNoteRecorded: true
+    AdminProviderMarkListExample:
+      summary: A customer's marks as staff see them
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-000000000702
+            kind: DO_NOT_SEND
+            providerId: 0195c0de-0000-7000-8000-000000000801
+            providerReference: PR-3K7M-2QXD
+            markedBy:
+              actorType: STAFF
+              actorId: 0195c0de-0000-7000-8000-000000000901
+              source: admin
+            markedAt: '2027-01-16T12:00:00Z'
+            staffNoteRecorded: true
+          - id: 0195c0de-0000-7000-8000-000000000701
+            kind: PREFERRED
+            providerId: 0195c0de-0000-7000-8000-000000000802
+            providerReference: PR-8T2N-5VWC
+            fromOccurrenceId: 0195c0de-0000-7000-8000-000000000301
+            markedBy:
+              actorType: CUSTOMER
+              source: customer-app
+            markedAt: '2027-01-11T10:00:00Z'
+            staffNoteRecorded: false
