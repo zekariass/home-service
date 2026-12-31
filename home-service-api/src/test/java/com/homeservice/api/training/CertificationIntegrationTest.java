@@ -378,14 +378,20 @@ class CertificationIntegrationTest {
 
 		assertThatThrownBy(() -> replace(SKILL, 0, level("level-1", null, published.id())))
 			.isInstanceOf(ObjectOptimisticLockingFailureException.class);
+		// The AuditLog is append-only and shared by every test: count this replacement's entry only.
+		long replacements = this.fixtures.count("audit_log", Map.of("action", CertificationPathService.REPLACED_ACTION));
 		CertificationPathView second = replace(SKILL, 1);
 		assertThat(second.pathVersion()).isEqualTo(2);
 		assertThat(second.levels()).allSatisfy(level -> assertThat(level.requiredModules()).isEmpty());
-		assertThat(this.fixtures.jdbc.sql("select count(*) from audit_log where action = :action and details::text like :skill")
+		assertThat(this.fixtures.count("audit_log", Map.of("action", CertificationPathService.REPLACED_ACTION)))
+			.isEqualTo(replacements + 1);
+		assertThat(this.fixtures.jdbc.sql("""
+				select details::text from audit_log where action = :action order by occurred_at desc, chain_seq desc
+				limit 1
+				""")
 			.param("action", CertificationPathService.REPLACED_ACTION)
-			.param("skill", "%\"pathVersion\":2%")
-			.query(Long.class)
-			.single()).isEqualTo(1);
+			.query(String.class)
+			.single()).contains("\"pathVersion\":2", "\"skillCode\":\"" + SKILL + "\"");
 	}
 
 	@Test
