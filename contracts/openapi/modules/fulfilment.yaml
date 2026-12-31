@@ -2,9 +2,15 @@
 # completion), check-in codes and the GPS fallback, late check-in and no-show alerts, the live
 # operations board, completion evidence, no-access reports, and ratings and feedback (Design §4.3,
 # §6.5, §6.7, §7.2, §7.5, §8.1, §8.3, §8.5, §9.1, §12.1 to §12.3, §15.2, §15.7, §15.8; Plan
-# P1.E0-C). Owned by the fulfilment module. Not implemented yet: every operation is
-# `x-implementation: planned` until P1.E1 implements it and removes the marker. P1.E2 (live board
-# in Admin) and P1.K2 (visit day in the provider app) build against the mock server meanwhile.
+# P1.E0-C). Owned by the fulfilment module. P1.E1a implemented the visit day: getMyCheckInCode,
+# getMyProviderVisit, departForMyVisit, checkInToMyVisit, startMyVisit, completeMyVisit,
+# getAdminVisit, recordAdminVisitCheckIn, decideAdminCheckInVerification, listAdminVisitGpsFixes,
+# recordAdminVisitProgress, markAdminVisitMissed, acknowledgeAdminVisitAlert and
+# resolveAdminVisitAlert. Every other operation is `x-implementation: planned` until the task that
+# owns it implements it and removes the marker: P1.E1b (ratings, no-access reports, completion
+# photos and consent, the customer's and provider's visit lists), P1.E2 (the live board), P1.V1
+# (extensions, tips, guarantee claims) or P1.X1 (family updates). P1.E2 (live board in Admin) and
+# P1.K2 (visit day in the provider app) build against the mock server meanwhile.
 # Written against main before P0.29 merged, as P1.A0-C and P1.B0-C were.
 #
 # MODULE OWNERSHIP (decision proposed by P1.E0-C, for the owner to confirm in review)
@@ -1144,7 +1150,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     get:
       operationId: getMyCheckInCode
-      x-implementation: planned
       tags: [fulfilment]
       summary: Get the check-in code to show the provider (customer)
       description: >-
@@ -1475,7 +1480,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     get:
       operationId: getMyProviderVisit
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Get one of the signed-in provider's visits"
       description: >-
@@ -1514,7 +1518,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: departForMyVisit
-      x-implementation: planned
       tags: [fulfilment]
       summary: Set off for a visit (en route)
       description: >-
@@ -1567,7 +1570,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: checkInToMyVisit
-      x-implementation: planned
       tags: [fulfilment]
       summary: Check in on arrival, with the customer's code, their QR code or a GPS fix
       description: >-
@@ -1645,7 +1647,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: startMyVisit
-      x-implementation: planned
       tags: [fulfilment]
       summary: Start the work
       description: >-
@@ -1759,7 +1760,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: completeMyVisit
-      x-implementation: planned
       tags: [fulfilment]
       summary: Complete the visit
       description: >-
@@ -2015,7 +2015,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     get:
       operationId: getAdminVisit
-      x-implementation: planned
       tags: [fulfilment]
       summary: Get a visit (staff)
       description: >-
@@ -2058,7 +2057,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: recordAdminVisitCheckIn
-      x-implementation: planned
       tags: [fulfilment]
       summary: Record an operations-verified check-in (staff)
       description: >-
@@ -2112,7 +2110,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: decideAdminCheckInVerification
-      x-implementation: planned
       tags: [fulfilment]
       summary: Verify or reject a GPS check-in (staff)
       description: >-
@@ -2165,7 +2162,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     get:
       operationId: listAdminVisitGpsFixes
-      x-implementation: planned
       tags: [fulfilment]
       summary: "List the exact coordinates of a visit's GPS fixes (staff, audited)"
       description: >-
@@ -2210,7 +2206,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: recordAdminVisitProgress
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Record a provider's departure, start or completion (staff)"
       description: >-
@@ -2265,7 +2260,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: markAdminVisitMissed
-      x-implementation: planned
       tags: [fulfilment]
       summary: Mark a visit missed (provider no-show) (staff)
       description: >-
@@ -2414,7 +2408,6 @@ paths:
       - $ref: '#/components/parameters/AlertId'
     post:
       operationId: acknowledgeAdminVisitAlert
-      x-implementation: planned
       tags: [fulfilment]
       summary: Take ownership of a visit alert (staff)
       description: >-
@@ -2462,7 +2455,6 @@ paths:
       - $ref: '#/components/parameters/AlertId'
     post:
       operationId: resolveAdminVisitAlert
-      x-implementation: planned
       tags: [fulfilment]
       summary: Resolve a visit alert with its outcome (staff)
       description: >-
@@ -6144,8 +6136,9 @@ components:
         shared ConcurrentChange response): a stale `lockVersion`, or another request changed the
         visit or occurrence at the same time; reload and retry.
         `urn:home-service:problem:fulfilment-state-conflict`: the visit's or the occurrence's state
-        does not allow this, for example a second check-in or a rating of a visit already rated;
-        retrying does not help. `urn:home-service:problem:check-in-window`: outside the check-in,
+        does not allow this, for example a second check-in or a rating of a visit already rated,
+        or a lead whose provider record is not ACTIVE (placeholder for assignment's Q7: a suspended
+        or no longer eligible provider is refused every visit-day step); retrying does not help. `urn:home-service:problem:check-in-window`: outside the check-in,
         en-route, no-access or mark-missed window. `urn:home-service:problem:check-in-code-disabled`:
         code and QR check-in are off for this visit (GPS or operations remain).
         `urn:home-service:problem:idempotency-request-in-progress`: a request with the same

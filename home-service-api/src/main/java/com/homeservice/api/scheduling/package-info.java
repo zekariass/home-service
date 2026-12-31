@@ -17,7 +17,8 @@
  * schedules, occurrences and change requests (Design §4.3, §15.7), through
  * {@link com.homeservice.api.scheduling.agreement.AgreementService} (including
  * {@code createFromAcceptedOffer}, the booking module's entry point) and
- * {@link com.homeservice.api.scheduling.agreement.ChangeRequestService}. Its entities are in the
+ * {@link com.homeservice.api.scheduling.agreement.ChangeRequestService}, and the visit-day steps
+ * fulfilment applies with {@link com.homeservice.api.scheduling.agreement.OccurrenceVisitDay}. Its entities are in the
  * internal {@code scheduling.persistence}.</li>
  * </ul>
  * <p>

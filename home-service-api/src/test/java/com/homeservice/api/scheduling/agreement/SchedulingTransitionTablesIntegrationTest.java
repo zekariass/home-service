@@ -6,12 +6,14 @@ import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.PROVID
 import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.STAFF;
 import static com.homeservice.api.scheduling.agreement.SchedulingFixtures.inEthiopia;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,6 +23,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicNode;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -37,6 +40,7 @@ import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.statemachine.Transition;
+import com.homeservice.api.shared.statemachine.TransitionRejectedException;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
 import com.homeservice.api.shared.time.TestClock;
@@ -66,6 +70,9 @@ class SchedulingTransitionTablesIntegrationTest {
 
 	@Autowired
 	OccurrenceTransitions occurrenceTransitions;
+
+	@Autowired
+	OccurrenceVisitDay visitDay;
 
 	@Autowired
 	StatusHistory history;
@@ -169,10 +176,24 @@ class SchedulingTransitionTablesIntegrationTest {
 			.forTable(OccurrenceLifecycle.TABLE,
 					new TransitionTableTestFactory.Fixtures<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context>() {
 
+						/** The visit-day guards read the facts fulfilment passes: all of them hold. */
 						@Override
 						public OccurrenceLifecycle.Context passingContext(
 								Transition<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context> row) {
-							return OccurrenceLifecycle.Context.NONE;
+							return new OccurrenceLifecycle.Context(new VisitDayFacts(true, true));
+						}
+
+						/** The guard's own fact fails, the other one holds. */
+						@Override
+						public Optional<OccurrenceLifecycle.Context> failingContext(
+								Transition<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context> row) {
+							return Optional.of(new OccurrenceLifecycle.Context(switch (row.guard().name()) {
+								case "en-route-window-open", "missed-window-open" -> new VisitDayFacts(false, true);
+								case "completion-evidence-accepted" -> new VisitDayFacts(true, false);
+								case "check-in-accepted-in-window" -> (row.from() == OccurrenceStatus.EN_ROUTE)
+										? new VisitDayFacts(false, true) : new VisitDayFacts(true, false);
+								default -> throw new IllegalArgumentException("Unknown guard " + row.guard().name());
+							}));
 						}
 
 						@Override
@@ -185,9 +206,22 @@ class SchedulingTransitionTablesIntegrationTest {
 				OccurrenceView occurrence = onlyOccurrence(oneTimeOrder());
 				force("occurrences", SchedulingRecords.OCCURRENCE, occurrence.id(), occurrence.status(), from);
 
-				TransitionResult<OccurrenceStatus, OccurrenceEvent> result = inTransaction(
-						() -> this.occurrenceTransitions.apply(this.agreements.occurrenceEntity(occurrence.id()), event,
-								actor, SOURCE, null, null));
+				Optional<VisitDayEvent> visitDay = Arrays.stream(VisitDayEvent.values())
+					.filter(candidate -> candidate.event() == event)
+					.findFirst();
+				TransitionResult<OccurrenceStatus, OccurrenceEvent> result;
+				if (visitDay.isPresent()) {
+					// The visit-day rows through fulfilment's entry point, as fulfilment calls them; the
+					// result is the row the call took.
+					inTransaction(() -> this.visitDay.apply(occurrence.id(), visitDay.get(), actor, context.facts(),
+							SOURCE, null));
+					result = OccurrenceLifecycle.TABLE.apply(from, event, actor, context);
+				}
+				else {
+					result = inTransaction(
+							() -> this.occurrenceTransitions.apply(this.agreements.occurrenceEntity(occurrence.id()), event,
+									context, actor, SOURCE, null, null));
+				}
 
 				assertThat(inEthiopia(() -> this.agreements.occurrence(occurrence.id())).status()).isEqualTo(result.to());
 				assertThat(lastEntry(SchedulingRecords.OCCURRENCE, occurrence.id()).newStatus())
@@ -195,6 +229,22 @@ class SchedulingTransitionTablesIntegrationTest {
 				return result;
 			})
 			.tests();
+	}
+
+	/** Q2 (P1.E0-C): only staff undo a departure, never the provider (pinned, whatever the table says). */
+	@Test
+	void onlyStaffUndoADeparture() {
+		OccurrenceView occurrence = onlyOccurrence(oneTimeOrder());
+		force("occurrences", SchedulingRecords.OCCURRENCE, occurrence.id(), occurrence.status(), OccurrenceStatus.EN_ROUTE);
+		assertThatThrownBy(() -> inTransaction(() -> this.visitDay.apply(occurrence.id(), VisitDayEvent.UNDO_DEPART,
+				PROVIDER, VisitDayFacts.NONE, SOURCE, null)))
+			.isInstanceOfSatisfying(TransitionRejectedException.class,
+					rejected -> assertThat(rejected.reason()).isEqualTo(TransitionRejectedException.Reason.ACTOR_NOT_ALLOWED));
+		assertThat(inEthiopia(() -> this.agreements.occurrence(occurrence.id())).status())
+			.isEqualTo(OccurrenceStatus.EN_ROUTE);
+		assertThat(inTransaction(() -> this.visitDay.apply(occurrence.id(), VisitDayEvent.UNDO_DEPART,
+				STAFF, VisitDayFacts.NONE, SOURCE, null)).status())
+			.isEqualTo(OccurrenceStatus.PROVIDER_CONFIRMED);
 	}
 
 	// --- Change request ---

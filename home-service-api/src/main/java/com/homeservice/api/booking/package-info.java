@@ -12,6 +12,9 @@
  * {@link com.homeservice.api.booking.OfferVersionStatusChanged} and
  * {@link com.homeservice.api.booking.OfferAccepted} (IDs only, no personal data). Statuses change
  * only through the transition tables {@code RequestLifecycle} and {@code OfferLifecycle}.
+ * {@link com.homeservice.api.booking.OfferService#recipientOf} tells the fulfilment module who
+ * receives an agreed service ({@link com.homeservice.api.booking.RequestRecipient}, without contact
+ * details), for its recipient-only check-in code.
  * <p>
  * Other modules use only the types in this package (and any sub-package marked as a
  * {@link org.springframework.modulith.NamedInterface named interface}). Everything in other

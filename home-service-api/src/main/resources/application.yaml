@@ -413,6 +413,60 @@ home-service:
           late-withdrawal-before: 24h
           notes-phone-min-digits: 7
           recorded-at-max-clock-skew: 2m
+  # Fulfilment: the visit day (fulfilment.yaml, CONFIGURATION). Per market by market code.
+  fulfilment:
+    # How long the outcome of a request with an Idempotency-Key is kept for its retries (API limit).
+    idempotency-key-retention: 24h
+    # ILLUSTRATIVE engineering value: how long a key stays IN_PROGRESS for a first request that never
+    # finished (its instance stopped) before a retry takes it over.
+    idempotency-in-progress-lease: 2m
+    # Keys from the secrets manager, Base64, at least 32 bytes each: the HMAC key that derives each
+    # visit's check-in code and QR value from its stored seed (the code itself is never stored),
+    # and the HMAC key of the Idempotency-Key fingerprints. Local and test runs generate throwaway
+    # ones instead (generate-missing), which is refused in staging and prod. To rotate the check-in
+    # code key, move it to FULFILMENT_PREVIOUS_CHECK_IN_CODE_KEY and set a new one: codes of the
+    # previous key are still accepted while it is configured (remove it once the longest check-in
+    # window since the rotation has passed).
+    secrets:
+      check-in-code-key: ${FULFILMENT_CHECK_IN_CODE_KEY:}
+      previous-check-in-code-key: ${FULFILMENT_PREVIOUS_CHECK_IN_CODE_KEY:}
+      idempotency-fingerprint-key: ${FULFILMENT_IDEMPOTENCY_FINGERPRINT_KEY:}
+      generate-missing: false
+    markets:
+      ET:
+        # OPEN-QUESTION (P1.E0-C, Q2, Q4, Q5, Q7, https://github.com/zekariass/home-service/pull/46):
+        # every value below is ILLUSTRATIVE. The design asks for a late check-in alert, a check-in
+        # code and a GPS fallback (Design §6.5, §8.3) but sets none of these times or limits.
+        late-check-in-alert: 15m
+        check-in-opens-before: 60m
+        en-route-opens-before: 180m
+        check-in-code-max-wrong-attempts: 5
+        check-in-code-lock: 15m
+        check-in-code-max-wrong-attempts-per-visit: 10
+        check-in-code-review-after-wrong-attempts: 3
+        provider-wrong-code-attempts-per-hour: 10
+        gps-coordinate-decimal-places: 5
+        gps-fix-delayed-after: 10m
+        gps-fix-max-clock-skew: 2m
+        gps-location-retention: 14d
+        gps-location-max-retention: 30d
+      UG:
+        # OPEN-QUESTION (P1.E0-C, Q2, Q4, Q5, Q7, https://github.com/zekariass/home-service/pull/46):
+        # every value below is ILLUSTRATIVE. The design asks for a late check-in alert, a check-in
+        # code and a GPS fallback (Design §6.5, §8.3) but sets none of these times or limits.
+        late-check-in-alert: 15m
+        check-in-opens-before: 60m
+        en-route-opens-before: 180m
+        check-in-code-max-wrong-attempts: 5
+        check-in-code-lock: 15m
+        check-in-code-max-wrong-attempts-per-visit: 10
+        check-in-code-review-after-wrong-attempts: 3
+        provider-wrong-code-attempts-per-hour: 10
+        gps-coordinate-decimal-places: 5
+        gps-fix-delayed-after: 10m
+        gps-fix-max-clock-skew: 2m
+        gps-location-retention: 14d
+        gps-location-max-retention: 30d
   # Payments (billing module, Design §10.1, §10.2, §10.5). Every value here is required.
   # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): intent-lifetime and
   # max-attempts-per-intent are ILLUSTRATIVE; the design gives an intent an expiry (§10.1) and lets a
@@ -580,6 +634,10 @@ home-service:
     # A throwaway idempotency fingerprint key per start (never in staging or prod).
     secrets:
       generate-missing: true
+  fulfilment:
+    # Throwaway check-in code and idempotency fingerprint keys per start (never in staging or prod).
+    secrets:
+      generate-missing: true
   identity:
     generate-missing-secrets: true
     # Codes are kept in memory, never sent or logged. There is no way yet to read them in local
@@ -721,6 +779,10 @@ home-service:
       ET:
         offers:
           candidate-hold: 45m
+  fulfilment:
+    # Throwaway check-in code and idempotency fingerprint keys per start (never in staging or prod).
+    secrets:
+      generate-missing: true
   identity:
     generate-missing-secrets: true
     otp:
