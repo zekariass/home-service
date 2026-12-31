@@ -237,6 +237,42 @@ class BookingChangesAndNotesIntegrationTest {
 		assertThat(notes(request.id())).hasSize(1);
 	}
 
+	@Test
+	void everyCharacterTheDatabaseCountsAsBlankIsBlankForTheApplication() {
+		// The database's check must never refuse a reason the application accepts: that would be
+		// a server error instead of the 400. Compared over the Basic Multilingual Plane, with the
+		// pattern of the check as the database holds it.
+		String definition = this.jdbc.sql("""
+				SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'request_staff_notes_text_check'
+				""").query(String.class).single();
+		java.util.regex.Matcher pattern = java.util.regex.Pattern.compile("~ '(.*)'::text").matcher(definition);
+		assertThat(pattern.find()).as(definition).isTrue();
+		List<Integer> blankForTheDatabase = this.jdbc.sql("""
+				SELECT cp FROM (SELECT generate_series(1, 55295) AS cp
+				                UNION ALL SELECT generate_series(57344, 65535)) AS bmp
+				WHERE NOT (chr(cp) ~ :pattern)
+				""").param("pattern", pattern.group(1)).query(Integer.class).list();
+
+		assertThat(blankForTheDatabase).contains(0x00a0, 0x200b, 0x2064, 0x2066, 0x3000)
+			.doesNotContain(0x2065, (int) 'a')
+			.allSatisfy(codePoint -> assertThat(StaffNotes.blank(Character.toString(codePoint)))
+				.as("U+%04X", codePoint)
+				.isTrue());
+	}
+
+	@Test
+	void aReasonOfAnUnassignedCharacterIsKeptByTheApplicationAndTheDatabaseAlike() {
+		// U+2065 is unassigned, so neither check counts it as blank.
+		this.fixtures.publishService();
+		RequestView request = this.fixtures.requestUnderReview();
+
+		RequestView declined = inEthiopia(() -> this.requests.decline(this.fixtures.staff, request.id(),
+				request.lockVersion(), "\u2065\u00a0"));
+
+		assertThat(declined.status()).isEqualTo(RequestStatus.DECLINED);
+		assertThat(onlyNote(request.id()).get("text")).isEqualTo("\u2065\u00a0");
+	}
+
 	// 5. Price lines from a dependent answer
 
 	@Test
@@ -302,6 +338,26 @@ class BookingChangesAndNotesIntegrationTest {
 		assertThat(details).contains("\"staffNoteId\":\"" + note.get("id") + "\"")
 			.contains("\"reasonRecorded\":true")
 			.doesNotContain("price high");
+	}
+
+	@Test
+	void anErasedOfferWithdrawalNoteLeavesTheVersionWithoutAReason() {
+		this.fixtures.publishService();
+		OfferView offer = this.fixtures.sentOffer();
+		inEthiopia(() -> this.offers.withdraw(this.fixtures.staff, offer.id(), offer.lockVersion(), 1,
+				"Customer Test Caller found the price high", null));
+		Object noteId = onlyNote(offer.requestId()).get("id");
+
+		int erased = this.jdbc.sql("DELETE FROM request_staff_notes WHERE id = :id").param("id", noteId).update();
+
+		assertThat(erased).isEqualTo(1);
+		OfferView shown = inEthiopia(() -> this.offers.getForStaff(this.fixtures.staff, offer.id()));
+		assertThat(shown.version(1).orElseThrow().status()).isEqualTo(OfferStatus.WITHDRAWN);
+		assertThat(shown.version(1).orElseThrow().withdrawalReason()).isNull();
+		assertThat(this.jdbc.sql("SELECT market_id FROM offer_versions WHERE id = :id")
+			.param("id", versionId(offer, 1))
+			.query(UUID.class)
+			.single()).isEqualTo(BookingFixtures.ETHIOPIA);
 	}
 
 	// Helpers
