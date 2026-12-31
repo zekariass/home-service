@@ -13,7 +13,8 @@ final class TrainingViews {
 	private TrainingViews() {
 	}
 
-	static TrainingModuleView module(TrainingModuleEntity module, List<TrainingModuleVersionEntity> versionsNewestFirst) {
+	static TrainingModuleView module(TrainingModuleEntity module, List<TrainingModuleVersionEntity> versionsNewestFirst,
+			List<CertificationLevelRef> requiredBy) {
 		return new TrainingModuleView(module.id(), module.getCode(), module.getStatus(), module.getVersion(),
 				ContentCodec.read(module.getDraftContent()), module.isDraftChanged(), module.getCurrentVersion(),
 				versionsNewestFirst.stream()
@@ -23,8 +24,7 @@ final class TrainingViews {
 					.toList(),
 				// Content files arrive with P0.16's training file purpose (P1.T1c).
 				List.of(),
-				// Certification paths arrive with P1.T1b: until then no level requires a module.
-				List.of(), module.getRetiredAt(),
+				requiredBy, module.getRetiredAt(),
 				(module.getRetiredByStaffId() == null) ? null : TrainingActorView.staff(module.getRetiredByStaffId()),
 				module.getRetirementReason(), Objects.requireNonNull(module.getCreatedAt()),
 				Objects.requireNonNull(module.getUpdatedAt()));

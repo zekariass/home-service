@@ -54,15 +54,18 @@ public class TrainingLibraryService {
 
 	private final TrainingTransitions transitions;
 
+	private final CertificationPaths paths;
+
 	TrainingLibraryService(TrainingModuleRepository modules, TrainingModuleVersionRepository versions,
 			TrainingRecords records, MarketService markets, CatalogueService catalogue,
-			TrainingTransitions transitions) {
+			TrainingTransitions transitions, CertificationPaths paths) {
 		this.modules = modules;
 		this.versions = versions;
 		this.records = records;
 		this.markets = markets;
 		this.catalogue = catalogue;
 		this.transitions = transitions;
+		this.paths = paths;
 	}
 
 	/**
@@ -129,7 +132,7 @@ public class TrainingLibraryService {
 				new TrainingModuleEntity(input.code(), ContentCodec.write(draft), TrainingActorView.staffId(actor)));
 		this.records.recordCreated(TrainingModuleLifecycle.RECORD_TYPE, module.id(), TrainingModuleStatus.DRAFT,
 				TrainingModuleLifecycle.CREATED_EVENT, actor);
-		return TrainingViews.module(module, List.of());
+		return view(module, List.of());
 	}
 
 	/** The ID of the market's module with this code, if there is one. */
@@ -141,7 +144,7 @@ public class TrainingLibraryService {
 	@Transactional(readOnly = true)
 	public TrainingModuleView get(UUID moduleId) {
 		TrainingModuleEntity module = find(moduleId);
-		return TrainingViews.module(module, this.versions.findByModuleIdOrderByVersionNumberDesc(moduleId));
+		return view(module, this.versions.findByModuleIdOrderByVersionNumberDesc(moduleId));
 	}
 
 	/**
@@ -164,7 +167,7 @@ public class TrainingLibraryService {
 		boolean changed = currentVersion(module).map(version -> !version.getContent().equals(draft)).orElse(true);
 		module.replaceDraft(draft, changed);
 		this.modules.flush();
-		return TrainingViews.module(module, this.versions.findByModuleIdOrderByVersionNumberDesc(moduleId));
+		return view(module, this.versions.findByModuleIdOrderByVersionNumberDesc(moduleId));
 	}
 
 	/**
@@ -186,7 +189,8 @@ public class TrainingLibraryService {
 		List<InputError> errors = DraftChecks.checkPublication(draft, marketLanguages(), marketCategories(),
 				contentFiles(moduleId), Set.of());
 		TrainingInvalidInputException.throwIfAny("The draft is not complete.", errors);
-		this.transitions.changeModule(module, Event.PUBLISH, actor, new TrainingModuleLifecycle.Context(errors.isEmpty()));
+		this.transitions.changeModule(module, Event.PUBLISH, actor,
+				new TrainingModuleLifecycle.Context(errors.isEmpty(), true));
 		int number = (module.getCurrentVersion() == null) ? 1 : module.getCurrentVersion() + 1;
 		@Nullable Integer passMark = (draft.quiz() == null) ? null
 				: (draft.passMarkPercent() != null) ? draft.passMarkPercent()
@@ -197,24 +201,26 @@ public class TrainingLibraryService {
 		this.records.audit(actor, PUBLISHED_ACTION, TrainingModuleLifecycle.RECORD_TYPE, moduleId,
 				Map.of("code", module.getCode(), "version", number));
 		this.modules.flush();
-		return TrainingViews.module(module, this.versions.findByModuleIdOrderByVersionNumberDesc(moduleId));
+		return view(module, this.versions.findByModuleIdOrderByVersionNumberDesc(moduleId));
 	}
 
 	/**
 	 * Retires the module, which is final: no new attempt or download is issued, open attempts can
-	 * still be submitted until they expire, and completions stand.
-	 * @throws TrainingStateConflictException for a module already RETIRED
+	 * still be submitted until they expire, and completions and awards stand (Q14).
+	 * @throws TrainingStateConflictException for a module already RETIRED, or one a certification
+	 * path level requires ({@code requiredBy})
 	 */
 	@Transactional
 	public TrainingModuleView retire(UUID moduleId, long lockVersion, String reason, Actor actor) {
 		TrainingModuleEntity module = lockForChange(moduleId, lockVersion);
-		this.transitions.changeModule(module, Event.RETIRE, actor, TrainingModuleLifecycle.Context.READY);
+		this.transitions.changeModule(module, Event.RETIRE, actor,
+				new TrainingModuleLifecycle.Context(true, this.paths.requiredBy(moduleId).isEmpty()));
 		module.retired(this.records.now(), TrainingActorView.staffId(actor), reason);
 		// The reason stays on the record: never free text in the AuditLog.
 		this.records.audit(actor, RETIRED_ACTION, TrainingModuleLifecycle.RECORD_TYPE, moduleId,
 				Map.of("code", module.getCode()));
 		this.modules.flush();
-		return TrainingViews.module(module, this.versions.findByModuleIdOrderByVersionNumberDesc(moduleId));
+		return view(module, this.versions.findByModuleIdOrderByVersionNumberDesc(moduleId));
 	}
 
 	/**
@@ -227,6 +233,10 @@ public class TrainingLibraryService {
 		return this.versions.findByModuleIdAndVersionNumber(moduleId, version)
 			.map(found -> TrainingViews.version(module, found))
 			.orElseThrow(() -> new TrainingModuleVersionNotFoundException(moduleId, version));
+	}
+
+	private TrainingModuleView view(TrainingModuleEntity module, List<TrainingModuleVersionEntity> versionsNewestFirst) {
+		return TrainingViews.module(module, versionsNewestFirst, this.paths.requiredBy(module.id()));
 	}
 
 	private TrainingModuleEntity find(UUID moduleId) {

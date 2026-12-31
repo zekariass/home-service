@@ -5,9 +5,11 @@
 # skill (Design §3.2, §7.2, §7.3 step 8, §7.4, §7.5, §8.1, §8.2, §8.5, §9.1, §9.2, §10.8, §12.4,
 # §13.1, §15.2, §15.5, §15.8, §16; Plan P1.T0-C). Owned by the training module. P1.T1a implements the
 # module library, the settings and the provider app's modules, downloads, lesson views and quizzes;
-# the operations still marked `x-implementation: planned` follow in P1.T1b (sign-off, completions
-# withdrawn, certification paths and awards) and P1.T1c (content files). P1.T2 (provider app) and
-# P1.T3 (Admin) build against the mock server for those meanwhile.
+# P1.T1b-1 the certification paths and awards and the provider's certifications; the operations
+# still marked `x-implementation: planned` follow in P1.T1b-2 (the sign-off queue, providers'
+# training records, voiding attempts, practical sign-offs and completions withdrawn) and P1.T1c
+# (content files). P1.T2 (provider app) and P1.T3 (Admin) build against the mock server for those
+# meanwhile.
 #
 # MODULE OWNERSHIP (proposed by P1.T0-C, for the owner to confirm in review)
 # - The training module owns the module library (modules, their drafts, published versions,
@@ -300,9 +302,12 @@
 #   awards for it, never lowered by an award; `appliedToProviderRecord` says whether it changed.
 #   Evaluations of one provider are serialised (a lock per provider in training), so two
 #   completions recorded at once make one award. Revoking an award (staff, with a reason) or its
-#   expiry sets the provider's level to the highest level of the skill's remaining ACTIVE awards,
-#   or to no level. A revoked level is not awarded again on the completions it rested on; a new
-#   completion (a retake) can earn it again. Awards, revocations and expiries are in the AuditLog.
+#   expiry lowers the provider's level to the highest level of the skill's remaining ACTIVE awards,
+#   or to no level, and never raises it (Q7 placeholder: a level staff lowered stays lowered). A
+#   revoked or expired level is not awarded again unless one of the completions it would rest on
+#   is newer than the award's end (Q1 and Q14 placeholder, fail closed): a path change that drops
+#   a module, or adds one the provider had already completed, does not give it back, and neither
+#   is any level above it. Awards, revocations and expiries are in the AuditLog.
 #   OPEN-QUESTION (P1.T0-C, Q14): what happens to EXISTING AWARDS when the requirements behind them
 #   change is not settled, and it changes pay rates (Design §7.5, §10.8). Two cases: a
 #   certification path changes so that an awarded level now requires more (for example a new
@@ -778,7 +783,6 @@ paths:
   /api/v1/provider/training/certifications:
     get:
       operationId: listMyCertifications
-      x-implementation: planned
       tags: [training]
       summary: "The signed-in provider's certification levels and what the next level needs"
       description: >-
@@ -1307,7 +1311,6 @@ paths:
   /api/v1/admin/training/certification-paths:
     get:
       operationId: listAdminCertificationPaths
-      x-implementation: planned
       tags: [training]
       summary: What each certification level of each skill requires (staff)
       description: >-
@@ -1344,7 +1347,6 @@ paths:
       - $ref: '#/components/parameters/SkillCode'
     put:
       operationId: replaceAdminCertificationPath
-      x-implementation: planned
       tags: [training]
       summary: "Change what a skill's certification levels require (staff)"
       description: >-
@@ -1732,7 +1734,6 @@ paths:
   /api/v1/admin/training/certification-awards:
     get:
       operationId: listAdminCertificationAwards
-      x-implementation: planned
       tags: [training]
       summary: Certification awards (staff)
       description: >-
@@ -1800,14 +1801,14 @@ paths:
       - $ref: '#/components/parameters/CertificationAwardId'
     post:
       operationId: revokeAdminCertificationAward
-      x-implementation: planned
       tags: [training]
       summary: Revoke a certification award (staff)
       description: >-
-        An ACTIVE award becomes REVOKED, and the provider's level for the skill is set to the
-        highest level of their remaining ACTIVE awards for it, or to no level (Q7), in the same
-        transaction; the pay book and assignment use the new level from the next assignment.
-        The level is not awarded again on the same completions. Refused with 409
+        An ACTIVE award becomes REVOKED, and the provider's level for the skill is lowered to the
+        highest level of their remaining ACTIVE awards for it, or to no level, never raised (Q7),
+        in the same transaction; the pay book and assignment use the new level from the next
+        assignment. The level is not awarded again unless a completion it would rest on is newer
+        than the revocation (Q1, Q14). Refused with 409
         `training-state-conflict` for an award that is not ACTIVE. Recorded in the AuditLog with
         the reason. Staff, in the market named by `X-Market` (400 without the header):
         `training.manage-certifications` and `training.view-records`.

@@ -78,11 +78,13 @@ public class MyTrainingService {
 
 	private final Timers timers;
 
+	private final CertificationPaths paths;
+
 	MyTrainingService(TrainingModuleRepository modules, TrainingModuleVersionRepository versions,
 			LessonViewRepository views, QuizAttemptRepository attempts, TrainingCompletionRepository completions,
 			TrainingProviders providers, ProviderTrainingLocks locks, TrainingIdempotency idempotency,
 			TrainingSecrets secrets, TrainingRecords records,
-			TrainingTransitions transitions, Timers timers) {
+			TrainingTransitions transitions, Timers timers, CertificationPaths paths) {
 		this.modules = modules;
 		this.versions = versions;
 		this.views = views;
@@ -95,12 +97,13 @@ public class MyTrainingService {
 		this.records = records;
 		this.transitions = transitions;
 		this.timers = timers;
+		this.paths = paths;
 	}
 
 	/**
 	 * Every PUBLISHED module of the market (Q11), optionally of one category, by code, with the
-	 * provider's progress. Certification paths arrive with P1.T1b: until then no module is on a
-	 * provider's path ({@code relevantSkillCodes} empty), so the order is by code alone.
+	 * provider's progress. {@code relevantSkillCodes} are the skills of the provider's categories
+	 * whose certification path requires the module; those modules come first, then by code.
 	 * OPEN-QUESTION (P1.T0-C, Q11; https://github.com/zekariass/home-service/pull/94): which
 	 * modules a provider may see and take is not settled. Placeholder: every published module.
 	 */
@@ -113,6 +116,7 @@ public class MyTrainingService {
 					.stream()
 					.collect(Collectors.toMap(TrainingModuleVersionEntity::getModuleId, Function.identity()));
 		ProviderTrainingState state = state(provider.providerId());
+		Map<UUID, List<String>> relevant = relevantSkills(this.providers.categoriesOf(accountId));
 		List<MyTrainingModuleSummaryView> items = new ArrayList<>();
 		for (TrainingModuleEntity module : published) {
 			TrainingModuleVersionEntity version = current.get(module.id());
@@ -131,7 +135,7 @@ public class MyTrainingService {
 						.map(language -> new MyTrainingModuleSummaryView.DownloadSize(language,
 								ProviderContent.sizeBytes(content, language)))
 						.toList(),
-					List.of(), state.progress(module.id(), content)));
+					relevant.getOrDefault(module.id(), List.of()), state.progress(module.id(), content)));
 		}
 		items.sort(LIST_ORDER);
 		return items;
@@ -397,6 +401,25 @@ public class MyTrainingService {
 		this.transitions.changeAttempt(attempt, Event.SUBMIT, actor,
 				new QuizAttemptLifecycle.Context(now.isBefore(attempt.getExpiresAt())));
 		return view(attempt);
+	}
+
+	/**
+	 * For each module, the skills in the provider's categories whose certification path requires
+	 * it at some level, in the skills' configured order.
+	 */
+	private Map<UUID, List<String>> relevantSkills(List<String> categories) {
+		Map<UUID, List<String>> relevant = new LinkedHashMap<>();
+		for (CertificationPaths.Path path : this.paths.all()) {
+			if (!categories.contains(path.skill().categoryCode())) {
+				continue;
+			}
+			path.levels()
+				.stream()
+				.flatMap(level -> level.requiredModuleIds().stream())
+				.distinct()
+				.forEach(moduleId -> relevant.computeIfAbsent(moduleId, id -> new ArrayList<>()).add(path.skill().code()));
+		}
+		return relevant;
 	}
 
 	private ProviderTrainingState state(UUID providerId) {

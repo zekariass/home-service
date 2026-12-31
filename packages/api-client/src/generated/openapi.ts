@@ -7030,7 +7030,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a certification award (staff)
-         * @description An ACTIVE award becomes REVOKED, and the provider's level for the skill is set to the highest level of their remaining ACTIVE awards for it, or to no level (Q7), in the same transaction; the pay book and assignment use the new level from the next assignment. The level is not awarded again on the same completions. Refused with 409 `training-state-conflict` for an award that is not ACTIVE. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certifications` and `training.view-records`.
+         * @description An ACTIVE award becomes REVOKED, and the provider's level for the skill is lowered to the highest level of their remaining ACTIVE awards for it, or to no level, never raised (Q7), in the same transaction; the pay book and assignment use the new level from the next assignment. The level is not awarded again unless a completion it would rest on is newer than the revocation (Q1, Q14). Refused with 409 `training-state-conflict` for an award that is not ACTIVE. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certifications` and `training.view-records`.
          */
         post: operations["revokeAdminCertificationAward"];
         delete?: never;

@@ -18,6 +18,7 @@ import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.provider.ApplicationChannel;
 import com.homeservice.api.provider.NewProvider;
 import com.homeservice.api.provider.ProviderAccess;
+import com.homeservice.api.provider.ProviderDirectory;
 import com.homeservice.api.provider.ProviderService;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
@@ -47,6 +48,9 @@ final class TrainingFixtures {
 	/** A service category of the Ethiopian seed catalogue. */
 	static final String CATEGORY = "cleaning";
 
+	/** The Ethiopian seed skill of {@link #CATEGORY}, with the illustrative levels level-1 to level-3. */
+	static final String SKILL = "cleaner";
+
 	static final QuizSubmission PASSING = submission("en", answer("q-1", "a"), answer("q-2", "a", "c"));
 
 	static final QuizSubmission FAILING = submission("en", answer("q-1", "b"), answer("q-2", "a", "c"));
@@ -69,6 +73,12 @@ final class TrainingFixtures {
 
 	final Clock clock;
 
+	final CertificationPathService paths;
+
+	final CertificationAwardService awards;
+
+	final ProviderDirectory directory;
+
 	private final TransactionTemplate transactions;
 
 	TrainingFixtures(ApplicationContext context) {
@@ -80,6 +90,9 @@ final class TrainingFixtures {
 		this.timers = context.getBean(Timers.class);
 		this.jdbc = context.getBean(JdbcClient.class);
 		this.clock = context.getBean(Clock.class);
+		this.paths = context.getBean(CertificationPathService.class);
+		this.awards = context.getBean(CertificationAwardService.class);
+		this.directory = context.getBean(ProviderDirectory.class);
 		this.transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
 	}
 
@@ -182,6 +195,68 @@ final class TrainingFixtures {
 		return inEthiopia(() -> this.my.submit(provider.account(), attemptId, submission));
 	}
 
+	/** Issues the module's version 1 to the provider and passes it. */
+	MyQuizAttemptView pass(Provider provider, UUID moduleId) {
+		MyQuizAttemptView attempt = issue(provider, moduleId, 1);
+		return submit(provider, attempt.attemptId(), PASSING);
+	}
+
+	static CertificationPathLevelInput level(String levelCode, @Nullable Integer validForMonths, UUID... modules) {
+		return new CertificationPathLevelInput(levelCode, List.of(modules), validForMonths);
+	}
+
+	CertificationPathView pathOf(String skillCode) {
+		return inEthiopia(() -> this.paths.list())
+			.stream()
+			.filter(path -> path.skillCode().equals(skillCode))
+			.findFirst()
+			.orElseThrow();
+	}
+
+	/** Replaces the skill's path, as staff do, from its current lock version. */
+	CertificationPathView path(String skillCode, CertificationPathLevelInput... levels) {
+		long lockVersion = pathOf(skillCode).lockVersion();
+		return inEthiopia(() -> this.paths.replace(skillCode, lockVersion, List.of(levels), null, STAFF));
+	}
+
+	/** The level the provider record holds for the skill; null for none or a skill not held. */
+	@Nullable String levelOf(UUID providerId, String skillCode) {
+		return inEthiopia(() -> this.directory.find(providerId))
+			.orElseThrow()
+			.skills()
+			.stream()
+			.filter(skill -> skill.skillCode().equals(skillCode))
+			.findFirst()
+			.map(skill -> skill.certificationLevel())
+			.orElse(null);
+	}
+
+	/** The provider's awards, newest first. */
+	List<CertificationAwardView> awardsOf(UUID providerId) {
+		return inEthiopia(() -> this.awards.list(providerId, null, null, null, null, 100)).items();
+	}
+
+	List<Timer> expiryTimersOf(UUID awardId) {
+		return inEthiopia(() -> this.timers.findByTarget(CertificationExpiry.target(awardId)));
+	}
+
+	/** Waits up to 30 seconds for an asynchronous listener's effect. */
+	static void eventually(Supplier<Boolean> condition) {
+		long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+		while (!condition.get()) {
+			if (System.nanoTime() > until) {
+				throw new AssertionError("The condition did not hold within 30 seconds");
+			}
+			try {
+				Thread.sleep(100);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new AssertionError(ex);
+			}
+		}
+	}
+
 	static String idempotencyKey() {
 		return UuidV7.next().toString();
 	}
@@ -256,9 +331,11 @@ final class TrainingFixtures {
 
 	void deleteCreated() {
 		this.jdbc.sql("delete from shared_timer where target_type in (:types)")
-			.param("types", List.of(QuizAttemptExpiry.TARGET_TYPE, TrainingIdempotency.PURGE_TARGET_TYPE))
+			.param("types", List.of(QuizAttemptExpiry.TARGET_TYPE, TrainingIdempotency.PURGE_TARGET_TYPE,
+					CertificationExpiry.TARGET_TYPE))
 			.update();
-		for (String table : List.of("training_completions", "training_quiz_attempts", "training_lesson_views",
+		for (String table : List.of("training_certification_awards", "training_certification_paths",
+				"training_completions", "training_quiz_attempts", "training_lesson_views",
 				"training_idempotency_keys", "training_module_versions", "training_modules")) {
 			this.jdbc.sql("delete from " + table).update();
 		}

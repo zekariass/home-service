@@ -3,14 +3,21 @@
  * <p>
  * The training academy (Design §7.4, §15.2; contract {@code training.yaml}): the module library
  * with its drafts and immutable published versions, the provider app's modules, offline packages,
- * lesson views and server-graded quiz attempts, and module completions.
+ * lesson views and server-graded quiz attempts, module completions, certification paths, and the
+ * certification awards that set a provider's level for a skill through the provider module.
  * <p>
  * Published: {@link com.homeservice.api.training.TrainingLibraryService} and
- * {@link com.homeservice.api.training.TrainingSettingsService} (Admin),
- * {@link com.homeservice.api.training.MyTrainingService} (provider app),
+ * {@link com.homeservice.api.training.TrainingSettingsService},
+ * {@link com.homeservice.api.training.CertificationPathService} and
+ * {@link com.homeservice.api.training.CertificationAwardService} (Admin),
+ * {@link com.homeservice.api.training.MyTrainingService} and
+ * {@link com.homeservice.api.training.MyCertificationService} (provider app),
  * {@link com.homeservice.api.training.TrainingCompletions} (other modules), their views and
- * exceptions, the transition tables, and the event
- * {@link com.homeservice.api.training.TrainingModuleCompleted}. Answer keys never appear in a view
+ * exceptions, the transition tables, and the events
+ * {@link com.homeservice.api.training.TrainingModuleCompleted},
+ * {@link com.homeservice.api.training.CertificationAwarded},
+ * {@link com.homeservice.api.training.CertificationAwardEnded} and
+ * {@link com.homeservice.api.training.CertificationPathChanged}. Answer keys never appear in a view
  * the provider app receives.
  * <p>
  * Other modules use only the types in this package. Everything in sub-packages is internal, and

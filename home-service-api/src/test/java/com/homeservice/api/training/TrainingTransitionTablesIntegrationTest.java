@@ -31,6 +31,9 @@ import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
 import com.homeservice.api.shared.time.TestClock;
 import com.homeservice.api.shared.timers.TimerStatus;
 import com.homeservice.api.training.TrainingFixtures.Provider;
+import com.homeservice.api.training.persistence.CertificationAwardEntity;
+import com.homeservice.api.training.persistence.CertificationAwardRepository;
+import com.homeservice.api.training.persistence.ProviderTrainingLocks;
 import com.homeservice.api.training.persistence.QuizAttemptEntity;
 import com.homeservice.api.training.persistence.QuizAttemptRepository;
 import com.homeservice.api.training.persistence.TrainingModuleEntity;
@@ -59,7 +62,7 @@ class TrainingTransitionTablesIntegrationTest {
 		@Override
 		public Optional<TrainingModuleLifecycle.Context> failingContext(
 				Transition<TrainingModuleStatus, TrainingModuleLifecycle.Event, TrainingModuleLifecycle.Context> row) {
-			return Optional.of(new TrainingModuleLifecycle.Context(false));
+			return Optional.of(new TrainingModuleLifecycle.Context(false, false));
 		}
 
 		@Override
@@ -92,8 +95,39 @@ class TrainingTransitionTablesIntegrationTest {
 
 	};
 
+	static final TransitionTableTestFactory.Fixtures<CertificationAwardStatus, CertificationAwardLifecycle.Event, CertificationAwardLifecycle.Context> AWARD_FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+
+		@Override
+		public CertificationAwardLifecycle.Context passingContext(
+				Transition<CertificationAwardStatus, CertificationAwardLifecycle.Event, CertificationAwardLifecycle.Context> row) {
+			return new CertificationAwardLifecycle.Context(true);
+		}
+
+		@Override
+		public Optional<CertificationAwardLifecycle.Context> failingContext(
+				Transition<CertificationAwardStatus, CertificationAwardLifecycle.Event, CertificationAwardLifecycle.Context> row) {
+			return Optional.of(new CertificationAwardLifecycle.Context(false));
+		}
+
+		@Override
+		public CertificationAwardLifecycle.Context anyContext(CertificationAwardStatus state,
+				CertificationAwardLifecycle.Event event) {
+			return new CertificationAwardLifecycle.Context(true);
+		}
+
+	};
+
 	@Autowired
 	ApplicationContext context;
+
+	@Autowired
+	CertificationAwards engine;
+
+	@Autowired
+	CertificationAwardRepository awards;
+
+	@Autowired
+	ProviderTrainingLocks locks;
 
 	@Autowired
 	TestClock clock;
@@ -185,6 +219,71 @@ class TrainingTransitionTablesIntegrationTest {
 						observed);
 			})
 			.tests();
+	}
+
+	@TestFactory
+	Stream<DynamicNode> theCertificationAwardTable() {
+		return TransitionTableTestFactory.forTable(CertificationAwardLifecycle.TABLE, AWARD_FIXTURES)
+			.executor((from, event, actor, context) -> {
+				CertificationAwardView created = awardIn(from);
+				UUID id = created.id();
+				int entries = timeline(CertificationAwardLifecycle.RECORD_TYPE, id).size();
+				String levelBefore = this.fixtures.levelOf(created.providerId(), TrainingFixtures.SKILL);
+
+				TransitionResult<CertificationAwardStatus, CertificationAwardLifecycle.Event> applied = unwrapRejection(
+						() -> this.fixtures.inTransaction(() -> change(id, event, actor, context)));
+
+				StatusHistoryEntry entry = lastEntry(CertificationAwardLifecycle.RECORD_TYPE, id, entries, from.name(),
+						event);
+				CertificationAwardStatus to = CertificationAwardStatus.valueOf(entry.newStatus());
+				assertThat(to).isEqualTo(applied.to());
+				assertThat(this.fixtures.statusOf("training_certification_awards", id)).isEqualTo(to.name());
+				List<SideEffect> observed = new ArrayList<>();
+				if (this.fixtures.expiryTimersOf(id).stream().allMatch(timer -> timer.status() == TimerStatus.CANCELLED)) {
+					observed.add(CertificationAwardLifecycle.CANCEL_EXPIRY_TIMER);
+				}
+				if (!java.util.Objects.equals(levelBefore,
+						this.fixtures.levelOf(created.providerId(), TrainingFixtures.SKILL))) {
+					observed.add(CertificationAwardLifecycle.SET_PROVIDER_LEVEL);
+				}
+				return new TransitionResult<>(CertificationAwardLifecycle.TABLE.name(), from, event, to, entry.actor(),
+						observed);
+			})
+			.tests();
+	}
+
+	private TransitionResult<CertificationAwardStatus, CertificationAwardLifecycle.Event> change(UUID awardId,
+			CertificationAwardLifecycle.Event event, com.homeservice.api.shared.statemachine.Actor actor,
+			CertificationAwardLifecycle.Context context) {
+		// As the services do: the provider's lock, then the award's row.
+		this.locks.lock(this.awards.findProviderIdById(awardId).orElseThrow());
+		CertificationAwardEntity award = this.awards.findForUpdate(awardId).orElseThrow();
+		CertificationAwardStatus from = award.getStatus();
+		this.engine.change(award, event, actor, context,
+				new CertificationAwards.Revocation(TrainingFixtures.STAFF_ID, "Test reason"));
+		return new TransitionResult<>(CertificationAwardLifecycle.TABLE.name(), from, event, award.getStatus(), actor,
+				List.of());
+	}
+
+	/**
+	 * An award of level-1 of a fresh module, valid for 12 months (so it has an expiry timer), made
+	 * by passing the module, and ended as asked through the engine.
+	 */
+	private CertificationAwardView awardIn(CertificationAwardStatus status) {
+		TrainingModuleView module = this.fixtures.published(true, false);
+		this.fixtures.path(TrainingFixtures.SKILL, TrainingFixtures.level("level-1", 12, module.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, module.id());
+		CertificationAwardView award = this.fixtures.awardsOf(provider.id()).getFirst();
+		switch (status) {
+			case ACTIVE -> {
+			}
+			case REVOKED -> this.fixtures.inTransaction(() -> change(award.id(), CertificationAwardLifecycle.Event.REVOKE,
+					TrainingFixtures.STAFF, new CertificationAwardLifecycle.Context(true)));
+			case EXPIRED -> this.fixtures.inTransaction(() -> change(award.id(), CertificationAwardLifecycle.Event.EXPIRE,
+					TrainingRecords.system(), new CertificationAwardLifecycle.Context(true)));
+		}
+		return award;
 	}
 
 	private UUID moduleIn(TrainingModuleStatus status) {

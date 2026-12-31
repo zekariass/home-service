@@ -14,7 +14,8 @@
  * and the calendar), {@link com.homeservice.api.provider.ProviderLeaveService} (leave requests),
  * {@link com.homeservice.api.provider.ProviderSelfService} (the signed-in provider's own record),
  * {@link com.homeservice.api.provider.ProviderAvailabilityQuery} and
- * {@link com.homeservice.api.provider.ProviderDirectory} (backend reads for assignment), their view
+ * {@link com.homeservice.api.provider.ProviderDirectory} (backend reads for assignment),
+ * {@link com.homeservice.api.provider.ProviderCertifications} (the level training's awards set), their view
  * and input records, enums, exceptions, the transition tables
  * ({@link com.homeservice.api.provider.ProviderLifecycle},
  * {@link com.homeservice.api.provider.StageOutcomeLifecycle},

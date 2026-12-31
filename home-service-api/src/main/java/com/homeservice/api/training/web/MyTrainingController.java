@@ -19,7 +19,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.homeservice.api.training.MyCertificationService;
 import com.homeservice.api.training.MyTrainingService;
+import com.homeservice.api.training.web.CertificationResponses.MyCertificationListResponse;
 import com.homeservice.api.training.web.TrainingRequests.MyLessonView;
 import com.homeservice.api.training.web.TrainingRequests.MyLessonViewsInput;
 import com.homeservice.api.training.web.TrainingRequests.MyQuizAttemptInput;
@@ -34,8 +36,7 @@ import com.homeservice.api.training.web.TrainingResponses.MyTrainingProgressResp
 /**
  * The provider app's academy (training.yaml {@code /api/v1/provider/training/...}, P1.T2).
  * Providers only: a customer or staff token is answered with 403. The market is the account's,
- * entered by the identity module's market filter. Certifications ({@code .../certifications})
- * arrive with P1.T1b.
+ * entered by the identity module's market filter.
  */
 @RestController
 @RequestMapping("/api/v1/provider/training")
@@ -43,8 +44,16 @@ class MyTrainingController {
 
 	private final MyTrainingService training;
 
-	MyTrainingController(MyTrainingService training) {
+	private final MyCertificationService certifications;
+
+	MyTrainingController(MyTrainingService training, MyCertificationService certifications) {
 		this.training = training;
+		this.certifications = certifications;
+	}
+
+	@GetMapping("/certifications")
+	MyCertificationListResponse listMyCertifications() {
+		return MyCertificationListResponse.from(this.certifications.list(TrainingCallers.providerAccount()));
 	}
 
 	@GetMapping("/modules")
