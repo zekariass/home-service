@@ -278,33 +278,45 @@ public class RatingService {
 			if (rating.getVersion() != lockVersion) {
 				throw new OptimisticLockingFailureException("Rating " + ratingId + " changed");
 			}
-			Actor actor = Actor.staff(staffUserId.toString());
-			TransitionResult<RatingVisibility, RatingLifecycle.Event> result;
 			try {
-				result = RatingLifecycle.TABLE.apply(rating.getVisibility(),
+				moderateLocked(rating, rated,
 						(action == RatingModeration.HIDE) ? RatingLifecycle.Event.HIDE : RatingLifecycle.Event.RESTORE,
-						actor, RatingLifecycle.Context.NONE);
+						Actor.staff(staffUserId.toString()), staffUserId, reason, note);
 			}
 			catch (TransitionRejectedException ex) {
 				throw new FulfilmentStateConflictException("rating " + rating.getVisibility());
 			}
-			Instant now = this.steps.now();
-			rating.moderate(result.to(), staffUserId, reason, note, now);
-			this.ratings.saveAndFlush(rating);
-			rated.forEach(providerId -> this.summaries.changed(providerId, now));
-			// StatusHistory and the AuditLog last.
-			this.history.recordTransition(FulfilmentRecords.RATING, rating.id(), MarketScope.require(), result, SOURCE,
-					reason.name(), now);
-			Map<String, Object> details = new LinkedHashMap<>();
-			details.put("occurrenceId", rating.getOccurrenceId().toString());
-			details.put("visibility", result.to().name());
-			details.put("reason", reason.name());
-			this.audit.append(new AuditRecord(actor,
-					(action == RatingModeration.HIDE) ? "fulfilment.rating-hidden" : "fulfilment.rating-restored",
-					FulfilmentRecords.RATING, rating.id().toString(), MarketScope.require(), details));
 			return Boolean.TRUE;
 		}));
 		return get(ratingId);
+	}
+
+	/**
+	 * The moderation of a rating already locked under (R), in the caller's transaction: the table first,
+	 * so a refusal throws before any write; then the rating, the summaries' batches, and the
+	 * StatusHistory and AuditLog last.
+	 * @param rated the rated providers, whose summary locks the caller holds
+	 * @throws TransitionRejectedException when the table refuses the event for this actor or state
+	 */
+	TransitionResult<RatingVisibility, RatingLifecycle.Event> moderateLocked(RatingEntity rating, List<UUID> rated,
+			RatingLifecycle.Event event, Actor actor, UUID staffUserId, RatingModerationReason reason,
+			@Nullable String note) {
+		TransitionResult<RatingVisibility, RatingLifecycle.Event> result = RatingLifecycle.TABLE
+			.apply(rating.getVisibility(), event, actor, RatingLifecycle.Context.NONE);
+		Instant now = this.steps.now();
+		rating.moderate(result.to(), staffUserId, reason, note, now);
+		this.ratings.saveAndFlush(rating);
+		rated.forEach(providerId -> this.summaries.changed(providerId, now));
+		this.history.recordTransition(FulfilmentRecords.RATING, rating.id(), MarketScope.require(), result, SOURCE,
+				reason.name(), now);
+		Map<String, Object> details = new LinkedHashMap<>();
+		details.put("occurrenceId", rating.getOccurrenceId().toString());
+		details.put("visibility", result.to().name());
+		details.put("reason", reason.name());
+		this.audit.append(new AuditRecord(actor,
+				(event == RatingLifecycle.Event.HIDE) ? "fulfilment.rating-hidden" : "fulfilment.rating-restored",
+				FulfilmentRecords.RATING, rating.id().toString(), MarketScope.require(), details));
+		return result;
 	}
 
 	/** One rating, for staff with {@code fulfilment.view-ratings}. */
