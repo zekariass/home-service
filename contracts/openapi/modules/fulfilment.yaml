@@ -702,8 +702,10 @@
 #   `payBy`) cancels it in the same way; while an attempt is in progress the handler retries later
 #   (it throws, and Timers retries) and never cancels. A cancelled tip's invoice is credited in full
 #   by billing (VOID: "credited in full before anything was paid"). A payment that billing confirms
-#   for an invoice that no longer owes anything follows billing's existing handling of an excess
-#   payment (DuplicatePaymentCaptured, refunded), so a late success is never kept without a tip.
+#   for an invoice that no longer owes anything is never allocated: billing's existing handling
+#   (`DuplicatePaymentCaptured` with INVOICES_ALREADY_SETTLED, or `PaymentAllocationRefused`) marks
+#   it for return to the customer (how it is refunded is P0.28's open question 4), so a late success
+#   is never kept without a tip and never marks a cancelled tip PAID.
 # - A PAID tip is refunded only by staff, through billing's refund workflow with its maker-checker
 #   approval (Design §9.2, §10.7; no endpoint here); the tip becomes REFUNDED. Q11 covers the rest.
 # WHO (Design §6.7: the customer rates "and optionally tips"). The customer who may rate the visit
