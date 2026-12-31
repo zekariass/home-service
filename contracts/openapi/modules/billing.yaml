@@ -467,6 +467,47 @@
 # shared.yaml, Follow-ups).
 #
 # ==================================================================================================
+# PROMOTION CODES AND SERVICE CREDITS ON INVOICES (Plan P1.Q0-C; Design §6.8, §10.9, §10.11). The
+# operations are promotions.yaml's; this section only says what billing does for them, so the two
+# files agree. Nothing below changes a schema or an operation of this file yet.
+# - A promotion code or service credit applied at checkout is HELD by promotions and changes no
+#   billing record until a payment attempt starts. `startMyPaymentAttempt` and
+#   `startPaymentLinkAttempt` then commit the holds through an SPI billing publishes and promotions
+#   implements (proposed `CheckoutDiscountSource`; billing never imports promotions), and billing
+#   issues ONE CREDIT NOTE per applied discount in the same transaction. A discount is therefore a
+#   credit note, never a negative invoice line and never a payment allocation; each such credit note
+#   records the part it takes from each line, so the "still charged" basis (the line less earlier
+#   credit notes: scheduling's `credit.invoicedAmount`, the guarantee REFUND of P1.V0-C) nets it, and
+#   refunds are capped at the money actually paid. That basis needs EVERY credit note (skip credits,
+#   guarantee refunds, goodwill, placement gaps) to record its per-line split; main's
+#   CreditNoteEntity has none (Follow-ups, with scheduling's `InvoicedOccurrenceAmounts` SPI).
+# - ATTEMPT START ORDER, one transaction (promotions.yaml has the details): (1) the checkout's
+#   advisory lock, then the intent locks; (2) main's conflict, in-progress, exhaustion and
+#   earlier-attempt-awaiting checks, including `Decision.VerifyFirst`, which is returned and
+#   commits, so nothing of promotions runs before it; (3) `expectedAmount` against the balance less
+#   the held discounts (409 `payment-amount-changed` otherwise); (4) method and gateway chosen for
+#   that amount; (5) `commitHeld` and its credit notes (a discounted start waits on the market's
+#   credit-note series lock until it commits); (6) the invoice READ AGAIN: an open intent is reused
+#   only if its amount equals the balance after the credit notes, otherwise it is cancelled and a
+#   new one raised. Main's snapshot and `raiseIntent` from before step 5 must not be used after it.
+#   A TIP invoice never has a discount (promotions.yaml Q7): `commitHeld` returns nothing for it, so
+#   these steps leave its TIP lines and the `tip-received` posting per tip share at ALLOCATION
+#   (fulfilment.yaml, TIP 100% TO THE PROVIDER) unchanged; promotions acts only at attempt start.
+# - LOCK ORDER across billing and promotions (a path may skip a step but never go back): (1) the
+#   checkout advisory lock, (2) the intent locks, (3) the customer's credit account, (4) promotion
+#   counters, (5) discount rows in ID order, (6) the invoice row and the credit-note series
+#   (`issueCreditNote`), (7) StatusHistory and AuditLog. Promotions' own paths start at step 3 and
+#   never take a billing lock.
+# - Applying or removing a discount is refused while an attempt of the invoice is not final (a
+#   best-effort plain read of billing's published API).
+# - Planned for P1.Q1, together with the Java enums (ApiContractIntegrationTest compares the
+#   implemented `getAdminInvoice` and `getMyInvoiceCheckout` responses exactly): the
+#   `CreditNoteReason` values PROMOTION_CODE and SERVICE_CREDIT, and the description of
+#   `amountToPay`. Until then the checkout's discount panel is promotions' `listMyInvoiceDiscounts`.
+# - A discount credit note never reverses or reduces a provider's earning (Design §6.8, §10.8): the
+#   platform funds it.
+#
+# ==================================================================================================
 # THE CUSTOMER'S INVOICES AND RECEIPTS (Plan P1.W0-C; Design §6.1 steps 17 and 19, §6.3, §6.9,
 # §10.1 step 6, §10.5, §10.11, §19 item 6). Planned until a billing task implements them (Follow-ups:
 # the Plan has no row for these reads yet). P1.W1 and P1.M4 build against the mock server meanwhile.

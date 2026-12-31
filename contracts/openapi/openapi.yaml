@@ -57,6 +57,8 @@ tags:
     description: Training academy modules, offline downloads, server-graded quizzes, practical sign-offs, certification paths and awards (training module)
   - name: support
     description: Safeguarding requirements and clearances, meet-and-greets, first-visit reviews, the safeguarding queue and the access log of sensitive household details (reviews, support and safety module)
+  - name: promotions
+    description: Promotion codes and their maker-checker approval, discounts at checkout, the referral programme and service credits (promotions module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -608,6 +610,56 @@ paths:
     $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1guarantee-claims~1%7BclaimId%7D'
   /api/v1/admin/guarantee-claims/{claimId}/decision:
     $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1guarantee-claims~1%7BclaimId%7D~1decision'
+  /api/v1/invoices/{invoiceId}/discounts:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1invoices~1%7BinvoiceId%7D~1discounts'
+  /api/v1/invoices/{invoiceId}/discounts/promotion-code:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1invoices~1%7BinvoiceId%7D~1discounts~1promotion-code'
+  /api/v1/invoices/{invoiceId}/discounts/service-credit:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1invoices~1%7BinvoiceId%7D~1discounts~1service-credit'
+  /api/v1/invoices/{invoiceId}/discounts/{discountId}:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1invoices~1%7BinvoiceId%7D~1discounts~1%7BdiscountId%7D'
+  /api/v1/customer/service-credits:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1customer~1service-credits'
+  /api/v1/customer/referral:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1customer~1referral'
+  /api/v1/customer/referral/code:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1customer~1referral~1code'
+  /api/v1/customer/referral/claim:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1customer~1referral~1claim'
+  /api/v1/markets/{code}/referral-programme:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1referral-programme'
+  /api/v1/admin/promotions:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1promotions'
+  /api/v1/admin/promotions/{promotionId}:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1promotions~1%7BpromotionId%7D'
+  /api/v1/admin/promotions/{promotionId}/submission:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1promotions~1%7BpromotionId%7D~1submission'
+  /api/v1/admin/promotions/{promotionId}/withdrawal:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1promotions~1%7BpromotionId%7D~1withdrawal'
+  /api/v1/admin/promotions/{promotionId}/decision:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1promotions~1%7BpromotionId%7D~1decision'
+  /api/v1/admin/promotions/{promotionId}/pause:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1promotions~1%7BpromotionId%7D~1pause'
+  /api/v1/admin/promotions/{promotionId}/resumption:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1promotions~1%7BpromotionId%7D~1resumption'
+  /api/v1/admin/promotions/{promotionId}/ending:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1promotions~1%7BpromotionId%7D~1ending'
+  /api/v1/admin/promotions/{promotionId}/redemptions:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1promotions~1%7BpromotionId%7D~1redemptions'
+  /api/v1/admin/invoices/{invoiceId}/discounts:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1invoices~1%7BinvoiceId%7D~1discounts'
+  /api/v1/admin/customers/{customerId}/service-credits:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1customers~1%7BcustomerId%7D~1service-credits'
+  /api/v1/admin/customers/{customerId}/service-credit-grants:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1customers~1%7BcustomerId%7D~1service-credit-grants'
+  /api/v1/admin/service-credit-grants/{grantId}/decision:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1service-credit-grants~1%7BgrantId%7D~1decision'
+  /api/v1/admin/service-credit-grants/{grantId}/revocation:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1service-credit-grants~1%7BgrantId%7D~1revocation'
+  /api/v1/admin/customers/{customerId}/referrals:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1customers~1%7BcustomerId%7D~1referrals'
+  /api/v1/admin/referrals/{referralId}/voiding:
+    $ref: './modules/promotions.yaml#/paths/~1api~1v1~1admin~1referrals~1%7BreferralId%7D~1voiding'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:

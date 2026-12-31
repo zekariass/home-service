@@ -1,0 +1,3440 @@
+# Contract of the promotions module: promotion codes, the referral programme and service credits
+# (Design §6.1 steps 2 and 21, §6.8, §9.1, §9.2, §10.6, §10.7, §10.8, §10.9, §10.11, §15.2, §15.5,
+# §15.8; Plan P1.Q0-C). Owned by the promotions module. Not implemented yet: every operation is
+# `x-implementation: planned` until P1.Q1 (the backend) implements it and removes the marker. P1.Q2
+# (Admin, website and customer app) builds against the mock server meanwhile. Money: this pull
+# request carries the `critical` label.
+#
+# Decision D13 (Plan §3: "promotion, referral and credit terms: credit amounts, who qualifies,
+# expiry, limits, abuse rules") is NOT made. Design §6.8 and §10.9 settle the MECHANISM (below);
+# every value, and every rule the design leaves open, is a configurable placeholder marked
+# ILLUSTRATIVE and listed under OPEN QUESTIONS, so P1.Q1 builds the mechanism and D13 fills it.
+#
+# WHAT THE DESIGN SETTLES (and this contract only follows):
+# - Promo codes with eligibility rules: first booking, service, market, minimum spend, expiry and
+#   usage limits (§6.8). A promotion belongs to one market (market scoping), so "market" is implicit.
+# - Referrals: the referrer and the referred customer both earn configurable credit once the
+#   referred customer completes a first paid booking (§6.8).
+# - Service credits come from promotions, referrals or goodwill, are platform-funded discounts, can
+#   only be spent on home-service bookings, can never be withdrawn as cash, and have configurable
+#   expiry; a customer-funded wallet or top-up is OUT OF SCOPE (§10.9). Refunds go back to the
+#   original payment method by default (§10.9), so money paid is refunded as money, and credit is
+#   never refunded to a payment method.
+# - Provider pay comes from the pay book and is not reduced by discounts, promo codes or credits;
+#   the platform funds them (§6.8, §10.8).
+# - The backend calculates every price and discount; clients only display them (§5.3, §10.6). A
+#   client sends a code, never an amount to take off (a customer may only cap how much credit to use).
+# - Corrections to an issued invoice are credit notes, never edits (§10.11).
+# - Pricing changes are maker-checker actions (§9.2); promotions are listed under pricing in §15.2
+#   ("surcharges, promotions, tax lines") as well as in their own module.
+#
+# WORDS.
+#   PROMOTION         staff-configured terms in one market: of kind CODE (a promotion code with its
+#                     discount, eligibility, limits and validity) or REFERRAL (the market's referral
+#                     programme: the rewards for both sides and their limits). Versioned by its
+#                     lockVersion; activated only through maker-checker approval.
+#   PROMOTION CODE    the text a customer types at checkout (`EXAMPLE10`), unique in the market,
+#                     matched without regard to case.
+#   DISCOUNT          one promotion code or one use of service credit on ONE invoice (`InvoiceDiscount`).
+#                     It is HELD while the customer is at checkout and APPLIED when it becomes a
+#                     credit note (below). Staff screens call the discounts of a CODE promotion its
+#                     redemptions.
+#   SERVICE CREDIT    platform-funded value a customer can spend on their own invoices only, held as
+#                     GRANTS (an amount, what remains of it, its source and its expiry).
+#   REFERRAL          the record that one customer (the referred) claimed another's (the referrer's)
+#                     referral code, until it qualifies and both sides are granted credit.
+#
+# MODULE AND DEPENDENCIES (Design §15.2; Spring Modulith's `ModularityTests` rejects any cycle).
+# On main: booking -> billing, ledger, pricing, scheduling; billing -> ledger, scheduling; ledger,
+# scheduling and pricing call none of these. Promotions sits ABOVE billing:
+#   promotions -> billing     reads an invoice through billing's published API (payer, status,
+#                             balance, lines with their items and the agreement), and listens to
+#                             `PaymentAllocated` (referral qualification, "first booking")
+#   promotions -> scheduling  the agreement's service (catalogue code) for service eligibility
+#   promotions -> catalogue, markets, identity (approval requests, the device check of Q15),
+#                 administration (StatusHistory, AuditLog), shared
+# Nothing calls promotions directly except through the SPIs and published API below:
+# - Billing never imports promotions. It publishes an SPI in its base package, proposed as
+#   `billing.CheckoutDiscountSource` (Follow-ups, P1.Q1 with billing), that promotions implements:
+#     `heldDiscounts(invoiceId)`    the HELD discounts of an invoice and their total, for the
+#                                   checkout's `amountToPay`
+#     `commitHeld(invoiceId, ...)`  called by billing INSIDE the transaction that starts a payment
+#                                   attempt, at step 5 of ATTEMPT START ORDER (below) and nowhere
+#                                   else: promotions locks and re-checks every hold, moves them to
+#                                   APPLIED and returns them; billing issues one credit note per
+#                                   applied discount in the same transaction (WHERE A DISCOUNT
+#                                   APPEARS); if anything fails, all of it rolls back together.
+#   With no promotions bean (a market with nothing configured, tests) billing uses an empty source.
+# - The CREDIT BALANCE LIVES IN PROMOTIONS, not billing. Design §15.2 gives "service credits" to
+#   promotions; a credit is not money any invoice owes or any payment paid, so it has no place in
+#   billing's records until it is spent, and then it is a credit note there. Billing would otherwise
+#   need to call promotions for every grant source (referral, goodwill, guarantee), which would form
+#   the cycle promotions -> billing -> promotions.
+# - Support (guarantee claims, Plan P1.V0-C) grants SERVICE_CREDIT remedies through promotions'
+#   PUBLISHED API, proposed as `promotions.ServiceCredits.grant(customerId, amount, source,
+#   sourceReference, idempotencyKey)`: support -> promotions. Promotions never calls support.
+#   A grant with the same idempotency key returns the first grant. The same API is how any later
+#   module grants credit; none writes promotions' tables.
+# - Ledger is never called by promotions (see PROVIDER PAY).
+#
+# WHERE A DISCOUNT APPEARS (Design §10.6, §10.11; alignment with PR #96 and PR #97).
+# - Codes and credits apply AT CHECKOUT, to an ISSUED invoice that owes and has nothing paid
+#   (status ISSUED, DUE or OVERDUE, no payment allocated), never to a quote or an offer. The
+#   agreement's price snapshot keeps the agreed, UNDISCOUNTED price (Q9).
+# - Applying a code or credit creates a HELD discount: it reserves the code's use (or the credit) and
+#   lowers what the checkout asks for, but changes no billing record, so the customer can still
+#   remove it or swap codes. When a payment attempt starts (through the signed-in checkout or a
+#   payment link), billing commits the holds (`commitHeld`) and issues, for each, a CREDIT NOTE
+#   against the invoice, in the exact order of ATTEMPT START ORDER (below). A discount that has become a credit note is APPLIED and stays on the
+#   invoice whatever happens to that attempt; it can no longer be removed.
+# - CHOSEN REPRESENTATION: a credit note, NOT a negative invoice line and NOT a payment
+#   allocation. It is shown as its own entry on the invoice (its credit notes) and on the checkout
+#   (`listMyInvoiceDiscounts`), separately from the lines. Each discount credit note records how much
+#   it takes from each eligible line (Q11), so the "still charged" basis that refunds and change
+#   credits use, the invoice line less earlier credit notes (scheduling's `credit.invoicedAmount`,
+#   PR #96; the guarantee REFUND basis, PR #97), nets the discount automatically: a later refund or
+#   skip credit is computed on what the customer actually paid, never on the undiscounted price, so
+#   refunds never overshoot and never send credit-funded value to a payment method. That basis
+#   needs EVERY credit note to record its per-line split, not only the discount ones (skip credits,
+#   guarantee refunds, goodwill, placement gaps too); main's CreditNoteEntity has none (Follow-ups,
+#   billing, next to scheduling's `InvoicedOccurrenceAmounts` SPI).
+# - Billing's enums do not change in this contract: `CreditNoteReason` (PARTIAL_REFUND, GOODWILL,
+#   PLACEMENT_GAP, CORRECTION) is in the implemented `getAdminInvoice` response, which
+#   ApiContractIntegrationTest compares exactly, so the new reasons PROMOTION_CODE and SERVICE_CREDIT
+#   land in billing.yaml together with the Java enum in P1.Q1 (Follow-ups). The same holds for the
+#   checkout: the implemented `Checkout` schema is not changed here. Its `amountToPay` will be what
+#   the invoice owes LESS the held discounts (P1.Q1's change to billing, with the description of
+#   `amountToPay`), and `startMyPaymentAttempt`'s `expectedAmount` is compared with that, so a hold
+#   that lapsed or was released since the client read it gives billing's existing 409
+#   `payment-amount-changed` ("reload"). Until then the discount panel is read from
+#   `listMyInvoiceDiscounts`, which gives `amountToPay` after the held discounts.
+# - A code or credit cannot be applied or removed while an attempt of the invoice is not final
+#   (CREATED, AWAITING_CUSTOMER_ACTION, PROCESSING, VERIFICATION_PENDING): 409
+#   `promotion-checkout-locked`. The customer may already be approving a prompt for the old amount,
+#   and changing the amount under them would cause an overpayment (billing.yaml, RETRY). The check is
+#   BEST EFFORT: it is a plain read through billing's published API, with no lock shared with
+#   billing (LOCK ORDER), so a hold can be created just as an attempt starts. That is benign: the
+#   running attempt was raised for the amount without the hold, and the HELD discount next to it is
+#   either released when the invoice stops owing (`INVOICE_CLOSED`) or committed by the next attempt
+#   start, which then raises an intent for the discounted amount (ATTEMPT START ORDER, step 6).
+# - An invoice in a combined (multi-invoice) payment, a PARTLY_PAID, PAID, VOID or WRITTEN_OFF
+#   invoice, and a DRAFT (which has no number) accept no discount (409 `promotion-checkout-locked`,
+#   or 404 for a draft as in billing). A hold whose invoice stops owing (credited in full, paid
+#   another way, voided) is RELEASED (`INVOICE_CLOSED`).
+# - Payment links (billing.yaml, PAYMENT-LINK TOKEN) cannot apply or remove a discount, because the
+#   holder has no customer account to count limits against (Q21). Discounts the payer held still
+#   count: an attempt started through a link commits them like any other.
+#
+# PROVIDER PAY IS NEVER LOWERED BY A DISCOUNT (Design §6.8, §10.8). Expressed in four places:
+# 1. Pay is calculated by the ledger's pay book from `PayFacts` (P0.27), which has no customer price,
+#    discount, promotion or credit input; `PayFactsTests` fails the build if one is added.
+# 2. A commission pay rule's `commissionableAmount` is taken from the agreed price before customer
+#    discounts, promotions, credits and taxes (PayFacts, PR #28 open question 2); discounts never
+#    enter the price snapshot (above), so that amount is the same with or without a discount.
+# 3. A discount credit note never reverses, reduces or delays an earning: discounts reach the ledger
+#    only as the platform's cost (an incentives account, Follow-ups for P1.Q1 with ledger), and the
+#    platform margin is reported net of it (Design §18 "contribution margin ... − incentives").
+# 4. `fundedBy` is always PLATFORM on a promotion and on a grant; there is no provider-funded
+#    discount. P1.Q1's acceptance test: the earning for the same visit is equal with and without a
+#    discount (and with a credit) on its invoice.
+#
+# USAGE LIMITS UNDER CONCURRENT CHECKOUTS (P1.Q1's "a promo code past its usage limit is refused").
+# - A CODE promotion has `usageLimit` (all customers together) and `usageLimitPerCustomer`. A use
+#   counts from the moment it is HELD until it is RELEASED; APPLIED uses count for good (Q12).
+# - Counting is ATOMIC in the database, never read-then-write in Java: holding a use is one
+#   conditional update of the promotion's counter, `uses_counted = uses_counted + 1 WHERE id = :id
+#   AND status = 'ACTIVE' AND uses_counted < usage_limit`, and the same on the (promotion, customer)
+#   counter row for the per-customer limit, in the transaction that creates the hold; zero rows
+#   updated means the limit is reached and the request is refused (422 `usage_limit_reached` or
+#   `customer_limit_reached`). CHECK constraints keep `0 <= uses_counted <= usage_limit` on both
+#   counters, so no ordering of concurrent requests can exceed a limit. The last available use goes
+#   to exactly one of two concurrent checkouts; the other is refused.
+# - RELEASE gives the use back in the same transaction as the HELD -> RELEASED transition: when the
+#   customer removes it, when its hold expires (a durable timer per hold, `discountHoldMinutes`,
+#   scheduled with the hold; `Timers`, never `@Scheduled`), when the invoice stops owing, or when
+#   promotions finds the hold no longer valid (promotion paused or ended, credit revoked or expired).
+#   `commitHeld` NEVER calls `Timers.cancel` for the hold's timer: cancelling waits on the timer's
+#   row, which a running hold-expiry handler holds while it waits for the credit account (LOCK
+#   ORDER, step 3) that `commitHeld` already holds, a deadlock. The timer is therefore left to fire,
+#   and its handler re-checks the discount under the lock and does nothing when it is no longer
+#   HELD: that is why a hold whose timer fires after it was committed or released is a no-op.
+# - SERVICE CREDIT is reserved the same way: each customer has one credit account row per currency
+#   (created on first use), locked (`PESSIMISTIC_WRITE`) by every hold, release, commit, grant,
+#   expiry and revocation, AND by every path that creates or changes one of the customer's
+#   discounts, code discounts included, so two checkouts of the same customer are serialized;
+#   `held` is part of the grants' state, and a CHECK keeps `0 <= held <= remaining` on every grant,
+#   so credit can never be spent twice.
+# - A hold is committed only if it is still valid at attempt start; a hold that lapsed is never
+#   re-held silently (ATTEMPT START ORDER, step 5).
+#
+# ATTEMPT START ORDER (billing's `startMyPaymentAttempt` and `startPaymentLinkAttempt`; P1.Q1 changes
+# main's CheckoutService.decide to this order). One transaction, these steps in this order:
+#   1. The checkout's advisory lock for the invoice, then the locks on the invoice's payment
+#      intents (as on main: `lockInvoice`, `lockIntentsOf`).
+#   2. Main's checks, unchanged: idempotency replay, `requireNoConflict`, `payment-in-progress`,
+#      attempts exhausted, and the earlier-attempt-awaiting warning with its fresh verify
+#      (`Decision.VerifyFirst`). VerifyFirst is RETURNED, not thrown, so its transaction commits:
+#      nothing of promotions may have run before it, or credit notes would commit with no attempt
+#      started.
+#   3. `expectedAmount` is compared with the invoice's balance LESS `heldDiscounts(invoiceId)` (a
+#      plain read in promotions: the holds valid now); a difference is 409 `payment-amount-changed`.
+#   4. The method and gateway are chosen for THAT amount (main's `takes(...)` minimum and maximum),
+#      never for the balance before the discounts.
+#   5. `commitHeld(invoiceId, ...)`: promotions locks (LOCK ORDER, steps 3 to 5) and re-checks each
+#      hold. If any is no longer HELD or no longer valid, or the set or total differs from what step
+#      3 counted, the start is refused with 409 `payment-amount-changed` and the whole transaction
+#      rolls back; the invalid hold is released afterwards by promotions in a transaction of its
+#      own (its timer, the next panel read, or the event that made it invalid), never inside the
+#      refused start. Otherwise the holds become APPLIED and billing issues their credit notes
+#      (`issueCreditNote`: the invoice row, then the market's credit-note number series, LOCK ORDER
+#      step 6). A discounted attempt start therefore waits on the market's credit-note series lock
+#      and holds it until it commits.
+#   6. The invoice is READ AGAIN after the credit notes. An open intent is reused only if its amount
+#      equals the balance after them; otherwise it is cancelled (billing's OPEN -cancel-> CANCELLED)
+#      and a new intent is raised for that balance. Main's `snapshot()` and `raiseIntent` work from
+#      the InvoiceView read before step 5, which would reuse an intent at the old amount (an
+#      overpayment) and must not be used past this point. An intent cancelled here whose attempts
+#      still await the customer (only after step 2's acknowledged warning and fresh verify) follows
+#      billing's existing late-success path (CANCELLED -pay-> PAID, P1.D0-C Q7).
+#   A TIP invoice (P1.V0-C, fulfilment.yaml THE TIP INVOICE) never has a discount (Q7), so for it
+#   `commitHeld` returns nothing and steps 5 and 6 change nothing: its TIP lines stay exactly the
+#   amount the customer chose, and the `tip-received` posting per tip share in the ALLOCATION
+#   transaction (TIP 100% TO THE PROVIDER) is unaffected. Commit and credit notes happen at
+#   attempt start; nothing of promotions runs at confirmation or allocation.
+#   Then the attempt is recorded and the gateway called, as on main. P1.Q1 acceptance criterion: an
+#   OPEN intent at the old amount plus a new hold gives, at the next attempt start, a NEW intent at
+#   the discounted amount, and the old one CANCELLED.
+#
+# LOCK ORDER (across billing and promotions; as PR #86's: a path may skip a step but never go back):
+#   1. billing's checkout advisory lock for the invoice
+#   2. billing's payment-intent locks
+#   3. the customer's credit account row (customer, currency)
+#   4. the promotion's counter, then the (promotion, customer) counter
+#   5. discount rows, in ID order (then the grants they reserve, in ID order)
+#   6. billing's invoice row, then the market's credit-note number series (`issueCreditNote`)
+#   7. StatusHistory and AuditLog appends
+#   Promotions' own paths (apply, remove, the hold-expiry timer, a grant, its expiry, its
+#   revocation, a referral's voiding, a recalculated credit hold) start at step 3 and NEVER take a
+#   billing lock; their "is an attempt of the invoice not final" check is a plain read through
+#   billing's published API. Only billing's attempt start goes through steps 1 to 7. Support's
+#   grant call (published API) starts at step 3 after support's own locks; promotions never calls
+#   support, so no lock of support's is taken after one of promotions'.
+#
+# STACKING AND AMOUNTS (Q2, Q3, Q6, Q8, Q10). The backend calculates the amount of a discount:
+#   base     the uncredited amount of the invoice's lines whose item is eligible (the promotion's
+#            `eligibility.items`; for credit, every discountable item, Q6)
+#   amount   PERCENTAGE: base x percent, rounded down to the currency's minor unit (Q10), capped at
+#            `maximumDiscount` when one is set; FIXED_AMOUNT: the amount, capped at the base
+#   credit   applied after the code, on what remains: the lowest of the customer's available credit,
+#            the optional amount the customer asked to use, and the remaining eligible base
+#   floor    all discounts of an invoice together never take it below `minimumAmountToPay` (Q8)
+# `cappedBy` says which limit cut an amount, so the client can say why.
+#
+# CREDITS NEVER BECOME CASH (Design §10.9). There is no operation, published method or ledger
+# posting that pays credit out: no withdrawal, transfer, payout or refund of credit to a payment
+# method. Credit can only become a SERVICE_CREDIT credit note on an unpaid invoice of the customer
+# who holds it (not on a gift recipient's account, and not transferable). Because a discount credit
+# note is only issued before any money is paid on the invoice, a later refund of that invoice is
+# capped by billing at the money actually allocated to it, which excludes the credit.
+# CANCELLATIONS AND REFUNDS OF A DISCOUNTED INVOICE (Q12): PLACEHOLDER. A promotion code's use is
+# never restored, and its discount on a visit that is later credited is forfeited. A service credit
+# discount is restored as a new grant (source RESTORED) when an invoice line it took from is
+# credited afterwards (skip, cancellation, guarantee refund, goodwill), with the original grant's
+# expiry (nothing is restored once that has passed). Per line, for each later credit note:
+#   restored = the discount's share on the line
+#              x (the amount that credit note takes from the line
+#                 / the line's still-charged basis just before that credit note)
+# rounded down to the currency's minor unit. Each restore is keyed by (discount ID, crediting
+# credit-note ID) under a unique constraint, so a redelivered event restores once, and the total
+# restored for a discount on a line never exceeds its share there. Promotions learns of credit
+# notes from billing's `CreditNoteIssued` (with the per-line split, Follow-ups) and ignores those
+# of its own reasons, PROMOTION_CODE and SERVICE_CREDIT. A hold (not yet applied) on an invoice that
+# is voided is simply released.
+#
+# REFERRALS (Design §6.8; Q13 to Q16, Q19).
+# - The market has at most one ACTIVE promotion of kind REFERRAL: the referral programme, with
+#   `referrerReward`, `referredReward`, `rewardExpiryDays`, `claimWindowDays` and
+#   `maxClaimsPerReferrer`, all ILLUSTRATIVE (D13). With none active, codes can still be created
+#   and shared, and claims are refused with 409 `referral-programme-inactive`.
+# - A customer gets a referral code on request (`createMyReferralCode`; a GET has no side effect, as
+#   in customer.yaml). The code is 8 random characters from an alphabet without look-alikes,
+#   generated from a secure random source, unique in the market; it is never derived from the
+#   customer's name, phone number or ID. The share link is `<website>/invite/<code>` and carries the
+#   code only.
+# - The referred customer claims a code once (`claimMyReferral`), before their first paid booking
+#   and within `claimWindowDays` of their account's creation (Q16).
+# - QUALIFICATION ("first paid booking", Q14, PLACEHOLDER): the first `PaymentAllocated` event that
+#   allocates a confirmed gateway payment to a PERIOD invoice whose payer is the referred customer,
+#   in the market. A listener with `ProcessedEvents.processOnce` moves the referral to QUALIFIED and
+#   grants both rewards in the same transaction, each grant keyed by (referral ID, side) under a
+#   unique constraint, so a redelivered event, a second payment or a later booking never grants
+#   again: "a referral credit is granted once" (P1.Q1). Because of the floor of Q8, a discounted
+#   invoice always still needs a gateway payment, and that payment is what qualifies it.
+# - PRIVACY (Design §12.2; Q19, PLACEHOLDER). The referred customer never sees the referrer's name,
+#   phone number or anything else about them; the referrer sees only counts (claimed, qualified) and
+#   the credit earned, never who claimed. Staff see both IDs. No event carries a code or a phone
+#   number.
+# - ABUSE (Q15). Controls the design gives: rewards only after a first PAID booking (§6.8), and
+#   credit that never becomes cash (§10.9); identity gives one account per phone number per market
+#   (phone OTP, §6.1). Controls this contract adds as PLACEHOLDERS: a customer's own code is refused
+#   (`own_referral_code`); one claim per account, ever; a claim only before the claimant's first paid
+#   booking; at most `maxClaimsPerReferrer` claims per referrer (CLAIMED and QUALIFIED together,
+#   counted atomically as usage limits are); a claim is refused when the claiming account has signed
+#   in on an install device (identity's session `DeviceId`) that the referrer's account also used,
+#   asked of identity as a yes or no, never by copying device IDs (`referral_not_allowed`, the same
+#   code for every abuse refusal so it reveals nothing); and staff can void a referral
+#   (`voidAdminReferral`) and revoke its unspent rewards. Everything else (recycled phone numbers,
+#   many SIMs, the same address or payment instrument, velocity rules) is open.
+#
+# STATE MACHINES (AGENTS.md, state machines; Design §8.5 lists none for promotions, so these tables
+# are this contract's PLACEHOLDERS for P1.Q1). Each (state, event) pair has at most one row.
+# Promotion (`PromotionStatus`, table `promotions.promotion`):
+#   (start) -> DRAFT [staff with manage-promotions]
+#   DRAFT -submit-> PENDING_APPROVAL [staff maker; guard: complete-and-valid]
+#   PENDING_APPROVAL -withdraw-> DRAFT [staff, any maker]
+#   PENDING_APPROVAL -approve-> ACTIVE [staff checker; guards: approver-is-not-maker, not-expired,
+#     one-active-referral-programme (REFERRAL kind)]
+#   PENDING_APPROVAL -reject-> DRAFT [staff checker; guard approver-is-not-maker; with a reason]
+#   ACTIVE -pause-> PAUSED [staff]; PAUSED -resume-> ACTIVE [staff; guard not-expired; terms
+#     unchanged, so no new approval]
+#   DRAFT, ACTIVE or PAUSED -end-> ENDED [staff, final]
+#   ACTIVE or PAUSED -expire-> ENDED [system: the `validUntil` timer]
+#   Only a DRAFT is edited. Pausing or ending releases nothing at once: each hold is re-checked when
+#   it is committed and released then (`PROMOTION_NOT_ACTIVE`); its use is given back.
+# Discount (`InvoiceDiscountStatus`, table `promotions.invoice-discount`):
+#   (start) -> HELD [customer]
+#   HELD -commit-> APPLIED [system, in billing's attempt start; side effect: the credit note]
+#   HELD -remove-> RELEASED [customer]; HELD -expire-> RELEASED [system timer];
+#   HELD -invalidate-> RELEASED [system: promotion not active, credit no longer available, invoice
+#     closed]
+#   APPLIED -restore-> RESTORED [system: the credited share of a SERVICE_CREDIT discount was given
+#     back as credit, Q12]
+# Referral (`ReferralStatus`, table `promotions.referral`):
+#   (start) -> CLAIMED [customer]
+#   CLAIMED -qualify-> QUALIFIED [system, on the first paid booking; side effect: two grants]
+#   CLAIMED -expire-> LAPSED [system: `qualificationWindowDays` after the claim, Q14]
+#   CLAIMED or QUALIFIED -void-> VOIDED [staff with a reason; from QUALIFIED, the unspent part of
+#     both rewards is revoked; an EXHAUSTED reward has none and is left as it is]
+# Service credit grant (`ServiceCreditGrantStatus`, table `promotions.service-credit-grant`):
+#   (start) -> ACTIVE [system: referral, restore, support's guarantee remedy; staff: goodwill at or
+#     below the approval threshold]
+#   (start) -> PENDING_APPROVAL [staff: goodwill above `goodwillApprovalThreshold`]
+#   PENDING_APPROVAL -approve-> ACTIVE, -reject-> REJECTED [staff checker, not the maker]
+#   ACTIVE -use-up-> EXHAUSTED [system: `remaining` reached zero, every part spent]; EXHAUSTED
+#     -replenish-> ACTIVE [system: a spent part given back to the same grant, if ever allowed; Q12
+#     restores create new grants instead]
+#   ACTIVE -expire-> EXPIRED [system: the grant's expiry timer; what remains unheld is forfeited,
+#     a hold on it is released first]
+#   ACTIVE -revoke-> REVOKED [staff with a reason; only the unspent remainder; held parts are
+#     released first]. No row from EXHAUSTED: nothing remains to revoke (`remaining` is zero; a
+#     grant whose remainder is all held is still ACTIVE).
+# Every transition writes StatusHistory in the same transaction (administration).
+#
+# AUDIENCES AND PATHS.
+# - The signed-in CUSTOMER (app, website): `/api/v1/invoices/{invoiceId}/discounts...` for the
+#   checkout's discount panel (invoices the caller PAYS, as billing's checkout: any other invoice,
+#   and a DRAFT, is 404), and `/api/v1/customer/...` for resources only a customer has (their
+#   referral and their service credits, customer.yaml "Audience and paths"). A customer acts in the
+#   market of their token (an X-Market naming another market is 403); staff and provider tokens are
+#   403. Operation IDs carry `My`. Sent with `Cache-Control: no-store`.
+# - PUBLIC: `getMarketReferralProgramme`, the rewards the market's programme offers, for the
+#   website's invite page; no code or personal data in it.
+# - STAFF in Admin: `/api/v1/admin/...`, Admin* schemas, in the market named by `X-Market`
+#   (required: a missing header is 400), with the permissions each operation names (403 without
+#   them). A manage permission never implies a view permission.
+#   OPEN-QUESTION (P1.Q0-C, Q1): which roles hold these permissions is open (Design §9.2's roles are
+#   illustrative). Proposed codes:
+#     promotions.view-promotions        promotions, their redemptions, an invoice's discounts
+#     promotions.manage-promotions      create, edit, submit, withdraw, pause, resume, end
+#     promotions.approve-promotions     approve or reject a submitted promotion (maker-checker)
+#     promotions.view-service-credits   a customer's credit balance and grants
+#     promotions.grant-service-credits  goodwill grants and revocations
+#     promotions.approve-service-credits  approve or reject a goodwill grant above the threshold
+#     promotions.view-referrals         a customer's referrals
+#     promotions.manage-referrals       void a referral
+#
+# MAKER-CHECKER (Design §9.2; Q18, PLACEHOLDER). Every promotion, of either kind, is activated only
+# by a checker holding `promotions.approve-promotions` who is not its creator, an editor or a
+# submitter (403 otherwise), because a promotion changes what customers pay ("pricing changes").
+# The submission is mirrored in identity's approval queue (`listPendingApprovals`) as an
+# OWNER-DECIDED request (action `promotions.activate-promotion`, subject `promotions.promotion`,
+# required permission `promotions.approve-promotions`), decided only through
+# `decideAdminPromotion`, as pricing does for price books (pricing.yaml, Q4). Goodwill grants above
+# `goodwillApprovalThreshold` are approved the same way (action `promotions.grant-service-credit`,
+# `decideAdminServiceCreditGrant`); grants at or below it, revocations, pausing and ending take
+# effect at once. Pausing and ending are never blocked by approval, so a leaked code can be stopped
+# immediately.
+#
+# AUDIT (Design §15.5). In the same transaction, the AuditLog records `promotions.promotion.created`,
+# `.updated`, `.submitted`, `.withdrawn`, `.approved`, `.rejected`, `.paused`, `.resumed`, `.ended`
+# (with the promotion's ID, lockVersion and a hash of its terms), `promotions.service-credit.granted`,
+# `.grant-approved`, `.grant-rejected`, `.revoked` (grant ID, amount, reason code; never the staff
+# note) and `promotions.referral.voided`. Customers' holds, applications and claims are in
+# StatusHistory, not the AuditLog.
+#
+# EVENTS AND TIMERS (Design §15.8). Events carry IDs and the market, no code text or personal data:
+# `InvoiceDiscountApplied` (billing has already issued the credit note), `ReferralQualified`,
+# `ServiceCreditGranted`, `ServiceCreditExpiring` (`creditExpiryReminderDays` before expiry, for a
+# message through communications' PROMOTIONS or account category, its own decision),
+# `ServiceCreditExpired`, `PromotionStatusChanged`. Timers: `promotions.discount-hold-expiry`,
+# `promotions.service-credit-expiry`, `promotions.service-credit-expiry-reminder`,
+# `promotions.promotion-expiry`, `promotions.referral-lapse`, each with an idempotency key naming its
+# record.
+#
+# CONFIGURATION. Per market, ILLUSTRATIVE until D13 (AGENTS.md section 5); "API limit" values are
+# technical, illustrative until load-tested. Promotion and programme terms are on the promotion
+# records; the rest is market configuration:
+#   discountHoldMinutes              30   a held discount lapses after this (Q9)
+#   codesPerInvoice                  1    (Q3)
+#   creditWithCode                   true a credit may be used with a code on one invoice (Q3)
+#   minimumAmountToPay               the market's smallest payable amount, for example 1 major unit
+#                                         of its currency (Q8)
+#   discountRounding                 DOWN to the currency's minor unit (Q10)
+#   goodwillCreditExpiryDays         90   (Q17)
+#   guaranteeCreditExpiryDays        90   support's remedies (Q17, Q20)
+#   restoredCreditExpiry             the original grant's expiry (Q12)
+#   goodwillApprovalThreshold        an amount in the market's currency (Q18)
+#   creditExpiryReminderDays         7    (Q17)
+#   listedGrantDays                  365  finished grants still listed to the customer
+#   qualificationWindowDays          90   a claim lapses if not qualified by then (Q14)
+#   codeAttemptsPerHour              10   per customer, wrong or right (API limit; 429): stops codes
+#                                         being guessed
+#   referralClaimsAttemptsPerDay     5    per customer (API limit; 429)
+#
+# OPEN QUESTIONS (P1.Q0-C; AGENTS.md section 5). D13 answers most of them. Each placeholder is
+# above or in the operation it concerns; P1.Q1 marks each in code with `OPEN-QUESTION:`.
+#   OPEN-QUESTION (P1.Q0-C, Q1): permissions and roles (AUDIENCES).
+#   OPEN-QUESTION (P1.Q0-C, Q2): discount types and caps. Placeholder: PERCENTAGE (with an optional
+#     `maximumDiscount`) or FIXED_AMOUNT, per promotion; every value is D13's.
+#   OPEN-QUESTION (P1.Q0-C, Q3): stacking. Placeholder: at most one code per invoice
+#     (`codesPerInvoice`), never two; service credit may be used together with a code, after it
+#     (`creditWithCode`).
+#   OPEN-QUESTION (P1.Q0-C, Q4): eligibility. Placeholder: the design's rule types only, first
+#     booking, service (catalogue service codes), minimum spend and validity (the market is
+#     implicit). "First booking": the payer has no invoice in the market that a gateway payment has
+#     paid (or partly paid). Zone or city, customer segment, payment method and service model are not
+#     offered (each would be an added optional property later). Minimum spend is compared with the
+#     eligible base before any discount.
+#   OPEN-QUESTION (P1.Q0-C, Q5): usage limits. Placeholder: `usageLimit` and
+#     `usageLimitPerCustomer` are both required on a code, so no code is unlimited by mistake; what
+#     counts is HELD plus APPLIED uses.
+#   OPEN-QUESTION (P1.Q0-C, Q6): what a discount may take from. Placeholder: the items a promotion
+#     names among VISIT, MONTHLY_FEE, OVERTIME and EXTENSION (`DiscountableItem`); credit takes from
+#     all four. Never a late-cancellation fee, damage recovery, a tip or a payment fee, so a discount
+#     never pays a penalty, a tip or a gateway cost.
+#   OPEN-QUESTION (P1.Q0-C, Q7): whether a code or credit may pay a TIP (P1.V0-C, merged: a TIP
+#     invoice of its own, with TIP lines per provider share and an optional PAYMENT_FEE line). The
+#     design is silent; if it may, the platform would be funding a tip that the provider is owed as
+#     customer money. Placeholder: no; neither a TIP nor a PAYMENT_FEE line is ever in a discount's
+#     base, so a discount on a TIP invoice is refused (`nothing_to_discount`).
+#   OPEN-QUESTION (P1.Q0-C, Q8, carrying PR #39's open question 12): an invoice charging nothing
+#     cannot be issued or settled by a payment (main's InvoiceService refuses ZERO_TOTAL), and the
+#     agreement waits for a payment. Placeholder: the discounts of an invoice together leave at least
+#     `minimumAmountToPay` (`cappedBy: MINIMUM_AMOUNT_TO_PAY`). The floor exists partly so that main's
+#     CANCEL_BY_CREDIT (an unpaid invoice that credit notes alone settle becomes VOID) never voids a
+#     fully discounted invoice whose agreement still waits for its payment.
+#   OPEN-QUESTION (P1.Q0-C, Q9): where a code applies and how long it is held. Placeholder: at
+#     checkout only, on one invoice, held for `discountHoldMinutes` and committed when an attempt
+#     starts; never on a quote or an offer, so the price snapshot stays the undiscounted agreed price
+#     (Design §5.2 lists promotional discounts among pricing models; applying them in the price
+#     snapshot would be the other option, at the cost of an offer revision per code). A recurring
+#     plan's code applies to one cycle's invoice; a code "for N cycles" is not offered.
+#   OPEN-QUESTION (P1.Q0-C, Q10): rounding a percentage discount. No module has a default rounding
+#     mode (AGENTS.md). Placeholder: `discountRounding`, down to the currency's minor unit, so the
+#     discount never exceeds the configured percentage.
+#   OPEN-QUESTION (P1.Q0-C, Q11): how a discount credit note is split across the invoice's lines.
+#     Placeholder: in proportion to each eligible line's uncredited amount, rounded down per line, the
+#     remainder on the last eligible line; the split is stored with the credit note.
+#   OPEN-QUESTION (P1.Q0-C, Q12): what a cancellation, skip or refund does to a discount. Placeholder
+#     above (CREDITS NEVER BECOME CASH): code uses are never restored; credit is restored as credit,
+#     with the original expiry, in proportion to what is credited (formula above). Whether a
+#     cancelled booking's code use should come back, and whether restored credit should get a fresh
+#     expiry, are D13 and D7's. A case for D13 by name: an attempt starts (so the holds are APPLIED
+#     as credit notes), the payment fails, and the invoice is later voided unpaid (the agreement is
+#     cancelled): a single-use code is then lost to the customer, although nothing was paid with it;
+#     the credit part is restored by the formula, the code use is not.
+#   OPEN-QUESTION (P1.Q0-C, Q13): referral reward amounts for each side and their expiry
+#     (`referrerReward`, `referredReward`, `rewardExpiryDays`). Placeholder: set on the REFERRAL
+#     promotion; examples ILLUSTRATIVE.
+#   OPEN-QUESTION (P1.Q0-C, Q14): what "completes a first paid booking" means. Placeholder above
+#     (REFERRALS): the first confirmed gateway payment allocated to a PERIOD invoice of the referred
+#     customer, not the completion of the first visit; a referral not qualified within
+#     `qualificationWindowDays` of its claim LAPSES. A later refund or chargeback of that booking
+#     does not take the rewards back (staff may void and revoke the unspent part). Waiting for the
+#     first visit to be COMPLETED would be safer against pay-then-cancel abuse; that is the owner's
+#     choice.
+#   OPEN-QUESTION (P1.Q0-C, Q15): abuse rules beyond the design's (REFERRALS, ABUSE), including the
+#     shared-device check and `maxClaimsPerReferrer`.
+#   OPEN-QUESTION (P1.Q0-C, Q16): who may claim and until when. Placeholder: an account with no paid
+#     booking, within `claimWindowDays` of its creation, once.
+#   OPEN-QUESTION (P1.Q0-C, Q17): credit expiry per source and the order credit is spent in.
+#     Placeholder: per source (`rewardExpiryDays`, `goodwillCreditExpiryDays`,
+#     `guaranteeCreditExpiryDays`), counted from the grant; spent soonest expiry first; what remains
+#     at expiry is forfeited; a reminder `creditExpiryReminderDays` before.
+#   OPEN-QUESTION (P1.Q0-C, Q18): who may create promotions and what needs approval (MAKER-CHECKER).
+#     Placeholder: every promotion is approved; goodwill grants above a threshold are approved; there
+#     is no tier of larger promotions needing a second approver.
+#   OPEN-QUESTION (P1.Q0-C, Q19): what each side of a referral may see (REFERRALS, PRIVACY).
+#     Placeholder: counts only for the referrer, nothing about the referrer for the referred.
+#   OPEN-QUESTION (P1.Q0-C, Q20): credit from promotions themselves (a campaign granting credit to a
+#     group of customers, or a code redeemed for credit rather than a discount) is not in this
+#     contract; grants come from referrals, goodwill, restores and support's guarantee remedies.
+#   OPEN-QUESTION (P1.Q0-C, Q21): who may apply codes. Placeholder: only the signed-in payer, never a
+#     payment-link holder or staff on the customer's behalf; business accounts (Design §6.10) are not
+#     covered.
+#
+# Problems. 409: `urn:home-service:problem:promotion-checkout-locked` (the invoice cannot take or
+# lose a discount now: an attempt is under way, or it is paid, partly paid, closed or in a combined
+# payment; reload the checkout), `urn:home-service:problem:promotion-state-conflict` (the record's
+# state does not allow this: an APPLIED discount, a promotion that is not a DRAFT, a grant already
+# decided; retrying does not help), `urn:home-service:problem:referral-programme-inactive`,
+# `urn:home-service:problem:concurrent-change` (a stale lockVersion),
+# `urn:home-service:problem:idempotency-request-in-progress`. 422: booking's InvalidInputProblem
+# with one code per problem (each operation lists its codes) or
+# `urn:home-service:problem:idempotency-key-reused`. 429 with Retry-After.
+#
+# Reused from other modules rather than redeclared: Unauthorized, Forbidden, TooManyRequests and the
+# RetryAfter header from identity; InvalidInputProblem, LockVersion, Reference, Limit and Cursor
+# from booking; IdempotencyKey and IdempotencyKeyReusedProblem from fulfilment; NoStore from
+# provider; Percent from pricing (greater than 0 up to 100 for a discount, which the backend
+# checks); CatalogueName and Code from catalogue; InvoiceId from billing; CustomerId from customer;
+# MarketCode from markets.
+#
+# Examples use the currency code XTS (ISO 4217's code for testing) with two decimals, obviously fake
+# codes, URLs and IDs, and ILLUSTRATIVE amounts: no market, currency or value is decided here.
+openapi: 3.1.1
+info:
+  title: home-service promotions module
+  version: 0.1.0
+paths:
+  /api/v1/invoices/{invoiceId}/discounts:
+    parameters:
+      - $ref: './billing.yaml#/components/parameters/InvoiceId'
+    get:
+      operationId: listMyInvoiceDiscounts
+      x-implementation: planned
+      tags: [promotions]
+      summary: The discount panel of an invoice at checkout
+      description: >-
+        The HELD and APPLIED discounts of an invoice the caller pays, what it owes before and after
+        the held ones, the customer's credit available for it and whether a code can be entered now
+        (file header, WHERE A DISCOUNT APPEARS). Released and restored discounts are not listed.
+        Customers only; an invoice the caller does not pay, or a DRAFT, is 404. Read it with the
+        checkout and after every change; never cache it.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The invoice's discount panel.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDiscounts'
+              examples:
+                codeAndCredit:
+                  $ref: '#/components/examples/InvoiceDiscountsCodeAndCredit'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/invoices/{invoiceId}/discounts/promotion-code:
+    parameters:
+      - $ref: './billing.yaml#/components/parameters/InvoiceId'
+    post:
+      operationId: applyMyPromotionCode
+      x-implementation: planned
+      tags: [promotions]
+      summary: Apply a promotion code at checkout
+      description: >-
+        Holds the code's discount on the invoice for `discountHoldMinutes` (Q9) and reserves one use
+        of the code, atomically against `usageLimit` and `usageLimitPerCustomer` (file header, USAGE
+        LIMITS). The backend calculates the amount (STACKING AND AMOUNTS); the client sends only the
+        code. The same code again answers 200 with the panel unchanged (the hold is not extended), so
+        a retry needs no Idempotency-Key. 201 with the panel when a hold was created. 422 with one
+        code at `/code`: `code_not_found` (no such code, or not ACTIVE, or outside its validity: one
+        code for all, so a code's state is not revealed), `first_booking_only`, `service_not_eligible`,
+        `minimum_spend_not_met`, `nothing_to_discount` (no eligible line, Q6, Q7),
+        `usage_limit_reached`, `customer_limit_reached`, `code_limit_per_invoice` (another code is
+        held or applied, Q3); 409 `promotion-checkout-locked`; 429 after `codeAttemptsPerHour`.
+        Customers only (the payer).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionCodeInput'
+            example:
+              code: EXAMPLE10
+      responses:
+        '201':
+          description: The code's discount is held; the panel.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDiscounts'
+              examples:
+                codeHeld:
+                  $ref: '#/components/examples/InvoiceDiscountsCodeHeld'
+        '200':
+          description: The same code was already held or applied on the invoice; the panel, unchanged.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDiscounts'
+              examples:
+                codeHeld:
+                  $ref: '#/components/examples/InvoiceDiscountsCodeHeld'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+        '422':
+          $ref: '#/components/responses/PromotionCodeRefused'
+        '429':
+          $ref: './identity.yaml#/components/responses/TooManyRequests'
+  /api/v1/invoices/{invoiceId}/discounts/service-credit:
+    parameters:
+      - $ref: './billing.yaml#/components/parameters/InvoiceId'
+    post:
+      operationId: applyMyServiceCredit
+      x-implementation: planned
+      tags: [promotions]
+      summary: Use service credit at checkout
+      description: >-
+        Holds service credit on the invoice: the lowest of the credit available, `maximumAmount` when
+        sent, and what the discountable lines still owe after any code, never below
+        `minimumAmountToPay` (STACKING AND AMOUNTS). Spent soonest expiry first (Q17); reserved under
+        the customer's credit-account lock, so the same credit is never held twice. One credit
+        discount per invoice: sending it again replaces the held amount with the new calculation
+        (200), so a retry needs no Idempotency-Key; 201 when a hold was created. 422 at
+        `/maximumAmount` `invalid` (not positive, another currency, or more decimals than the
+        currency has); at `/` `no_credit_available`, `nothing_to_discount`, `credit_not_with_code`
+        (Q3); 409 `promotion-checkout-locked`. Customers only (the payer).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceCreditUseInput'
+            examples:
+              asMuchAsPossible:
+                summary: Use as much credit as the invoice allows
+                value: {}
+              capped:
+                summary: Use at most this much (ILLUSTRATIVE amount)
+                value:
+                  maximumAmount:
+                    amount: '150.00'
+                    currency: XTS
+      responses:
+        '201':
+          description: Credit is held on the invoice; the panel.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDiscounts'
+              examples:
+                codeAndCredit:
+                  $ref: '#/components/examples/InvoiceDiscountsCodeAndCredit'
+        '200':
+          description: The invoice's credit hold was recalculated; the panel.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDiscounts'
+              examples:
+                codeAndCredit:
+                  $ref: '#/components/examples/InvoiceDiscountsCodeAndCredit'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+        '422':
+          $ref: '#/components/responses/PromotionsInvalidInput'
+  /api/v1/invoices/{invoiceId}/discounts/{discountId}:
+    parameters:
+      - $ref: './billing.yaml#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/DiscountId'
+    delete:
+      operationId: removeMyInvoiceDiscount
+      x-implementation: planned
+      tags: [promotions]
+      summary: Remove a held code or credit from the checkout
+      description: >-
+        Releases a HELD discount (HELD -remove-> RELEASED): the code's use or the credit is given
+        back in the same transaction. Answers with the panel. An APPLIED discount is already a credit
+        note and cannot be removed (409 `promotion-state-conflict`); while an attempt is under way,
+        409 `promotion-checkout-locked`. A discount already released, or not on this invoice, is 404.
+        Customers only (the payer).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The discount was released; the panel.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDiscounts'
+              examples:
+                none:
+                  $ref: '#/components/examples/InvoiceDiscountsNone'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+  /api/v1/customer/service-credits:
+    get:
+      operationId: getMyServiceCredits
+      x-implementation: planned
+      tags: [promotions]
+      summary: The customer's service credit balance and grants
+      description: >-
+        What the customer can spend (`available`), what is held at an open checkout (`held`), the
+        next expiry, and the grants that are ACTIVE, EXHAUSTED, EXPIRED or REVOKED in the last
+        `listedGrantDays` (newest first). Credit can only be spent on the customer's own invoices; it
+        is never cash (Design §10.9), and clients must not call it a wallet or a balance that can be
+        withdrawn. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The customer's service credits.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyServiceCredits'
+              examples:
+                twoGrants:
+                  $ref: '#/components/examples/MyServiceCreditsExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/customer/referral:
+    get:
+      operationId: getMyReferral
+      x-implementation: planned
+      tags: [promotions]
+      summary: The customer's referral code, its counts and their own claim
+      description: >-
+        The customer's referral code and share link (absent until `createMyReferralCode`), how many
+        customers claimed it and how many qualified, the credit earned from it, the market's
+        programme (absent when none is ACTIVE) and, when this customer claimed someone's code, that
+        claim's status. Never who claimed, and never anything about the referrer (Q19). No side
+        effect. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The customer's referral view.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyReferral'
+              examples:
+                withCode:
+                  $ref: '#/components/examples/MyReferralWithCode'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/customer/referral/code:
+    post:
+      operationId: createMyReferralCode
+      x-implementation: planned
+      tags: [promotions]
+      summary: Get a referral code to share
+      description: >-
+        Gives the customer their referral code (8 random characters, never derived from their name,
+        phone number or ID; file header, REFERRALS). A customer has one code: if they already have
+        it, 200 with it, so a retry needs no Idempotency-Key; 201 when it was created now. The answer
+        is the same view as `getMyReferral`. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '201':
+          description: The code was created; the referral view.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyReferral'
+              examples:
+                withCode:
+                  $ref: '#/components/examples/MyReferralWithCode'
+        '200':
+          description: The customer already had a code; the referral view.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyReferral'
+              examples:
+                withCode:
+                  $ref: '#/components/examples/MyReferralWithCode'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/customer/referral/claim:
+    post:
+      operationId: claimMyReferral
+      x-implementation: planned
+      tags: [promotions]
+      summary: Claim a referral code
+      description: >-
+        Records that the signed-in customer was referred by the holder of `code` (a CLAIMED referral).
+        Both are granted credit when the customer's first paid booking qualifies it (Q14), once.
+        Claiming the same code again answers 200 with the view unchanged; 201 when the claim was
+        recorded. 422 at `/code`: `referral_code_not_found`, `own_referral_code`,
+        `referral_not_allowed` (any abuse refusal, one code for all: the referrer's claim limit, a
+        shared install device; Q15); at `/`: `already_claimed` (another code, ever),
+        `already_booked` (the customer has a paid booking), `claim_window_passed` (Q16). 409
+        `referral-programme-inactive` when the market runs no programme. 429 after
+        `referralClaimsAttemptsPerDay`. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReferralClaimInput'
+            example:
+              code: K7M2Q9XA
+      responses:
+        '201':
+          description: The claim was recorded; the referral view.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyReferral'
+              examples:
+                claimed:
+                  $ref: '#/components/examples/MyReferralClaimed'
+        '200':
+          description: The customer had already claimed this code; the referral view.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyReferral'
+              examples:
+                claimed:
+                  $ref: '#/components/examples/MyReferralClaimed'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+        '422':
+          $ref: '#/components/responses/PromotionsInvalidInput'
+        '429':
+          $ref: './identity.yaml#/components/responses/TooManyRequests'
+  /api/v1/markets/{code}/referral-programme:
+    parameters:
+      - $ref: './markets.yaml#/components/parameters/MarketCode'
+    get:
+      operationId: getMarketReferralProgramme
+      x-implementation: planned
+      tags: [promotions]
+      summary: The market's referral programme (public)
+      description: >-
+        What the market's ACTIVE referral programme gives each side, for the website's invite page
+        (`<website>/invite/<code>`), which shows the offer without signing in. It does not take or
+        check a code and says nothing about any customer. A market with no ACTIVE programme, or an
+        unknown or inactive market, is 404. Public; may be cached for a few minutes.
+      security: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The programme's terms.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReferralProgramme'
+              examples:
+                illustrative:
+                  $ref: '#/components/examples/ReferralProgrammeExample'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/promotions:
+    get:
+      operationId: listAdminPromotions
+      x-implementation: planned
+      tags: [promotions]
+      summary: List the market's promotions
+      description: >-
+        Promotions of the market named by `X-Market`, newest first, optionally of one `status` or
+        `kind`, a page at a time. Staff: `promotions.view-promotions` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PromotionStatus'
+        - name: kind
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PromotionKind'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of promotions.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotionPage'
+              examples:
+                onePage:
+                  $ref: '#/components/examples/AdminPromotionPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createAdminPromotion
+      x-implementation: planned
+      tags: [promotions]
+      summary: Create a promotion as a draft
+      description: >-
+        Creates a DRAFT promotion of kind CODE or REFERRAL in the market named by `X-Market`. Nothing
+        is offered to customers until it is submitted and approved (MAKER-CHECKER). Every amount is
+        in the market's currency with its exact decimals. 422 with one code per problem, for example
+        `code_taken` at `/code`, `invalid` at the property, `required` (a CODE promotion needs `code`,
+        `discount`, `eligibility`, `usageLimit`, `usageLimitPerCustomer` and `validUntil`; a REFERRAL
+        one needs `referral`), `not_allowed` (a property of the other kind), `currency_mismatch`,
+        `validity_order` (`validUntil` not after `validFrom`), `unknown_service` (a service code not
+        in the catalogue). Idempotency-Key required. Staff: `promotions.manage-promotions` and
+        `promotions.view-promotions`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPromotionInput'
+            examples:
+              code:
+                summary: A first-booking code (every value ILLUSTRATIVE, D13)
+                value:
+                  kind: CODE
+                  names:
+                    - language: en
+                      name: Example welcome discount
+                  code: EXAMPLE10
+                  discount:
+                    type: PERCENTAGE
+                    percent: '10'
+                    maximumDiscount:
+                      amount: '100.00'
+                      currency: XTS
+                  eligibility:
+                    firstBookingOnly: true
+                    serviceCodes: [house-cleaning]
+                    minimumSpend:
+                      amount: '500.00'
+                      currency: XTS
+                    items: [VISIT]
+                  usageLimit: 500
+                  usageLimitPerCustomer: 1
+                  validFrom: '2027-01-15T00:00:00Z'
+                  validUntil: '2027-03-31T23:59:59Z'
+              referral:
+                summary: A referral programme (every value ILLUSTRATIVE, D13)
+                value:
+                  kind: REFERRAL
+                  names:
+                    - language: en
+                      name: Example invite a friend
+                  referral:
+                    referrerReward:
+                      amount: '200.00'
+                      currency: XTS
+                    referredReward:
+                      amount: '200.00'
+                      currency: XTS
+                    rewardExpiryDays: 90
+                    claimWindowDays: 30
+                    maxClaimsPerReferrer: 20
+                  validFrom: '2027-01-15T00:00:00Z'
+      responses:
+        '201':
+          description: The draft.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotion'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminPromotionDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+        '422':
+          $ref: '#/components/responses/PromotionsInvalidInput'
+  /api/v1/admin/promotions/{promotionId}:
+    parameters:
+      - $ref: '#/components/parameters/PromotionId'
+    get:
+      operationId: getAdminPromotion
+      x-implementation: planned
+      tags: [promotions]
+      summary: Read a promotion with its usage
+      description: >-
+        One promotion with its terms, status, makers and checker, and its usage so far (uses held and
+        applied, and the total discount applied). Staff: `promotions.view-promotions`. A promotion of
+        another market is 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The promotion.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotion'
+              examples:
+                active:
+                  $ref: '#/components/examples/AdminPromotionActive'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    put:
+      operationId: updateAdminPromotion
+      x-implementation: planned
+      tags: [promotions]
+      summary: Edit a draft promotion
+      description: >-
+        Replaces the terms of a DRAFT (its kind never changes), with the `lockVersion` read. A
+        promotion that is not a DRAFT is 409 `promotion-state-conflict` (to change an active one, end
+        it and create another; withdraw a pending one first). The same 422 codes as
+        `createAdminPromotion`. Staff: `promotions.manage-promotions` and
+        `promotions.view-promotions`; the editor becomes one of its makers.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPromotionUpdateInput'
+            example:
+              lockVersion: 0
+              names:
+                - language: en
+                  name: Example welcome discount
+              code: EXAMPLE10
+              discount:
+                type: FIXED_AMOUNT
+                amount:
+                  amount: '75.00'
+                  currency: XTS
+              eligibility:
+                firstBookingOnly: true
+                serviceCodes: []
+                items: [VISIT, MONTHLY_FEE]
+              usageLimit: 500
+              usageLimitPerCustomer: 1
+              validUntil: '2027-03-31T23:59:59Z'
+      responses:
+        '200':
+          description: The edited draft.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotion'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminPromotionDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+        '422':
+          $ref: '#/components/responses/PromotionsInvalidInput'
+  /api/v1/admin/promotions/{promotionId}/submission:
+    parameters:
+      - $ref: '#/components/parameters/PromotionId'
+    post:
+      operationId: submitAdminPromotion
+      x-implementation: planned
+      tags: [promotions]
+      summary: Send a draft promotion for approval
+      description: >-
+        DRAFT -submit-> PENDING_APPROVAL: freezes the terms and records an owner-decided request in
+        identity's approval queue (MAKER-CHECKER). 422 `incomplete` with a pointer per missing term,
+        `validity_passed` when `validUntil` has passed; 409 `promotion-state-conflict` when not a
+        DRAFT, or for a REFERRAL promotion while another is ACTIVE. Staff:
+        `promotions.manage-promotions` and `promotions.view-promotions`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPromotionTransitionInput'
+            example:
+              lockVersion: 2
+      responses:
+        '200':
+          description: The promotion, PENDING_APPROVAL.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotion'
+              examples:
+                pending:
+                  $ref: '#/components/examples/AdminPromotionPending'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+        '422':
+          $ref: '#/components/responses/PromotionsInvalidInput'
+  /api/v1/admin/promotions/{promotionId}/withdrawal:
+    parameters:
+      - $ref: '#/components/parameters/PromotionId'
+    post:
+      operationId: withdrawAdminPromotion
+      x-implementation: planned
+      tags: [promotions]
+      summary: Withdraw a promotion awaiting approval
+      description: >-
+        PENDING_APPROVAL -withdraw-> DRAFT, and the identity request is withdrawn in the same
+        transaction. 409 `promotion-state-conflict` when not PENDING_APPROVAL. Staff:
+        `promotions.manage-promotions` and `promotions.view-promotions`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPromotionTransitionInput'
+            example:
+              lockVersion: 3
+      responses:
+        '200':
+          description: The promotion, DRAFT again.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotion'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminPromotionDraft'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+  /api/v1/admin/promotions/{promotionId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/PromotionId'
+    post:
+      operationId: decideAdminPromotion
+      x-implementation: planned
+      tags: [promotions]
+      summary: Approve or reject a promotion (checker)
+      description: >-
+        The checker's decision (MAKER-CHECKER). APPROVE: PENDING_APPROVAL -approve-> ACTIVE; the code
+        works from `validFrom` (or now) to `validUntil`, and a timer ends it then. REJECT:
+        PENDING_APPROVAL -reject-> DRAFT, with a reason. The checker holds
+        `promotions.approve-promotions` and `promotions.view-promotions` and is not a maker of it
+        (403 otherwise). The `lockVersion` is the one they reviewed, so terms changed since are 409
+        `concurrent-change`; not PENDING_APPROVAL, or a second REFERRAL promotion becoming ACTIVE, is
+        409 `promotion-state-conflict`; `validUntil` passed is 422 `validity_passed`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminDecisionInput'
+            examples:
+              approve:
+                summary: Approve
+                value:
+                  lockVersion: 3
+                  decision: APPROVE
+              reject:
+                summary: Reject with a reason
+                value:
+                  lockVersion: 3
+                  decision: REJECT
+                  note: The cap is higher than the campaign brief.
+      responses:
+        '200':
+          description: The promotion after the decision.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotion'
+              examples:
+                active:
+                  $ref: '#/components/examples/AdminPromotionActive'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+        '422':
+          $ref: '#/components/responses/PromotionsInvalidInput'
+  /api/v1/admin/promotions/{promotionId}/pause:
+    parameters:
+      - $ref: '#/components/parameters/PromotionId'
+    post:
+      operationId: pauseAdminPromotion
+      x-implementation: planned
+      tags: [promotions]
+      summary: Pause an active promotion
+      description: >-
+        ACTIVE -pause-> PAUSED, at once and without approval, so a leaked code can be stopped: new
+        holds are refused (`code_not_found`), and each existing hold is released when it would be
+        committed. Already APPLIED discounts stay. A paused REFERRAL programme refuses new claims and
+        does not qualify referrals until resumed (Q14: the qualification window keeps running). 409
+        `promotion-state-conflict` when not ACTIVE. Staff: `promotions.manage-promotions` and
+        `promotions.view-promotions`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPromotionTransitionInput'
+            example:
+              lockVersion: 4
+              note: Code shared publicly beyond the intended audience.
+      responses:
+        '200':
+          description: The promotion, PAUSED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotion'
+              examples:
+                paused:
+                  $ref: '#/components/examples/AdminPromotionPaused'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+  /api/v1/admin/promotions/{promotionId}/resumption:
+    parameters:
+      - $ref: '#/components/parameters/PromotionId'
+    post:
+      operationId: resumeAdminPromotion
+      x-implementation: planned
+      tags: [promotions]
+      summary: Resume a paused promotion
+      description: >-
+        PAUSED -resume-> ACTIVE, with the approved terms unchanged (no new approval, Q18). 409
+        `promotion-state-conflict` when not PAUSED; 422 `validity_passed` after `validUntil`. Staff:
+        `promotions.manage-promotions` and `promotions.view-promotions`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPromotionTransitionInput'
+            example:
+              lockVersion: 5
+      responses:
+        '200':
+          description: The promotion, ACTIVE.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotion'
+              examples:
+                active:
+                  $ref: '#/components/examples/AdminPromotionActive'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+        '422':
+          $ref: '#/components/responses/PromotionsInvalidInput'
+  /api/v1/admin/promotions/{promotionId}/ending:
+    parameters:
+      - $ref: '#/components/parameters/PromotionId'
+    post:
+      operationId: endAdminPromotion
+      x-implementation: planned
+      tags: [promotions]
+      summary: End a promotion for good
+      description: >-
+        DRAFT, ACTIVE or PAUSED -end-> ENDED, final, at once and without approval. Holds are released
+        when they would be committed; APPLIED discounts and credit already granted stay. An ENDED
+        REFERRAL programme lapses no claim by itself: its CLAIMED referrals lapse by their own window
+        (Q14). Staff: `promotions.manage-promotions` and `promotions.view-promotions`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPromotionTransitionInput'
+            example:
+              lockVersion: 5
+              note: Campaign over.
+      responses:
+        '200':
+          description: The promotion, ENDED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPromotion'
+              examples:
+                ended:
+                  $ref: '#/components/examples/AdminPromotionEnded'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+  /api/v1/admin/promotions/{promotionId}/redemptions:
+    parameters:
+      - $ref: '#/components/parameters/PromotionId'
+    get:
+      operationId: listAdminPromotionRedemptions
+      x-implementation: planned
+      tags: [promotions]
+      summary: List the uses of a promotion code
+      description: >-
+        The discounts of a CODE promotion (held, applied, released, restored), newest first, a page at
+        a time, with the invoice, the payer's customer ID and the credit note once applied. A
+        REFERRAL promotion has none (empty). Staff: `promotions.view-promotions`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the promotion's discounts.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminInvoiceDiscountPage'
+              examples:
+                onePage:
+                  $ref: '#/components/examples/AdminInvoiceDiscountPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/invoices/{invoiceId}/discounts:
+    parameters:
+      - $ref: './billing.yaml#/components/parameters/InvoiceId'
+    get:
+      operationId: listAdminInvoiceDiscounts
+      x-implementation: planned
+      tags: [promotions]
+      summary: List an invoice's discounts (staff)
+      description: >-
+        Every discount ever held on the invoice, released ones included, oldest first, with the
+        promotion or grants it used and its credit note once applied. An invoice with none, or of
+        another market, gives an empty list. Staff: `promotions.view-promotions` and
+        `billing.view-invoices`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The invoice's discounts.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminInvoiceDiscountList'
+              examples:
+                applied:
+                  $ref: '#/components/examples/AdminInvoiceDiscountListExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/customers/{customerId}/service-credits:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/CustomerId'
+    get:
+      operationId: getAdminCustomerServiceCredits
+      x-implementation: planned
+      tags: [promotions]
+      summary: A customer's service credits (staff)
+      description: >-
+        The customer's available and held credit and every grant with its source, status, who
+        granted it and its source reference (referral, discount restored, guarantee claim). Staff:
+        `promotions.view-service-credits`. A customer of another market gives zero balances and no
+        grants.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The customer's service credits.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceCredits'
+              examples:
+                oneGrant:
+                  $ref: '#/components/examples/AdminServiceCreditsExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/customers/{customerId}/service-credit-grants:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/CustomerId'
+    post:
+      operationId: createAdminServiceCreditGrant
+      x-implementation: planned
+      tags: [promotions]
+      summary: Grant goodwill service credit (staff)
+      description: >-
+        Grants the customer GOODWILL credit, expiring after `goodwillCreditExpiryDays` (Q17). At or
+        below `goodwillApprovalThreshold` it is ACTIVE at once; above it, PENDING_APPROVAL until a
+        checker decides (MAKER-CHECKER, Q18). Credit is never cash: for money back, use a refund
+        (Design §10.7), and for a correction of an invoice, a credit note. The `note` is an erasable
+        staff note, never in the AuditLog. 422: `invalid` at `/amount` (not positive, another
+        currency, wrong decimals), `unknown_customer`. Idempotency-Key required. Staff:
+        `promotions.grant-service-credits` and `promotions.view-service-credits`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminServiceCreditGrantInput'
+            example:
+              amount:
+                amount: '100.00'
+                currency: XTS
+              reason: SERVICE_ISSUE
+              note: Visit started late; goodwill agreed on the call.
+      responses:
+        '201':
+          description: The grant, ACTIVE or PENDING_APPROVAL.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceCreditGrant'
+              examples:
+                goodwill:
+                  $ref: '#/components/examples/AdminServiceCreditGrantGoodwill'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+        '422':
+          $ref: '#/components/responses/PromotionsInvalidInput'
+  /api/v1/admin/service-credit-grants/{grantId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/GrantId'
+    post:
+      operationId: decideAdminServiceCreditGrant
+      x-implementation: planned
+      tags: [promotions]
+      summary: Approve or reject a goodwill grant (checker)
+      description: >-
+        PENDING_APPROVAL -approve-> ACTIVE (its expiry counts from the approval) or -reject->
+        REJECTED with a reason. The checker holds `promotions.approve-service-credits` and
+        `promotions.view-service-credits` and did not request it (403 otherwise). 409
+        `promotion-state-conflict` when already decided; `concurrent-change` for a stale lockVersion.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminDecisionInput'
+            example:
+              lockVersion: 0
+              decision: APPROVE
+      responses:
+        '200':
+          description: The grant after the decision.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceCreditGrant'
+              examples:
+                goodwill:
+                  $ref: '#/components/examples/AdminServiceCreditGrantGoodwill'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+  /api/v1/admin/service-credit-grants/{grantId}/revocation:
+    parameters:
+      - $ref: '#/components/parameters/GrantId'
+    post:
+      operationId: revokeAdminServiceCreditGrant
+      x-implementation: planned
+      tags: [promotions]
+      summary: Revoke the unspent part of a grant (staff)
+      description: >-
+        ACTIVE -revoke-> REVOKED: a hold on the grant is released first, then what remains unspent is
+        removed (LOCK ORDER: the credit account, then the discount rows). What was already spent
+        (APPLIED discounts, credit notes) is never taken back. A reason code is required; the `note`
+        is an erasable staff note. 409 `promotion-state-conflict` when PENDING_APPROVAL, REJECTED,
+        EXHAUSTED (nothing remains to revoke), EXPIRED or REVOKED. Staff:
+        `promotions.grant-service-credits` and `promotions.view-service-credits`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminServiceCreditRevocationInput'
+            example:
+              lockVersion: 1
+              reason: GRANTED_IN_ERROR
+      responses:
+        '200':
+          description: The grant, REVOKED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminServiceCreditGrant'
+              examples:
+                revoked:
+                  $ref: '#/components/examples/AdminServiceCreditGrantRevoked'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+  /api/v1/admin/customers/{customerId}/referrals:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/CustomerId'
+    get:
+      operationId: listAdminCustomerReferrals
+      x-implementation: planned
+      tags: [promotions]
+      summary: A customer's referrals, as referrer and as referred (staff)
+      description: >-
+        The customer's referral code and every referral where they are the referrer or the referred,
+        newest first, with both customer IDs, the status and the reward grants, for abuse review.
+        Staff: `promotions.view-referrals`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The customer's referrals.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminReferralList'
+              examples:
+                oneReferral:
+                  $ref: '#/components/examples/AdminReferralListExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/referrals/{referralId}/voiding:
+    parameters:
+      - $ref: '#/components/parameters/ReferralId'
+    post:
+      operationId: voidAdminReferral
+      x-implementation: planned
+      tags: [promotions]
+      summary: Void a referral found to be abuse (staff)
+      description: >-
+        CLAIMED or QUALIFIED -void-> VOIDED. From QUALIFIED, the unspent part of both reward grants is
+        revoked in the same transaction (spent credit is never taken back). A reason code is required;
+        the note is an erasable staff note. Audited (`promotions.referral.voided`). 409
+        `promotion-state-conflict` when LAPSED or VOIDED. Staff: `promotions.manage-referrals` and
+        `promotions.view-referrals`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminReferralVoidInput'
+            example:
+              lockVersion: 1
+              reason: SAME_PERSON
+              note: Both accounts used the same install device and address.
+      responses:
+        '200':
+          description: The referral, VOIDED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminReferral'
+              examples:
+                voided:
+                  $ref: '#/components/examples/AdminReferralVoided'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PromotionsConflict'
+components:
+  parameters:
+    DiscountId:
+      name: discountId
+      in: path
+      required: true
+      description: ID of a discount on the invoice.
+      schema:
+        type: string
+        format: uuid
+    PromotionId:
+      name: promotionId
+      in: path
+      required: true
+      description: ID of the promotion.
+      schema:
+        type: string
+        format: uuid
+    GrantId:
+      name: grantId
+      in: path
+      required: true
+      description: ID of a service credit grant.
+      schema:
+        type: string
+        format: uuid
+    ReferralId:
+      name: referralId
+      in: path
+      required: true
+      description: ID of the referral.
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    PromotionCode:
+      type: string
+      description: >-
+        A promotion code: 4 to 20 letters and digits. Matched without regard to case (stored and
+        shown in upper case); a client may upper-case it before sending.
+      pattern: '^[A-Za-z0-9]{4,20}$'
+      example: EXAMPLE10
+    ReferralCode:
+      type: string
+      description: >-
+        A referral code: 8 random characters from an alphabet without look-alikes (no I, L, O or U).
+        Matched without regard to case (stored and shown in upper case); a client may upper-case it
+        before sending. Never derived from the customer's name, phone number or ID.
+      pattern: '^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{8}$'
+      example: K7M2Q9XA
+    PromotionKind:
+      type: string
+      description: '`CODE`: a promotion code with a discount. `REFERRAL`: the market''s referral programme.'
+      enum: [CODE, REFERRAL]
+    PromotionStatus:
+      type: string
+      description: The promotion's lifecycle (file header, STATE MACHINES).
+      enum: [DRAFT, PENDING_APPROVAL, ACTIVE, PAUSED, ENDED]
+    FundedBy:
+      type: string
+      description: >-
+        Who pays for a discount or credit. Always `PLATFORM` (Design §6.8, §10.9): provider pay is
+        never reduced. A single value, shown so that it is explicit on every record.
+      enum: [PLATFORM]
+    DiscountType:
+      type: string
+      description: '`PERCENTAGE` of the eligible base, or a `FIXED_AMOUNT` (Q2).'
+      enum: [PERCENTAGE, FIXED_AMOUNT]
+    DiscountableItem:
+      type: string
+      description: >-
+        The invoice items a discount may take from (billing's InvoiceItem values that may be
+        discounted, Q6). Never a late-cancellation fee, damage recovery, a tip or a payment fee (Q7).
+      enum: [VISIT, MONTHLY_FEE, OVERTIME, EXTENSION]
+    InvoiceDiscountKind:
+      type: string
+      description: '`PROMOTION_CODE` or `SERVICE_CREDIT`.'
+      enum: [PROMOTION_CODE, SERVICE_CREDIT]
+    InvoiceDiscountStatus:
+      type: string
+      description: >-
+        `HELD`: reserved at checkout, removable, lapses at `heldUntil`. `APPLIED`: a credit note on
+        the invoice, permanent. `RELEASED`: given back (`releaseReason`). `RESTORED`: an applied
+        credit discount whose share of credited lines came back as credit (Q12).
+      enum: [HELD, APPLIED, RELEASED, RESTORED]
+    DiscountReleaseReason:
+      type: string
+      description: >-
+        Why a hold was released: `REMOVED` by the customer, `HOLD_EXPIRED`, `PROMOTION_NOT_ACTIVE`
+        (paused, ended or past its validity at commit), `CREDIT_UNAVAILABLE` (expired or revoked),
+        `INVOICE_CLOSED` (it no longer owes), `REPLACED` (a new credit calculation replaced it).
+      enum: [REMOVED, HOLD_EXPIRED, PROMOTION_NOT_ACTIVE, CREDIT_UNAVAILABLE, INVOICE_CLOSED, REPLACED]
+    DiscountCap:
+      type: string
+      description: >-
+        Which limit cut the discount below what its terms alone would give (STACKING AND AMOUNTS):
+        `MAXIMUM_DISCOUNT`, `ELIGIBLE_BASE` (the eligible lines owe less), `MINIMUM_AMOUNT_TO_PAY`
+        (Q8), `AVAILABLE_CREDIT`, `REQUESTED_AMOUNT` (the customer's `maximumAmount`).
+      enum: [MAXIMUM_DISCOUNT, ELIGIBLE_BASE, MINIMUM_AMOUNT_TO_PAY, AVAILABLE_CREDIT, REQUESTED_AMOUNT]
+    InvoiceDiscount:
+      type: object
+      description: >-
+        One discount on an invoice as its payer sees it. `amount` is POSITIVE: what it takes off;
+        clients show it as a deduction ("− XTS 50.00"), separately from the lines. `code` and `names`
+        are present for a PROMOTION_CODE. `heldUntil` is present while HELD; `creditNoteNumber` once
+        APPLIED.
+      required: [id, kind, status, amount, fundedBy]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/InvoiceDiscountKind'
+        status:
+          $ref: '#/components/schemas/InvoiceDiscountStatus'
+        code:
+          $ref: '#/components/schemas/PromotionCode'
+        names:
+          type: array
+          description: The promotion's name in the market's languages.
+          items:
+            $ref: './catalogue.yaml#/components/schemas/CatalogueName'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        cappedBy:
+          $ref: '#/components/schemas/DiscountCap'
+        heldUntil:
+          type: string
+          format: date-time
+        creditNoteNumber:
+          type: string
+          maxLength: 32
+          description: The credit note's number in the market's credit-note series, once APPLIED.
+        fundedBy:
+          $ref: '#/components/schemas/FundedBy'
+    InvoiceDiscounts:
+      type: object
+      description: >-
+        The checkout's discount panel for one invoice. `balance` is what the invoice owes now (its
+        total less credit notes, APPLIED discounts included, and payments); `held` is the total of the
+        HELD discounts; `amountToPay` is `balance` less `held`, what the checkout will ask for.
+        `discounts` are the HELD and APPLIED ones, oldest first. `creditAvailable` is the customer's
+        spendable credit (absent when none). `canApplyCode` and `canUseCredit` say whether the
+        controls should be offered now (false while an attempt is under way, when a code is already
+        held or applied and `codesPerInvoice` is reached, and so on).
+      required: [invoiceId, balance, held, amountToPay, discounts, canApplyCode, canUseCredit]
+      additionalProperties: false
+      properties:
+        invoiceId:
+          type: string
+          format: uuid
+        balance:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        held:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        amountToPay:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        discounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceDiscount'
+        creditAvailable:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        canApplyCode:
+          type: boolean
+        canUseCredit:
+          type: boolean
+    PromotionCodeInput:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/PromotionCode'
+    ServiceCreditUseInput:
+      type: object
+      description: >-
+        Absent `maximumAmount`: use as much credit as the invoice allows. The backend decides the
+        amount; the client never sends the amount to take off.
+      additionalProperties: false
+      properties:
+        maximumAmount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    ServiceCreditSource:
+      type: string
+      description: >-
+        Where a grant came from. `REFERRAL_REFERRER` and `REFERRAL_REFERRED`: the two rewards of a
+        qualified referral. `GOODWILL`: staff. `GUARANTEE`: a guarantee claim's SERVICE_CREDIT remedy,
+        granted by support through promotions' published API (P1.V0-C). `RESTORED`: an applied credit
+        discount given back (Q12).
+      enum: [REFERRAL_REFERRER, REFERRAL_REFERRED, GOODWILL, GUARANTEE, RESTORED]
+    ServiceCreditGrantStatus:
+      type: string
+      description: The grant's lifecycle (file header, STATE MACHINES).
+      enum: [PENDING_APPROVAL, ACTIVE, EXHAUSTED, EXPIRED, REVOKED, REJECTED]
+    MyServiceCreditGrant:
+      type: object
+      description: >-
+        One grant as the customer sees it. `remaining` is what is left of it (held parts included);
+        `expiresAt` is when what remains is forfeited. No staff names or notes.
+      required: [id, source, status, amount, remaining, grantedAt, expiresAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        source:
+          $ref: '#/components/schemas/ServiceCreditSource'
+        status:
+          $ref: '#/components/schemas/ServiceCreditGrantStatus'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        remaining:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        grantedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    CreditExpiry:
+      type: object
+      description: The next amount of credit to expire, and when.
+      required: [amount, expiresAt]
+      additionalProperties: false
+      properties:
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        expiresAt:
+          type: string
+          format: date-time
+    MyServiceCredits:
+      type: object
+      description: >-
+        The customer's service credit. `available` can be used at a checkout now; `held` is reserved
+        at an open checkout and comes back if that checkout lapses. In the market's currency; zero
+        amounts when the customer has none. `nextExpiry` is absent when nothing remains.
+      required: [available, held, grants]
+      additionalProperties: false
+      properties:
+        available:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        held:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        nextExpiry:
+          $ref: '#/components/schemas/CreditExpiry'
+        grants:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyServiceCreditGrant'
+    ReferralProgramme:
+      type: object
+      description: >-
+        The terms of the market's ACTIVE referral programme, as customers see them (every value
+        ILLUSTRATIVE until D13). Both rewards are service credit, granted once the referred customer's
+        first paid booking qualifies the referral (Q14), expiring `rewardExpiryDays` later.
+      required: [names, referrerReward, referredReward, rewardExpiryDays, claimWindowDays]
+      additionalProperties: false
+      properties:
+        names:
+          type: array
+          items:
+            $ref: './catalogue.yaml#/components/schemas/CatalogueName'
+        referrerReward:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        referredReward:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        rewardExpiryDays:
+          type: integer
+          minimum: 1
+        claimWindowDays:
+          type: integer
+          minimum: 1
+          description: How long after creating an account a new customer may still claim a code (Q16).
+    ReferralStatus:
+      type: string
+      description: The referral's lifecycle (file header, STATE MACHINES).
+      enum: [CLAIMED, QUALIFIED, LAPSED, VOIDED]
+    MyReferralClaim:
+      type: object
+      description: >-
+        The code this customer claimed and what became of it. Nothing about the referrer (Q19).
+        `qualifyBy` is present while CLAIMED (Q14); `reward` once QUALIFIED.
+      required: [status, claimedAt]
+      additionalProperties: false
+      properties:
+        status:
+          $ref: '#/components/schemas/ReferralStatus'
+        claimedAt:
+          type: string
+          format: date-time
+        qualifyBy:
+          type: string
+          format: date-time
+        qualifiedAt:
+          type: string
+          format: date-time
+        reward:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    MyReferral:
+      type: object
+      description: >-
+        The customer's referral view. `code` and `shareUrl` are absent until `createMyReferralCode`;
+        `programme` is absent when the market runs none; `claim` is absent unless this customer
+        claimed a code. Counts only, never who (Q19).
+      required: [claimedCount, qualifiedCount, creditEarned]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/ReferralCode'
+        shareUrl:
+          type: string
+          format: uri
+          description: The website's invite link, `<website>/invite/<code>`; it carries the code only.
+        programme:
+          $ref: '#/components/schemas/ReferralProgramme'
+        claimedCount:
+          type: integer
+          minimum: 0
+          description: Referrals of this customer's code still CLAIMED.
+        qualifiedCount:
+          type: integer
+          minimum: 0
+        creditEarned:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        claim:
+          $ref: '#/components/schemas/MyReferralClaim'
+    ReferralClaimInput:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/ReferralCode'
+    PromotionDiscount:
+      type: object
+      description: >-
+        A CODE promotion's discount (Q2). PERCENTAGE: `percent`, with an optional `maximumDiscount`.
+        FIXED_AMOUNT: `amount`. Every amount in the market's currency.
+      required: [type]
+      additionalProperties: false
+      properties:
+        type:
+          $ref: '#/components/schemas/DiscountType'
+        percent:
+          $ref: './pricing.yaml#/components/schemas/Percent'
+        maximumDiscount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    PromotionEligibility:
+      type: object
+      description: >-
+        Who and what a CODE promotion applies to (Design §6.8; Q4). `firstBookingOnly`: only a payer
+        with no paid booking in the market. `serviceCodes`: the catalogue services whose agreements'
+        invoices qualify; empty means every service. `minimumSpend`: the eligible base must be at
+        least this before any discount. `items`: the invoice items the discount takes from (Q6).
+      required: [firstBookingOnly, serviceCodes, items]
+      additionalProperties: false
+      properties:
+        firstBookingOnly:
+          type: boolean
+        serviceCodes:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+        minimumSpend:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        items:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/DiscountableItem'
+    ReferralTerms:
+      type: object
+      description: >-
+        A REFERRAL promotion's terms (Q13 to Q16; every value ILLUSTRATIVE until D13).
+        `maxClaimsPerReferrer` counts CLAIMED and QUALIFIED referrals of one referrer's code.
+      required: [referrerReward, referredReward, rewardExpiryDays, claimWindowDays, maxClaimsPerReferrer]
+      additionalProperties: false
+      properties:
+        referrerReward:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        referredReward:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        rewardExpiryDays:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        claimWindowDays:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        maxClaimsPerReferrer:
+          type: integer
+          minimum: 1
+          maximum: 10000
+    AdminPromotionInput:
+      type: object
+      description: >-
+        A new promotion's terms. CODE: `code`, `discount`, `eligibility`, `usageLimit`,
+        `usageLimitPerCustomer` and `validUntil` (Q5). REFERRAL: `referral`. `validFrom` absent means
+        from approval.
+      required: [kind, names]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/PromotionKind'
+        names:
+          type: array
+          minItems: 1
+          items:
+            $ref: './catalogue.yaml#/components/schemas/CatalogueName'
+        code:
+          $ref: '#/components/schemas/PromotionCode'
+        discount:
+          $ref: '#/components/schemas/PromotionDiscount'
+        eligibility:
+          $ref: '#/components/schemas/PromotionEligibility'
+        usageLimit:
+          type: integer
+          minimum: 1
+          description: Uses of the code by all customers together (HELD plus APPLIED).
+        usageLimitPerCustomer:
+          type: integer
+          minimum: 1
+        referral:
+          $ref: '#/components/schemas/ReferralTerms'
+        validFrom:
+          type: string
+          format: date-time
+        validUntil:
+          type: string
+          format: date-time
+    AdminPromotionUpdateInput:
+      type: object
+      description: The new terms of a DRAFT, replacing all of them; the kind never changes.
+      required: [lockVersion, names]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        names:
+          type: array
+          minItems: 1
+          items:
+            $ref: './catalogue.yaml#/components/schemas/CatalogueName'
+        code:
+          $ref: '#/components/schemas/PromotionCode'
+        discount:
+          $ref: '#/components/schemas/PromotionDiscount'
+        eligibility:
+          $ref: '#/components/schemas/PromotionEligibility'
+        usageLimit:
+          type: integer
+          minimum: 1
+        usageLimitPerCustomer:
+          type: integer
+          minimum: 1
+        referral:
+          $ref: '#/components/schemas/ReferralTerms'
+        validFrom:
+          type: string
+          format: date-time
+        validUntil:
+          type: string
+          format: date-time
+    PromotionUsage:
+      type: object
+      description: >-
+        A CODE promotion's usage: `held` and `applied` uses (together what counts against
+        `usageLimit`) and the total discount applied. Zero for a REFERRAL promotion.
+      required: [held, applied, discountApplied]
+      additionalProperties: false
+      properties:
+        held:
+          type: integer
+          minimum: 0
+        applied:
+          type: integer
+          minimum: 0
+        discountApplied:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    AdminPromotion:
+      type: object
+      description: >-
+        A promotion with its terms (as AdminPromotionInput), status, usage and who made and approved
+        it. `submittedAt` and `approvedAt` are present once they happened; `approvedBy` is the
+        checker's staff ID.
+      required: [id, reference, kind, status, names, fundedBy, usage, makerIds, lockVersion, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        kind:
+          $ref: '#/components/schemas/PromotionKind'
+        status:
+          $ref: '#/components/schemas/PromotionStatus'
+        names:
+          type: array
+          items:
+            $ref: './catalogue.yaml#/components/schemas/CatalogueName'
+        code:
+          $ref: '#/components/schemas/PromotionCode'
+        discount:
+          $ref: '#/components/schemas/PromotionDiscount'
+        eligibility:
+          $ref: '#/components/schemas/PromotionEligibility'
+        usageLimit:
+          type: integer
+          minimum: 1
+        usageLimitPerCustomer:
+          type: integer
+          minimum: 1
+        referral:
+          $ref: '#/components/schemas/ReferralTerms'
+        validFrom:
+          type: string
+          format: date-time
+        validUntil:
+          type: string
+          format: date-time
+        fundedBy:
+          $ref: '#/components/schemas/FundedBy'
+        usage:
+          $ref: '#/components/schemas/PromotionUsage'
+        makerIds:
+          type: array
+          description: Staff who created, edited or submitted it; none of them may approve it.
+          items:
+            type: string
+            format: uuid
+        submittedAt:
+          type: string
+          format: date-time
+        approvedBy:
+          type: string
+          format: uuid
+        approvedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AdminPromotionSummary:
+      type: object
+      description: A promotion in a list, without its full terms.
+      required: [id, reference, kind, status, names, usage]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        kind:
+          $ref: '#/components/schemas/PromotionKind'
+        status:
+          $ref: '#/components/schemas/PromotionStatus'
+        names:
+          type: array
+          items:
+            $ref: './catalogue.yaml#/components/schemas/CatalogueName'
+        code:
+          $ref: '#/components/schemas/PromotionCode'
+        validFrom:
+          type: string
+          format: date-time
+        validUntil:
+          type: string
+          format: date-time
+        usage:
+          $ref: '#/components/schemas/PromotionUsage'
+    AdminPromotionPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPromotionSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    PromotionsStaffNote:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >-
+        Why, in free text: kept on the record as an erasable staff note, never logged and never in
+        the AuditLog or StatusHistory, which carry only the reason code. No contact or health details.
+    AdminPromotionTransitionInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          $ref: '#/components/schemas/PromotionsStaffNote'
+    AdminDecisionInput:
+      type: object
+      description: A checker's decision. `note` is required to REJECT.
+      required: [lockVersion, decision]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        note:
+          $ref: '#/components/schemas/PromotionsStaffNote'
+    AdminInvoiceDiscount:
+      type: object
+      description: >-
+        A discount as staff see it: the customer view's fields, plus the payer, the promotion (for a
+        code), the grants it reserved (for credit), the credit note once applied and the reason it
+        was released.
+      required: [id, invoiceId, payerCustomerId, kind, status, amount, fundedBy, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoiceId:
+          type: string
+          format: uuid
+        payerCustomerId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/InvoiceDiscountKind'
+        status:
+          $ref: '#/components/schemas/InvoiceDiscountStatus'
+        promotionId:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/PromotionCode'
+        grantIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        cappedBy:
+          $ref: '#/components/schemas/DiscountCap'
+        heldUntil:
+          type: string
+          format: date-time
+        creditNoteId:
+          type: string
+          format: uuid
+        releaseReason:
+          $ref: '#/components/schemas/DiscountReleaseReason'
+        fundedBy:
+          $ref: '#/components/schemas/FundedBy'
+        createdAt:
+          type: string
+          format: date-time
+    AdminInvoiceDiscountList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminInvoiceDiscount'
+    AdminInvoiceDiscountPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminInvoiceDiscount'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    GoodwillReason:
+      type: string
+      description: Why staff granted goodwill credit.
+      enum: [SERVICE_ISSUE, DELAY, OTHER]
+    RevocationReason:
+      type: string
+      description: Why staff revoked a grant.
+      enum: [GRANTED_IN_ERROR, ABUSE, CUSTOMER_REQUEST, OTHER]
+    AdminServiceCreditGrant:
+      type: object
+      description: >-
+        A grant as staff see it. `grantedBy` is the staff member for GOODWILL; `sourceReference` the
+        referral ID, the restored discount's ID or support's guarantee claim ID for the other sources.
+        `expiresAt` is absent while PENDING_APPROVAL. `hasNote` says whether a staff note exists
+        (never its text here).
+      required: [id, customerId, source, status, amount, remaining, held, fundedBy, lockVersion, createdAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        source:
+          $ref: '#/components/schemas/ServiceCreditSource'
+        status:
+          $ref: '#/components/schemas/ServiceCreditGrantStatus'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        remaining:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        held:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        reason:
+          $ref: '#/components/schemas/GoodwillReason'
+        sourceReference:
+          type: string
+          format: uuid
+        grantedBy:
+          type: string
+          format: uuid
+        approvedBy:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+        revocationReason:
+          $ref: '#/components/schemas/RevocationReason'
+        hasNote:
+          type: boolean
+        fundedBy:
+          $ref: '#/components/schemas/FundedBy'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        createdAt:
+          type: string
+          format: date-time
+    AdminServiceCredits:
+      type: object
+      required: [customerId, available, held, grants]
+      additionalProperties: false
+      properties:
+        customerId:
+          type: string
+          format: uuid
+        available:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        held:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        grants:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminServiceCreditGrant'
+    AdminServiceCreditGrantInput:
+      type: object
+      required: [amount, reason]
+      additionalProperties: false
+      properties:
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        reason:
+          $ref: '#/components/schemas/GoodwillReason'
+        note:
+          $ref: '#/components/schemas/PromotionsStaffNote'
+    AdminServiceCreditRevocationInput:
+      type: object
+      required: [lockVersion, reason]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          $ref: '#/components/schemas/RevocationReason'
+        note:
+          $ref: '#/components/schemas/PromotionsStaffNote'
+    ReferralVoidReason:
+      type: string
+      description: Why staff voided a referral (Q15).
+      enum: [SAME_PERSON, FAKE_ACCOUNT, OTHER]
+    AdminReferral:
+      type: object
+      description: >-
+        A referral with both customers' IDs, for abuse review; never their phone numbers or names.
+        `rewardGrantIds` are present once QUALIFIED.
+      required: [id, referrerCustomerId, referredCustomerId, status, claimedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        referrerCustomerId:
+          type: string
+          format: uuid
+        referredCustomerId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ReferralStatus'
+        claimedAt:
+          type: string
+          format: date-time
+        qualifiedAt:
+          type: string
+          format: date-time
+        qualifyingInvoiceId:
+          type: string
+          format: uuid
+        rewardGrantIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        voidReason:
+          $ref: '#/components/schemas/ReferralVoidReason'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminReferralList:
+      type: object
+      description: The customer's referral code (absent if they have none) and their referrals.
+      required: [items]
+      additionalProperties: false
+      properties:
+        referralCode:
+          $ref: '#/components/schemas/ReferralCode'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminReferral'
+    AdminReferralVoidInput:
+      type: object
+      required: [lockVersion, reason]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          $ref: '#/components/schemas/ReferralVoidReason'
+        note:
+          $ref: '#/components/schemas/PromotionsStaffNote'
+  responses:
+    PromotionsConflict:
+      description: >-
+        409, with one of these problem types (file header, Problems):
+        `urn:home-service:problem:promotion-checkout-locked` (reload the checkout),
+        `urn:home-service:problem:promotion-state-conflict` (retrying does not help),
+        `urn:home-service:problem:referral-programme-inactive`,
+        `urn:home-service:problem:concurrent-change` (reload and retry),
+        `urn:home-service:problem:idempotency-request-in-progress` (retry shortly with the same key).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            checkoutLocked:
+              summary: A payment attempt is under way
+              value:
+                type: urn:home-service:problem:promotion-checkout-locked
+                title: Checkout locked
+                status: 409
+                detail: A payment for this invoice is in progress. Wait for it, then reload the checkout.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            stateConflict:
+              summary: The record's state does not allow this
+              value:
+                type: urn:home-service:problem:promotion-state-conflict
+                title: State conflict
+                status: 409
+                detail: This discount is already on the invoice and cannot be removed.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+    PromotionsInvalidInput:
+      description: >-
+        422: well-formed but not acceptable (InvalidInputProblem, with a pointer and a code per
+        problem; each operation lists its codes), or `urn:home-service:problem:idempotency-key-reused`.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            noCredit:
+              summary: The customer has no credit to use
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: There is no service credit to use.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /
+                    code: no_credit_available
+    PromotionCodeRefused:
+      description: >-
+        422: the code cannot be applied to this invoice (InvalidInputProblem with one error at
+        `/code`; the codes are in `applyMyPromotionCode`). The client shows its own message per code.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+          examples:
+            usageLimitReached:
+              summary: The code has been used as many times as it may
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: This code can no longer be used.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /code
+                    code: usage_limit_reached
+            notFound:
+              summary: No usable code with this text
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: This code is not valid.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /code
+                    code: code_not_found
+  examples:
+    InvoiceDiscountsNone:
+      summary: No discount on the invoice; the customer has credit (ILLUSTRATIVE amounts)
+      value:
+        invoiceId: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+        balance:
+          amount: '1200.00'
+          currency: XTS
+        held:
+          amount: '0.00'
+          currency: XTS
+        amountToPay:
+          amount: '1200.00'
+          currency: XTS
+        discounts: []
+        creditAvailable:
+          amount: '250.00'
+          currency: XTS
+        canApplyCode: true
+        canUseCredit: true
+    InvoiceDiscountsCodeHeld:
+      summary: A 10 percent code held, capped at its maximum (ILLUSTRATIVE)
+      value:
+        invoiceId: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+        balance:
+          amount: '1200.00'
+          currency: XTS
+        held:
+          amount: '100.00'
+          currency: XTS
+        amountToPay:
+          amount: '1100.00'
+          currency: XTS
+        discounts:
+          - id: 0195c0de-0000-7000-8000-00000000d001
+            kind: PROMOTION_CODE
+            status: HELD
+            code: EXAMPLE10
+            names:
+              - language: en
+                name: Example welcome discount
+            amount:
+              amount: '100.00'
+              currency: XTS
+            cappedBy: MAXIMUM_DISCOUNT
+            heldUntil: '2027-01-20T09:30:00Z'
+            fundedBy: PLATFORM
+        creditAvailable:
+          amount: '250.00'
+          currency: XTS
+        canApplyCode: false
+        canUseCredit: true
+    InvoiceDiscountsCodeAndCredit:
+      summary: A held code and held credit (ILLUSTRATIVE)
+      value:
+        invoiceId: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+        balance:
+          amount: '1200.00'
+          currency: XTS
+        held:
+          amount: '350.00'
+          currency: XTS
+        amountToPay:
+          amount: '850.00'
+          currency: XTS
+        discounts:
+          - id: 0195c0de-0000-7000-8000-00000000d001
+            kind: PROMOTION_CODE
+            status: HELD
+            code: EXAMPLE10
+            names:
+              - language: en
+                name: Example welcome discount
+            amount:
+              amount: '100.00'
+              currency: XTS
+            cappedBy: MAXIMUM_DISCOUNT
+            heldUntil: '2027-01-20T09:30:00Z'
+            fundedBy: PLATFORM
+          - id: 0195c0de-0000-7000-8000-00000000d002
+            kind: SERVICE_CREDIT
+            status: HELD
+            amount:
+              amount: '250.00'
+              currency: XTS
+            cappedBy: AVAILABLE_CREDIT
+            heldUntil: '2027-01-20T09:31:00Z'
+            fundedBy: PLATFORM
+        canApplyCode: false
+        canUseCredit: true
+    MyServiceCreditsExample:
+      summary: A referral reward partly spent and a goodwill grant (ILLUSTRATIVE)
+      value:
+        available:
+          amount: '250.00'
+          currency: XTS
+        held:
+          amount: '0.00'
+          currency: XTS
+        nextExpiry:
+          amount:
+            amount: '150.00'
+            currency: XTS
+          expiresAt: '2027-04-10T00:00:00Z'
+        grants:
+          - id: 0195c0de-0000-7000-8000-00000000c002
+            source: GOODWILL
+            status: ACTIVE
+            amount:
+              amount: '100.00'
+              currency: XTS
+            remaining:
+              amount: '100.00'
+              currency: XTS
+            grantedAt: '2027-01-18T12:00:00Z'
+            expiresAt: '2027-04-18T12:00:00Z'
+          - id: 0195c0de-0000-7000-8000-00000000c001
+            source: REFERRAL_REFERRED
+            status: ACTIVE
+            amount:
+              amount: '200.00'
+              currency: XTS
+            remaining:
+              amount: '150.00'
+              currency: XTS
+            grantedAt: '2027-01-10T00:00:00Z'
+            expiresAt: '2027-04-10T00:00:00Z'
+    ReferralProgrammeExample:
+      summary: Every value ILLUSTRATIVE (D13)
+      value:
+        names:
+          - language: en
+            name: Example invite a friend
+        referrerReward:
+          amount: '200.00'
+          currency: XTS
+        referredReward:
+          amount: '200.00'
+          currency: XTS
+        rewardExpiryDays: 90
+        claimWindowDays: 30
+    MyReferralWithCode:
+      summary: A code shared, one friend qualified (ILLUSTRATIVE)
+      value:
+        code: K7M2Q9XA
+        shareUrl: https://website.example/invite/K7M2Q9XA
+        programme:
+          names:
+            - language: en
+              name: Example invite a friend
+          referrerReward:
+            amount: '200.00'
+            currency: XTS
+          referredReward:
+            amount: '200.00'
+            currency: XTS
+          rewardExpiryDays: 90
+          claimWindowDays: 30
+        claimedCount: 2
+        qualifiedCount: 1
+        creditEarned:
+          amount: '200.00'
+          currency: XTS
+    MyReferralClaimed:
+      summary: A new customer who claimed a code (ILLUSTRATIVE)
+      value:
+        programme:
+          names:
+            - language: en
+              name: Example invite a friend
+          referrerReward:
+            amount: '200.00'
+            currency: XTS
+          referredReward:
+            amount: '200.00'
+            currency: XTS
+          rewardExpiryDays: 90
+          claimWindowDays: 30
+        claimedCount: 0
+        qualifiedCount: 0
+        creditEarned:
+          amount: '0.00'
+          currency: XTS
+        claim:
+          status: CLAIMED
+          claimedAt: '2027-01-12T08:00:00Z'
+          qualifyBy: '2027-04-12T08:00:00Z'
+    AdminPromotionDraft:
+      summary: A draft code promotion (every value ILLUSTRATIVE)
+      value:
+        id: 0195c0de-0000-7000-8000-00000000a001
+        reference: PR-4F7K-2M9X
+        kind: CODE
+        status: DRAFT
+        names:
+          - language: en
+            name: Example welcome discount
+        code: EXAMPLE10
+        discount:
+          type: PERCENTAGE
+          percent: '10'
+          maximumDiscount:
+            amount: '100.00'
+            currency: XTS
+        eligibility:
+          firstBookingOnly: true
+          serviceCodes: [house-cleaning]
+          minimumSpend:
+            amount: '500.00'
+            currency: XTS
+          items: [VISIT]
+        usageLimit: 500
+        usageLimitPerCustomer: 1
+        validFrom: '2027-01-15T00:00:00Z'
+        validUntil: '2027-03-31T23:59:59Z'
+        fundedBy: PLATFORM
+        usage:
+          held: 0
+          applied: 0
+          discountApplied:
+            amount: '0.00'
+            currency: XTS
+        makerIds: [0195c0de-0000-7000-8000-00000000e001]
+        lockVersion: 0
+        createdAt: '2027-01-05T10:00:00Z'
+        updatedAt: '2027-01-05T10:00:00Z'
+    AdminPromotionPending:
+      summary: Submitted for approval (every value ILLUSTRATIVE)
+      value:
+        id: 0195c0de-0000-7000-8000-00000000a001
+        reference: PR-4F7K-2M9X
+        kind: CODE
+        status: PENDING_APPROVAL
+        names:
+          - language: en
+            name: Example welcome discount
+        code: EXAMPLE10
+        discount:
+          type: PERCENTAGE
+          percent: '10'
+          maximumDiscount:
+            amount: '100.00'
+            currency: XTS
+        eligibility:
+          firstBookingOnly: true
+          serviceCodes: [house-cleaning]
+          minimumSpend:
+            amount: '500.00'
+            currency: XTS
+          items: [VISIT]
+        usageLimit: 500
+        usageLimitPerCustomer: 1
+        validFrom: '2027-01-15T00:00:00Z'
+        validUntil: '2027-03-31T23:59:59Z'
+        fundedBy: PLATFORM
+        usage:
+          held: 0
+          applied: 0
+          discountApplied:
+            amount: '0.00'
+            currency: XTS
+        makerIds: [0195c0de-0000-7000-8000-00000000e001]
+        submittedAt: '2027-01-06T09:00:00Z'
+        lockVersion: 3
+        createdAt: '2027-01-05T10:00:00Z'
+        updatedAt: '2027-01-06T09:00:00Z'
+    AdminPromotionActive:
+      summary: Approved and in use (every value ILLUSTRATIVE)
+      value:
+        id: 0195c0de-0000-7000-8000-00000000a001
+        reference: PR-4F7K-2M9X
+        kind: CODE
+        status: ACTIVE
+        names:
+          - language: en
+            name: Example welcome discount
+        code: EXAMPLE10
+        discount:
+          type: PERCENTAGE
+          percent: '10'
+          maximumDiscount:
+            amount: '100.00'
+            currency: XTS
+        eligibility:
+          firstBookingOnly: true
+          serviceCodes: [house-cleaning]
+          minimumSpend:
+            amount: '500.00'
+            currency: XTS
+          items: [VISIT]
+        usageLimit: 500
+        usageLimitPerCustomer: 1
+        validFrom: '2027-01-15T00:00:00Z'
+        validUntil: '2027-03-31T23:59:59Z'
+        fundedBy: PLATFORM
+        usage:
+          held: 3
+          applied: 41
+          discountApplied:
+            amount: '3890.00'
+            currency: XTS
+        makerIds: [0195c0de-0000-7000-8000-00000000e001]
+        submittedAt: '2027-01-06T09:00:00Z'
+        approvedBy: 0195c0de-0000-7000-8000-00000000e002
+        approvedAt: '2027-01-06T15:00:00Z'
+        lockVersion: 4
+        createdAt: '2027-01-05T10:00:00Z'
+        updatedAt: '2027-01-06T15:00:00Z'
+    AdminPromotionPaused:
+      summary: Paused by staff (every value ILLUSTRATIVE)
+      value:
+        id: 0195c0de-0000-7000-8000-00000000a001
+        reference: PR-4F7K-2M9X
+        kind: CODE
+        status: PAUSED
+        names:
+          - language: en
+            name: Example welcome discount
+        code: EXAMPLE10
+        discount:
+          type: PERCENTAGE
+          percent: '10'
+          maximumDiscount:
+            amount: '100.00'
+            currency: XTS
+        eligibility:
+          firstBookingOnly: true
+          serviceCodes: [house-cleaning]
+          minimumSpend:
+            amount: '500.00'
+            currency: XTS
+          items: [VISIT]
+        usageLimit: 500
+        usageLimitPerCustomer: 1
+        validFrom: '2027-01-15T00:00:00Z'
+        validUntil: '2027-03-31T23:59:59Z'
+        fundedBy: PLATFORM
+        usage:
+          held: 3
+          applied: 41
+          discountApplied:
+            amount: '3890.00'
+            currency: XTS
+        makerIds: [0195c0de-0000-7000-8000-00000000e001]
+        submittedAt: '2027-01-06T09:00:00Z'
+        approvedBy: 0195c0de-0000-7000-8000-00000000e002
+        approvedAt: '2027-01-06T15:00:00Z'
+        lockVersion: 5
+        createdAt: '2027-01-05T10:00:00Z'
+        updatedAt: '2027-02-01T08:00:00Z'
+    AdminPromotionEnded:
+      summary: Ended by staff (every value ILLUSTRATIVE)
+      value:
+        id: 0195c0de-0000-7000-8000-00000000a001
+        reference: PR-4F7K-2M9X
+        kind: CODE
+        status: ENDED
+        names:
+          - language: en
+            name: Example welcome discount
+        code: EXAMPLE10
+        discount:
+          type: PERCENTAGE
+          percent: '10'
+          maximumDiscount:
+            amount: '100.00'
+            currency: XTS
+        eligibility:
+          firstBookingOnly: true
+          serviceCodes: [house-cleaning]
+          minimumSpend:
+            amount: '500.00'
+            currency: XTS
+          items: [VISIT]
+        usageLimit: 500
+        usageLimitPerCustomer: 1
+        validFrom: '2027-01-15T00:00:00Z'
+        validUntil: '2027-03-31T23:59:59Z'
+        fundedBy: PLATFORM
+        usage:
+          held: 3
+          applied: 41
+          discountApplied:
+            amount: '3890.00'
+            currency: XTS
+        makerIds: [0195c0de-0000-7000-8000-00000000e001]
+        submittedAt: '2027-01-06T09:00:00Z'
+        approvedBy: 0195c0de-0000-7000-8000-00000000e002
+        approvedAt: '2027-01-06T15:00:00Z'
+        lockVersion: 6
+        createdAt: '2027-01-05T10:00:00Z'
+        updatedAt: '2027-02-01T08:00:00Z'
+    AdminPromotionPageExample:
+      summary: One code and the referral programme (ILLUSTRATIVE)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-00000000a001
+            reference: PR-4F7K-2M9X
+            kind: CODE
+            status: ACTIVE
+            names:
+              - language: en
+                name: Example welcome discount
+            code: EXAMPLE10
+            validFrom: '2027-01-15T00:00:00Z'
+            validUntil: '2027-03-31T23:59:59Z'
+            usage:
+              held: 3
+              applied: 41
+              discountApplied:
+                amount: '3890.00'
+                currency: XTS
+          - id: 0195c0de-0000-7000-8000-00000000a002
+            reference: PR-8N2P-5T6V
+            kind: REFERRAL
+            status: ACTIVE
+            names:
+              - language: en
+                name: Example invite a friend
+            validFrom: '2027-01-15T00:00:00Z'
+            usage:
+              held: 0
+              applied: 0
+              discountApplied:
+                amount: '0.00'
+                currency: XTS
+    AdminInvoiceDiscountPageExample:
+      summary: Two uses of a code, one applied and one released (ILLUSTRATIVE)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-00000000d001
+            invoiceId: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+            payerCustomerId: 0195c0de-0000-7000-8000-00000000b001
+            kind: PROMOTION_CODE
+            status: APPLIED
+            promotionId: 0195c0de-0000-7000-8000-00000000a001
+            code: EXAMPLE10
+            amount:
+              amount: '100.00'
+              currency: XTS
+            cappedBy: MAXIMUM_DISCOUNT
+            creditNoteId: 0195c0de-0000-7000-8000-00000000f001
+            fundedBy: PLATFORM
+            createdAt: '2027-01-20T09:00:00Z'
+          - id: 0195c0de-0000-7000-8000-00000000d003
+            invoiceId: 01941f6e-2000-7a00-8b00-0c0d0e0f3033
+            payerCustomerId: 0195c0de-0000-7000-8000-00000000b002
+            kind: PROMOTION_CODE
+            status: RELEASED
+            promotionId: 0195c0de-0000-7000-8000-00000000a001
+            code: EXAMPLE10
+            amount:
+              amount: '60.00'
+              currency: XTS
+            releaseReason: HOLD_EXPIRED
+            fundedBy: PLATFORM
+            createdAt: '2027-01-19T17:00:00Z'
+    AdminInvoiceDiscountListExample:
+      summary: A code and credit applied on one invoice (ILLUSTRATIVE)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-00000000d001
+            invoiceId: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+            payerCustomerId: 0195c0de-0000-7000-8000-00000000b001
+            kind: PROMOTION_CODE
+            status: APPLIED
+            promotionId: 0195c0de-0000-7000-8000-00000000a001
+            code: EXAMPLE10
+            amount:
+              amount: '100.00'
+              currency: XTS
+            cappedBy: MAXIMUM_DISCOUNT
+            creditNoteId: 0195c0de-0000-7000-8000-00000000f001
+            fundedBy: PLATFORM
+            createdAt: '2027-01-20T09:00:00Z'
+          - id: 0195c0de-0000-7000-8000-00000000d002
+            invoiceId: 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+            payerCustomerId: 0195c0de-0000-7000-8000-00000000b001
+            kind: SERVICE_CREDIT
+            status: APPLIED
+            grantIds: [0195c0de-0000-7000-8000-00000000c001, 0195c0de-0000-7000-8000-00000000c002]
+            amount:
+              amount: '250.00'
+              currency: XTS
+            cappedBy: AVAILABLE_CREDIT
+            creditNoteId: 0195c0de-0000-7000-8000-00000000f002
+            fundedBy: PLATFORM
+            createdAt: '2027-01-20T09:01:00Z'
+    AdminServiceCreditsExample:
+      summary: One goodwill grant (ILLUSTRATIVE)
+      value:
+        customerId: 0195c0de-0000-7000-8000-00000000b001
+        available:
+          amount: '100.00'
+          currency: XTS
+        held:
+          amount: '0.00'
+          currency: XTS
+        grants:
+          - id: 0195c0de-0000-7000-8000-00000000c002
+            customerId: 0195c0de-0000-7000-8000-00000000b001
+            source: GOODWILL
+            status: ACTIVE
+            amount:
+              amount: '100.00'
+              currency: XTS
+            remaining:
+              amount: '100.00'
+              currency: XTS
+            held:
+              amount: '0.00'
+              currency: XTS
+            reason: SERVICE_ISSUE
+            grantedBy: 0195c0de-0000-7000-8000-00000000e003
+            expiresAt: '2027-04-18T12:00:00Z'
+            hasNote: true
+            fundedBy: PLATFORM
+            lockVersion: 1
+            createdAt: '2027-01-18T12:00:00Z'
+    AdminServiceCreditGrantGoodwill:
+      summary: A goodwill grant below the approval threshold (ILLUSTRATIVE)
+      value:
+        id: 0195c0de-0000-7000-8000-00000000c002
+        customerId: 0195c0de-0000-7000-8000-00000000b001
+        source: GOODWILL
+        status: ACTIVE
+        amount:
+          amount: '100.00'
+          currency: XTS
+        remaining:
+          amount: '100.00'
+          currency: XTS
+        held:
+          amount: '0.00'
+          currency: XTS
+        reason: SERVICE_ISSUE
+        grantedBy: 0195c0de-0000-7000-8000-00000000e003
+        expiresAt: '2027-04-18T12:00:00Z'
+        hasNote: true
+        fundedBy: PLATFORM
+        lockVersion: 0
+        createdAt: '2027-01-18T12:00:00Z'
+    AdminServiceCreditGrantRevoked:
+      summary: A goodwill grant revoked as granted in error (ILLUSTRATIVE)
+      value:
+        id: 0195c0de-0000-7000-8000-00000000c002
+        customerId: 0195c0de-0000-7000-8000-00000000b001
+        source: GOODWILL
+        status: REVOKED
+        amount:
+          amount: '100.00'
+          currency: XTS
+        remaining:
+          amount: '0.00'
+          currency: XTS
+        held:
+          amount: '0.00'
+          currency: XTS
+        reason: SERVICE_ISSUE
+        grantedBy: 0195c0de-0000-7000-8000-00000000e003
+        expiresAt: '2027-04-18T12:00:00Z'
+        revocationReason: GRANTED_IN_ERROR
+        hasNote: true
+        fundedBy: PLATFORM
+        lockVersion: 2
+        createdAt: '2027-01-18T12:00:00Z'
+    AdminReferralListExample:
+      summary: The customer referred one friend who qualified (fake IDs)
+      value:
+        referralCode: K7M2Q9XA
+        items:
+          - id: 0195c0de-0000-7000-8000-000000009001
+            referrerCustomerId: 0195c0de-0000-7000-8000-00000000b001
+            referredCustomerId: 0195c0de-0000-7000-8000-00000000b003
+            status: QUALIFIED
+            claimedAt: '2027-01-02T08:00:00Z'
+            qualifiedAt: '2027-01-10T00:00:00Z'
+            qualifyingInvoiceId: 01941f6e-2000-7a00-8b00-0c0d0e0f4044
+            rewardGrantIds: [0195c0de-0000-7000-8000-00000000c003, 0195c0de-0000-7000-8000-00000000c004]
+            lockVersion: 1
+    AdminReferralVoided:
+      summary: A referral voided after review (fake IDs)
+      value:
+        id: 0195c0de-0000-7000-8000-000000009001
+        referrerCustomerId: 0195c0de-0000-7000-8000-00000000b001
+        referredCustomerId: 0195c0de-0000-7000-8000-00000000b003
+        status: VOIDED
+        claimedAt: '2027-01-02T08:00:00Z'
+        qualifiedAt: '2027-01-10T00:00:00Z'
+        qualifyingInvoiceId: 01941f6e-2000-7a00-8b00-0c0d0e0f4044
+        rewardGrantIds: [0195c0de-0000-7000-8000-00000000c003, 0195c0de-0000-7000-8000-00000000c004]
+        voidReason: SAME_PERSON
+        lockVersion: 2

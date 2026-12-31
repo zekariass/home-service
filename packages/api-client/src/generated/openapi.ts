@@ -6378,6 +6378,594 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/invoices/{invoiceId}/discounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The discount panel of an invoice at checkout
+         * @description The HELD and APPLIED discounts of an invoice the caller pays, what it owes before and after the held ones, the customer's credit available for it and whether a code can be entered now (file header, WHERE A DISCOUNT APPEARS). Released and restored discounts are not listed. Customers only; an invoice the caller does not pay, or a DRAFT, is 404. Read it with the checkout and after every change; never cache it.
+         */
+        get: operations["listMyInvoiceDiscounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoiceId}/discounts/promotion-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply a promotion code at checkout
+         * @description Holds the code's discount on the invoice for `discountHoldMinutes` (Q9) and reserves one use of the code, atomically against `usageLimit` and `usageLimitPerCustomer` (file header, USAGE LIMITS). The backend calculates the amount (STACKING AND AMOUNTS); the client sends only the code. The same code again answers 200 with the panel unchanged (the hold is not extended), so a retry needs no Idempotency-Key. 201 with the panel when a hold was created. 422 with one code at `/code`: `code_not_found` (no such code, or not ACTIVE, or outside its validity: one code for all, so a code's state is not revealed), `first_booking_only`, `service_not_eligible`, `minimum_spend_not_met`, `nothing_to_discount` (no eligible line, Q6, Q7), `usage_limit_reached`, `customer_limit_reached`, `code_limit_per_invoice` (another code is held or applied, Q3); 409 `promotion-checkout-locked`; 429 after `codeAttemptsPerHour`. Customers only (the payer).
+         */
+        post: operations["applyMyPromotionCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoiceId}/discounts/service-credit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Use service credit at checkout
+         * @description Holds service credit on the invoice: the lowest of the credit available, `maximumAmount` when sent, and what the discountable lines still owe after any code, never below `minimumAmountToPay` (STACKING AND AMOUNTS). Spent soonest expiry first (Q17); reserved under the customer's credit-account lock, so the same credit is never held twice. One credit discount per invoice: sending it again replaces the held amount with the new calculation (200), so a retry needs no Idempotency-Key; 201 when a hold was created. 422 at `/maximumAmount` `invalid` (not positive, another currency, or more decimals than the currency has); at `/` `no_credit_available`, `nothing_to_discount`, `credit_not_with_code` (Q3); 409 `promotion-checkout-locked`. Customers only (the payer).
+         */
+        post: operations["applyMyServiceCredit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoiceId}/discounts/{discountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+                /** @description ID of a discount on the invoice. */
+                discountId: components["parameters"]["DiscountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a held code or credit from the checkout
+         * @description Releases a HELD discount (HELD -remove-> RELEASED): the code's use or the credit is given back in the same transaction. Answers with the panel. An APPLIED discount is already a credit note and cannot be removed (409 `promotion-state-conflict`); while an attempt is under way, 409 `promotion-checkout-locked`. A discount already released, or not on this invoice, is 404. Customers only (the payer).
+         */
+        delete: operations["removeMyInvoiceDiscount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/service-credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The customer's service credit balance and grants
+         * @description What the customer can spend (`available`), what is held at an open checkout (`held`), the next expiry, and the grants that are ACTIVE, EXHAUSTED, EXPIRED or REVOKED in the last `listedGrantDays` (newest first). Credit can only be spent on the customer's own invoices; it is never cash (Design §10.9), and clients must not call it a wallet or a balance that can be withdrawn. Customers only.
+         */
+        get: operations["getMyServiceCredits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/referral": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The customer's referral code, its counts and their own claim
+         * @description The customer's referral code and share link (absent until `createMyReferralCode`), how many customers claimed it and how many qualified, the credit earned from it, the market's programme (absent when none is ACTIVE) and, when this customer claimed someone's code, that claim's status. Never who claimed, and never anything about the referrer (Q19). No side effect. Customers only.
+         */
+        get: operations["getMyReferral"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/referral/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a referral code to share
+         * @description Gives the customer their referral code (8 random characters, never derived from their name, phone number or ID; file header, REFERRALS). A customer has one code: if they already have it, 200 with it, so a retry needs no Idempotency-Key; 201 when it was created now. The answer is the same view as `getMyReferral`. Customers only.
+         */
+        post: operations["createMyReferralCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customer/referral/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim a referral code
+         * @description Records that the signed-in customer was referred by the holder of `code` (a CLAIMED referral). Both are granted credit when the customer's first paid booking qualifies it (Q14), once. Claiming the same code again answers 200 with the view unchanged; 201 when the claim was recorded. 422 at `/code`: `referral_code_not_found`, `own_referral_code`, `referral_not_allowed` (any abuse refusal, one code for all: the referrer's claim limit, a shared install device; Q15); at `/`: `already_claimed` (another code, ever), `already_booked` (the customer has a paid booking), `claim_window_passed` (Q16). 409 `referral-programme-inactive` when the market runs no programme. 429 after `referralClaimsAttemptsPerDay`. Customers only.
+         */
+        post: operations["claimMyReferral"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/markets/{code}/referral-programme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The market's referral programme (public)
+         * @description What the market's ACTIVE referral programme gives each side, for the website's invite page (`<website>/invite/<code>`), which shows the offer without signing in. It does not take or check a code and says nothing about any customer. A market with no ACTIVE programme, or an unknown or inactive market, is 404. Public; may be cached for a few minutes.
+         */
+        get: operations["getMarketReferralProgramme"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/promotions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the market's promotions
+         * @description Promotions of the market named by `X-Market`, newest first, optionally of one `status` or `kind`, a page at a time. Staff: `promotions.view-promotions` (400 without the header).
+         */
+        get: operations["listAdminPromotions"];
+        put?: never;
+        /**
+         * Create a promotion as a draft
+         * @description Creates a DRAFT promotion of kind CODE or REFERRAL in the market named by `X-Market`. Nothing is offered to customers until it is submitted and approved (MAKER-CHECKER). Every amount is in the market's currency with its exact decimals. 422 with one code per problem, for example `code_taken` at `/code`, `invalid` at the property, `required` (a CODE promotion needs `code`, `discount`, `eligibility`, `usageLimit`, `usageLimitPerCustomer` and `validUntil`; a REFERRAL one needs `referral`), `not_allowed` (a property of the other kind), `currency_mismatch`, `validity_order` (`validUntil` not after `validFrom`), `unknown_service` (a service code not in the catalogue). Idempotency-Key required. Staff: `promotions.manage-promotions` and `promotions.view-promotions`.
+         */
+        post: operations["createAdminPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/promotions/{promotionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a promotion with its usage
+         * @description One promotion with its terms, status, makers and checker, and its usage so far (uses held and applied, and the total discount applied). Staff: `promotions.view-promotions`. A promotion of another market is 404.
+         */
+        get: operations["getAdminPromotion"];
+        /**
+         * Edit a draft promotion
+         * @description Replaces the terms of a DRAFT (its kind never changes), with the `lockVersion` read. A promotion that is not a DRAFT is 409 `promotion-state-conflict` (to change an active one, end it and create another; withdraw a pending one first). The same 422 codes as `createAdminPromotion`. Staff: `promotions.manage-promotions` and `promotions.view-promotions`; the editor becomes one of its makers.
+         */
+        put: operations["updateAdminPromotion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/promotions/{promotionId}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a draft promotion for approval
+         * @description DRAFT -submit-> PENDING_APPROVAL: freezes the terms and records an owner-decided request in identity's approval queue (MAKER-CHECKER). 422 `incomplete` with a pointer per missing term, `validity_passed` when `validUntil` has passed; 409 `promotion-state-conflict` when not a DRAFT, or for a REFERRAL promotion while another is ACTIVE. Staff: `promotions.manage-promotions` and `promotions.view-promotions`.
+         */
+        post: operations["submitAdminPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/promotions/{promotionId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a promotion awaiting approval
+         * @description PENDING_APPROVAL -withdraw-> DRAFT, and the identity request is withdrawn in the same transaction. 409 `promotion-state-conflict` when not PENDING_APPROVAL. Staff: `promotions.manage-promotions` and `promotions.view-promotions`.
+         */
+        post: operations["withdrawAdminPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/promotions/{promotionId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject a promotion (checker)
+         * @description The checker's decision (MAKER-CHECKER). APPROVE: PENDING_APPROVAL -approve-> ACTIVE; the code works from `validFrom` (or now) to `validUntil`, and a timer ends it then. REJECT: PENDING_APPROVAL -reject-> DRAFT, with a reason. The checker holds `promotions.approve-promotions` and `promotions.view-promotions` and is not a maker of it (403 otherwise). The `lockVersion` is the one they reviewed, so terms changed since are 409 `concurrent-change`; not PENDING_APPROVAL, or a second REFERRAL promotion becoming ACTIVE, is 409 `promotion-state-conflict`; `validUntil` passed is 422 `validity_passed`.
+         */
+        post: operations["decideAdminPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/promotions/{promotionId}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause an active promotion
+         * @description ACTIVE -pause-> PAUSED, at once and without approval, so a leaked code can be stopped: new holds are refused (`code_not_found`), and each existing hold is released when it would be committed. Already APPLIED discounts stay. A paused REFERRAL programme refuses new claims and does not qualify referrals until resumed (Q14: the qualification window keeps running). 409 `promotion-state-conflict` when not ACTIVE. Staff: `promotions.manage-promotions` and `promotions.view-promotions`.
+         */
+        post: operations["pauseAdminPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/promotions/{promotionId}/resumption": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a paused promotion
+         * @description PAUSED -resume-> ACTIVE, with the approved terms unchanged (no new approval, Q18). 409 `promotion-state-conflict` when not PAUSED; 422 `validity_passed` after `validUntil`. Staff: `promotions.manage-promotions` and `promotions.view-promotions`.
+         */
+        post: operations["resumeAdminPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/promotions/{promotionId}/ending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a promotion for good
+         * @description DRAFT, ACTIVE or PAUSED -end-> ENDED, final, at once and without approval. Holds are released when they would be committed; APPLIED discounts and credit already granted stay. An ENDED REFERRAL programme lapses no claim by itself: its CLAIMED referrals lapse by their own window (Q14). Staff: `promotions.manage-promotions` and `promotions.view-promotions`.
+         */
+        post: operations["endAdminPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/promotions/{promotionId}/redemptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the uses of a promotion code
+         * @description The discounts of a CODE promotion (held, applied, released, restored), newest first, a page at a time, with the invoice, the payer's customer ID and the credit note once applied. A REFERRAL promotion has none (empty). Staff: `promotions.view-promotions`.
+         */
+        get: operations["listAdminPromotionRedemptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invoices/{invoiceId}/discounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List an invoice's discounts (staff)
+         * @description Every discount ever held on the invoice, released ones included, oldest first, with the promotion or grants it used and its credit note once applied. An invoice with none, or of another market, gives an empty list. Staff: `promotions.view-promotions` and `billing.view-invoices`.
+         */
+        get: operations["listAdminInvoiceDiscounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/customers/{customerId}/service-credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A customer's service credits (staff)
+         * @description The customer's available and held credit and every grant with its source, status, who granted it and its source reference (referral, discount restored, guarantee claim). Staff: `promotions.view-service-credits`. A customer of another market gives zero balances and no grants.
+         */
+        get: operations["getAdminCustomerServiceCredits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/customers/{customerId}/service-credit-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Grant goodwill service credit (staff)
+         * @description Grants the customer GOODWILL credit, expiring after `goodwillCreditExpiryDays` (Q17). At or below `goodwillApprovalThreshold` it is ACTIVE at once; above it, PENDING_APPROVAL until a checker decides (MAKER-CHECKER, Q18). Credit is never cash: for money back, use a refund (Design §10.7), and for a correction of an invoice, a credit note. The `note` is an erasable staff note, never in the AuditLog. 422: `invalid` at `/amount` (not positive, another currency, wrong decimals), `unknown_customer`. Idempotency-Key required. Staff: `promotions.grant-service-credits` and `promotions.view-service-credits`.
+         */
+        post: operations["createAdminServiceCreditGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/service-credit-grants/{grantId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of a service credit grant. */
+                grantId: components["parameters"]["GrantId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject a goodwill grant (checker)
+         * @description PENDING_APPROVAL -approve-> ACTIVE (its expiry counts from the approval) or -reject-> REJECTED with a reason. The checker holds `promotions.approve-service-credits` and `promotions.view-service-credits` and did not request it (403 otherwise). 409 `promotion-state-conflict` when already decided; `concurrent-change` for a stale lockVersion.
+         */
+        post: operations["decideAdminServiceCreditGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/service-credit-grants/{grantId}/revocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of a service credit grant. */
+                grantId: components["parameters"]["GrantId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke the unspent part of a grant (staff)
+         * @description ACTIVE -revoke-> REVOKED: a hold on the grant is released first, then what remains unspent is removed (LOCK ORDER: the credit account, then the discount rows). What was already spent (APPLIED discounts, credit notes) is never taken back. A reason code is required; the `note` is an erasable staff note. 409 `promotion-state-conflict` when PENDING_APPROVAL, REJECTED, EXHAUSTED (nothing remains to revoke), EXPIRED or REVOKED. Staff: `promotions.grant-service-credits` and `promotions.view-service-credits`.
+         */
+        post: operations["revokeAdminServiceCreditGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/customers/{customerId}/referrals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A customer's referrals, as referrer and as referred (staff)
+         * @description The customer's referral code and every referral where they are the referrer or the referred, newest first, with both customer IDs, the status and the reward grants, for abuse review. Staff: `promotions.view-referrals`.
+         */
+        get: operations["listAdminCustomerReferrals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/referrals/{referralId}/voiding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the referral. */
+                referralId: components["parameters"]["ReferralId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void a referral found to be abuse (staff)
+         * @description CLAIMED or QUALIFIED -void-> VOIDED. From QUALIFIED, the unspent part of both reward grants is revoked in the same transaction (spent credit is never taken back). A reason code is required; the note is an erasable staff note. Audited (`promotions.referral.voided`). 409 `promotion-state-conflict` when LAPSED or VOIDED. Staff: `promotions.manage-referrals` and `promotions.view-referrals`.
+         */
+        post: operations["voidAdminReferral"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -14413,6 +15001,423 @@ export interface components {
             rejectionReason?: components["schemas"]["GuaranteeRejectionReason"];
             note: components["schemas"]["StaffNote"];
         };
+        /**
+         * @description `PROMOTION_CODE` or `SERVICE_CREDIT`.
+         * @enum {string}
+         */
+        InvoiceDiscountKind: "PROMOTION_CODE" | "SERVICE_CREDIT";
+        /**
+         * @description `HELD`: reserved at checkout, removable, lapses at `heldUntil`. `APPLIED`: a credit note on the invoice, permanent. `RELEASED`: given back (`releaseReason`). `RESTORED`: an applied credit discount whose share of credited lines came back as credit (Q12).
+         * @enum {string}
+         */
+        InvoiceDiscountStatus: "HELD" | "APPLIED" | "RELEASED" | "RESTORED";
+        /**
+         * @description A promotion code: 4 to 20 letters and digits. Matched without regard to case (stored and shown in upper case); a client may upper-case it before sending.
+         * @example EXAMPLE10
+         */
+        PromotionCode: string;
+        /**
+         * @description Which limit cut the discount below what its terms alone would give (STACKING AND AMOUNTS): `MAXIMUM_DISCOUNT`, `ELIGIBLE_BASE` (the eligible lines owe less), `MINIMUM_AMOUNT_TO_PAY` (Q8), `AVAILABLE_CREDIT`, `REQUESTED_AMOUNT` (the customer's `maximumAmount`).
+         * @enum {string}
+         */
+        DiscountCap: "MAXIMUM_DISCOUNT" | "ELIGIBLE_BASE" | "MINIMUM_AMOUNT_TO_PAY" | "AVAILABLE_CREDIT" | "REQUESTED_AMOUNT";
+        /**
+         * @description Who pays for a discount or credit. Always `PLATFORM` (Design §6.8, §10.9): provider pay is never reduced. A single value, shown so that it is explicit on every record.
+         * @enum {string}
+         */
+        FundedBy: "PLATFORM";
+        /** @description One discount on an invoice as its payer sees it. `amount` is POSITIVE: what it takes off; clients show it as a deduction ("− XTS 50.00"), separately from the lines. `code` and `names` are present for a PROMOTION_CODE. `heldUntil` is present while HELD; `creditNoteNumber` once APPLIED. */
+        InvoiceDiscount: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["InvoiceDiscountKind"];
+            status: components["schemas"]["InvoiceDiscountStatus"];
+            code?: components["schemas"]["PromotionCode"];
+            /** @description The promotion's name in the market's languages. */
+            names?: components["schemas"]["CatalogueName"][];
+            amount: components["schemas"]["MoneyAmount"];
+            cappedBy?: components["schemas"]["DiscountCap"];
+            /** Format: date-time */
+            heldUntil?: string;
+            /** @description The credit note's number in the market's credit-note series, once APPLIED. */
+            creditNoteNumber?: string;
+            fundedBy: components["schemas"]["FundedBy"];
+        };
+        /** @description The checkout's discount panel for one invoice. `balance` is what the invoice owes now (its total less credit notes, APPLIED discounts included, and payments); `held` is the total of the HELD discounts; `amountToPay` is `balance` less `held`, what the checkout will ask for. `discounts` are the HELD and APPLIED ones, oldest first. `creditAvailable` is the customer's spendable credit (absent when none). `canApplyCode` and `canUseCredit` say whether the controls should be offered now (false while an attempt is under way, when a code is already held or applied and `codesPerInvoice` is reached, and so on). */
+        InvoiceDiscounts: {
+            /** Format: uuid */
+            invoiceId: string;
+            balance: components["schemas"]["MoneyAmount"];
+            held: components["schemas"]["MoneyAmount"];
+            amountToPay: components["schemas"]["MoneyAmount"];
+            discounts: components["schemas"]["InvoiceDiscount"][];
+            creditAvailable?: components["schemas"]["MoneyAmount"];
+            canApplyCode: boolean;
+            canUseCredit: boolean;
+        };
+        PromotionCodeInput: {
+            code: components["schemas"]["PromotionCode"];
+        };
+        /** @description Absent `maximumAmount`: use as much credit as the invoice allows. The backend decides the amount; the client never sends the amount to take off. */
+        ServiceCreditUseInput: {
+            maximumAmount?: components["schemas"]["MoneyAmount"];
+        };
+        /** @description The next amount of credit to expire, and when. */
+        CreditExpiry: {
+            amount: components["schemas"]["MoneyAmount"];
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        /**
+         * @description Where a grant came from. `REFERRAL_REFERRER` and `REFERRAL_REFERRED`: the two rewards of a qualified referral. `GOODWILL`: staff. `GUARANTEE`: a guarantee claim's SERVICE_CREDIT remedy, granted by support through promotions' published API (P1.V0-C). `RESTORED`: an applied credit discount given back (Q12).
+         * @enum {string}
+         */
+        ServiceCreditSource: "REFERRAL_REFERRER" | "REFERRAL_REFERRED" | "GOODWILL" | "GUARANTEE" | "RESTORED";
+        /**
+         * @description The grant's lifecycle (file header, STATE MACHINES).
+         * @enum {string}
+         */
+        ServiceCreditGrantStatus: "PENDING_APPROVAL" | "ACTIVE" | "EXHAUSTED" | "EXPIRED" | "REVOKED" | "REJECTED";
+        /** @description One grant as the customer sees it. `remaining` is what is left of it (held parts included); `expiresAt` is when what remains is forfeited. No staff names or notes. */
+        MyServiceCreditGrant: {
+            /** Format: uuid */
+            id: string;
+            source: components["schemas"]["ServiceCreditSource"];
+            status: components["schemas"]["ServiceCreditGrantStatus"];
+            amount: components["schemas"]["MoneyAmount"];
+            remaining: components["schemas"]["MoneyAmount"];
+            /** Format: date-time */
+            grantedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        /** @description The customer's service credit. `available` can be used at a checkout now; `held` is reserved at an open checkout and comes back if that checkout lapses. In the market's currency; zero amounts when the customer has none. `nextExpiry` is absent when nothing remains. */
+        MyServiceCredits: {
+            available: components["schemas"]["MoneyAmount"];
+            held: components["schemas"]["MoneyAmount"];
+            nextExpiry?: components["schemas"]["CreditExpiry"];
+            grants: components["schemas"]["MyServiceCreditGrant"][];
+        };
+        /**
+         * @description A referral code: 8 random characters from an alphabet without look-alikes (no I, L, O or U). Matched without regard to case (stored and shown in upper case); a client may upper-case it before sending. Never derived from the customer's name, phone number or ID.
+         * @example K7M2Q9XA
+         */
+        ReferralCode: string;
+        /** @description The terms of the market's ACTIVE referral programme, as customers see them (every value ILLUSTRATIVE until D13). Both rewards are service credit, granted once the referred customer's first paid booking qualifies the referral (Q14), expiring `rewardExpiryDays` later. */
+        ReferralProgramme: {
+            names: components["schemas"]["CatalogueName"][];
+            referrerReward: components["schemas"]["MoneyAmount"];
+            referredReward: components["schemas"]["MoneyAmount"];
+            rewardExpiryDays: number;
+            /** @description How long after creating an account a new customer may still claim a code (Q16). */
+            claimWindowDays: number;
+        };
+        /**
+         * @description The referral's lifecycle (file header, STATE MACHINES).
+         * @enum {string}
+         */
+        ReferralStatus: "CLAIMED" | "QUALIFIED" | "LAPSED" | "VOIDED";
+        /** @description The code this customer claimed and what became of it. Nothing about the referrer (Q19). `qualifyBy` is present while CLAIMED (Q14); `reward` once QUALIFIED. */
+        MyReferralClaim: {
+            status: components["schemas"]["ReferralStatus"];
+            /** Format: date-time */
+            claimedAt: string;
+            /** Format: date-time */
+            qualifyBy?: string;
+            /** Format: date-time */
+            qualifiedAt?: string;
+            reward?: components["schemas"]["MoneyAmount"];
+        };
+        /** @description The customer's referral view. `code` and `shareUrl` are absent until `createMyReferralCode`; `programme` is absent when the market runs none; `claim` is absent unless this customer claimed a code. Counts only, never who (Q19). */
+        MyReferral: {
+            code?: components["schemas"]["ReferralCode"];
+            /**
+             * Format: uri
+             * @description The website's invite link, `<website>/invite/<code>`; it carries the code only.
+             */
+            shareUrl?: string;
+            programme?: components["schemas"]["ReferralProgramme"];
+            /** @description Referrals of this customer's code still CLAIMED. */
+            claimedCount: number;
+            qualifiedCount: number;
+            creditEarned: components["schemas"]["MoneyAmount"];
+            claim?: components["schemas"]["MyReferralClaim"];
+        };
+        ReferralClaimInput: {
+            code: components["schemas"]["ReferralCode"];
+        };
+        /**
+         * @description The promotion's lifecycle (file header, STATE MACHINES).
+         * @enum {string}
+         */
+        PromotionStatus: "DRAFT" | "PENDING_APPROVAL" | "ACTIVE" | "PAUSED" | "ENDED";
+        /**
+         * @description `CODE`: a promotion code with a discount. `REFERRAL`: the market's referral programme.
+         * @enum {string}
+         */
+        PromotionKind: "CODE" | "REFERRAL";
+        /** @description A CODE promotion's usage: `held` and `applied` uses (together what counts against `usageLimit`) and the total discount applied. Zero for a REFERRAL promotion. */
+        PromotionUsage: {
+            held: number;
+            applied: number;
+            discountApplied: components["schemas"]["MoneyAmount"];
+        };
+        /** @description A promotion in a list, without its full terms. */
+        AdminPromotionSummary: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            kind: components["schemas"]["PromotionKind"];
+            status: components["schemas"]["PromotionStatus"];
+            names: components["schemas"]["CatalogueName"][];
+            code?: components["schemas"]["PromotionCode"];
+            /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
+            validUntil?: string;
+            usage: components["schemas"]["PromotionUsage"];
+        };
+        AdminPromotionPage: {
+            items: components["schemas"]["AdminPromotionSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
+         * @description `PERCENTAGE` of the eligible base, or a `FIXED_AMOUNT` (Q2).
+         * @enum {string}
+         */
+        DiscountType: "PERCENTAGE" | "FIXED_AMOUNT";
+        /** @description A CODE promotion's discount (Q2). PERCENTAGE: `percent`, with an optional `maximumDiscount`. FIXED_AMOUNT: `amount`. Every amount in the market's currency. */
+        PromotionDiscount: {
+            type: components["schemas"]["DiscountType"];
+            percent?: components["schemas"]["Percent"];
+            maximumDiscount?: components["schemas"]["MoneyAmount"];
+            amount?: components["schemas"]["MoneyAmount"];
+        };
+        /**
+         * @description The invoice items a discount may take from (billing's InvoiceItem values that may be discounted, Q6). Never a late-cancellation fee, damage recovery, a tip or a payment fee (Q7).
+         * @enum {string}
+         */
+        DiscountableItem: "VISIT" | "MONTHLY_FEE" | "OVERTIME" | "EXTENSION";
+        /** @description Who and what a CODE promotion applies to (Design §6.8; Q4). `firstBookingOnly`: only a payer with no paid booking in the market. `serviceCodes`: the catalogue services whose agreements' invoices qualify; empty means every service. `minimumSpend`: the eligible base must be at least this before any discount. `items`: the invoice items the discount takes from (Q6). */
+        PromotionEligibility: {
+            firstBookingOnly: boolean;
+            serviceCodes: components["schemas"]["Code"][];
+            minimumSpend?: components["schemas"]["MoneyAmount"];
+            items: components["schemas"]["DiscountableItem"][];
+        };
+        /** @description A REFERRAL promotion's terms (Q13 to Q16; every value ILLUSTRATIVE until D13). `maxClaimsPerReferrer` counts CLAIMED and QUALIFIED referrals of one referrer's code. */
+        ReferralTerms: {
+            referrerReward: components["schemas"]["MoneyAmount"];
+            referredReward: components["schemas"]["MoneyAmount"];
+            rewardExpiryDays: number;
+            claimWindowDays: number;
+            maxClaimsPerReferrer: number;
+        };
+        /** @description A new promotion's terms. CODE: `code`, `discount`, `eligibility`, `usageLimit`, `usageLimitPerCustomer` and `validUntil` (Q5). REFERRAL: `referral`. `validFrom` absent means from approval. */
+        AdminPromotionInput: {
+            kind: components["schemas"]["PromotionKind"];
+            names: components["schemas"]["CatalogueName"][];
+            code?: components["schemas"]["PromotionCode"];
+            discount?: components["schemas"]["PromotionDiscount"];
+            eligibility?: components["schemas"]["PromotionEligibility"];
+            /** @description Uses of the code by all customers together (HELD plus APPLIED). */
+            usageLimit?: number;
+            usageLimitPerCustomer?: number;
+            referral?: components["schemas"]["ReferralTerms"];
+            /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
+            validUntil?: string;
+        };
+        /** @description A promotion with its terms (as AdminPromotionInput), status, usage and who made and approved it. `submittedAt` and `approvedAt` are present once they happened; `approvedBy` is the checker's staff ID. */
+        AdminPromotion: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            kind: components["schemas"]["PromotionKind"];
+            status: components["schemas"]["PromotionStatus"];
+            names: components["schemas"]["CatalogueName"][];
+            code?: components["schemas"]["PromotionCode"];
+            discount?: components["schemas"]["PromotionDiscount"];
+            eligibility?: components["schemas"]["PromotionEligibility"];
+            usageLimit?: number;
+            usageLimitPerCustomer?: number;
+            referral?: components["schemas"]["ReferralTerms"];
+            /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
+            validUntil?: string;
+            fundedBy: components["schemas"]["FundedBy"];
+            usage: components["schemas"]["PromotionUsage"];
+            /** @description Staff who created, edited or submitted it; none of them may approve it. */
+            makerIds: string[];
+            /** Format: date-time */
+            submittedAt?: string;
+            /** Format: uuid */
+            approvedBy?: string;
+            /** Format: date-time */
+            approvedAt?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description The new terms of a DRAFT, replacing all of them; the kind never changes. */
+        AdminPromotionUpdateInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            names: components["schemas"]["CatalogueName"][];
+            code?: components["schemas"]["PromotionCode"];
+            discount?: components["schemas"]["PromotionDiscount"];
+            eligibility?: components["schemas"]["PromotionEligibility"];
+            usageLimit?: number;
+            usageLimitPerCustomer?: number;
+            referral?: components["schemas"]["ReferralTerms"];
+            /** Format: date-time */
+            validFrom?: string;
+            /** Format: date-time */
+            validUntil?: string;
+        };
+        /** @description Why, in free text: kept on the record as an erasable staff note, never logged and never in the AuditLog or StatusHistory, which carry only the reason code. No contact or health details. */
+        PromotionsStaffNote: string;
+        AdminPromotionTransitionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            note?: components["schemas"]["PromotionsStaffNote"];
+        };
+        /** @description A checker's decision. `note` is required to REJECT. */
+        AdminDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            note?: components["schemas"]["PromotionsStaffNote"];
+        };
+        /**
+         * @description Why a hold was released: `REMOVED` by the customer, `HOLD_EXPIRED`, `PROMOTION_NOT_ACTIVE` (paused, ended or past its validity at commit), `CREDIT_UNAVAILABLE` (expired or revoked), `INVOICE_CLOSED` (it no longer owes), `REPLACED` (a new credit calculation replaced it).
+         * @enum {string}
+         */
+        DiscountReleaseReason: "REMOVED" | "HOLD_EXPIRED" | "PROMOTION_NOT_ACTIVE" | "CREDIT_UNAVAILABLE" | "INVOICE_CLOSED" | "REPLACED";
+        /** @description A discount as staff see it: the customer view's fields, plus the payer, the promotion (for a code), the grants it reserved (for credit), the credit note once applied and the reason it was released. */
+        AdminInvoiceDiscount: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            invoiceId: string;
+            /** Format: uuid */
+            payerCustomerId: string;
+            kind: components["schemas"]["InvoiceDiscountKind"];
+            status: components["schemas"]["InvoiceDiscountStatus"];
+            /** Format: uuid */
+            promotionId?: string;
+            code?: components["schemas"]["PromotionCode"];
+            grantIds?: string[];
+            amount: components["schemas"]["MoneyAmount"];
+            cappedBy?: components["schemas"]["DiscountCap"];
+            /** Format: date-time */
+            heldUntil?: string;
+            /** Format: uuid */
+            creditNoteId?: string;
+            releaseReason?: components["schemas"]["DiscountReleaseReason"];
+            fundedBy: components["schemas"]["FundedBy"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        AdminInvoiceDiscountPage: {
+            items: components["schemas"]["AdminInvoiceDiscount"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        AdminInvoiceDiscountList: {
+            items: components["schemas"]["AdminInvoiceDiscount"][];
+        };
+        /**
+         * @description Why staff granted goodwill credit.
+         * @enum {string}
+         */
+        GoodwillReason: "SERVICE_ISSUE" | "DELAY" | "OTHER";
+        /**
+         * @description Why staff revoked a grant.
+         * @enum {string}
+         */
+        RevocationReason: "GRANTED_IN_ERROR" | "ABUSE" | "CUSTOMER_REQUEST" | "OTHER";
+        /** @description A grant as staff see it. `grantedBy` is the staff member for GOODWILL; `sourceReference` the referral ID, the restored discount's ID or support's guarantee claim ID for the other sources. `expiresAt` is absent while PENDING_APPROVAL. `hasNote` says whether a staff note exists (never its text here). */
+        AdminServiceCreditGrant: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            customerId: string;
+            source: components["schemas"]["ServiceCreditSource"];
+            status: components["schemas"]["ServiceCreditGrantStatus"];
+            amount: components["schemas"]["MoneyAmount"];
+            remaining: components["schemas"]["MoneyAmount"];
+            held: components["schemas"]["MoneyAmount"];
+            reason?: components["schemas"]["GoodwillReason"];
+            /** Format: uuid */
+            sourceReference?: string;
+            /** Format: uuid */
+            grantedBy?: string;
+            /** Format: uuid */
+            approvedBy?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            revocationReason?: components["schemas"]["RevocationReason"];
+            hasNote?: boolean;
+            fundedBy: components["schemas"]["FundedBy"];
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        AdminServiceCredits: {
+            /** Format: uuid */
+            customerId: string;
+            available: components["schemas"]["MoneyAmount"];
+            held: components["schemas"]["MoneyAmount"];
+            grants: components["schemas"]["AdminServiceCreditGrant"][];
+        };
+        AdminServiceCreditGrantInput: {
+            amount: components["schemas"]["MoneyAmount"];
+            reason: components["schemas"]["GoodwillReason"];
+            note?: components["schemas"]["PromotionsStaffNote"];
+        };
+        AdminServiceCreditRevocationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            reason: components["schemas"]["RevocationReason"];
+            note?: components["schemas"]["PromotionsStaffNote"];
+        };
+        /**
+         * @description Why staff voided a referral (Q15).
+         * @enum {string}
+         */
+        ReferralVoidReason: "SAME_PERSON" | "FAKE_ACCOUNT" | "OTHER";
+        /** @description A referral with both customers' IDs, for abuse review; never their phone numbers or names. `rewardGrantIds` are present once QUALIFIED. */
+        AdminReferral: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            referrerCustomerId: string;
+            /** Format: uuid */
+            referredCustomerId: string;
+            status: components["schemas"]["ReferralStatus"];
+            /** Format: date-time */
+            claimedAt: string;
+            /** Format: date-time */
+            qualifiedAt?: string;
+            /** Format: uuid */
+            qualifyingInvoiceId?: string;
+            rewardGrantIds?: string[];
+            voidReason?: components["schemas"]["ReferralVoidReason"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description The customer's referral code (absent if they have none) and their referrals. */
+        AdminReferralList: {
+            referralCode?: components["schemas"]["ReferralCode"];
+            items: components["schemas"]["AdminReferral"][];
+        };
+        AdminReferralVoidInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            reason: components["schemas"]["ReferralVoidReason"];
+            note?: components["schemas"]["PromotionsStaffNote"];
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -15391,6 +16396,36 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
             };
         };
+        /** @description 409, with one of these problem types (file header, Problems): `urn:home-service:problem:promotion-checkout-locked` (reload the checkout), `urn:home-service:problem:promotion-state-conflict` (retrying does not help), `urn:home-service:problem:referral-programme-inactive`, `urn:home-service:problem:concurrent-change` (reload and retry), `urn:home-service:problem:idempotency-request-in-progress` (retry shortly with the same key). */
+        PromotionsConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422: the code cannot be applied to this invoice (InvalidInputProblem with one error at `/code`; the codes are in `applyMyPromotionCode`). The client shows its own message per code. */
+        PromotionCodeRefused: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
+        /** @description 422: well-formed but not acceptable (InvalidInputProblem, with a pointer and a code per problem; each operation lists its codes), or `urn:home-service:problem:idempotency-key-reused`. */
+        PromotionsInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -15621,6 +16656,14 @@ export interface components {
         GuaranteeClaimId: string;
         /** @description Only claims in one of these statuses (default SUBMITTED). */
         GuaranteeClaimStatusFilter: components["schemas"]["GuaranteeClaimStatus"][];
+        /** @description ID of a discount on the invoice. */
+        DiscountId: string;
+        /** @description ID of the promotion. */
+        PromotionId: string;
+        /** @description ID of a service credit grant. */
+        GrantId: string;
+        /** @description ID of the referral. */
+        ReferralId: string;
     };
     requestBodies: never;
     headers: {
@@ -30056,6 +31099,1141 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["GuaranteeConflict"];
             422: components["responses"]["GuaranteeInvalidInput"];
+        };
+    };
+    listMyInvoiceDiscounts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invoice's discount panel. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDiscounts"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    applyMyPromotionCode: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "code": "EXAMPLE10"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PromotionCodeInput"];
+            };
+        };
+        responses: {
+            /** @description The same code was already held or applied on the invoice; the panel, unchanged. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDiscounts"];
+                };
+            };
+            /** @description The code's discount is held; the panel. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDiscounts"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+            422: components["responses"]["PromotionCodeRefused"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    applyMyServiceCredit: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceCreditUseInput"];
+            };
+        };
+        responses: {
+            /** @description The invoice's credit hold was recalculated; the panel. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDiscounts"];
+                };
+            };
+            /** @description Credit is held on the invoice; the panel. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDiscounts"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+            422: components["responses"]["PromotionsInvalidInput"];
+        };
+    };
+    removeMyInvoiceDiscount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+                /** @description ID of a discount on the invoice. */
+                discountId: components["parameters"]["DiscountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The discount was released; the panel. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceDiscounts"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+        };
+    };
+    getMyServiceCredits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's service credits. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyServiceCredits"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMyReferral: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's referral view. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyReferral"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createMyReferralCode: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer already had a code; the referral view. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyReferral"];
+                };
+            };
+            /** @description The code was created; the referral view. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyReferral"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    claimMyReferral: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "code": "K7M2Q9XA"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ReferralClaimInput"];
+            };
+        };
+        responses: {
+            /** @description The customer had already claimed this code; the referral view. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyReferral"];
+                };
+            };
+            /** @description The claim was recorded; the referral view. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyReferral"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["PromotionsConflict"];
+            422: components["responses"]["PromotionsInvalidInput"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getMarketReferralProgramme: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /**
+                 * @description The market's ISO 3166-1 alpha-2 code.
+                 * @example ET
+                 */
+                code: components["parameters"]["MarketCode"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The programme's terms. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralProgramme"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminPromotions: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["PromotionStatus"];
+                kind?: components["schemas"]["PromotionKind"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of promotions. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAdminPromotion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPromotionInput"];
+            };
+        };
+        responses: {
+            /** @description The draft. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["PromotionsConflict"];
+            422: components["responses"]["PromotionsInvalidInput"];
+        };
+    };
+    getAdminPromotion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The promotion. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateAdminPromotion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "names": [
+                 *         {
+                 *           "language": "en",
+                 *           "name": "Example welcome discount"
+                 *         }
+                 *       ],
+                 *       "code": "EXAMPLE10",
+                 *       "discount": {
+                 *         "type": "FIXED_AMOUNT",
+                 *         "amount": {
+                 *           "amount": "75.00",
+                 *           "currency": "XTS"
+                 *         }
+                 *       },
+                 *       "eligibility": {
+                 *         "firstBookingOnly": true,
+                 *         "serviceCodes": [],
+                 *         "items": [
+                 *           "VISIT",
+                 *           "MONTHLY_FEE"
+                 *         ]
+                 *       },
+                 *       "usageLimit": 500,
+                 *       "usageLimitPerCustomer": 1,
+                 *       "validUntil": "2027-03-31T23:59:59Z"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPromotionUpdateInput"];
+            };
+        };
+        responses: {
+            /** @description The edited draft. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+            422: components["responses"]["PromotionsInvalidInput"];
+        };
+    };
+    submitAdminPromotion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPromotionTransitionInput"];
+            };
+        };
+        responses: {
+            /** @description The promotion, PENDING_APPROVAL. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+            422: components["responses"]["PromotionsInvalidInput"];
+        };
+    };
+    withdrawAdminPromotion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 3
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPromotionTransitionInput"];
+            };
+        };
+        responses: {
+            /** @description The promotion, DRAFT again. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+        };
+    };
+    decideAdminPromotion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The promotion after the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+            422: components["responses"]["PromotionsInvalidInput"];
+        };
+    };
+    pauseAdminPromotion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 4,
+                 *       "note": "Code shared publicly beyond the intended audience."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPromotionTransitionInput"];
+            };
+        };
+        responses: {
+            /** @description The promotion, PAUSED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+        };
+    };
+    resumeAdminPromotion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 5
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPromotionTransitionInput"];
+            };
+        };
+        responses: {
+            /** @description The promotion, ACTIVE. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+            422: components["responses"]["PromotionsInvalidInput"];
+        };
+    };
+    endAdminPromotion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 5,
+                 *       "note": "Campaign over."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPromotionTransitionInput"];
+            };
+        };
+        responses: {
+            /** @description The promotion, ENDED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+        };
+    };
+    listAdminPromotionRedemptions: {
+        parameters: {
+            query?: {
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the promotion. */
+                promotionId: components["parameters"]["PromotionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the promotion's discounts. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminInvoiceDiscountPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminInvoiceDiscounts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description ID of the invoice.
+                 * @example 01941f6e-2000-7a00-8b00-0c0d0e0f2022
+                 */
+                invoiceId: components["parameters"]["InvoiceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invoice's discounts. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminInvoiceDiscountList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminCustomerServiceCredits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's service credits. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminServiceCredits"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAdminServiceCreditGrant: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "amount": {
+                 *         "amount": "100.00",
+                 *         "currency": "XTS"
+                 *       },
+                 *       "reason": "SERVICE_ISSUE",
+                 *       "note": "Visit started late; goodwill agreed on the call."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminServiceCreditGrantInput"];
+            };
+        };
+        responses: {
+            /** @description The grant, ACTIVE or PENDING_APPROVAL. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminServiceCreditGrant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["PromotionsConflict"];
+            422: components["responses"]["PromotionsInvalidInput"];
+        };
+    };
+    decideAdminServiceCreditGrant: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of a service credit grant. */
+                grantId: components["parameters"]["GrantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "decision": "APPROVE"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The grant after the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminServiceCreditGrant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+        };
+    };
+    revokeAdminServiceCreditGrant: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of a service credit grant. */
+                grantId: components["parameters"]["GrantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1,
+                 *       "reason": "GRANTED_IN_ERROR"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminServiceCreditRevocationInput"];
+            };
+        };
+        responses: {
+            /** @description The grant, REVOKED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminServiceCreditGrant"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
+        };
+    };
+    listAdminCustomerReferrals: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The customer's ID, which is their identity account ID (file header). */
+                customerId: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's referrals. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminReferralList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    voidAdminReferral: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the referral. */
+                referralId: components["parameters"]["ReferralId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1,
+                 *       "reason": "SAME_PERSON",
+                 *       "note": "Both accounts used the same install device and address."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminReferralVoidInput"];
+            };
+        };
+        responses: {
+            /** @description The referral, VOIDED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminReferral"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PromotionsConflict"];
         };
     };
 }
