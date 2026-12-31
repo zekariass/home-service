@@ -4728,7 +4728,7 @@ export interface paths {
         };
         /**
          * Get a module's lessons and quiz questions in one language (provider)
-         * @description The module's current version in one language: its lessons, with the metadata of their media files, and its quiz questions and options WITHOUT their answer keys, which never leave the server. No signed URLs: those come with `createMyTrainingModuleDownload`. With the provider's progress. A module that is not PUBLISHED is answered with 404. Providers only (403 for customer and staff tokens); 404 without an open provider record.
+         * @description The module's current version in one language: its lessons, with the metadata of their media files, and its quiz questions and options WITHOUT their answer keys, which never leave the server. No signed URLs: those come with `createMyTrainingModuleDownload`. With the provider's progress. A DRAFT module is answered with 404, and so is a RETIRED one unless the provider has an ISSUED attempt of it: then the attempt's version is returned, so the provider can finish it (as `createMyTrainingModuleDownload` allows). Providers only (403 for customer and staff tokens); 404 without an open provider record.
          */
         get: operations["getMyTrainingModule"];
         put?: never;
@@ -4796,7 +4796,7 @@ export interface paths {
         put?: never;
         /**
          * Get a new quiz attempt, to take now or offline (provider)
-         * @description Issues an attempt of the module's quiz to the provider, ISSUED and bound to `version`, which must be the module's current version (409 `training-state-conflict` otherwise, and for a module without a quiz, a RETIRED module, or a provider who has already passed it). The app calls it while online, for example together with the download, and can then take the quiz offline and submit it later with `submitMyQuizAttempt`, until `expiresAt` (Q4). At most one ISSUED attempt per module: another is answered with 409 `quiz-attempt-open`, whose `openAttemptId` names it. The retake rules (Q3) answer 409 `quiz-retake-not-allowed`, with `availableAt` when waiting helps. A retry with the same Idempotency-Key returns the same attempt. Providers only (403 for customer and staff tokens); 404 without an open provider record, or for a module that was never published.
+         * @description Issues an attempt of the module's quiz to the provider, ISSUED and bound to `version`, which must be the module's current version (409 `training-state-conflict` otherwise, and for a module without a quiz, a RETIRED module, or a provider who already has a counted, not VOIDED, PASSED attempt of it; a PASSED attempt that does not count, Q4, blocks nothing). The app calls it while online, for example together with the download, and can then take the quiz offline and submit it later with `submitMyQuizAttempt`, until `expiresAt` (Q4). At most one ISSUED attempt per module: another is answered with 409 `quiz-attempt-open`, whose `openAttemptId` names it. The retake rules (Q3) answer 409 `quiz-retake-not-allowed`, with `availableAt` when waiting helps. A retry with the same Idempotency-Key returns the same attempt. Providers only (403 for customer and staff tokens); 404 without an open provider record, or for a module that was never published.
          */
         post: operations["issueMyQuizAttempt"];
         delete?: never;
@@ -4817,7 +4817,7 @@ export interface paths {
         };
         /**
          * Get one of the signed-in provider's quiz attempts
-         * @description The attempt and, once SUBMITTED, its result: the outcome and how many answers were correct, never which ones (Q9). Providers only (403 for customer and staff tokens); 404 for an attempt that is not the provider's.
+         * @description The attempt and, once SUBMITTED, its result: the outcome only, never how many answers were correct nor which (Q9). Providers only (403 for customer and staff tokens); 404 for an attempt that is not the provider's.
          */
         get: operations["getMyQuizAttempt"];
         put?: never;
@@ -4841,7 +4841,7 @@ export interface paths {
         get?: never;
         /**
          * Submit a quiz attempt's answers for the server to grade, also after being offline (provider)
-         * @description Sends the answers of an ISSUED attempt, once, whenever the app is online again. The SERVER grades them against the attempt's version (file header "QUIZZES"); the client never computes or sends a score. Idempotent by the attempt's ID: the same answers again get 200 with the attempt as it is now (SUBMITTED with its first result, or VOIDED if staff voided it since), never a second grading; different answers for a submitted attempt get 409 `quiz-attempt-already-submitted`. An attempt never submitted that has passed its `expiresAt`, or was VOIDED, is answered with 409 `quiz-attempt-closed`, and staff see it (Q4). Every question of the version is answered exactly once, with option IDs of that question: 422 (`answer_missing`, `unknown_question`, `unknown_option`, `duplicate_answer`, `too_many_options`, `language_not_offered`) otherwise. `startedAt`, `completedAt` and `takenOffline` are the device's claims. A PASSED result may complete the module, and a completion may make a certification award, in the same transaction (file header "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"). Providers only (403 for customer and staff tokens); 404 for an attempt that is not the provider's.
+         * @description Sends the answers of an ISSUED attempt, once, whenever the app is online again. The SERVER grades them against the attempt's version (file header "QUIZZES"); the client never computes or sends a score. Idempotent by the attempt's ID: the same answers again get 200 with the attempt as it is now (SUBMITTED with its first result, or VOIDED if staff voided it since), never a second grading; different answers for a submitted attempt get 409 `quiz-attempt-already-submitted`. An attempt never submitted that has passed its `expiresAt`, or was VOIDED, is answered with 409 `quiz-attempt-closed`, and staff see it (Q4). The fingerprint that tells "the same answers" from "different answers" covers `language` and the answers as a set keyed by `questionId`, each with its `optionIds` as a set; the device's claims are left out, so a resend in another order or with a new `completedAt` is the same submission. Every question of the version is answered exactly once, with option IDs of that question: 422 otherwise (`answer_missing`, `unknown_question`, `unknown_option`, `duplicate_answer`, `language_not_offered`, and `too_many_options`, which means only more than one option chosen for a SINGLE_CHOICE question). NO 400 OR 422 DEPENDS ON THE ANSWER KEY: validation looks only at the question type and the question and option IDs, and any number of options of a MULTIPLE_CHOICE question is accepted and graded. `startedAt`, `completedAt` and `takenOffline` are the device's claims. A PASSED result may complete the module, and a completion may make a certification award, in the same transaction (file header "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"). Providers only (403 for customer and staff tokens); 404 for an attempt that is not the provider's.
          */
         put: operations["submitMyQuizAttempt"];
         post?: never;
@@ -4886,9 +4886,9 @@ export interface paths {
         put?: never;
         /**
          * Create a training module, as an empty draft (staff)
-         * @description Creates a DRAFT module with its code, names, categories and whether it needs a practical sign-off; the content follows with `replaceTrainingModuleDraft`. The code is unique in the market and never changes: a module with the same code is answered with 409 `training-module-code-taken`, whose `moduleId` names it, so a retry never makes a second module. Categories must be the market's (422 `unknown_category`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
+         * @description Creates a DRAFT module with its code, names, categories and whether it needs a practical sign-off; the content follows with `replaceAdminTrainingModuleDraft`. The code is unique in the market and never changes: a module with the same code is answered with 409 `training-module-code-taken`, whose `moduleId` names it, so a retry never makes a second module. Categories must be the market's (422 `unknown_category`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
          */
-        post: operations["createTrainingModule"];
+        post: operations["createAdminTrainingModule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4929,9 +4929,9 @@ export interface paths {
         get?: never;
         /**
          * Replace a module's draft: names, languages, lessons and quiz (staff)
-         * @description Replaces the draft (TrainingModuleDraftInput); published versions do not change. Accepted incomplete, so staff can save as they go; `publishTrainingModule` checks completeness. Checked here (422 at the pointer): languages and categories are the market's (`unknown_language`, `unknown_category`), every `fileId` is one of the module's content files that is not REJECTED (`unknown_file`), and lesson, question and option IDs are unique where they must be (`duplicate_id`). Not allowed for a RETIRED module (409 `training-state-conflict`); `lockVersion` must be the module's current one (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
+         * @description Replaces the draft (TrainingModuleDraftInput); published versions do not change. Accepted incomplete, so staff can save as they go; `publishAdminTrainingModule` checks completeness. Checked here (422 at the pointer): languages and categories are the market's (`unknown_language`, `unknown_category`), every `fileId` is one of the module's content files that is not REJECTED (`unknown_file`), and lesson, question and option IDs are unique where they must be (`duplicate_id`). Not allowed for a RETIRED module (409 `training-state-conflict`); `lockVersion` must be the module's current one (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
          */
-        put: operations["replaceTrainingModuleDraft"];
+        put: operations["replaceAdminTrainingModuleDraft"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4954,7 +4954,7 @@ export interface paths {
          * Request an upload URL for a content file of a module (staff)
          * @description Starts the upload of a video, illustration or audio file (P0.16, file purpose for training content: Follow-ups): returns the file, PENDING, and a presigned PUT bound to the declared size, type and SHA-256. Beyond the purpose's configured limits (illustrative) it is answered with 422 `file_too_large` or `content_type_not_allowed`. Not allowed for a RETIRED module (409). The upload URL is a secret. Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
          */
-        post: operations["requestTrainingContentUpload"];
+        post: operations["requestAdminTrainingContentUpload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4976,9 +4976,9 @@ export interface paths {
         put?: never;
         /**
          * Complete the upload of a content file (staff)
-         * @description Checks the uploaded content (P0.16: size, SHA-256, type detected from the bytes): the file becomes AVAILABLE, or REJECTED and deleted (422 `content_check_failed`; upload a new file). Completing an AVAILABLE file again returns it unchanged. A `fileId` that is not this module's is answered with 404. Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
+         * @description Checks the uploaded content (P0.16: size, SHA-256, type detected from the bytes): the file becomes AVAILABLE, or REJECTED and deleted (422 `content_check_failed`; upload a new file). Completing an AVAILABLE file again returns it unchanged. Not allowed for a RETIRED module (409 `training-state-conflict`), as for the upload request. A `fileId` that is not this module's is answered with 404. Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
          */
-        post: operations["completeTrainingContentUpload"];
+        post: operations["completeAdminTrainingContentUpload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5002,7 +5002,7 @@ export interface paths {
          * Get a short-lived URL to preview a content file (staff)
          * @description A signed URL to an AVAILABLE content file of the module, for previewing it in Admin before publication (409 `training-state-conflict` while PENDING). Recorded by P0.16's file access recorder. Staff, in the market named by `X-Market` (400 without the header): `training.view-modules`.
          */
-        post: operations["createTrainingContentDownloadUrl"];
+        post: operations["createAdminTrainingContentDownloadUrl"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5024,7 +5024,7 @@ export interface paths {
          * Publish a module's draft as its next version (staff)
          * @description Publishes the draft as version `currentVersion + 1` (1 for the first), which never changes afterwards; the module becomes PUBLISHED and the draft stays, as a copy of the new version, for the next edit. The draft must be complete (422 at the pointer otherwise): at least one language (`languages_required`); every text translated in each of its languages (`translation_missing`); at least one lesson (`lessons_required`); a quiz or `practicalSignOffRequired` (`assessment_required`); each question with options and exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE (`correct_option_required`, `too_many_correct_options`); every file AVAILABLE (`file_not_available`). Attempts already issued keep their version (file header). Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
          */
-        post: operations["publishTrainingModule"];
+        post: operations["publishAdminTrainingModule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5046,7 +5046,7 @@ export interface paths {
          * Retire a module (staff)
          * @description The module becomes RETIRED, which is final: no new attempt or download is issued, open attempts can still be submitted until they expire, and completions and awards stand. Refused with 409 `training-state-conflict` while a certification path level requires the module (`requiredBy`): change the path first. Recorded in the AuditLog with the reason. `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
          */
-        post: operations["retireTrainingModule"];
+        post: operations["retireAdminTrainingModule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5088,7 +5088,7 @@ export interface paths {
          * What each certification level of each skill requires (staff)
          * @description One path per skill of the market (the provider module's skill definitions), with each of the skill's configured levels, lowest first, and the modules a level requires (Q5). A level without required modules is never awarded by training. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
          */
-        get: operations["listCertificationPaths"];
+        get: operations["listAdminCertificationPaths"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5110,9 +5110,9 @@ export interface paths {
         get?: never;
         /**
          * Change what a skill's certification levels require (staff)
-         * @description Replaces the skill's path, as a new `pathVersion` (file header "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"). Levels must be the skill's configured levels (422 `unknown_certification_level`), each at most once; required modules must be PUBLISHED modules of the market (422 `module_not_published`). Existing awards stay; providers whose completions now meet a level are awarded it asynchronously. Recorded in the AuditLog (Q1: no maker-checker, placeholder). A skill that is not the market's is answered with 404; `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-certification-paths` and `training.view-records`.
+         * @description Replaces the skill's path, as a new `pathVersion` (file header "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"). Levels must be the skill's configured levels (422 `unknown_certification_level`), each at most once; required modules must be PUBLISHED modules of the market (422 `module_not_published`). Existing awards stay ACTIVE, even those the new path would no longer grant (Q14, ILLUSTRATIVE placeholder: the alternatives are ending them, or ending them after a grace period); providers whose completions now meet a level are awarded it asynchronously. Recorded in the AuditLog (Q1: no maker-checker, placeholder). A skill that is not the market's is answered with 404; `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-certification-paths` and `training.view-records`.
          */
-        put: operations["replaceCertificationPath"];
+        put: operations["replaceAdminCertificationPath"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5131,7 +5131,7 @@ export interface paths {
          * The market's quiz and attempt settings (staff)
          * @description Pass mark, retake rules, attempt expiry and whether offline attempts count (Q2, Q3, Q4): seeded configuration, every value ILLUSTRATIVE until the owner decides, read-only here. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
          */
-        get: operations["getTrainingSettings"];
+        get: operations["getAdminTrainingSettings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5149,9 +5149,9 @@ export interface paths {
         };
         /**
          * Providers waiting for a practical sign-off (staff)
-         * @description For each module that needs a practical sign-off, the providers with an open record who have a counted PASSED attempt (or the module has no quiz and they have viewed a lesson) and no COMPETENT sign-off, oldest first. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
+         * @description Who is waiting for a practical sign-off, by the rule of the file header ("PRACTICAL SIGN-OFF"): for each PUBLISHED module that needs one, the providers with an open record and no RECORDED, COMPETENT sign-off of it who have a counted, not VOIDED, PASSED attempt of it, or, for a module without a quiz, have viewed at least one of its lessons. Oldest `waitingSince` first. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
          */
-        get: operations["listTrainingSignOffQueue"];
+        get: operations["listAdminTrainingSignOffQueue"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5173,7 +5173,7 @@ export interface paths {
          * A provider's training and certification record (staff)
          * @description For each module the provider has started: lessons viewed, quiz attempts in summary, the latest sign-off and the completion; then the provider's sign-offs, their certification awards, and their current level per skill as the provider record holds it. The evidence staff use to record the TRAINING stage (Q8). A provider of another market, or none, is answered with 404. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
          */
-        get: operations["getProviderTrainingRecord"];
+        get: operations["getAdminProviderTrainingRecord"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5195,7 +5195,7 @@ export interface paths {
          * A provider's quiz attempts with their answers (staff)
          * @description Every attempt of the provider, newest first, with each answer and whether it was correct, the device's claims, and when the server received it, so staff can see attempts issued and never submitted (EXPIRED). Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
          */
-        get: operations["listProviderQuizAttempts"];
+        get: operations["listAdminProviderQuizAttempts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5221,7 +5221,7 @@ export interface paths {
          * Void a quiz attempt (staff)
          * @description An ISSUED or SUBMITTED attempt becomes VOIDED, for example one taken by someone else: it no longer counts, as a pass, a failure or a retake, and a completion resting on it is WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke it first), and for an EXPIRED or VOIDED attempt. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certifications` and `training.view-records`.
          */
-        post: operations["voidProviderQuizAttempt"];
+        post: operations["voidAdminProviderQuizAttempt"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5243,7 +5243,7 @@ export interface paths {
          * Record a practical sign-off, as the trainer (staff)
          * @description Records a practical assessment of the provider for a module (Design §7.4), with the signed-in staff user as its trainer (Q1). The module must be PUBLISHED and need a practical sign-off (409 `training-state-conflict` otherwise), and the provider must have an open record (409). `assessedOn` is not in the future, in the market's time zone (422 `in_future`). A COMPETENT sign-off may complete the module, and a completion may make a certification award, in the same transaction. Recorded in the AuditLog. A retry with the same Idempotency-Key returns the same sign-off. Staff, in the market named by `X-Market` (400 without the header): `training.record-sign-offs` and `training.view-records`.
          */
-        post: operations["recordPracticalSignOff"];
+        post: operations["recordAdminPracticalSignOff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5266,7 +5266,7 @@ export interface paths {
          * Void a practical sign-off recorded in error (staff)
          * @description A RECORDED sign-off becomes VOIDED, and a completion resting on it is WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke it first), and for a VOIDED sign-off. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.record-sign-offs` and `training.view-records`.
          */
-        post: operations["voidPracticalSignOff"];
+        post: operations["voidAdminPracticalSignOff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5284,7 +5284,7 @@ export interface paths {
          * Certification awards (staff)
          * @description The market's certification awards, newest first. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
          */
-        get: operations["listCertificationAwards"];
+        get: operations["listAdminCertificationAwards"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5308,7 +5308,7 @@ export interface paths {
          * Revoke a certification award (staff)
          * @description An ACTIVE award becomes REVOKED, and the provider's level for the skill is set to the highest level of their remaining ACTIVE awards for it, or to no level (Q7), in the same transaction; the pay book and assignment use the new level from the next assignment. The level is not awarded again on the same completions. Refused with 409 `training-state-conflict` for an award that is not ACTIVE. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certifications` and `training.view-records`.
          */
-        post: operations["revokeCertificationAward"];
+        post: operations["revokeAdminCertificationAward"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10961,7 +10961,7 @@ export interface components {
          */
         TrainingProgressStatus: "NOT_STARTED" | "IN_PROGRESS" | "AWAITING_SIGN_OFF" | "COMPLETED";
         /**
-         * @description The ID of a lesson, a question or an option, chosen by staff, unique within its module (lessons, questions) or question (options), and kept from one version to the next for the same item. The server grades answers by these IDs.
+         * @description The ID of a lesson, a question or an option, chosen by staff, unique within its module (lessons, questions) or question (options), and kept from one version to the next for the same item. The server grades answers by these IDs. Option IDs reach the provider app, so they must never reveal correctness: neutral IDs such as `a`, `b`, never `correct-a`.
          * @example q-1
          */
         TrainingItemId: string;
@@ -11113,7 +11113,7 @@ export interface components {
             version: number;
             language: components["schemas"]["LanguageCode"];
         };
-        /** @description A media file to download, with a short-lived signed URL. The URL is a secret: never log, cache or share it. Check the downloaded bytes against `sha256`. */
+        /** @description A media file to download, with a short-lived signed URL for a single object and for GET only, whose lifetime is P0.16's configuration (ILLUSTRATIVE). The URL is a secret: never log, cache or share it, and never keep `url` or `urlExpiresAt` in the app's offline copy of the package (ask for a new package for fresh URLs). Check the downloaded bytes against `sha256`. */
         MyTrainingPackageFile: {
             /** Format: uuid */
             fileId: string;
@@ -11162,7 +11162,7 @@ export interface components {
          * @enum {string}
          */
         QuizAttemptStatus: "ISSUED" | "SUBMITTED" | "EXPIRED" | "VOIDED";
-        /** @description The server's grade (Q9: never which answers were wrong). `countsTowardCompletion` is false only for an attempt the market's offline rule does not count (Q4). */
+        /** @description The server's grade, as the provider is told it: the outcome only, never how many answers were correct nor which (Q9). `countsTowardCompletion` is false only for an attempt the market's offline rule does not count (Q4). */
         MyQuizResult: {
             /**
              * Format: date-time
@@ -11171,7 +11171,6 @@ export interface components {
             receivedAt: string;
             language: components["schemas"]["LanguageCode"];
             outcome: components["schemas"]["QuizOutcome"];
-            correctCount: number;
             questionCount: number;
             passMarkPercent: number;
             countsTowardCompletion: boolean;
@@ -11525,7 +11524,7 @@ export interface components {
             module: components["schemas"]["TrainingModuleRef"];
             /**
              * Format: date-time
-             * @description When the provider's quiz passed, or their first lesson view for a module without a quiz.
+             * @description When the provider started waiting: the `receivedAt` of their earliest counted, not VOIDED, PASSED attempt of the module, or, for a module without a quiz, when their first lesson view of it reached the server.
              */
             waitingSince: string;
         };
@@ -12553,7 +12552,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["TrainingModuleCodeTakenProblem"] | components["schemas"]["Problem"];
             };
         };
-        /** @description 409 for the provider app, which shows its own message per type. `urn:home-service:problem:quiz-attempt-open`: another attempt of the module is ISSUED; `openAttemptId` names it: submit it, or wait until it expires. `urn:home-service:problem:quiz-retake-not-allowed`: the retake rules refuse a new attempt (Q3); `availableAt` says when one can be issued, when waiting helps. `urn:home-service:problem:quiz-attempt-closed`: the attempt EXPIRED (its answers arrived after `expiresAt`) or was VOIDED; its answers are not graded. `urn:home-service:problem:quiz-attempt-already-submitted`: the attempt was submitted with other answers; its result stands (`getMyQuizAttempt`). `urn:home-service:problem:training-state-conflict`: the module has no quiz, is RETIRED, the version is not current, or the provider has already passed. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled; retry shortly. */
+        /** @description 409 for the provider app, which shows its own message per type. `urn:home-service:problem:quiz-attempt-open`: another attempt of the module is ISSUED; `openAttemptId` names it: submit it, or wait until it expires. `urn:home-service:problem:quiz-retake-not-allowed`: the retake rules refuse a new attempt (Q3); `availableAt` says when one can be issued, when waiting helps. `urn:home-service:problem:quiz-attempt-closed`: the attempt EXPIRED (its answers arrived after `expiresAt`) or was VOIDED; its answers are not graded. `urn:home-service:problem:quiz-attempt-already-submitted`: the attempt was submitted with other answers; its result stands (`getMyQuizAttempt`). `urn:home-service:problem:training-state-conflict`: the module has no quiz, is RETIRED, the version is not current, or the provider already has a counted, not VOIDED, PASSED attempt of the module. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled; retry shortly. */
         QuizConflict: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];
@@ -24447,7 +24446,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    createTrainingModule: {
+    createAdminTrainingModule: {
         parameters: {
             query?: never;
             header?: {
@@ -24514,7 +24513,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    replaceTrainingModuleDraft: {
+    replaceAdminTrainingModuleDraft: {
         parameters: {
             query?: never;
             header?: {
@@ -24552,7 +24551,7 @@ export interface operations {
             422: components["responses"]["TrainingInvalidInput"];
         };
     };
-    requestTrainingContentUpload: {
+    requestAdminTrainingContentUpload: {
         parameters: {
             query?: never;
             header?: {
@@ -24591,7 +24590,7 @@ export interface operations {
             422: components["responses"]["TrainingInvalidInput"];
         };
     };
-    completeTrainingContentUpload: {
+    completeAdminTrainingContentUpload: {
         parameters: {
             query?: never;
             header?: {
@@ -24623,10 +24622,11 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
             422: components["responses"]["TrainingInvalidInput"];
         };
     };
-    createTrainingContentDownloadUrl: {
+    createAdminTrainingContentDownloadUrl: {
         parameters: {
             query?: never;
             header?: {
@@ -24662,7 +24662,7 @@ export interface operations {
             409: components["responses"]["TrainingConflict"];
         };
     };
-    publishTrainingModule: {
+    publishAdminTrainingModule: {
         parameters: {
             query?: never;
             header?: {
@@ -24700,7 +24700,7 @@ export interface operations {
             422: components["responses"]["TrainingInvalidInput"];
         };
     };
-    retireTrainingModule: {
+    retireAdminTrainingModule: {
         parameters: {
             query?: never;
             header?: {
@@ -24771,7 +24771,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    listCertificationPaths: {
+    listAdminCertificationPaths: {
         parameters: {
             query?: never;
             header?: {
@@ -24800,7 +24800,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    replaceCertificationPath: {
+    replaceAdminCertificationPath: {
         parameters: {
             query?: never;
             header?: {
@@ -24839,7 +24839,7 @@ export interface operations {
             422: components["responses"]["TrainingInvalidInput"];
         };
     };
-    getTrainingSettings: {
+    getAdminTrainingSettings: {
         parameters: {
             query?: never;
             header?: {
@@ -24868,7 +24868,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    listTrainingSignOffQueue: {
+    listAdminTrainingSignOffQueue: {
         parameters: {
             query?: {
                 /** @description Only this module. */
@@ -24904,7 +24904,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    getProviderTrainingRecord: {
+    getAdminProviderTrainingRecord: {
         parameters: {
             query?: never;
             header?: {
@@ -24936,7 +24936,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    listProviderQuizAttempts: {
+    listAdminProviderQuizAttempts: {
         parameters: {
             query?: {
                 /** @description Only attempts of this module. */
@@ -24975,7 +24975,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    voidProviderQuizAttempt: {
+    voidAdminProviderQuizAttempt: {
         parameters: {
             query?: never;
             header?: {
@@ -25014,7 +25014,7 @@ export interface operations {
             409: components["responses"]["TrainingConflict"];
         };
     };
-    recordPracticalSignOff: {
+    recordAdminPracticalSignOff: {
         parameters: {
             query?: never;
             header: {
@@ -25057,7 +25057,7 @@ export interface operations {
             422: components["responses"]["TrainingInvalidInput"];
         };
     };
-    voidPracticalSignOff: {
+    voidAdminPracticalSignOff: {
         parameters: {
             query?: never;
             header?: {
@@ -25095,7 +25095,7 @@ export interface operations {
             409: components["responses"]["TrainingConflict"];
         };
     };
-    listCertificationAwards: {
+    listAdminCertificationAwards: {
         parameters: {
             query?: {
                 /** @description Only this provider's awards. */
@@ -25137,7 +25137,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    revokeCertificationAward: {
+    revokeAdminCertificationAward: {
         parameters: {
             query?: never;
             header?: {

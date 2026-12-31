@@ -31,7 +31,7 @@
 #   provider module must not depend on training; training depends on provider.
 # - The TRAINING stage of the recruitment pipeline (provider.yaml PipelineStage TRAINING, Design
 #   §7.3 step 8) stays a stage outcome staff record in the provider module, with this module's
-#   record (`getProviderTrainingRecord`) as their evidence.
+#   record (`getAdminProviderTrainingRecord`) as their evidence.
 #   OPEN-QUESTION (P1.T0-C, Q8): whether completing some modules records TRAINING as PASSED by
 #   itself, and which modules that would be, is not settled (Design §7.3 says only "training
 #   completion and assessment"). Placeholder: never automatic; staff record the stage.
@@ -53,13 +53,19 @@
 #   OPEN-QUESTION (P1.T0-C, Q11): which modules a provider may see and take is not settled.
 #   Placeholder: every PUBLISHED module of the market, whatever the provider's categories;
 #   `relevantSkillCodes` marks the modules on the certification path of a skill in a category the
-#   provider applied for or is activated for, and the app lists those first.
+#   provider applied for or is activated for, and the app lists those first. Also part of Q11:
+#   whether a SUSPENDED provider may train and earn awards. Placeholder (a stated choice, for the
+#   owner to confirm): yes, like any open record, since retraining may be why they were
+#   suspended; an award raises the level of a suspended provider, who is eligible for no work
+#   until reinstated anyway (provider.yaml "Activation and eligibility").
 # - /api/v1/admin/training/...: STAFF in Admin (P1.T3: module library, trainer sign-off,
 #   certification records), with the Admin* schemas, in the market named by `X-Market`
 #   (required: a missing header is answered with 400), with the permissions each operation names
 #   (403 without them, with the same generic body for every refusal). Under
 #   `/api/v1/admin/training/providers/{providerId}/...`, a child ID (attempt, sign-off) of another
-#   provider is answered with 404.
+#   provider is answered with 404. Every staff operationId carries `Admin`
+#   (`publishAdminTrainingModule`), as catalogue's, pricing's and assignment's do, and every
+#   provider operationId carries `My`.
 #
 # Permissions. OPEN-QUESTION (P1.T0-C, Q1): which roles hold these is open (identity seeds no
 # roles; Design §9.2 is illustrative and gives "training" to provider success, and names no
@@ -70,9 +76,15 @@
 # recording on another trainer's behalf); no maker-checker, because §9.2 lists none for training;
 # every sign-off is in the AuditLog. Options for the owner: a trainer role per category, a
 # second trainer or a supervisor confirming each sign-off (maker-checker), or a sign-off counting
-# only when the trainer holds that skill's level themselves. Also open: whether changing a
-# certification path, which changes who earns a level and so their pay rate, needs maker-checker
-# approval like a pricing change (§9.2). Placeholder: no, its own permission, audited.
+# only when the trainer holds that skill's level themselves. SELF-SIGN-OFF: staff and provider
+# identities are separate (Design §15.10), but one person can hold both a staff account and a
+# provider account. Guard proposed for P1.T1: the trainer is never the assessed provider, so a
+# sign-off by a staff user whom identity links to the assessed provider's account is refused with
+# 403. Identity offers no such link today (Follow-ups), so until it does the guard cannot be
+# checked; the AuditLog and the maker-checker option above are then the only controls. Also open:
+# whether changing a certification path, which changes who earns a level and so their pay rate,
+# needs maker-checker approval like a pricing change (§9.2). Placeholder: no, its own permission,
+# audited.
 # Proposed codes:
 #   training.view-modules               the module library: drafts, published versions, their
 #                                       answer keys and content previews
@@ -102,6 +114,14 @@
 # holds no personal data: content files are classified NORMAL in P0.16's storage, and lessons and
 # questions must not show identifiable people's faces or homes without their consent (content
 # review is staff's, before publication).
+# OPEN-QUESTION (P1.T0-C, Q15): how long training records are kept (lesson views, quiz attempts
+# with their answers and device claims, sign-offs and their notes, completions, awards), and
+# whether the period runs from offboarding or a closed application, is not settled (Design §13.1
+# "retention periods", §15.5, §19.7). Placeholder: the same as provider.yaml's Q15 for the
+# provider record (no deletion by this contract; P0.16's retention for files does not apply,
+# since training records are rows, not files), and awards, completions and the records they rest
+# on are kept as long as any of them is ACTIVE or COMPLETED, because the provider's level and pay
+# rest on them. StatusHistory and AuditLog rows are append-only and follow their own retention.
 #
 # CONTENT, LANGUAGES AND VERSIONS (Design §7.4: "video and illustration content in local
 # languages, designed to work on low data by allowing downloads in advance"; §7.1: icons, simple
@@ -117,11 +137,15 @@
 #   may change), and whether AI-translated text may be published before a native speaker has
 #   reviewed it (AGENTS.md §7 marks it `needs-review`). Placeholder: at least one of the market's
 #   languages, chosen by staff; review is staff's before publication, recorded by nobody.
-# - Staff edit one DRAFT per module (`replaceTrainingModuleDraft`, with `lockVersion`) and publish
+# - Staff edit one DRAFT per module (`replaceAdminTrainingModuleDraft`, with `lockVersion`) and publish
 #   it as a new VERSION (1, 2, ...). A published version never changes, and its content files are
 #   kept while any version uses them, so an attempt is always graded against exactly the
 #   questions it was issued for, and a download stays valid. Quiz question and option IDs are
-#   chosen by staff and stable within a version; the server grades by ID.
+#   chosen by staff and stable within a version; the server grades by ID. Option IDs are sent to
+#   the provider app, so they must never reveal correctness: neutral IDs such as `a`, `b`, `c`,
+#   never `correct-a` (staff guidance in Admin; P1.T1 may refuse IDs containing `correct`, `right`
+#   or `wrong`). Options are shown in the order published; shuffling them per attempt is a
+#   possible later improvement, not part of this contract.
 # - Content files are uploaded as provider.yaml's files are: a presigned PUT bound to the declared
 #   size, type and SHA-256 (provider.yaml UploadInstruction), whose content P0.16 checks when the
 #   upload is completed. P0.16 has no training file purpose yet (Follow-ups); its size limits per
@@ -133,12 +157,16 @@
 #   the app can offer the download on Wi-Fi and warn before using mobile data.
 #   `createMyTrainingModuleDownload` returns the version's package in one language: the lessons
 #   and quiz the app shows offline (without answer keys) and one short-lived signed URL per file,
-#   with its size and SHA-256, which the app checks after downloading. An expired URL is replaced
-#   by asking for the package again; the app can resume a file with an HTTP Range request while
-#   its URL is valid. Signed URLs are secrets: never logged, cached or shared, and responses that
-#   carry them are sent with `Cache-Control: no-store`. The content itself holds no personal data
-#   and may stay on the device for as long as the app likes; the app replaces it when
-#   `currentVersion` changes, and keeps an old version until its open attempt is submitted.
+#   with its size and SHA-256, which the app checks after downloading. Each URL is signed for a
+#   single object and for GET only (no listing, no other method); its lifetime is P0.16's
+#   configuration (ILLUSTRATIVE), and P1.T1 makes it long enough for a large file on a slow
+#   network. An expired URL is replaced by asking for the package again; the app can resume a file
+#   with an HTTP Range request while its URL is valid. Signed URLs are secrets: never logged,
+#   cached or shared, and responses that carry them are sent with `Cache-Control: no-store`. The
+#   app's offline copy of the package keeps the content and the files' metadata, NEVER the `url`
+#   or `urlExpiresAt` fields. The content itself holds no personal data and may stay on the device
+#   for as long as the app likes; the app replaces it when `currentVersion` changes, and keeps an
+#   old version until its open attempt is submitted.
 # - The app shows lessons offline and records lesson views offline, sending them later
 #   (`recordMyLessonViews`, idempotent: a set of lessons, never a counter).
 #   OPEN-QUESTION (P1.T0-C, Q10): whether viewing every lesson is needed before the quiz or for a
@@ -158,7 +186,19 @@
 #   the same graded result (200, with the attempt as it is now), however often the app retries;
 #   different answers for an attempt already submitted get 409 `quiz-attempt-already-submitted`,
 #   so a result can never be replaced.
-#   The server keeps an HMAC fingerprint of the submitted answers to tell the two apart.
+#   The server keeps an HMAC fingerprint (with a server secret) of the submission to tell the two
+#   apart. It covers exactly `language` and the answers as a SET keyed by `questionId`, each with
+#   its `optionIds` as a set: the order of answers and of option IDs does not matter. The device's
+#   claims (`startedAt`, `completedAt`, `takenOffline`) are left out, so an offline resend with
+#   the answers in another order or a new `completedAt` gets the first result, not a 409; the
+#   claims of the first submission are the ones kept.
+# - NO 400 OR 422 DEPENDS ON THE ANSWER KEY. Validating a submission looks only at the question
+#   type and at the question and option IDs of the attempt's version: every question answered
+#   exactly once (`answer_missing`, `duplicate_answer`), IDs the version has (`unknown_question`,
+#   `unknown_option`), and at most one option chosen for a SINGLE_CHOICE question
+#   (`too_many_options`, its only meaning). Any number of options of a MULTIPLE_CHOICE question
+#   (one or more) is accepted and graded. So a refused submission, which does not use up the
+#   attempt, never tells how many options are correct or which.
 # - What this makes tamper-evident (Design §7.4 asks for quizzes "recorded in Admin" and sets no
 #   integrity level; these are the controls a server-graded design gives without proctoring): the
 #   score cannot be forged, since the server grades; an attempt cannot be invented offline, since
@@ -166,8 +206,13 @@
 #   hidden and retaken offline, since a second attempt needs the first to be submitted or to
 #   expire, and an attempt that is never submitted stays visible to staff as EXPIRED; an attempt
 #   cannot be answered against another version's questions, since unknown question and option IDs
-#   are refused (422). What it cannot prevent is a provider being helped while answering, online
-#   or offline; the practical sign-off by a trainer, in person, is the control for that.
+#   are refused (422). What it cannot prevent: a provider being helped while answering, online
+#   or offline, for which the practical sign-off by a trainer, in person, is the control; and a
+#   provider learning the answer key over many retakes, by changing answers between attempts and
+#   watching the outcome. Q9's placeholder tells the provider only PASSED or FAILED, never how
+#   many answers were correct, which makes this slow; the retake limit and wait (Q3) are what
+#   bound it, and their placeholders (no limit, no wait) do not, which the owner should weigh
+#   when deciding Q3.
 # - Device times (`startedAt`, `completedAt`) and `takenOffline` are claims, shown to staff.
 #   Expiry, retake waits and every rule use the server's clock: an attempt submitted after its
 #   `expiresAt` is refused with 409 `quiz-attempt-closed`, even if the timer has not run yet.
@@ -187,29 +232,42 @@
 #   answered exactly once (422 otherwise). The attempt PASSES when
 #   `correctCount * 100 >= passMarkPercent * questionCount`, in integers, so no rounding is
 #   involved.
-#   OPEN-QUESTION (P1.T0-C, Q2): PASS MARKS are not settled (Design §7.4 sets none). Placeholder:
-#   the market setting `quizPassMarkPercent`, ILLUSTRATIVE 80, which a module's draft may override
-#   (`passMarkPercent`); the pass mark of a version is fixed when it is published and stored with
-#   every attempt.
+#   OPEN-QUESTION (P1.T0-C, Q2): PASS MARKS AND SCORING are not settled (Design §7.4 sets none).
+#   Placeholders, all ILLUSTRATIVE: the market setting `quizPassMarkPercent`, 80, which a module's
+#   draft may override (`passMarkPercent`), fixed into a version when it is published and stored
+#   with every attempt; every question weighs the same; and a MULTIPLE_CHOICE question is scored
+#   all-or-nothing (correct only when exactly its correct options are chosen, no partial credit).
 #   OPEN-QUESTION (P1.T0-C, Q3): RETAKE LIMITS are not settled. Placeholder: market settings
 #   `quizRetakeLimit` (ILLUSTRATIVE: absent, no limit) and `quizRetakeWaitHours` (ILLUSTRATIVE 0),
 #   counted over the provider's SUBMITTED, not VOIDED attempts of the module, all versions
-#   together; once an attempt has PASSED, no further attempt is issued (409
-#   `training-state-conflict`). A refused attempt answers 409 `quiz-retake-not-allowed`, with
+#   together; once the provider has a counted, not VOIDED, PASSED attempt of the module (as
+#   `MyQuizProgress.passed`), no further attempt is issued (409 `training-state-conflict`). A
+#   PASSED attempt that does not count (Q4, `countsTowardCompletion` false) blocks nothing, so a
+#   provider whose pass arrived too late can take the quiz again. A refused attempt answers 409
+#   `quiz-retake-not-allowed`, with
 #   `availableAt` when waiting helps. Not settled either: what happens when the limit is reached
 #   (placeholder: nothing more for the provider; staff can only void attempts, which is not a
 #   reset tool), and whether a new version resets the count (placeholder: no).
-#   OPEN-QUESTION (P1.T0-C, Q9): what a provider is told about a graded attempt. Placeholder: the
-#   outcome and how many answers were correct, never which ones, so the question bank is not
-#   given away over retakes; staff see each answer's correctness.
+#   OPEN-QUESTION (P1.T0-C, Q9): what a provider is told about a graded attempt. Placeholder (the
+#   safer of the options): the OUTCOME only, PASSED or FAILED, with the question count and the
+#   pass mark; never how many answers were correct, nor which. A count of correct answers would
+#   let a provider who changes one answer per retake work the key out within a few attempts while
+#   Q3 has no limit and no wait; the outcome alone still leaks a little per retake (see "What it
+#   cannot prevent" above). Staff see each answer's correctness. Options for the owner: show the
+#   count (better feedback for learning) together with a retake limit or a non-zero wait (Q3), or
+#   show which topics were missed without saying which answers.
 #
 # PRACTICAL SIGN-OFF (Design §7.3 step 3 and 8, §7.4: "practical sign-off by a trainer, recorded
 # in Admin"). A module's draft says whether it needs one (`practicalSignOffRequired`). A trainer
-# records each assessment with `recordPracticalSignOff`: the module, the outcome (COMPETENT or
+# records each assessment with `recordAdminPracticalSignOff`: the module, the outcome (COMPETENT or
 # NOT_YET_COMPETENT), the day of the assessment and a note. Each one is a new record; nothing is
 # overwritten, and a record made in error is VOIDED with a reason. The quiz and the sign-off can
-# happen in either order. `listTrainingSignOffQueue` lists who is waiting for one: providers with
-# a counted PASSED attempt (or a module without a quiz) and no COMPETENT sign-off.
+# happen in either order. `listAdminTrainingSignOffQueue` lists who is waiting for one, by this one
+# rule: for a PUBLISHED module that needs a practical sign-off, a provider with an open record and
+# no RECORDED, COMPETENT sign-off of the module who EITHER has a counted, not VOIDED, PASSED
+# attempt of it (when the module has a quiz) OR has viewed at least one of its lessons (when it
+# has none). `waitingSince` is when that became true: the earliest such attempt's `receivedAt`, or
+# the first lesson view's arrival at the server.
 #
 # COMPLETIONS, CERTIFICATION PATHS AND AWARDS
 # - A module COMPLETION is recorded by the system (for one provider and module) as soon as both
@@ -218,7 +276,7 @@
 #   sign-off it rests on. Voiding either WITHDRAWS the completion, which is refused (409
 #   `training-state-conflict`) while an ACTIVE award rests on it: revoke the award first.
 # - A CERTIFICATION PATH says, for one skill of the market, which modules each of its levels
-#   requires (`replaceCertificationPath`). Levels are the skill's configured levels (provider
+#   requires (`replaceAdminCertificationPath`). Levels are the skill's configured levels (provider
 #   module, above); a level with no path entry is never awarded by training. Paths are market
 #   configuration in Admin, versioned: every change makes a new `pathVersion`, recorded in the
 #   AuditLog, and each award records the version it was made under.
@@ -243,6 +301,15 @@
 #   expiry sets the provider's level to the highest level of the skill's remaining ACTIVE awards,
 #   or to no level. A revoked level is not awarded again on the completions it rested on; a new
 #   completion (a retake) can earn it again. Awards, revocations and expiries are in the AuditLog.
+#   OPEN-QUESTION (P1.T0-C, Q14): what happens to EXISTING AWARDS when the requirements behind them
+#   change is not settled, and it changes pay rates (Design §7.5, §10.8). Two cases: a
+#   certification path changes so that an awarded level now requires more (for example a new
+#   module), and a module whose completions awards rest on is RETIRED. Placeholder, ILLUSTRATIVE:
+#   existing awards stay ACTIVE in both cases, and so do the completions they rest on; the new
+#   path applies only to awards made from then on. Options for the owner: re-evaluate every
+#   provider against the new path and end (EXPIRED, with the path change as its cause) the awards
+#   that no longer qualify; or keep them for a set grace period (a market setting) and end those
+#   still not requalified after it, which would need a timer per award.
 #   OPEN-QUESTION (P1.T0-C, Q7): how training awards and staff-set levels live together is not
 #   settled. provider.yaml `replaceProviderSkills` lets staff set a level directly ("for example
 #   after the skills assessment or a training sign-off"). Placeholders: both stay; an award never
@@ -264,19 +331,20 @@
 # P1.T1's transition tables (event and actor in brackets; "system" is the training module reacting
 # to a timer or another transition). Every change is recorded in StatusHistory with who and when.
 #   Training module (TrainingModuleStatus):
-#             (create) -> DRAFT [staff, `createTrainingModule`];
+#             (create) -> DRAFT [staff, `createAdminTrainingModule`];
 #             DRAFT -publish-> PUBLISHED [staff; guard: the draft is complete (422 otherwise:
 #               translations, files AVAILABLE, a quiz or a practical sign-off, the quiz's
 #               correct options)]; PUBLISHED -publish-> PUBLISHED [staff, a new version; same
 #               guard];
 #             DRAFT -retire-> RETIRED, PUBLISHED -retire-> RETIRED [staff; reason; guard: no
 #               certification path level requires the module (409)]. RETIRED is final: its
-#               versions stay, its open attempts can still be submitted until they expire, its
-#               completions stand, and no new attempt or download is issued.
+#               versions stay, its open attempts can still be submitted (and the module read and
+#               downloaded by their providers) until they expire, no new attempt is issued, and
+#               its completions and the awards resting on them stand (Q14, placeholder).
 #   Quiz attempt (QuizAttemptStatus):
 #             (create) -> ISSUED [provider, `issueMyQuizAttempt`; guards: the module is PUBLISHED
 #               and has a quiz, the version is its current one, no ISSUED attempt of the module,
-#               no PASSED one, the retake rules (Q3)];
+#               no counted, not VOIDED, PASSED one, the retake rules (Q3)];
 #             ISSUED -submit-> SUBMITTED [provider; guards: received before `expiresAt`, valid
 #               answers]; the outcome (PASSED or FAILED) is a fact of the submission;
 #             ISSUED -expire-> EXPIRED [system, timer `training.quiz-attempt-expiry:<attemptId>`
@@ -306,8 +374,8 @@
 # `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules: an HMAC fingerprint, the
 # first final answer replayed for `idempotencyKeyRetentionHours`, 409
 # `idempotency-request-in-progress`, 422 `idempotency-key-reused`): `issueMyQuizAttempt` and
-# `recordPracticalSignOff`. `submitMyQuizAttempt` uses the attempt ID instead, as above.
-# `recordMyLessonViews` is idempotent by itself (it adds to a set). `createTrainingModule` is
+# `recordAdminPracticalSignOff`. `submitMyQuizAttempt` uses the attempt ID instead, as above.
+# `recordMyLessonViews` is idempotent by itself (it adds to a set). `createAdminTrainingModule` is
 # idempotent by its `code` (409 `training-module-code-taken` with the existing ID).
 #   OPEN-QUESTION (P1.T0-C, Q13): fulfilment's Q16, no shared Idempotency-Key convention is merged.
 #   Placeholder: fulfilment's header, referenced, to move to shared.yaml with the others.
@@ -392,7 +460,9 @@ paths:
         The module's current version in one language: its lessons, with the metadata of their
         media files, and its quiz questions and options WITHOUT their answer keys, which never
         leave the server. No signed URLs: those come with `createMyTrainingModuleDownload`. With
-        the provider's progress. A module that is not PUBLISHED is answered with 404. Providers
+        the provider's progress. A DRAFT module is answered with 404, and so is a RETIRED one
+        unless the provider has an ISSUED attempt of it: then the attempt's version is returned,
+        so the provider can finish it (as `createMyTrainingModuleDownload` allows). Providers
         only (403 for customer and staff tokens); 404 without an open provider record.
       security:
         - bearerAuth: []
@@ -548,7 +618,8 @@ paths:
       description: >-
         Issues an attempt of the module's quiz to the provider, ISSUED and bound to `version`,
         which must be the module's current version (409 `training-state-conflict` otherwise, and
-        for a module without a quiz, a RETIRED module, or a provider who has already passed it).
+        for a module without a quiz, a RETIRED module, or a provider who already has a counted,
+        not VOIDED, PASSED attempt of it; a PASSED attempt that does not count, Q4, blocks nothing).
         The app calls it while online, for example together with the download, and can then take
         the quiz offline and submit it later with `submitMyQuizAttempt`, until `expiresAt` (Q4).
         At most one ISSUED attempt per module: another is answered with 409 `quiz-attempt-open`,
@@ -605,8 +676,8 @@ paths:
       tags: [training]
       summary: "Get one of the signed-in provider's quiz attempts"
       description: >-
-        The attempt and, once SUBMITTED, its result: the outcome and how many answers were
-        correct, never which ones (Q9). Providers only (403 for customer and staff tokens); 404
+        The attempt and, once SUBMITTED, its result: the outcome only, never how many answers were
+        correct nor which (Q9). Providers only (403 for customer and staff tokens); 404
         for an attempt that is not the provider's.
       security:
         - bearerAuth: []
@@ -650,10 +721,16 @@ paths:
         it since), never a second grading; different answers for a submitted attempt get 409
         `quiz-attempt-already-submitted`. An attempt never submitted that has passed its
         `expiresAt`, or was VOIDED, is answered with 409 `quiz-attempt-closed`, and staff see it
-        (Q4). Every question
-        of the version is answered exactly once, with option IDs of that question: 422
-        (`answer_missing`, `unknown_question`, `unknown_option`, `duplicate_answer`,
-        `too_many_options`, `language_not_offered`) otherwise. `startedAt`, `completedAt` and
+        (Q4). The fingerprint that tells "the same answers" from "different answers" covers
+        `language` and the answers as a set keyed by `questionId`, each with its `optionIds` as
+        a set; the device's claims are left out, so a resend in another order or with a new
+        `completedAt` is the same submission. Every question of the version is answered exactly
+        once, with option IDs of that question: 422 otherwise (`answer_missing`,
+        `unknown_question`, `unknown_option`, `duplicate_answer`, `language_not_offered`, and
+        `too_many_options`, which means only more than one option chosen for a SINGLE_CHOICE
+        question). NO 400 OR 422 DEPENDS ON THE ANSWER KEY: validation looks only at the question
+        type and the question and option IDs, and any number of options of a MULTIPLE_CHOICE
+        question is accepted and graded. `startedAt`, `completedAt` and
         `takenOffline` are the device's claims. A PASSED result may complete the module, and a
         completion may make a certification award, in the same transaction (file header
         "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"). Providers only (403 for customer and staff
@@ -792,13 +869,13 @@ paths:
         '403':
           $ref: './identity.yaml#/components/responses/Forbidden'
     post:
-      operationId: createTrainingModule
+      operationId: createAdminTrainingModule
       x-implementation: planned
       tags: [training]
       summary: Create a training module, as an empty draft (staff)
       description: >-
         Creates a DRAFT module with its code, names, categories and whether it needs a practical
-        sign-off; the content follows with `replaceTrainingModuleDraft`. The code is unique in the
+        sign-off; the content follows with `replaceAdminTrainingModuleDraft`. The code is unique in the
         market and never changes: a module with the same code is answered with 409
         `training-module-code-taken`, whose `moduleId` names it, so a retry never makes a second
         module. Categories must be the market's (422 `unknown_category`). Staff, in the market
@@ -883,13 +960,13 @@ paths:
     parameters:
       - $ref: '#/components/parameters/TrainingModuleId'
     put:
-      operationId: replaceTrainingModuleDraft
+      operationId: replaceAdminTrainingModuleDraft
       x-implementation: planned
       tags: [training]
       summary: "Replace a module's draft: names, languages, lessons and quiz (staff)"
       description: >-
         Replaces the draft (TrainingModuleDraftInput); published versions do not change. Accepted
-        incomplete, so staff can save as they go; `publishTrainingModule` checks completeness.
+        incomplete, so staff can save as they go; `publishAdminTrainingModule` checks completeness.
         Checked here (422 at the pointer): languages and categories are the market's
         (`unknown_language`, `unknown_category`), every `fileId` is one of the module's content
         files that is not REJECTED (`unknown_file`), and lesson, question and option IDs are
@@ -940,7 +1017,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/TrainingModuleId'
     post:
-      operationId: requestTrainingContentUpload
+      operationId: requestAdminTrainingContentUpload
       x-implementation: planned
       tags: [training]
       summary: Request an upload URL for a content file of a module (staff)
@@ -997,15 +1074,16 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
       - $ref: '#/components/parameters/TrainingFileId'
     post:
-      operationId: completeTrainingContentUpload
+      operationId: completeAdminTrainingContentUpload
       x-implementation: planned
       tags: [training]
       summary: Complete the upload of a content file (staff)
       description: >-
         Checks the uploaded content (P0.16: size, SHA-256, type detected from the bytes): the file
         becomes AVAILABLE, or REJECTED and deleted (422 `content_check_failed`; upload a new
-        file). Completing an AVAILABLE file again returns it unchanged. A `fileId` that is not
-        this module's is answered with 404. Staff, in the market named by `X-Market` (400 without
+        file). Completing an AVAILABLE file again returns it unchanged. Not allowed for a RETIRED
+        module (409 `training-state-conflict`), as for the upload request. A `fileId` that is
+        not this module's is answered with 404. Staff, in the market named by `X-Market` (400 without
         the header): `training.manage-modules` and `training.view-modules`.
       security:
         - bearerAuth: []
@@ -1033,6 +1111,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
         '422':
           $ref: '#/components/responses/TrainingInvalidInput'
   /api/v1/admin/training/modules/{moduleId}/content-files/{fileId}/download-url:
@@ -1040,7 +1120,7 @@ paths:
       - $ref: '#/components/parameters/TrainingModuleId'
       - $ref: '#/components/parameters/TrainingFileId'
     post:
-      operationId: createTrainingContentDownloadUrl
+      operationId: createAdminTrainingContentDownloadUrl
       x-implementation: planned
       tags: [training]
       summary: Get a short-lived URL to preview a content file (staff)
@@ -1083,7 +1163,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/TrainingModuleId'
     post:
-      operationId: publishTrainingModule
+      operationId: publishAdminTrainingModule
       x-implementation: planned
       tags: [training]
       summary: Publish a module's draft as its next version (staff)
@@ -1143,7 +1223,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/TrainingModuleId'
     post:
-      operationId: retireTrainingModule
+      operationId: retireAdminTrainingModule
       x-implementation: planned
       tags: [training]
       summary: Retire a module (staff)
@@ -1234,7 +1314,7 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
   /api/v1/admin/training/certification-paths:
     get:
-      operationId: listCertificationPaths
+      operationId: listAdminCertificationPaths
       x-implementation: planned
       tags: [training]
       summary: What each certification level of each skill requires (staff)
@@ -1271,7 +1351,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/SkillCode'
     put:
-      operationId: replaceCertificationPath
+      operationId: replaceAdminCertificationPath
       x-implementation: planned
       tags: [training]
       summary: "Change what a skill's certification levels require (staff)"
@@ -1279,8 +1359,10 @@ paths:
         Replaces the skill's path, as a new `pathVersion` (file header "COMPLETIONS,
         CERTIFICATION PATHS AND AWARDS"). Levels must be the skill's configured levels (422
         `unknown_certification_level`), each at most once; required modules must be PUBLISHED
-        modules of the market (422 `module_not_published`). Existing awards stay; providers whose
-        completions now meet a level are awarded it asynchronously. Recorded in the AuditLog (Q1:
+        modules of the market (422 `module_not_published`). Existing awards stay ACTIVE, even
+        those the new path would no longer grant (Q14, ILLUSTRATIVE placeholder: the alternatives
+        are ending them, or ending them after a grace period); providers whose completions now meet
+        a level are awarded it asynchronously. Recorded in the AuditLog (Q1:
         no maker-checker, placeholder). A skill that is not the market's is answered with 404;
         `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by
         `X-Market` (400 without the header): `training.manage-certification-paths` and
@@ -1326,7 +1408,7 @@ paths:
           $ref: '#/components/responses/TrainingInvalidInput'
   /api/v1/admin/training/settings:
     get:
-      operationId: getTrainingSettings
+      operationId: getAdminTrainingSettings
       x-implementation: planned
       tags: [training]
       summary: "The market's quiz and attempt settings (staff)"
@@ -1361,14 +1443,16 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
   /api/v1/admin/training/sign-off-queue:
     get:
-      operationId: listTrainingSignOffQueue
+      operationId: listAdminTrainingSignOffQueue
       x-implementation: planned
       tags: [training]
       summary: Providers waiting for a practical sign-off (staff)
       description: >-
-        For each module that needs a practical sign-off, the providers with an open record who
-        have a counted PASSED attempt (or the module has no quiz and they have viewed a lesson)
-        and no COMPETENT sign-off, oldest first. Staff, in the market named by `X-Market` (400
+        Who is waiting for a practical sign-off, by the rule of the file header ("PRACTICAL
+        SIGN-OFF"): for each PUBLISHED module that needs one, the providers with an open record and
+        no RECORDED, COMPETENT sign-off of it who have a counted, not VOIDED, PASSED attempt of it,
+        or, for a module without a quiz, have viewed at least one of its lessons. Oldest
+        `waitingSince` first. Staff, in the market named by `X-Market` (400
         without the header): `training.view-records`.
       security:
         - bearerAuth: []
@@ -1407,7 +1491,7 @@ paths:
     parameters:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     get:
-      operationId: getProviderTrainingRecord
+      operationId: getAdminProviderTrainingRecord
       x-implementation: planned
       tags: [training]
       summary: "A provider's training and certification record (staff)"
@@ -1448,7 +1532,7 @@ paths:
     parameters:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     get:
-      operationId: listProviderQuizAttempts
+      operationId: listAdminProviderQuizAttempts
       x-implementation: planned
       tags: [training]
       summary: "A provider's quiz attempts with their answers (staff)"
@@ -1497,7 +1581,7 @@ paths:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
       - $ref: '#/components/parameters/QuizAttemptId'
     post:
-      operationId: voidProviderQuizAttempt
+      operationId: voidAdminProviderQuizAttempt
       x-implementation: planned
       tags: [training]
       summary: Void a quiz attempt (staff)
@@ -1549,7 +1633,7 @@ paths:
     parameters:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     post:
-      operationId: recordPracticalSignOff
+      operationId: recordAdminPracticalSignOff
       x-implementation: planned
       tags: [training]
       summary: Record a practical sign-off, as the trainer (staff)
@@ -1607,7 +1691,7 @@ paths:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
       - $ref: '#/components/parameters/SignOffId'
     post:
-      operationId: voidPracticalSignOff
+      operationId: voidAdminPracticalSignOff
       x-implementation: planned
       tags: [training]
       summary: Void a practical sign-off recorded in error (staff)
@@ -1656,7 +1740,7 @@ paths:
           $ref: '#/components/responses/TrainingConflict'
   /api/v1/admin/training/certification-awards:
     get:
-      operationId: listCertificationAwards
+      operationId: listAdminCertificationAwards
       x-implementation: planned
       tags: [training]
       summary: Certification awards (staff)
@@ -1724,7 +1808,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/CertificationAwardId'
     post:
-      operationId: revokeCertificationAward
+      operationId: revokeAdminCertificationAward
       x-implementation: planned
       tags: [training]
       summary: Revoke a certification award (staff)
@@ -1857,7 +1941,8 @@ components:
       description: >-
         The ID of a lesson, a question or an option, chosen by staff, unique within its module
         (lessons, questions) or question (options), and kept from one version to the next for the
-        same item. The server grades answers by these IDs.
+        same item. The server grades answers by these IDs. Option IDs reach the provider app, so
+        they must never reveal correctness: neutral IDs such as `a`, `b`, never `correct-a`.
       pattern: '^[a-z][a-z0-9-]{0,39}$'
       example: q-1
     TrainingText:
@@ -2626,8 +2711,11 @@ components:
     MyTrainingPackageFile:
       type: object
       description: >-
-        A media file to download, with a short-lived signed URL. The URL is a secret: never log,
-        cache or share it. Check the downloaded bytes against `sha256`.
+        A media file to download, with a short-lived signed URL for a single object and for GET
+        only, whose lifetime is P0.16's configuration (ILLUSTRATIVE). The URL is a secret: never
+        log, cache or share it, and never keep `url` or `urlExpiresAt` in the app's offline copy
+        of the package (ask for a new package for fresh URLs). Check the downloaded bytes against
+        `sha256`.
       required: [fileId, kind, contentType, sizeBytes, sha256, url, urlExpiresAt]
       additionalProperties: false
       properties:
@@ -2705,9 +2793,10 @@ components:
     MyQuizResult:
       type: object
       description: >-
-        The server's grade (Q9: never which answers were wrong). `countsTowardCompletion` is
-        false only for an attempt the market's offline rule does not count (Q4).
-      required: [receivedAt, language, outcome, correctCount, questionCount, passMarkPercent, countsTowardCompletion]
+        The server's grade, as the provider is told it: the outcome only, never how many answers
+        were correct nor which (Q9). `countsTowardCompletion` is false only for an attempt the
+        market's offline rule does not count (Q4).
+      required: [receivedAt, language, outcome, questionCount, passMarkPercent, countsTowardCompletion]
       additionalProperties: false
       properties:
         receivedAt:
@@ -2718,9 +2807,6 @@ components:
           $ref: './provider.yaml#/components/schemas/LanguageCode'
         outcome:
           $ref: '#/components/schemas/QuizOutcome'
-        correctCount:
-          type: integer
-          minimum: 0
         questionCount:
           type: integer
           minimum: 1
@@ -3087,7 +3173,10 @@ components:
         waitingSince:
           type: string
           format: date-time
-          description: When the provider's quiz passed, or their first lesson view for a module without a quiz.
+          description: >-
+            When the provider started waiting: the `receivedAt` of their earliest counted, not
+            VOIDED, PASSED attempt of the module, or, for a module without a quiz, when their first
+            lesson view of it reached the server.
     TrainingSignOffQueuePage:
       type: object
       required: [items]
@@ -3466,7 +3555,8 @@ components:
         `urn:home-service:problem:quiz-attempt-already-submitted`: the attempt was submitted with
         other answers; its result stands (`getMyQuizAttempt`).
         `urn:home-service:problem:training-state-conflict`: the module has no quiz, is RETIRED,
-        the version is not current, or the provider has already passed.
+        the version is not current, or the provider already has a counted, not VOIDED, PASSED
+        attempt of the module.
         `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is
         still being handled; retry shortly.
       headers:
@@ -3818,12 +3908,11 @@ components:
           receivedAt: '2027-01-06T07:45:12Z'
           language: en
           outcome: PASSED
-          correctCount: 2
           questionCount: 2
           passMarkPercent: 80
           countsTowardCompletion: true
     MyQuizAttemptFailed:
-      summary: Graded by the server, FAILED; which answers were wrong is not said (Q9)
+      summary: Graded by the server, FAILED; how many and which answers were wrong is not said (Q9)
       value:
         attemptId: 0195d000-0000-7a00-8b00-000000000202
         moduleId: 0195d000-0000-7a00-8b00-000000000001
@@ -3835,12 +3924,11 @@ components:
           receivedAt: '2027-01-06T07:45:12Z'
           language: en
           outcome: FAILED
-          correctCount: 1
           questionCount: 2
           passMarkPercent: 80
           countsTowardCompletion: true
     MyCertificationList:
-      summary: Level 1 earned, level 2 in progress (illustrative levels and path)
+      summary: Level 1 earned, level 2 in progress (illustrative levels and path; Amharic needs review)
       value:
         items:
           - skillCode: cleaner
@@ -4194,7 +4282,7 @@ components:
         lockVersion: 3
         reason: Replaced by the cleaning standards module.
     CertificationPathCleaner:
-      summary: An illustrative path for one skill
+      summary: An illustrative path for one skill (Amharic needs review)
       value:
         skillCode: cleaner
         categoryCode: cleaning
