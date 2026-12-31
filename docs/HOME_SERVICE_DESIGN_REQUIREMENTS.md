@@ -14,6 +14,8 @@
 v2.3 records an owner decision of 2026-12-30: "I will not be specific to countries. I should be able to deploy in any countries I want with their payment methods and country settings."
 
 - **Any country by configuration.** New Section 13.5 says what adding a market takes, and that no product code is specific to a country. Admin sets up a market and takes it live through its Market Pack checklist (Sections 9.1 and 13.4).
+- **How a client finds its market.** The account's market, the phone number's country code at first sign-in, or a guess for a website visitor that the visitor confirms; the user chooses only when booking for another country or moving (Section 13.5).
+- **Cell-ready from day one.** One code base, one website and one app per audience for every country. The backend runs as one cell at launch and can be split into more cells per country when the law, size or risk requires it; clients find their cell through a market directory (Section 15.9).
 - **The roadmap is no longer tied to named countries.** Stage 2 is "Further markets", repeated for each country, with Uganda as the first planned example (Section 17). Sections 10.4 and 13.3 are kept as that example.
 - **New open decision 19:** who signs off a Market Pack and takes a market live (Section 19).
 
@@ -920,7 +922,19 @@ The product is not built for particular countries. Ethiopia is the first market 
 - **Code only for new integrations.** A new country needs code only when it uses an outside service that no adapter supports yet: a payment gateway or payout channel (Section 10.2), an SMS or messaging provider (Section 11), an identity-verification service or a maps provider. Each adapter is written once, behind the common interface, and is then available to every market. A second country on a supported gateway needs only its settings and its own credentials in the secrets manager.
 - **Translations are content.** A new language needs its translations of every client message and template, reviewed by a native speaker; it needs no code change.
 - **The checklist gates go-live.** A market stays in draft until its Market Pack is complete. Admin checks what it can: every enabled language fully translated, at least one coverage zone, every enabled payment method routed to an available adapter with credentials present, a test payment and refund reconciled, a template for every critical notification in every language, taxes and invoice numbering set, holidays for the current year, and legal documents published. Staff record the rest (legal entity, licences, advisor approvals) with evidence. Customers cannot book or pay in a market that is not live. Who signs off and takes a market live is open decision 19 (Section 19).
-- **Clients carry no market.** A release of the website or an app is not built for one market. The market comes from the signed-in user's account, from the user's own choice, or from the markets the backend lists, and switching market rebuilds the catalogue and checkout (Section 13.1). Currency, number, date and phone formats come from the market.
+- **Clients carry no market.** A release of the website or an app is not built for one market, and the user picks a market only when the client cannot tell or the user wants another one:
+
+  | Situation | Where the market comes from |
+  |---|---|
+  | Signed-in customer | The account, which belongs to one market |
+  | First sign-in | The phone number's country code, matched against each live market's phone format; shown, and the user can change it |
+  | Website visitor before sign-in | A guess from location, then browser language, shown clearly; the visitor confirms or changes it. A country that is not served gets a "not available yet" page. |
+  | Booking for someone in another country (for example diaspora) | The user chooses where the service is needed, and the booking and its account belong to that market |
+  | Moving country | The user switches market in the profile; the catalogue, prices and payment methods change (Section 13.1) |
+  | Provider | The market the provider is registered, checked and paid in; the provider app does not switch |
+  | Admin staff | The market switcher, limited to the markets the staff member's roles cover |
+
+  Which phone codes belong to which market is market configuration, like everything else here. Currency, number, date and phone formats come from the market.
 - **Isolation stays.** Every record belongs to one market (Section 15.9), so a new market adds data, not schema, and can later move to its own deployment if a data-residency law requires it.
 
 ## 14. Platform Architecture Handoff
@@ -1081,6 +1095,18 @@ This system is full of timers: offer and hold expiry, provider response windows,
 - There are no joins or foreign keys across markets, except for platform-wide reference data.
 - Internal IDs are globally unique and time-ordered (for example UUIDv7). If a future data-residency law requires it, a country's data can then move to its own deployment (a "cell") without ID collisions or schema changes.
 - Customer-facing references (order, invoice and request numbers) are short, readable codes per market, separate from internal IDs, so they can be read out over the phone to the call centre.
+
+**Cells: one product, deployed where each country needs it.** The code, the website, the customer app, the provider app and Admin are each one product for every country. Only the backend can be deployed more than once.
+
+- **A cell** is one complete running copy of the backend: the API, its PostgreSQL database, Redis, object storage, its secrets and its background work (outbox, timers, webhook inbox). Every cell runs the same code and the same release. A cell holds one or more markets, and a market lives in exactly one cell. Cells share no database and never call each other.
+- **One cell at launch.** Every market starts in the same cell. A market gets its own cell when there is a reason: a data-residency law, a local entity or regulator that requires separation, or a market large or risky enough to keep apart. Whether Ethiopia needs an in-country cell from the start is part of open decision 7 (Section 19).
+- **The market directory** is the only shared piece. It is a small public list of live markets: code, names, languages, phone codes and the address of the cell that serves each one. It holds no personal data and no business records. It is published as a static, signed file on a CDN, so a cell outage does not take it down, and clients keep their last copy. Admin updates it when a market goes live or moves.
+- **Clients find their cell through the directory.** The website, the apps and Admin resolve the market (Section 13.5) and then call that market's cell. No client release has a backend address built in, so a market can move without an app update. The website and Admin servers store nothing; if a country's law also covers where personal data is processed, the same website build is deployed next to that country's cell.
+- **What each cell has of its own:** its domain for the API, webhooks and payment links; its gateway credentials and webhook endpoints; its scheduled work; its backups, monitoring and alerts.
+- **Accounts.** A customer or provider account belongs to one market, so it lives in that market's cell. Staff sign in through the shared staff identity provider (Section 15.10), and each cell keeps its own record of the staff who work in its markets and their roles. Platform reference data (currencies, languages, platform settings) comes from the same migrations in every cell.
+- **Releases.** A release is deployed cell by cell, first to one cell and then the rest, so every cell runs the same version within one rollout. The contract rules on breaking changes (Section 15.11) keep clients working while cells briefly run different versions.
+- **Moving a market to another cell** copies every row that carries its `market_id` into the target cell during a short planned maintenance window. UUIDv7 IDs cannot collide, and no record links across markets. Then the directory entry switches, and the old copy is deleted after verification. Building this tool is Stage 3 work (Section 17); launch needs only the directory and clients that use it.
+- **Reporting across markets** uses aggregated, non-personal figures that each cell exports, never a query across cells.
 
 ### 15.10 Identity and access
 
