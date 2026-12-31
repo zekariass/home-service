@@ -255,6 +255,10 @@ class AssignmentIdempotency {
 		if (failure instanceof IdempotentRefusalReplayException) {
 			return Optional.empty();
 		}
+		if (failure instanceof JobOfferUnavailableException unavailable && !unavailable.kept()) {
+			// A concurrent change answered as unavailable: a retry may be answered differently.
+			return Optional.empty();
+		}
 		if (failure instanceof ErrorResponse response) {
 			int status = response.getStatusCode().value();
 			ProblemDetail body = response.getBody();

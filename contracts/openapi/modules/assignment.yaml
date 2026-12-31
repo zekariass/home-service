@@ -1514,7 +1514,6 @@ paths:
   /api/v1/provider/job-offers:
     get:
       operationId: listMyJobOffers
-      x-implementation: planned
       tags: [assignment]
       summary: "List the signed-in provider's open job offers"
       description: >-
@@ -1557,7 +1556,6 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     get:
       operationId: getMyJobOffer
-      x-implementation: planned
       tags: [assignment]
       summary: "Get one of the signed-in provider's job offers"
       description: >-
@@ -1607,13 +1605,13 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     post:
       operationId: acceptMyJobOffer
-      x-implementation: planned
       tags: [assignment]
       summary: Accept a job offer (provider)
       description: >-
         OFFERED or AWAITING_RESPONSE to ACCEPTED (Design §7.2). The hold on the provider's time
         becomes a commitment in the same transaction, under the provider lock (CONCURRENCY); for
-        the LEAD slot the occurrence becomes PROVIDER_CONFIRMED. A replacement: if the provider
+        the LEAD slot the occurrence becomes PROVIDER_CONFIRMED (from P1.C1b-2c, with scheduling's
+        entry point; until then the occurrence's status is left as it is). A replacement: if the provider
         it replaces is still ACCEPTED, they are RELEASED first and, for the LEAD, the occurrence
         stays PROVIDER_CONFIRMED through `replace-lead`; if they were released or withdrew
         meanwhile, this is a plain acceptance (`confirm-provider` from SCHEDULED for the LEAD).
@@ -1675,12 +1673,13 @@ paths:
           $ref: '#/components/responses/JobOfferConflict'
         '422':
           $ref: '#/components/responses/ProviderActionInvalidInput'
+        '503':
+          $ref: '#/components/responses/AssignmentStepBusy'
   /api/v1/provider/job-offers/{assignmentId}/decline:
     parameters:
       - $ref: '#/components/parameters/AssignmentId'
     post:
       operationId: declineMyJobOffer
-      x-implementation: planned
       tags: [assignment]
       summary: Decline a job offer (provider)
       description: >-
@@ -1735,7 +1734,6 @@ paths:
   /api/v1/provider/jobs:
     get:
       operationId: listMyJobs
-      x-implementation: planned
       tags: [assignment]
       summary: "List the signed-in provider's upcoming jobs"
       description: >-
@@ -1780,7 +1778,6 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     get:
       operationId: getMyJob
-      x-implementation: planned
       tags: [assignment]
       summary: "Get one of the signed-in provider's jobs, with its details"
       description: >-
@@ -1828,7 +1825,6 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     post:
       operationId: withdrawFromMyJob
-      x-implementation: planned
       tags: [assignment]
       summary: "Withdraw from an accepted job (provider)"
       description: >-
@@ -1837,8 +1833,9 @@ paths:
         the SOS button, P1.G3). Only while the occurrence is SCHEDULED or PROVIDER_CONFIRMED and
         before `startsAt`; after that the provider calls operations (409
         `assignment-state-conflict`). The commitment ends; for the LEAD the occurrence goes back
-        to SCHEDULED (`release-lead`). The slot opens for staff with PROVIDER_WITHDREW, escalated
-        at once within `lateWithdrawalHoursBefore` of the start (Q13). A pending replacement of
+        to SCHEDULED (`release-lead`; from P1.C1b-2c, until then the occurrence's status is left as
+        it is). The slot opens for staff with PROVIDER_WITHDREW, escalated at once within
+        `lateWithdrawalHoursBefore` of the start (Q13; the escalation from P1.C1b-2c, with the queue). A pending replacement of
         this assignment stays as the slot's pending offer and, if accepted, is a plain acceptance.
         No consequence for the provider beyond the history (Q13). The app deletes the job's
         details. The same order of
@@ -2510,7 +2507,6 @@ paths:
       - $ref: '#/components/parameters/AssignmentId'
     post:
       operationId: replaceAdminAssignment
-      x-implementation: planned
       tags: [assignment]
       summary: Offer or assign a replacement for an accepted provider (staff)
       description: >-
@@ -2521,7 +2517,7 @@ paths:
         replacement is accepted (by the provider, or at once with RECORD_ACCEPTANCE), this
         assignment becomes RELEASED (reason REPLACED) first and the replacement ACCEPTED, in one
         transaction, and for the LEAD the occurrence stays PROVIDER_CONFIRMED (`replace-lead`, also
-        from EN_ROUTE). If this assignment was released or withdrew before the replacement is
+        from EN_ROUTE; from P1.C1b-2c, until then the occurrence's status is left as it is). If this assignment was released or withdrew before the replacement is
         accepted, the replacement's acceptance is a plain one (`confirm-provider` for the LEAD).
         If the replacement is declined, expires or is cancelled, nothing changes for this one.
         Only for an ACCEPTED assignment of an occurrence that is SCHEDULED, PROVIDER_CONFIRMED or
@@ -2573,6 +2569,8 @@ paths:
           $ref: '#/components/responses/StaffingWriteConflict'
         '422':
           $ref: '#/components/responses/AssignmentInvalidInput'
+        '503':
+          $ref: '#/components/responses/AssignmentStepBusy'
   /api/v1/admin/provider-schedules/{providerId}:
     parameters:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
@@ -4087,7 +4085,7 @@ components:
         the other team members: the app keeps it only in its encrypted storage and deletes it at
         `offlineRetainUntil`, never logs it, and never shows it outside the job screens. No phone
         number: the provider reaches the customer through operations.
-      required: [serviceAddress, location, customerFirstName, team]
+      required: [serviceAddress, location, team]
       additionalProperties: false
       properties:
         serviceAddress:
@@ -4097,7 +4095,9 @@ components:
         customerFirstName:
           type: string
           maxLength: 100
-          description: The first name of the customer at home (the recipient), from the customer module.
+          description: >-
+            The first name of the customer at home (the recipient), from the agreement's job-card
+            snapshot. Absent when the booking recorded none.
         customerNotes:
           type: string
           maxLength: 1000

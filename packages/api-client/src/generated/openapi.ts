@@ -3929,7 +3929,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a job offer (provider)
-         * @description OFFERED or AWAITING_RESPONSE to ACCEPTED (Design §7.2). The hold on the provider's time becomes a commitment in the same transaction, under the provider lock (CONCURRENCY); for the LEAD slot the occurrence becomes PROVIDER_CONFIRMED. A replacement: if the provider it replaces is still ACCEPTED, they are RELEASED first and, for the LEAD, the occurrence stays PROVIDER_CONFIRMED through `replace-lead`; if they were released or withdrew meanwhile, this is a plain acceptance (`confirm-provider` from SCHEDULED for the LEAD). The answer is the job (MyJob), with its details once they are released (Q8). Order of checks, each answered before the next is looked at: 401; 403 (not a provider token, or another market); 404 (not an offer made to this provider); 400 or 422 (malformed body, idempotency key reused); a replay of the same Idempotency-Key returns the outcome of the first answer, rendered from the current state (OFFLINE AND RETRIES: the current job, or 404 once the provider was released), never a stored body; 409 `job-offer-unavailable` when the offer is no longer OFFERED or AWAITING_RESPONSE, `respondBy` has passed (server clock, even if the expiry timer has not run yet, also for an answer made offline in time, Q6), the occurrence is no longer in a status that allows it, the agreement is not ACTIVE, TRIAL or NOTICE_PERIOD (Q18), or a guard of the file header's STATUS DOMAINS fails (a blocker, an uncovered flag, an approval not APPROVED, the hold ended); the answer never says which, and nothing changes. Of an acceptance racing the expiry timer, a staff withdrawal or another change, one commits and the other is refused (CONCURRENCY). Providers only (403 for customer and staff tokens).
+         * @description OFFERED or AWAITING_RESPONSE to ACCEPTED (Design §7.2). The hold on the provider's time becomes a commitment in the same transaction, under the provider lock (CONCURRENCY); for the LEAD slot the occurrence becomes PROVIDER_CONFIRMED (from P1.C1b-2c, with scheduling's entry point; until then the occurrence's status is left as it is). A replacement: if the provider it replaces is still ACCEPTED, they are RELEASED first and, for the LEAD, the occurrence stays PROVIDER_CONFIRMED through `replace-lead`; if they were released or withdrew meanwhile, this is a plain acceptance (`confirm-provider` from SCHEDULED for the LEAD). The answer is the job (MyJob), with its details once they are released (Q8). Order of checks, each answered before the next is looked at: 401; 403 (not a provider token, or another market); 404 (not an offer made to this provider); 400 or 422 (malformed body, idempotency key reused); a replay of the same Idempotency-Key returns the outcome of the first answer, rendered from the current state (OFFLINE AND RETRIES: the current job, or 404 once the provider was released), never a stored body; 409 `job-offer-unavailable` when the offer is no longer OFFERED or AWAITING_RESPONSE, `respondBy` has passed (server clock, even if the expiry timer has not run yet, also for an answer made offline in time, Q6), the occurrence is no longer in a status that allows it, the agreement is not ACTIVE, TRIAL or NOTICE_PERIOD (Q18), or a guard of the file header's STATUS DOMAINS fails (a blocker, an uncovered flag, an approval not APPROVED, the hold ended); the answer never says which, and nothing changes. Of an acceptance racing the expiry timer, a staff withdrawal or another change, one commits and the other is refused (CONCURRENCY). Providers only (403 for customer and staff tokens).
          */
         post: operations["acceptMyJobOffer"];
         delete?: never;
@@ -4015,7 +4015,7 @@ export interface paths {
         put?: never;
         /**
          * Withdraw from an accepted job (provider)
-         * @description ACCEPTED to RELEASED (reason PROVIDER_WITHDREW), for a provider who can no longer do the job (Design §6.5), with a reason code and no free text (a safety concern goes to support or the SOS button, P1.G3). Only while the occurrence is SCHEDULED or PROVIDER_CONFIRMED and before `startsAt`; after that the provider calls operations (409 `assignment-state-conflict`). The commitment ends; for the LEAD the occurrence goes back to SCHEDULED (`release-lead`). The slot opens for staff with PROVIDER_WITHDREW, escalated at once within `lateWithdrawalHoursBefore` of the start (Q13). A pending replacement of this assignment stays as the slot's pending offer and, if accepted, is a plain acceptance. No consequence for the provider beyond the history (Q13). The app deletes the job's details. The same order of checks as `acceptMyJobOffer`, with 404 for an assignment that is not the provider's ACCEPTED one. Providers only (403 for customer and staff tokens).
+         * @description ACCEPTED to RELEASED (reason PROVIDER_WITHDREW), for a provider who can no longer do the job (Design §6.5), with a reason code and no free text (a safety concern goes to support or the SOS button, P1.G3). Only while the occurrence is SCHEDULED or PROVIDER_CONFIRMED and before `startsAt`; after that the provider calls operations (409 `assignment-state-conflict`). The commitment ends; for the LEAD the occurrence goes back to SCHEDULED (`release-lead`; from P1.C1b-2c, until then the occurrence's status is left as it is). The slot opens for staff with PROVIDER_WITHDREW, escalated at once within `lateWithdrawalHoursBefore` of the start (Q13; the escalation from P1.C1b-2c, with the queue). A pending replacement of this assignment stays as the slot's pending offer and, if accepted, is a plain acceptance. No consequence for the provider beyond the history (Q13). The app deletes the job's details. The same order of checks as `acceptMyJobOffer`, with 404 for an assignment that is not the provider's ACCEPTED one. Providers only (403 for customer and staff tokens).
          */
         post: operations["withdrawFromMyJob"];
         delete?: never;
@@ -4256,7 +4256,7 @@ export interface paths {
         put?: never;
         /**
          * Offer or assign a replacement for an accepted provider (staff)
-         * @description Creates a new assignment of `providerId` to the same slot, linked by `replacesAssignmentId`, while this ACCEPTED assignment keeps the slot until the replacement is accepted (Design §6.5 replacement flow; §8.1 reassignment). The modes, checks, override rules, pay and conflicts are those of `createAdminAssignment`. When the replacement is accepted (by the provider, or at once with RECORD_ACCEPTANCE), this assignment becomes RELEASED (reason REPLACED) first and the replacement ACCEPTED, in one transaction, and for the LEAD the occurrence stays PROVIDER_CONFIRMED (`replace-lead`, also from EN_ROUTE). If this assignment was released or withdrew before the replacement is accepted, the replacement's acceptance is a plain one (`confirm-provider` for the LEAD). If the replacement is declined, expires or is cancelled, nothing changes for this one. Only for an ACCEPTED assignment of an occurrence that is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (for a HELPER also ARRIVED or IN_PROGRESS), and a slot without another pending assignment (409 `assignment-state-conflict`); the same provider is 422 `provider_not_assignable` (ALREADY_ON_OCCURRENCE). On a slot that a RUNNING or PAUSED automatic run covers, answered with 409 `automatic-run-active` (P1.C3-C Q9, Q13). The body's fields depend on `mode`, as for `createAdminAssignment` (400 otherwise). `lockVersion` is this assignment's. Recorded in the AuditLog. Pay withheld as PAY without `assignment.view-provider-pay`. Staff: `assignment.manage-assignments`, `assignment.view-assignments` and `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
+         * @description Creates a new assignment of `providerId` to the same slot, linked by `replacesAssignmentId`, while this ACCEPTED assignment keeps the slot until the replacement is accepted (Design §6.5 replacement flow; §8.1 reassignment). The modes, checks, override rules, pay and conflicts are those of `createAdminAssignment`. When the replacement is accepted (by the provider, or at once with RECORD_ACCEPTANCE), this assignment becomes RELEASED (reason REPLACED) first and the replacement ACCEPTED, in one transaction, and for the LEAD the occurrence stays PROVIDER_CONFIRMED (`replace-lead`, also from EN_ROUTE; from P1.C1b-2c, until then the occurrence's status is left as it is). If this assignment was released or withdrew before the replacement is accepted, the replacement's acceptance is a plain one (`confirm-provider` for the LEAD). If the replacement is declined, expires or is cancelled, nothing changes for this one. Only for an ACCEPTED assignment of an occurrence that is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (for a HELPER also ARRIVED or IN_PROGRESS), and a slot without another pending assignment (409 `assignment-state-conflict`); the same provider is 422 `provider_not_assignable` (ALREADY_ON_OCCURRENCE). On a slot that a RUNNING or PAUSED automatic run covers, answered with 409 `automatic-run-active` (P1.C3-C Q9, Q13). The body's fields depend on `mode`, as for `createAdminAssignment` (400 otherwise). `lockVersion` is this assignment's. Recorded in the AuditLog. Pay withheld as PAY without `assignment.view-provider-pay`. Staff: `assignment.manage-assignments`, `assignment.view-assignments` and `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
          */
         post: operations["replaceAdminAssignment"];
         delete?: never;
@@ -13183,8 +13183,8 @@ export interface components {
         MyJobDetails: {
             serviceAddress: components["schemas"]["ServiceAddress"];
             location: components["schemas"]["ServiceLocationPoint"];
-            /** @description The first name of the customer at home (the recipient), from the customer module. */
-            customerFirstName: string;
+            /** @description The first name of the customer at home (the recipient), from the agreement's job-card snapshot. Absent when the booking recorded none. */
+            customerFirstName?: string;
             /** @description The customer's notes for the visit (from the agreement's snapshot of booking's `customerNotes`), with anything that looks like a phone number masked, since the provider never gets the customer's contact details. */
             customerNotes?: string;
             /** @description The other providers ACCEPTED on this occurrence, released with the other details. Empty for a job alone. */
@@ -20281,6 +20281,26 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
             };
         };
+        /** @description 503, problem type `urn:home-service:problem:candidate-search-busy`: the step re-checks the provider for the slot on the server (blockers, flags, rank and time), which takes a turn among the candidate searches the server runs at once, and it did not get one within a short wait. Nothing was changed, and nothing was counted against the search rate limit. An Idempotency-Key does not keep this answer: retry with the same key after `Retry-After` seconds. */
+        AssignmentStepBusy: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:candidate-search-busy",
+                 *       "title": "Service Unavailable",
+                 *       "status": 503,
+                 *       "detail": "Too many candidate searches are running. Try again shortly.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 409 for the provider. `urn:home-service:problem:assignment-state-conflict`: the job can no longer be withdrawn from in the app (the provider has set off, or the start has passed); call operations. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
         ProviderJobConflict: {
             headers: {
@@ -20309,26 +20329,6 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
-            };
-        };
-        /** @description 503, problem type `urn:home-service:problem:candidate-search-busy`: the step re-checks the provider for the slot on the server (blockers, flags, rank and time), which takes a turn among the candidate searches the server runs at once, and it did not get one within a short wait. Nothing was changed, and nothing was counted against the search rate limit. An Idempotency-Key does not keep this answer: retry with the same key after `Retry-After` seconds. */
-        AssignmentStepBusy: {
-            headers: {
-                "X-Correlation-Id": components["headers"]["CorrelationId"];
-                "Retry-After": components["headers"]["RetryAfter"];
-                [name: string]: unknown;
-            };
-            content: {
-                /**
-                 * @example {
-                 *       "type": "urn:home-service:problem:candidate-search-busy",
-                 *       "title": "Service Unavailable",
-                 *       "status": 503,
-                 *       "detail": "Too many candidate searches are running. Try again shortly.",
-                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
-                 *     }
-                 */
-                "application/problem+json": components["schemas"]["Problem"];
             };
         };
         /** @description 429: this staff user ran more than `candidateSearchesPerStaffPerHour` candidate searches (Q12). Try again after `Retry-After` seconds. */
@@ -30960,6 +30960,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["JobOfferConflict"];
             422: components["responses"]["ProviderActionInvalidInput"];
+            503: components["responses"]["AssignmentStepBusy"];
         };
     };
     declineMyJobOffer: {
@@ -31590,6 +31591,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["StaffingWriteConflict"];
             422: components["responses"]["AssignmentInvalidInput"];
+            503: components["responses"]["AssignmentStepBusy"];
         };
     };
     getAdminProviderWorkSchedule: {

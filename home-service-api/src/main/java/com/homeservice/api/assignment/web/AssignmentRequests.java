@@ -13,6 +13,7 @@ import com.homeservice.api.assignment.AssignmentMode;
 import com.homeservice.api.assignment.AssignmentRole;
 import com.homeservice.api.assignment.JobDeclineReasonCode;
 import com.homeservice.api.assignment.NewAssignment;
+import com.homeservice.api.assignment.NewReplacement;
 import com.homeservice.api.assignment.OverrideReasonCode;
 import com.homeservice.api.assignment.RecordedResponse;
 import com.homeservice.api.assignment.ResponseChannel;
@@ -171,6 +172,85 @@ final class AssignmentRequests {
 					new NewAssignment.RecordedAcceptance(this.response.channel().channel(), this.response.respondedAt()));
 		}
 
+	}
+
+	/**
+	 * Contract schema {@code AdminReplacementInput}: as {@link AssignmentInput}, for the replaced
+	 * assignment's slot (so no {@code slotId}); {@code lockVersion} is the replaced assignment's.
+	 */
+	@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "mode",
+			visible = true)
+	@JsonSubTypes({ @JsonSubTypes.Type(value = ReplacementIdentifyInput.class, name = "IDENTIFY_CANDIDATE"),
+			@JsonSubTypes.Type(value = ReplacementOfferInput.class, name = "OFFER"),
+			@JsonSubTypes.Type(value = ReplacementRecordInput.class, name = "RECORD_ACCEPTANCE") })
+	sealed interface ReplacementInput permits ReplacementIdentifyInput, ReplacementOfferInput, ReplacementRecordInput {
+
+		@Nullable OverrideInput override();
+
+		NewReplacement toReplacement();
+
+	}
+
+	/** Contract schema {@code AdminReplacementIdentifyMode}. */
+	record ReplacementIdentifyInput(@NotNull @Min(0) Long lockVersion, @NotNull UUID providerId, @NotNull String mode,
+			@Nullable @Valid OverrideInput override, @Nullable @Size(min = 1, max = 500) String note)
+			implements ReplacementInput {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+		@Override
+		public NewReplacement toReplacement() {
+			return replacement(this.lockVersion, this.providerId, AssignmentMode.IDENTIFY_CANDIDATE, this.override,
+					this.note, false, null);
+		}
+
+	}
+
+	/** Contract schema {@code AdminReplacementOfferMode}. */
+	record ReplacementOfferInput(@NotNull @Min(0) Long lockVersion, @NotNull UUID providerId, @NotNull String mode,
+			@Nullable @Valid OverrideInput override, @Nullable @Size(min = 1, max = 500) String note,
+			@Nullable Boolean alsoSms) implements ReplacementInput {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+		@Override
+		public NewReplacement toReplacement() {
+			return replacement(this.lockVersion, this.providerId, AssignmentMode.OFFER, this.override, this.note,
+					Boolean.TRUE.equals(this.alsoSms), null);
+		}
+
+	}
+
+	/** Contract schema {@code AdminReplacementRecordMode}. */
+	record ReplacementRecordInput(@NotNull @Min(0) Long lockVersion, @NotNull UUID providerId, @NotNull String mode,
+			@Nullable @Valid OverrideInput override, @Nullable @Size(min = 1, max = 500) String note,
+			@NotNull @Valid RecordedAcceptanceInput response) implements ReplacementInput {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+		@Override
+		public NewReplacement toReplacement() {
+			return replacement(this.lockVersion, this.providerId, AssignmentMode.RECORD_ACCEPTANCE, this.override,
+					this.note, false,
+					new NewAssignment.RecordedAcceptance(this.response.channel().channel(), this.response.respondedAt()));
+		}
+
+	}
+
+	private static NewReplacement replacement(long lockVersion, UUID providerId, AssignmentMode mode,
+			@Nullable OverrideInput override, @Nullable String note, boolean alsoSms,
+			NewAssignment.@Nullable RecordedAcceptance response) {
+		return new NewReplacement(lockVersion, providerId, mode, (override != null) ? override.toInput() : null, note,
+				alsoSms, response);
 	}
 
 	private static NewAssignment assignment(UUID occurrenceId, long lockVersion, UUID slotId, UUID providerId,

@@ -103,6 +103,8 @@ class AssignmentLifecycleIntegrationTest {
 				case ACCEPT, RECORD_ACCEPTANCE -> new Context(false, true, false, true, true);
 				// The visit has begun for a LEAD.
 				case RELEASE -> new Context(true, true, false, true, false);
+				// The visit has set off or started: too late to withdraw in the app.
+				case WITHDRAW -> new Context(true, true, false, true, false);
 				default -> throw new IllegalStateException("No failing context for " + row);
 			});
 		}

@@ -95,6 +95,23 @@ class AdminAssignmentController {
 		return answer(this.assignments.release(assignmentId, body.toEnding(), staff), response);
 	}
 
+	@PostMapping("/api/v1/admin/assignments/{assignmentId}/replacement")
+	@ResponseStatus(HttpStatus.CREATED)
+	AssignmentResponses.AssignmentResponse replaceAdminAssignment(@PathVariable UUID assignmentId,
+			@RequestHeader(name = "Idempotency-Key", required = false) @Nullable String idempotencyKey,
+			@Valid @RequestBody AssignmentRequests.ReplacementInput body, HttpServletRequest request,
+			HttpServletResponse response) {
+		UUID staff = this.callers.staff(AssignmentCallers.MANAGE_ASSIGNMENTS);
+		this.callers.require(AssignmentCallers.VIEW_ASSIGNMENTS);
+		this.callers.require(AssignmentCallers.SEARCH_CANDIDATES);
+		String key = AssignmentRequests.idempotencyKey(idempotencyKey);
+		if (body.override() != null) {
+			this.callers.require(AssignmentCallers.OVERRIDE_RECOMMENDATIONS);
+		}
+		return answer(this.assignments.replace(assignmentId, body.toReplacement(), staff, key, request.getRequestURI()),
+				response);
+	}
+
 	private UUID manager() {
 		UUID staff = this.callers.staff(AssignmentCallers.MANAGE_ASSIGNMENTS);
 		this.callers.require(AssignmentCallers.VIEW_ASSIGNMENTS);

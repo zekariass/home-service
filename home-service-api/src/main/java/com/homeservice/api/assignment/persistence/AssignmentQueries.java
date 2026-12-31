@@ -10,6 +10,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -37,7 +38,8 @@ public class AssignmentQueries {
 	private static final String COLUMNS = """
 			id, occurrence_id, slot_id, provider_id, role, status, mode, created_by, offered_at, window_opens_at,
 			respond_by, sms_requested, hold_id, commitment_id, response, response_channel, responded_at,
-			response_recorded_at, response_recorded_by, decline_reason_code, pay_total_amount, pay_total_currency,
+			response_recorded_at, response_recorded_by, decline_reason_code, response_device_recorded_at,
+			pay_total_amount, pay_total_currency,
 			pay_public_holiday, pay_book_ref, pay_book_hash, pay_evaluated_at, override_reason_code, override_flags,
 			override_recommended, override_rank, override_note, override_requested_by, override_requested_at,
 			approval_id, replaces_assignment_id, approximate_distance_km, ended_at, end_reason, staff_reason_code,
@@ -54,9 +56,12 @@ public class AssignmentQueries {
 
 	}
 
-	/** The provider's answer, as given in the app or recorded by staff. */
+	/**
+	 * The provider's answer, as given in the app or recorded by staff; {@code deviceRecordedAt} is the
+	 * app's claim of when the provider tapped, kept and shown, never used for a window.
+	 */
 	public record Response(String response, String channel, Instant respondedAt, Instant recordedAt,
-			@Nullable UUID recordedBy, @Nullable String declineReasonCode) {
+			@Nullable UUID recordedBy, @Nullable String declineReasonCode, @Nullable Instant deviceRecordedAt) {
 
 	}
 
@@ -164,7 +169,8 @@ public class AssignmentQueries {
 					insert into assignments (id, market_id, occurrence_id, slot_id, provider_id, role, status, mode,
 					    created_by, offered_at, window_opens_at, respond_by, sms_requested, hold_id, commitment_id,
 					    response, response_channel, responded_at, response_recorded_at, response_recorded_by,
-					    decline_reason_code, pay_total_amount, pay_total_currency, pay_public_holiday, pay_book_ref,
+					    decline_reason_code, response_device_recorded_at, pay_total_amount, pay_total_currency,
+					    pay_public_holiday, pay_book_ref,
 					    pay_book_hash, pay_evaluated_at, override_reason_code, override_flags, override_recommended,
 					    override_rank, override_note, override_requested_by, override_requested_at, approval_id,
 					    replaces_assignment_id, approximate_distance_km, ended_at, end_reason, staff_reason_code,
@@ -172,7 +178,8 @@ public class AssignmentQueries {
 					values (:id, :marketId, :occurrenceId, :slotId, :providerId, :role, :status, :mode,
 					    :createdBy, :offeredAt, :windowOpensAt, :respondBy, :smsRequested, :holdId, :commitmentId,
 					    :response, :responseChannel, :respondedAt, :responseRecordedAt, :responseRecordedBy,
-					    :declineReasonCode, :payTotalAmount, :payTotalCurrency, :payPublicHoliday, :payBookRef,
+					    :declineReasonCode, :deviceRecordedAt, :payTotalAmount, :payTotalCurrency,
+					    :payPublicHoliday, :payBookRef,
 					    :payBookHash, :payEvaluatedAt, :overrideReasonCode, :overrideFlags, :overrideRecommended,
 					    :overrideRank, :overrideNote, :overrideRequestedBy, :overrideRequestedAt, :approvalId,
 					    :replacesAssignmentId, :approximateDistanceKm, :endedAt, :endReason, :staffReasonCode,
@@ -220,7 +227,7 @@ public class AssignmentQueries {
 					    commitment_id = :commitmentId, response = :response, response_channel = :responseChannel,
 					    responded_at = :respondedAt, response_recorded_at = :responseRecordedAt,
 					    response_recorded_by = :responseRecordedBy, decline_reason_code = :declineReasonCode,
-					    override_reason_code = :overrideReasonCode, override_flags = :overrideFlags,
+					    response_device_recorded_at = :deviceRecordedAt, override_reason_code = :overrideReasonCode, override_flags = :overrideFlags,
 					    override_recommended = :overrideRecommended, override_rank = :overrideRank,
 					    override_note = :overrideNote, override_requested_by = :overrideRequestedBy,
 					    override_requested_at = :overrideRequestedAt, approval_id = :approvalId, ended_at = :endedAt,
@@ -271,6 +278,21 @@ public class AssignmentQueries {
 				order by created_at desc, id desc""")
 			.param("marketId", MarketScope.require())
 			.param("occurrenceId", occurrenceId)
+			.query(AssignmentQueries::row)
+			.list();
+	}
+
+	/**
+	 * A provider's assignments in the given statuses, latest first: their open offers or their jobs.
+	 * A provider has few of either at a time.
+	 */
+	public List<AssignmentRow> forProvider(UUID providerId, Collection<String> statuses) {
+		return this.jdbc.sql("select " + COLUMNS + """
+				 from assignments where market_id = :marketId and provider_id = :providerId and status in (:statuses)
+				order by created_at desc, id desc""")
+			.param("marketId", MarketScope.require())
+			.param("providerId", providerId)
+			.param("statuses", List.copyOf(statuses))
 			.query(AssignmentQueries::row)
 			.list();
 	}
@@ -336,6 +358,8 @@ public class AssignmentQueries {
 		params.addValue("responseRecordedAt", (response != null) ? at(response.recordedAt()) : null);
 		params.addValue("responseRecordedBy", (response != null) ? response.recordedBy() : null);
 		params.addValue("declineReasonCode", (response != null) ? response.declineReasonCode() : null);
+		params.addValue("deviceRecordedAt",
+				(response != null && response.deviceRecordedAt() != null) ? at(response.deviceRecordedAt()) : null);
 		params.addValue("overrideReasonCode", (override != null) ? override.reasonCode() : null);
 		params.addValue("overrideFlags", (override != null) ? String.join(",", override.flags()) : null);
 		params.addValue("overrideRecommended", (override != null) ? override.recommended() : null);
@@ -362,7 +386,7 @@ public class AssignmentQueries {
 		Response response = (responseCode == null) ? null
 				: new Response(responseCode, rs.getString("response_channel"), instant(rs, "responded_at"),
 						instant(rs, "response_recorded_at"), rs.getObject("response_recorded_by", UUID.class),
-						rs.getString("decline_reason_code"));
+						rs.getString("decline_reason_code"), nullableInstant(rs, "response_device_recorded_at"));
 		BigDecimal total = rs.getBigDecimal("pay_total_amount");
 		Pay pay = new Pay(Money.of(total, rs.getString("pay_total_currency")), rs.getBoolean("pay_public_holiday"),
 				rs.getString("pay_book_ref"), rs.getString("pay_book_hash"), instant(rs, "pay_evaluated_at"));

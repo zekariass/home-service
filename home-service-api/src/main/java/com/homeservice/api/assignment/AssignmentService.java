@@ -103,7 +103,12 @@ public class AssignmentService {
 
 	static final String CREATE_OPERATION = "createAdminAssignment";
 
+	static final String REPLACE_OPERATION = "replaceAdminAssignment";
+
 	private static final String SOURCE = "admin";
+
+	/** The StatusHistory source of the provider's own answers, in the provider app. */
+	private static final String PROVIDER_SOURCE = "provider-app";
 
 	private static final String TIMER_SOURCE = "timer";
 
@@ -214,9 +219,47 @@ public class AssignmentService {
 		Run run = (Run) start;
 		UUID created;
 		try {
-			Prepared prepared = prepare(input, staffUserId);
+			Prepared prepared = prepare(input, staffUserId, null);
 			created = concurrent(
-					() -> this.transaction.execute(status -> createIn(input, staffUserId, prepared, run)));
+					() -> this.transaction.execute(status -> createIn(input, staffUserId, prepared, run, null)));
+		}
+		catch (RuntimeException ex) {
+			this.idempotency.settle(run, ex);
+			throw ex;
+		}
+		return get(created);
+	}
+
+	/**
+	 * Offers or assigns a replacement for an ACCEPTED provider ({@code replaceAdminAssignment}): a new
+	 * assignment of another provider to the same slot, linked by {@code replacesAssignmentId}, while the
+	 * accepted one keeps the slot until the replacement is accepted; then the accepted one is RELEASED
+	 * (REPLACED) first and the replacement ACCEPTED, in one transaction. The modes, checks, override
+	 * rules, pay and conflicts are those of {@link #create}; {@code lockVersion} is the accepted
+	 * assignment's.
+	 * @throws AssignmentNotFoundException if the market has no such assignment
+	 * @throws AssignmentStateConflictException if it is not ACCEPTED, or its slot already has a pending
+	 * assignment, or the occurrence does not allow it
+	 */
+	public AssignmentView replace(UUID replacedId, NewReplacement input, UUID staffUserId, String idempotencyKey,
+			String path) {
+		AssignmentRow replaced = Objects.requireNonNull(this.readOnly.execute(status -> row(replacedId)));
+		NewAssignment asked = input.toAssignment(replaced.occurrenceId(), replaced.slotId());
+		AssignmentIdempotency.Start start = this.idempotency.start(new AssignmentIdempotency.Request(staffUserId,
+				REPLACE_OPERATION, idempotencyKey, "POST", path, fingerprinted(asked)));
+		if (start instanceof Replay replay) {
+			IdempotentRefusalReplayException refusal = replay.refusal();
+			if (refusal != null) {
+				throw refusal;
+			}
+			return get(Objects.requireNonNull(replay.assignmentId()));
+		}
+		Run run = (Run) start;
+		UUID created;
+		try {
+			Prepared prepared = prepare(asked, staffUserId, replacedId);
+			created = concurrent(() -> this.transaction
+				.execute(status -> createIn(asked, staffUserId, prepared, run, replacedId)));
 		}
 		catch (RuntimeException ex) {
 			this.idempotency.settle(run, ex);
@@ -372,7 +415,7 @@ public class AssignmentService {
 	 * connection and no lock while the assessment runs). The transaction checks again under its
 	 * locks.
 	 */
-	private Prepared prepare(NewAssignment input, UUID staffUserId) {
+	private Prepared prepare(NewAssignment input, UUID staffUserId, @Nullable UUID replacedId) {
 		UUID occurrenceId = input.occurrenceId();
 		OccurrenceView occurrence = Objects.requireNonNull(this.readOnly.execute(status -> {
 			Instant now = this.time.now();
@@ -381,12 +424,17 @@ public class AssignmentService {
 			if (record.isEmpty() && !seen.status().isOpen()) {
 				throw new StaffingNotFoundException(occurrenceId);
 			}
-			requireVersion(record.map(RecordRow::version).orElse(0L), input.lockVersion(),
-					"Staffing record " + occurrenceId);
+			if (replacedId != null) {
+				requireReplaceable(row(replacedId), input.lockVersion());
+			}
+			else {
+				requireVersion(record.map(RecordRow::version).orElse(0L), input.lockVersion(),
+						"Staffing record " + occurrenceId);
+			}
 			this.automaticRuns.requireNone(occurrenceId, input.slotId());
 			SlotRow slot = record.isPresent() ? slot(input)
 					: defaultSlot(input).orElseThrow(() -> unknownSlot());
-			requireSlotFree(seen, slot, now);
+			requireSlotFree(seen, slot, now, replacedId);
 			requireAgreementActive(seen);
 			if (this.providers.find(input.providerId()).isEmpty()) {
 				throw new ProviderNotFoundException(input.providerId());
@@ -400,20 +448,33 @@ public class AssignmentService {
 		return new Prepared(occurrence, assessment);
 	}
 
-	private UUID createIn(NewAssignment input, UUID staffUserId, Prepared prepared, Run run) {
+	private UUID createIn(NewAssignment input, UUID staffUserId, Prepared prepared, Run run,
+			@Nullable UUID replacedId) {
 		Instant now = this.time.now();
 		UUID occurrenceId = input.occurrenceId();
 		OccurrenceView seen = prepared.occurrence();
-		RecordRow record = lockOrCreateRecord(seen, input.lockVersion(), now);
-		requireVersion(record.version(), input.lockVersion(), "Staffing record " + occurrenceId);
+		AssignmentRow replaced = null;
+		if (replacedId != null) {
+			// Lock-order steps 1 and 2: the staffing record, then the accepted assignment replaced.
+			lockRecord(occurrenceId);
+			replaced = lockRow(replacedId);
+			requireReplaceable(replaced, input.lockVersion());
+		}
+		else {
+			RecordRow record = lockOrCreateRecord(seen, input.lockVersion(), now);
+			requireVersion(record.version(), input.lockVersion(), "Staffing record " + occurrenceId);
+		}
 		this.automaticRuns.requireNone(occurrenceId, input.slotId());
 		SlotRow slot = slot(input);
 		AssignmentRole role = AssignmentRole.valueOf(slot.role());
-		requireSlotFree(seen, slot, now);
+		requireSlotFree(seen, slot, now, replacedId);
 		requireAgreementActive(seen);
 
 		UUID assignmentId = UuidV7.next();
-		this.time.lock(input.providerId());
+		// A recorded acceptance of a replacement also ends the replaced provider's commitment.
+		AssignmentRow replacedNow = (replaced != null && input.mode() == AssignmentMode.RECORD_ACCEPTANCE) ? replaced
+				: null;
+		lockProviders(input.providerId(), (replacedNow != null) ? replacedNow.providerId() : null);
 		SlotAssessment assessment = withTimeNow(prepared.assessment(), input.providerId(), seen, null);
 		requireAssignable(assessment);
 		Override override = override(assessment, input.override(), staffUserId, now);
@@ -448,6 +509,9 @@ public class AssignmentService {
 			this.time.end(hold, HoldEvent.CONVERT, null, SOURCE);
 			commitmentId = this.time.commit(input.providerId(), assignmentId, seen.startsAt(), seen.endsAt(),
 					hold.bufferMinutes()).id();
+			if (replacedNow != null && replacedNow.commitmentId() != null) {
+				this.blocks.endCommitment(replacedNow.commitmentId(), AssignmentEndReason.REPLACED.name(), now);
+			}
 		}
 
 		// Lock-order step 5: the occurrence's status, under its lock, decides.
@@ -476,7 +540,7 @@ public class AssignmentService {
 				result = apply(status, AssignmentEvent.RECORD_ACCEPTANCE, staff, new AssignmentLifecycle.Context(held,
 						approvalSettled(override), false, beforeRespondBy(staff, null, now), allows));
 				response = new Response(RecordedResponse.ACCEPTED.name(), answer.channel().name(),
-						answer.respondedAt(), now, staffUserId, null);
+						answer.respondedAt(), now, staffUserId, null, null);
 			}
 		}
 		if (result != null) {
@@ -484,9 +548,13 @@ public class AssignmentService {
 		}
 		Integer distanceKm = (assessment.distanceMeters() != null)
 				? (int) Math.ceil(assessment.distanceMeters() / 1000.0) : null;
+		if (replacedNow != null) {
+			// RELEASED first, so the slot never has two ACCEPTED assignments.
+			releaseReplaced(replacedNow, SOURCE, now);
+		}
 		AssignmentRow row = new AssignmentRow(assignmentId, occurrenceId, slot.id(), input.providerId(), role.name(),
 				status.name(), input.mode().name(), staffUserId, offer, hold.id(), commitmentId, response,
-				evaluated.pay(), override, null, distanceKm, null, input.note(), 0, now);
+				evaluated.pay(), override, replacedId, distanceKm, null, input.note(), 0, now);
 		try {
 			this.assignments.insert(row, evaluated.lines(), now);
 		}
@@ -510,7 +578,10 @@ public class AssignmentService {
 		}
 		Map<String, Object> details = details(row);
 		details.put("mode", input.mode().name());
-		appendAudit(staff, "assignment.create", row, details);
+		if (replacedId != null) {
+			details.put("replacesAssignmentId", replacedId.toString());
+		}
+		appendAudit(staff, (replacedId != null) ? "assignment.replace" : "assignment.create", row, details);
 		this.events.publishEvent(new AssignmentStatusChanged(UuidV7.next(), marketId, assignmentId, occurrenceId,
 				slot.id(), input.providerId(), role, null, status, offer != null && offer.smsRequested()));
 		if (status == AssignmentStatus.ACCEPTED) {
@@ -539,15 +610,27 @@ public class AssignmentService {
 		return new InvalidAssignmentInputException("The occurrence has no such slot.", "/slotId", "unknown_slot");
 	}
 
-	/** The slot's role may be staffed on the occurrence as read, and no live assignment holds the slot. */
-	private void requireSlotFree(OccurrenceView occurrence, SlotRow slot, Instant now) {
+	/**
+	 * The slot's role may be staffed on the occurrence as read, and no live assignment holds the slot,
+	 * except, for a replacement, the ACCEPTED one it replaces (a pending one refuses it either way).
+	 */
+	private void requireSlotFree(OccurrenceView occurrence, SlotRow slot, Instant now, @Nullable UUID replacedId) {
 		if (!occurrenceAllows(occurrence, AssignmentRole.valueOf(slot.role()), now)) {
 			throw new AssignmentStateConflictException();
 		}
 		boolean taken = this.assignments.forOccurrence(occurrence.id())
 			.stream()
-			.anyMatch(other -> other.slotId().equals(slot.id()) && AssignmentStatus.valueOf(other.status()).holdsSlot());
+			.anyMatch(other -> other.slotId().equals(slot.id()) && !other.id().equals(replacedId)
+					&& AssignmentStatus.valueOf(other.status()).holdsSlot());
 		if (taken) {
+			throw new AssignmentStateConflictException();
+		}
+	}
+
+	/** The assignment a replacement replaces: at the version the caller read, and still ACCEPTED. */
+	private static void requireReplaceable(AssignmentRow replaced, long lockVersion) {
+		requireVersion(replaced.version(), lockVersion, "Assignment " + replaced.id());
+		if (AssignmentStatus.valueOf(replaced.status()) != AssignmentStatus.ACCEPTED) {
 			throw new AssignmentStateConflictException();
 		}
 	}
@@ -643,14 +726,15 @@ public class AssignmentService {
 		AssignmentRow seen = row(assignmentId);
 		cancelTimers(assignmentId);
 		lockRecord(seen.occurrenceId());
-		AssignmentRow row = lockRow(assignmentId);
+		Locked locked = lockWithReplaced(seen);
+		AssignmentRow row = locked.row();
 		requireVersion(row.version(), answer.lockVersion(), "Assignment " + assignmentId);
 		Instant now = this.time.now();
 		requireAnswerTime(row, answer, now);
 		AssignmentStatus status = AssignmentStatus.valueOf(row.status());
 		Actor staff = Actor.staff(staffUserId.toString());
 		Response response = new Response(answer.response().name(), answer.channel().name(), answer.respondedAt(), now,
-				staffUserId, (answer.declineReasonCode() != null) ? answer.declineReasonCode().name() : null);
+				staffUserId, (answer.declineReasonCode() != null) ? answer.declineReasonCode().name() : null, null);
 		AssignmentRow answered = row.withResponse(response).withNote(noteOf(row, answer.note()));
 		switch (answer.response()) {
 			case DECLINED -> {
@@ -681,37 +765,272 @@ public class AssignmentService {
 				}
 			}
 		}
+		AssignmentRow updated = accept(locked, answered, staff, Objects.requireNonNull(assessment), SOURCE);
+		if (updated == null) {
+			return new Lapsed();
+		}
+		appendAudit(staff, "assignment.record-response", updated, details(updated));
+		return new Done();
+	}
+
+	/**
+	 * Accepts a pending assignment, as staff record it or the provider answers in the app, after its
+	 * staffing record and assignment rows are locked (lock-order steps 1 and 2). A replacement whose
+	 * replaced provider is still ACCEPTED releases them first (REPLACED), in this transaction; one
+	 * whose replaced provider was released or withdrew meanwhile is a plain acceptance.
+	 * @return the accepted assignment, or null when its hold had ended: it then lapsed or expired, in
+	 * this transaction, which the caller commits before refusing the step
+	 */
+	private @Nullable AssignmentRow accept(Locked locked, AssignmentRow answered, Actor actor,
+			SlotAssessment assessment, String source) {
+		AssignmentRow row = locked.row();
+		AssignmentStatus status = AssignmentStatus.valueOf(row.status());
+		AssignmentRow replaced = locked.replaced();
+		AssignmentRow replacing = (replaced != null
+				&& AssignmentStatus.valueOf(replaced.status()) == AssignmentStatus.ACCEPTED) ? replaced : null;
+		Instant now = this.time.now();
 		OccurrenceView occurrence = this.agreements.occurrence(row.occurrenceId());
 		AssignmentRole role = AssignmentRole.valueOf(row.role());
-		this.time.lock(row.providerId());
+		lockProviders(row.providerId(), (replacing != null) ? replacing.providerId() : null);
 		boolean held = holdActive(row, now);
 		if (!held) {
 			end(row, (status == AssignmentStatus.CANDIDATE_IDENTIFIED) ? AssignmentEvent.LAPSE : AssignmentEvent.EXPIRE,
 					ProviderTime.SYSTEM,
 					(status == AssignmentStatus.CANDIDATE_IDENTIFIED) ? AssignmentEndReason.CANDIDATE_HOLD_LAPSED
 							: AssignmentEndReason.RESPONSE_WINDOW_PASSED,
-					null, null, null, SOURCE);
-			return new Lapsed();
+					null, null, null, source);
+			return null;
 		}
 		requireAgreementActive(occurrence);
-		recheck(row, Objects.requireNonNull(assessment), occurrence);
+		recheck(row, assessment, occurrence);
 		BlockRow hold = this.blocks.find(Objects.requireNonNull(row.holdId())).orElseThrow();
-		this.time.end(hold, HoldEvent.CONVERT, null, SOURCE);
+		this.time.end(hold, HoldEvent.CONVERT, null, source);
 		UUID commitmentId = this.time.commit(row.providerId(), row.id(), occurrence.startsAt(), occurrence.endsAt(),
 				hold.bufferMinutes()).id();
+		if (replacing != null && replacing.commitmentId() != null) {
+			this.blocks.endCommitment(replacing.commitmentId(), AssignmentEndReason.REPLACED.name(), now);
+		}
 		// Lock-order step 5: the occurrence's status, under its lock, decides, and its ASSIGNED lock is
 		// written there, before the history and the AuditLog.
 		boolean allows = occurrenceAllows(lockOccurrence(occurrence), role, now);
 		AssignmentLifecycle.Context context = new AssignmentLifecycle.Context(held, approvalSettled(row.override()),
-				false, beforeRespondBy(staff, row.offer(), now), allows);
+				false, beforeRespondBy(actor, row.offer(), now), allows);
 		AssignmentEvent event = (status == AssignmentStatus.CANDIDATE_IDENTIFIED) ? AssignmentEvent.RECORD_ACCEPTANCE
 				: AssignmentEvent.ACCEPT;
-		apply(status, event, staff, context);
+		apply(status, event, actor, context);
+		if (replacing != null) {
+			// RELEASED first, so the slot never has two ACCEPTED assignments.
+			releaseReplaced(replacing, source, now);
+		}
 		this.agreements.markAssigned(row.occurrenceId(), true);
-		AssignmentRow updated = change(answered.withCommitment(commitmentId), event, staff, context, SOURCE, null);
-		appendAudit(staff, "assignment.record-response", updated, details(updated));
+		AssignmentRow updated = change(answered.withCommitment(commitmentId), event, actor, context, source, null);
 		teamChanged(row.occurrenceId());
-		return new Done();
+		return updated;
+	}
+
+	/** Ends a replaced provider's ACCEPTED assignment (REPLACED); the caller already ended its commitment. */
+	private void releaseReplaced(AssignmentRow replaced, String source, Instant now) {
+		change(replaced.withEnd(new End(now, AssignmentEndReason.REPLACED.name(), null, null, null)),
+				AssignmentEvent.REPLACED, ProviderTime.SYSTEM, AssignmentLifecycle.Context.NONE, source,
+				AssignmentEndReason.REPLACED.name());
+	}
+
+	// ---- The provider's own answers (provider app; ProviderJobService), each in one transaction ----
+
+	/**
+	 * The provider accepts their open offer ({@code acceptMyJobOffer}): the checks on the offer as
+	 * read, then the provider's assessment before the transaction, then the acceptance under the locks.
+	 * The success's Idempotency-Key outcome is recorded in the acceptance's transaction.
+	 * @throws AssignmentNotFoundException if it is not an offer made to this provider
+	 * @throws AssignmentStateConflictException if the offer is no longer open or answerable, or its hold
+	 * ended (it then expired, in a transaction that committed)
+	 */
+	void acceptByProvider(UUID assignmentId, UUID providerId, UUID accountId, @Nullable Instant deviceRecordedAt,
+			Run run) {
+		AssignmentRow seen = Objects.requireNonNull(this.readOnly.execute(status -> {
+			AssignmentRow found = ownOffer(assignmentId, providerId);
+			requireAnswerable(found, this.time.now());
+			OccurrenceView occurrence = this.agreements.occurrence(found.occurrenceId());
+			if (!occurrenceAllows(occurrence, AssignmentRole.valueOf(found.role()), this.time.now())) {
+				throw new AssignmentStateConflictException();
+			}
+			return found;
+		}));
+		SlotAssessment assessment = this.search.assessForSlot(new OccurrenceTarget(seen.occurrenceId(), seen.slotId()),
+				providerId, accountId, seen.id());
+		Outcome outcome = concurrent(() -> this.transaction.execute(status -> {
+			cancelTimers(assignmentId);
+			lockRecord(seen.occurrenceId());
+			Locked locked = lockWithReplaced(seen);
+			AssignmentRow row = locked.row();
+			requireOwnOffer(row, providerId);
+			Instant now = this.time.now();
+			if (!AssignmentStatus.valueOf(row.status()).open()) {
+				throw new AssignmentStateConflictException();
+			}
+			Response response = new Response(RecordedResponse.ACCEPTED.name(), ResponseChannel.APP.name(), now, now, null,
+					null, deviceRecordedAt);
+			AssignmentRow updated = accept(locked, row.withResponse(response), provider(accountId), assessment,
+					PROVIDER_SOURCE);
+			if (updated == null) {
+				return new Lapsed();
+			}
+			this.idempotency.complete(run, 200, assignmentId);
+			return new Done();
+		}));
+		if (outcome instanceof Lapsed) {
+			throw new AssignmentStateConflictException();
+		}
+	}
+
+	/**
+	 * The provider declines their open offer ({@code declineMyJobOffer}): DECLINED, its hold released.
+	 * @throws AssignmentNotFoundException if it is not an offer made to this provider
+	 * @throws AssignmentStateConflictException if the offer is no longer open, or {@code respondBy} passed
+	 */
+	void declineByProvider(UUID assignmentId, UUID providerId, UUID accountId,
+			@Nullable JobDeclineReasonCode reasonCode, @Nullable Instant deviceRecordedAt, Run run) {
+		concurrent(() -> this.transaction.execute(status -> {
+			AssignmentRow seen = ownOffer(assignmentId, providerId);
+			cancelTimers(assignmentId);
+			lockRecord(seen.occurrenceId());
+			AssignmentRow row = lockRow(assignmentId);
+			requireOwnOffer(row, providerId);
+			Instant now = this.time.now();
+			requireAnswerable(row, now);
+			this.time.lock(providerId);
+			Response response = new Response(RecordedResponse.DECLINED.name(), ResponseChannel.APP.name(), now, now, null,
+					(reasonCode != null) ? reasonCode.name() : null, deviceRecordedAt);
+			end(row.withResponse(response), AssignmentEvent.DECLINE, provider(accountId),
+					AssignmentEndReason.PROVIDER_DECLINED, null, null, null, PROVIDER_SOURCE);
+			this.idempotency.complete(run, 200, assignmentId);
+			return new Done();
+		}));
+	}
+
+	/**
+	 * The provider withdraws from an accepted job ({@code withdrawFromMyJob}): RELEASED with reason
+	 * PROVIDER_WITHDREW, only while the occurrence is SCHEDULED or PROVIDER_CONFIRMED and before
+	 * {@code startsAt} (the table's {@code withdrawable} guard, decided under the occurrence's lock).
+	 * A pending replacement of it stays the slot's pending offer.
+	 * @throws AssignmentNotFoundException if it is not this provider's ACCEPTED assignment
+	 * @throws AssignmentStateConflictException if it is too late to withdraw in the app
+	 */
+	void withdrawByProvider(UUID assignmentId, UUID providerId, UUID accountId, JobWithdrawalReasonCode reasonCode,
+			Run run) {
+		concurrent(() -> this.transaction.execute(status -> {
+			AssignmentRow seen = ownJob(assignmentId, providerId);
+			lockRecord(seen.occurrenceId());
+			AssignmentRow row = lockRow(assignmentId);
+			if (!row.providerId().equals(providerId)
+					|| AssignmentStatus.valueOf(row.status()) != AssignmentStatus.ACCEPTED) {
+				throw new AssignmentNotFoundException(assignmentId);
+			}
+			Instant now = this.time.now();
+			this.time.lock(providerId);
+			if (row.commitmentId() != null) {
+				this.blocks.endCommitment(row.commitmentId(), AssignmentEndReason.PROVIDER_WITHDREW.name(), now);
+			}
+			// Lock-order step 5: the occurrence's status, under its lock, decides.
+			OccurrenceView occurrence = this.agreements.lockForStaffing(row.occurrenceId());
+			Actor provider = provider(accountId);
+			AssignmentLifecycle.Context context = new AssignmentLifecycle.Context(false, approvalSettled(row.override()),
+					false, true, withdrawable(occurrence, now));
+			apply(AssignmentStatus.ACCEPTED, AssignmentEvent.WITHDRAW, provider, context);
+			boolean stillAssigned = this.assignments.forOccurrence(row.occurrenceId())
+				.stream()
+				.anyMatch(other -> !other.id().equals(row.id())
+						&& other.status().equals(AssignmentStatus.ACCEPTED.name()));
+			if (!stillAssigned) {
+				this.agreements.markAssigned(row.occurrenceId(), false);
+			}
+			change(row.withEnd(new End(now, AssignmentEndReason.PROVIDER_WITHDREW.name(), null, reasonCode.name(), null)),
+					AssignmentEvent.WITHDRAW, provider, context, PROVIDER_SOURCE, reasonCode.name());
+			this.idempotency.complete(run, 204, assignmentId);
+			teamChanged(row.occurrenceId());
+			return new Done();
+		}));
+	}
+
+	/**
+	 * Whether a provider may still withdraw in the app (PROVIDER WITHDRAWAL): the occurrence is
+	 * SCHEDULED or PROVIDER_CONFIRMED, and its start has not passed. Later, they call operations.
+	 */
+	static boolean withdrawable(OccurrenceView occurrence, Instant now) {
+		return (occurrence.status() == OccurrenceStatus.SCHEDULED
+				|| occurrence.status() == OccurrenceStatus.PROVIDER_CONFIRMED) && now.isBefore(occurrence.startsAt());
+	}
+
+	/** An offer the app showed this provider; anything else is answered as not found (404). */
+	private AssignmentRow ownOffer(UUID assignmentId, UUID providerId) {
+		AssignmentRow row = row(assignmentId);
+		requireOwnOffer(row, providerId);
+		return row;
+	}
+
+	private static void requireOwnOffer(AssignmentRow row, UUID providerId) {
+		if (!row.providerId().equals(providerId) || row.offer() == null) {
+			throw new AssignmentNotFoundException(row.id());
+		}
+	}
+
+	/** This provider's ACCEPTED assignment; anything else is answered as not found (404). */
+	private AssignmentRow ownJob(UUID assignmentId, UUID providerId) {
+		AssignmentRow row = row(assignmentId);
+		if (!row.providerId().equals(providerId)
+				|| AssignmentStatus.valueOf(row.status()) != AssignmentStatus.ACCEPTED) {
+			throw new AssignmentNotFoundException(assignmentId);
+		}
+		return row;
+	}
+
+	/** An offer the provider can still answer: OFFERED or AWAITING_RESPONSE, before {@code respondBy}. */
+	private static void requireAnswerable(AssignmentRow row, Instant now) {
+		Offer offer = Objects.requireNonNull(row.offer());
+		if (!AssignmentStatus.valueOf(row.status()).open() || !now.isBefore(offer.respondBy())) {
+			throw new AssignmentStateConflictException();
+		}
+	}
+
+	private static Actor provider(UUID accountId) {
+		return Actor.provider(accountId.toString());
+	}
+
+	/** An assignment, and the one it replaces if any, locked together (lock-order step 2). */
+	private record Locked(AssignmentRow row, @Nullable AssignmentRow replaced) {
+
+	}
+
+	/** Locks the assignment and the one it replaces, in ascending ID order (lock-order step 2). */
+	private Locked lockWithReplaced(AssignmentRow seen) {
+		UUID replacedId = seen.replacesAssignmentId();
+		if (replacedId == null) {
+			return new Locked(lockRow(seen.id()), null);
+		}
+		if (ascending(replacedId, seen.id())) {
+			AssignmentRow replaced = lockRow(replacedId);
+			return new Locked(lockRow(seen.id()), replaced);
+		}
+		AssignmentRow row = lockRow(seen.id());
+		return new Locked(row, lockRow(replacedId));
+	}
+
+	/** Takes the providers' work locks in ascending provider ID order (lock-order step 3). */
+	private void lockProviders(UUID providerId, @Nullable UUID otherProviderId) {
+		if (otherProviderId == null || otherProviderId.equals(providerId)) {
+			this.time.lock(providerId);
+			return;
+		}
+		boolean first = ascending(providerId, otherProviderId);
+		this.time.lock(first ? providerId : otherProviderId);
+		this.time.lock(first ? otherProviderId : providerId);
+	}
+
+	/** Whether {@code a} sorts before {@code b} as PostgreSQL orders UUIDs (unsigned, byte by byte). */
+	static boolean ascending(UUID a, UUID b) {
+		int high = Long.compareUnsigned(a.getMostSignificantBits(), b.getMostSignificantBits());
+		return (high != 0) ? high < 0
+				: Long.compareUnsigned(a.getLeastSignificantBits(), b.getLeastSignificantBits()) < 0;
 	}
 
 	/**
@@ -1166,7 +1485,8 @@ public class AssignmentService {
 				? new AssignmentView.Response(RecordedResponse.valueOf(response.response()),
 						ResponseChannel.valueOf(response.channel()), response.respondedAt(), response.recordedAt(),
 						response.recordedBy(), (response.declineReasonCode() != null)
-								? JobDeclineReasonCode.valueOf(response.declineReasonCode()) : null)
+								? JobDeclineReasonCode.valueOf(response.declineReasonCode()) : null,
+						response.deviceRecordedAt())
 				: null;
 		AssignmentQueries.Pay stored = row.pay();
 		AssignmentView.Pay payView = new AssignmentView.Pay(stored.total(),
