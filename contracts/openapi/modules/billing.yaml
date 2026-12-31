@@ -467,6 +467,29 @@
 # shared.yaml, Follow-ups).
 #
 # ==================================================================================================
+# PROMOTION CODES AND SERVICE CREDITS ON INVOICES (Plan P1.Q0-C; Design §6.8, §10.9, §10.11). The
+# operations are promotions.yaml's; this section only says what billing does for them, so the two
+# files agree. Nothing below changes a schema or an operation of this file yet.
+# - A promotion code or service credit applied at checkout is HELD by promotions and changes no
+#   billing record until a payment attempt starts. `startMyPaymentAttempt` and
+#   `startPaymentLinkAttempt` then commit the holds through an SPI billing publishes and promotions
+#   implements (proposed `CheckoutDiscountSource`; billing never imports promotions), and billing
+#   issues ONE CREDIT NOTE per applied discount, in the same transaction, before it raises the intent.
+#   A discount is therefore a credit note, never a negative invoice line and never a payment
+#   allocation; each such credit note records the part it takes from each line, so the "still
+#   charged" basis (the line less earlier credit notes: scheduling's `credit.invoicedAmount`, the
+#   guarantee REFUND of P1.V0-C) nets it, and refunds are capped at the money actually paid.
+# - `Checkout.amountToPay` becomes what the invoice owes LESS the held discounts, and `expectedAmount`
+#   is compared with that (a hold that lapsed gives 409 `payment-amount-changed`). Applying or
+#   removing a discount is refused while an attempt of the invoice is not final.
+# - Planned for P1.Q1, together with the Java enums (ApiContractIntegrationTest compares the
+#   implemented `getAdminInvoice` and `getMyInvoiceCheckout` responses exactly): the
+#   `CreditNoteReason` values PROMOTION_CODE and SERVICE_CREDIT, and the description of
+#   `amountToPay`. Until then the checkout's discount panel is promotions' `listMyInvoiceDiscounts`.
+# - A discount credit note never reverses or reduces a provider's earning (Design §6.8, §10.8): the
+#   platform funds it.
+#
+# ==================================================================================================
 # THE CUSTOMER'S INVOICES AND RECEIPTS (Plan P1.W0-C; Design §6.1 steps 17 and 19, §6.3, §6.9,
 # §10.1 step 6, §10.5, §10.11, §19 item 6). Planned until a billing task implements them (Follow-ups:
 # the Plan has no row for these reads yet). P1.W1 and P1.M4 build against the mock server meanwhile.

@@ -21,6 +21,8 @@
 #   billing        my invoices, checkout and receipts (billing.yaml: listMyInvoices, getMyInvoice,
 #                  listMyReceipts, getMyReceipt)
 #   communications notification preferences and push devices (communications.yaml)
+#   promotions     my referral code and my service credits (promotions.yaml: getMyReferral,
+#                  getMyServiceCredits); codes and credit at checkout (listMyInvoiceDiscounts)
 #
 # MODULE DEPENDENCIES (Spring Modulith's `ModularityTests` rejects any cycle). The customer module
 # calls only markets (the address schema, cities, sub-cities and coverage zones, to validate and
