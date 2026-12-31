@@ -163,6 +163,25 @@ public class ServiceCreditGrantEntity extends MarketScopedEntity {
 		}
 	}
 
+	/**
+	 * The credit an applied discount spent of {@code original}, given back as a new ACTIVE grant
+	 * (source RESTORED) that keeps the original grant's expiry (Q12).
+	 * @param discountId the restored discount, the new grant's source reference
+	 * @throws IllegalArgumentException once the original grant's expiry has passed
+	 */
+	public static ServiceCreditGrantEntity restored(ServiceCreditGrantEntity original, Money amount,
+			CurrencyDefinition currency, UUID discountId, String idempotencyKey, Instant at) {
+		Instant expiresAt = Objects.requireNonNull(original.expiresAt, "expiresAt");
+		if (!at.isBefore(expiresAt)) {
+			throw new IllegalArgumentException("Nothing is restored once the original grant has expired");
+		}
+		ServiceCreditGrantEntity grant = new ServiceCreditGrantEntity(original.accountId, original.customerId,
+				ServiceCreditSource.RESTORED, amount, currency, original.expiryDays, at, null, null, discountId,
+				idempotencyKey, null);
+		grant.expiresAt = expiresAt;
+		return grant;
+	}
+
 	public UUID id() {
 		return Objects.requireNonNull(getId(), "id");
 	}

@@ -38,8 +38,9 @@ import com.homeservice.api.shared.money.MoneyRounding;
  * the credit available, the amount the customer asked to use at most, and that base
  * ({@link #calculateCredit}).</li>
  * </ul>
- * OPEN-QUESTION (P1.Q0-C, Q2, Q3, Q6, Q8, Q10, Q11; https://github.com/zekariass/home-service/pull/98):
- * every rule here is the contract's placeholder, until D13.
+ * Every rule here is the contract's, decided with D13 as docs/DECISION_REGISTER.md recommends (Q2,
+ * Q3, Q6, Q8, Q10, Q11). Q2's recommendation that every percentage code has a cap is not enforced
+ * yet (promotion terms still allow a percentage without one): a follow-up of P1.Q1a.
  */
 final class DiscountRules {
 

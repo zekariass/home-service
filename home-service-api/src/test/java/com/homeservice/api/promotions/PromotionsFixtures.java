@@ -353,6 +353,14 @@ public final class PromotionsFixtures {
 			this.jdbc.sql("delete from promotion_code_attempts where customer_id = :id").param("id", customerId).update();
 			this.jdbc.sql("delete from service_credit_accounts where customer_id = :id").param("id", customerId).update();
 		}
+		this.jdbc.sql("""
+				delete from notification_deliveries where notification_id in (
+				    select id from notifications where notification_type = :type)""")
+			.param("type", ServiceCreditExpiryNotices.TYPE)
+			.update();
+		this.jdbc.sql("delete from notifications where notification_type = :type")
+			.param("type", ServiceCreditExpiryNotices.TYPE)
+			.update();
 		this.jdbc.sql("delete from promotion_idempotency_keys where caller in (:callers)")
 			.param("callers", List.of("staff:" + MAKER_ID, "staff:" + CHECKER_ID))
 			.update();

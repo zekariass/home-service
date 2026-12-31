@@ -154,6 +154,11 @@ public class InvoiceDiscountEntity extends MarketScopedEntity {
 		this.appliedAt = Objects.requireNonNull(at, "at");
 	}
 
+	/** APPLIED -restore-> RESTORED (the table's {@code to}): what it took was given back (Q12). */
+	public void recordRestored(InvoiceDiscountStatus to) {
+		this.status = Objects.requireNonNull(to, "to");
+	}
+
 	/** HELD -> RELEASED (the table's {@code to}), with the reason. */
 	public void recordReleased(InvoiceDiscountStatus to, DiscountReleaseReason reason, Instant at) {
 		this.status = Objects.requireNonNull(to, "to");

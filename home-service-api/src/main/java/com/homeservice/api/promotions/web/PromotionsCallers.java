@@ -25,13 +25,12 @@ import jakarta.servlet.http.HttpServletResponse;
  * named by {@code X-Market} on {@code /api/v1/admin/...} (400 without the header, 403 without the
  * permissions). A manage permission never implies a view permission.
  * <p>
- * OPEN-QUESTION (P1.Q0-C, Q1; https://github.com/zekariass/home-service/pull/98): which roles hold
- * these permissions is open. Placeholder: the contract's proposed codes, held through whatever
- * roles the owner configures.
+ * Q1, decided with D13: a marketing role creates promotions and a finance lead approves them. The
+ * permissions are the contract's codes, held through whatever roles the owner configures; no role
+ * is seeded.
  * <p>
- * OPEN-QUESTION (P1.Q0-C, Q21; https://github.com/zekariass/home-service/pull/98): who may apply
- * codes. Placeholder: only the signed-in payer, never a payment-link holder or staff on the
- * customer's behalf.
+ * Only the signed-in payer applies codes and credit, never a payment-link holder or staff on the
+ * customer's behalf (Q21, decided with D13).
  */
 @Component
 class PromotionsCallers {

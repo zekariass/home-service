@@ -155,8 +155,7 @@ public class CheckoutDiscountService {
 		this.readOnly.executeWithoutResult(status -> payersInvoice(invoiceId, customerId));
 		Optional<PromotionsProperties.Market> market = this.checks.market();
 		if (market.isEmpty()) {
-			// OPEN-QUESTION (P1.Q0-C, Q9; https://github.com/zekariass/home-service/pull/98): a market
-			// without promotions settings takes no codes; one answer for every code.
+			// A market without promotions settings takes no codes; one answer for every code.
 			throw PromotionInvalidInputException.code(PromotionInvalidInputException.CODE_NOT_FOUND);
 		}
 		countAttempt(customerId, market.get());
@@ -180,9 +179,9 @@ public class CheckoutDiscountService {
 	 * {@code minimumAmountToPay} (STACKING AND AMOUNTS). One credit discount per invoice: a HELD one is
 	 * replaced by the new calculation (released {@code REPLACED}); an APPLIED one cannot be.
 	 * <p>
-	 * OPEN-QUESTION (P1.Q0-C, Q3; https://github.com/zekariass/home-service/pull/98): the contract does
-	 * not say how a request answers when the invoice's credit is already APPLIED (an attempt started
-	 * and failed). Placeholder: 409 {@code promotion-state-conflict}, nothing changed.
+	 * Credit is used on top of the invoice's code, after it (Q3, decided with D13). When the
+	 * invoice's credit is already APPLIED (an attempt started and failed), the answer is 409
+	 * {@code promotion-state-conflict} and nothing changes.
 	 * @param maximum the most the customer wants to use, if they said
 	 * @throws PromotionInvalidInputException {@code invalid} at {@code /maximumAmount};
 	 * {@code no_credit_available}, {@code nothing_to_discount} or {@code credit_not_with_code} at
@@ -199,8 +198,7 @@ public class CheckoutDiscountService {
 		}
 		Optional<PromotionsProperties.Market> market = this.checks.market();
 		if (market.isEmpty()) {
-			// OPEN-QUESTION (P1.Q0-C, Q17; https://github.com/zekariass/home-service/pull/98): a market
-			// without promotions settings takes no credit.
+			// A market without promotions settings takes no credit.
 			throw PromotionInvalidInputException.credit(PromotionInvalidInputException.NO_CREDIT_AVAILABLE);
 		}
 		this.transactions.executeWithoutResult(status -> releaseInvalidHolds(invoiceId));

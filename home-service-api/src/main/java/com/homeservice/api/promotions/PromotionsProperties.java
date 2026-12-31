@@ -78,34 +78,29 @@ record PromotionsProperties(@Nullable String fingerprintKeyId, @Nullable String 
 	/**
 	 * One market's settings (promotions.yaml CONFIGURATION), every value ILLUSTRATIVE until D13.
 	 * @param discountHold how long a held discount lasts before it lapses ({@code discountHoldMinutes}).
-	 * OPEN-QUESTION (P1.Q0-C, Q9; https://github.com/zekariass/home-service/pull/98): placeholder 30
-	 * minutes.
+	 * ILLUSTRATIVE 30 minutes (Q9, decided with D13).
 	 * @param codesPerInvoice how many promotion codes one invoice may hold or have applied.
-	 * OPEN-QUESTION (P1.Q0-C, Q3; https://github.com/zekariass/home-service/pull/98): placeholder 1.
+	 * 1 (Q3, decided with D13).
 	 * @param minimumAmountToPay what the discounts of an invoice together always leave to pay, in the
-	 * market's currency at its exact decimals, for example one major unit. OPEN-QUESTION (P1.Q0-C,
-	 * Q8; https://github.com/zekariass/home-service/pull/98): placeholder, one major unit.
+	 * market's currency at its exact decimals, for example one major unit. Q8, decided with D13:
+	 * the smallest amount the gateway accepts; ILLUSTRATIVE one major unit.
 	 * @param discountRounding how a percentage discount is rounded to the currency's minor unit.
-	 * OPEN-QUESTION (P1.Q0-C, Q10; https://github.com/zekariass/home-service/pull/98): placeholder
-	 * DOWN, so a discount never exceeds its percentage.
+	 * DOWN, so a discount never exceeds its percentage (Q10, decided with D13).
 	 * @param codeAttemptsPerHour promotion codes a customer may try per hour, right or wrong (an API
 	 * limit, 429 beyond it). OPEN-QUESTION (P1.Q0-C, https://github.com/zekariass/home-service/pull/98):
 	 * the contract names the limit but not its value; ILLUSTRATIVE placeholder 10, until load-tested.
 	 * @param creditWithCode whether service credit may be used on an invoice that has a promotion code
-	 * (after it). OPEN-QUESTION (P1.Q0-C, Q3; https://github.com/zekariass/home-service/pull/98):
-	 * placeholder true. Unset, false: credit is never combined with a code.
+	 * (after it): true, as Q3 is decided with D13 (markets.yaml lists the setting). Unset, false.
 	 * @param goodwillCreditExpiryDays how long a goodwill grant can be spent, counted from its
-	 * activation. OPEN-QUESTION (P1.Q0-C, Q17; https://github.com/zekariass/home-service/pull/98):
-	 * placeholder 90.
-	 * @param guaranteeCreditExpiryDays the same for support's guarantee remedies. OPEN-QUESTION
-	 * (P1.Q0-C, Q17, Q20; https://github.com/zekariass/home-service/pull/98): placeholder 90.
+	 * activation. ILLUSTRATIVE 90 (Q17, decided with D13; the owner sets the value).
+	 * @param guaranteeCreditExpiryDays the same for support's guarantee remedies. ILLUSTRATIVE 90
+	 * (Q17, decided with D13; the owner sets the value).
 	 * @param goodwillApprovalThreshold the largest goodwill grant that is ACTIVE at once, in the
-	 * market's currency at its exact decimals; above it, a checker approves. OPEN-QUESTION (P1.Q0-C,
-	 * Q18; https://github.com/zekariass/home-service/pull/98): the contract names no value;
-	 * ILLUSTRATIVE placeholder.
+	 * market's currency at its exact decimals; above it, a checker approves (Q18,
+	 * decided with D13). OPEN-QUESTION (D13; docs/DECISION_REGISTER.md): the amount is the
+	 * owner's to set; ILLUSTRATIVE placeholder.
 	 * @param creditExpiryReminderDays how long before a grant's expiry the reminder event is
-	 * published. OPEN-QUESTION (P1.Q0-C, Q17; https://github.com/zekariass/home-service/pull/98):
-	 * placeholder 7.
+	 * published (Q17, decided with D13). ILLUSTRATIVE 7.
 	 * @param listedGrantDays how long a finished grant (EXHAUSTED, EXPIRED, REVOKED) is still listed to
 	 * the customer, counted from its creation. ILLUSTRATIVE placeholder 365 (promotions.yaml
 	 * CONFIGURATION).

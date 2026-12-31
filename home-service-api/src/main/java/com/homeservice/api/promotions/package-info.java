@@ -12,10 +12,10 @@
  * platform-funded, reaches billing only as a credit note on the customer's invoice, and never
  * reaches the ledger's pay rules, whose {@code PayFacts} have no price or discount input.
  * <p>
- * <b>Decision D13 is not made.</b> Every amount, limit and rule the design leaves open is staff's
- * promotion terms or named market configuration ({@link PromotionsProperties}), marked ILLUSTRATIVE,
- * with an {@code OPEN-QUESTION} naming the contract's question (P1.Q0-C, Q1 to Q21;
- * https://github.com/zekariass/home-service/pull/98).
+ * <b>Decision D13 is made</b> (owner, 2026-12-31): its rules and the contract's questions (P1.Q0-C,
+ * Q1 to Q21) take the recommendations of docs/DECISION_REGISTER.md. Every amount and period is
+ * staff's promotion terms or named market configuration ({@link PromotionsProperties}), marked
+ * ILLUSTRATIVE until the owner sets it.
  * <p>
  * Other modules use only the types in this package (and any sub-package marked as a
  * {@link org.springframework.modulith.NamedInterface named interface}). Everything in other

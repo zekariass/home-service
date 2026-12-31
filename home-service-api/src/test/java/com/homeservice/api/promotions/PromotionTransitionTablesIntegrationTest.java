@@ -21,10 +21,8 @@ import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
-import com.homeservice.api.administration.StatusChange;
 import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.billing.CheckoutDiscountSource.HeldDiscounts;
@@ -176,6 +174,9 @@ class PromotionTransitionTablesIntegrationTest {
 	DiscountReleases releases;
 
 	@Autowired
+	DiscountRestores restores;
+
+	@Autowired
 	InvoiceService invoices;
 
 	@Autowired
@@ -192,9 +193,6 @@ class PromotionTransitionTablesIntegrationTest {
 
 	@Autowired
 	Timers timers;
-
-	@Autowired
-	JdbcClient jdbc;
 
 	PromotionsFixtures fixtures;
 
@@ -249,6 +247,8 @@ class PromotionTransitionTablesIntegrationTest {
 				UUID promotionId = requireCodeId();
 				int entries = timeline(InvoiceDiscountLifecycle.RECORD_TYPE, id).size();
 				int usesBefore = this.fixtures.usesCounted(promotionId);
+				boolean creditNoteBefore = inEthiopia(
+						() -> this.discounts.findById(id).orElseThrow().getCreditNoteId()) != null;
 
 				TransitionResult<InvoiceDiscountStatus, InvoiceDiscountLifecycle.Event> applied = unwrapRejection(
 						() -> this.fixtures.inTransaction(() -> change(id, event, actor, context)));
@@ -259,7 +259,8 @@ class PromotionTransitionTablesIntegrationTest {
 				assertThat(to).isEqualTo(applied.to());
 				assertThat(this.fixtures.statusOf("invoice_discounts", id)).isEqualTo(to.name());
 				List<SideEffect> observed = new ArrayList<>();
-				if (inEthiopia(() -> this.discounts.findById(id).orElseThrow().getCreditNoteId()) != null) {
+				if (!creditNoteBefore
+						&& inEthiopia(() -> this.discounts.findById(id).orElseThrow().getCreditNoteId()) != null) {
 					observed.add(InvoiceDiscountLifecycle.ISSUE_CREDIT_NOTE);
 				}
 				if (this.fixtures.usesCounted(promotionId) == usesBefore - 1) {
@@ -378,6 +379,14 @@ class PromotionTransitionTablesIntegrationTest {
 			this.discountSource.recordHistory(invoiceId, List.of(committed));
 			return committed.result();
 		}
+		if (event == InvoiceDiscountLifecycle.Event.RESTORE) {
+			TransitionResult<InvoiceDiscountStatus, InvoiceDiscountLifecycle.Event> restored = this.restores
+				.restoreOne(discount, actor, now);
+			this.discounts.flush();
+			this.history.recordTransition(InvoiceDiscountLifecycle.RECORD_TYPE, id, ETHIOPIA, restored,
+					PromotionRecords.sourceOf(actor), null, now);
+			return restored;
+		}
 		DiscountReleaseReason reason = switch (event) {
 			case REMOVE -> DiscountReleaseReason.REMOVED;
 			case EXPIRE -> DiscountReleaseReason.HOLD_EXPIRED;
@@ -420,16 +429,15 @@ class PromotionTransitionTablesIntegrationTest {
 			case RELEASED -> inEthiopia(
 					() -> this.context.getBean(CheckoutDiscountService.class).remove(invoice.id(), id, payer));
 			case RESTORED -> {
-				// No code path restores a discount yet (service credits, P1.Q1b): set directly from
-				// APPLIED, with the history entry that keeps its history continuous.
+				// Applied, then the invoice is voided before anything is paid (Q12).
 				commit(invoice);
-				this.fixtures.inTransaction(() -> {
-					this.jdbc.sql("update invoice_discounts set status = 'RESTORED' where id = :id").param("id", id).update();
-					this.history.recordTransition(new StatusChange(InvoiceDiscountLifecycle.RECORD_TYPE, id, ETHIOPIA,
-							"APPLIED", "RESTORED", "TEST_SET_UP", Actor.staff("test-staff"), "test-suite", "test set-up",
-							NOW));
-					return null;
-				});
+				InvoiceView current = inEthiopia(() -> this.invoices.get(invoice.id()));
+				inEthiopia(() -> this.invoices.issueCreditNote(invoice.id(),
+						com.homeservice.api.billing.CreditNoteReason.CORRECTION, current.balance(), Actor.system("test"),
+						"test"));
+				org.awaitility.Awaitility.await()
+					.atMost(Duration.ofSeconds(30))
+					.until(() -> this.fixtures.statusOf("invoice_discounts", id).equals("RESTORED"));
 			}
 		}
 		assertThat(this.fixtures.statusOf("invoice_discounts", id)).isEqualTo(status.name());

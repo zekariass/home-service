@@ -37,10 +37,9 @@ import com.homeservice.api.shared.statemachine.ActorType;
  * {@code .revoked}: the grant's ID, the amount and the reason code, never the note) are written
  * last, in the same transaction (step 7). Works in the caller's market.
  * <p>
- * OPEN-QUESTION (P1.Q0-C, Q18; https://github.com/zekariass/home-service/pull/98): the contract
- * mirrors a pending goodwill grant into identity's approval queue (action
- * {@code promotions.grant-service-credit}); identity has no owner-decided request on main, so the
- * maker-checker rule is enforced here alone, as for promotions, and the mirror is a follow-up.
+ * Goodwill above the threshold needs a second approver (Q18, decided with D13). The rule is
+ * enforced here, as for promotions; the contract's mirror of a pending grant into identity's
+ * approval queue (action {@code promotions.grant-service-credit}) is a follow-up.
  * <p>
  * OPEN-QUESTION (P1.Q0-C; https://github.com/zekariass/home-service/pull/98): the contract's
  * {@code unknown_customer} needs a published way to ask identity (or the customer module) whether a

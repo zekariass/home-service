@@ -10,8 +10,11 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * checkout; committed to APPLIED only by billing's attempt start (its credit note is the row's side
  * effect, issued in the same transaction); released by the customer, its hold timer, or promotions
  * when it is no longer valid. A SERVICE_CREDIT discount's "use" is the credit it reserves of the
- * payer's grants. APPLIED -restore-> RESTORED (Q12) has no row yet: restores need billing's
- * per-line split of every credit note (promotions.yaml, Follow-ups), which is not on main.
+ * payer's grants. APPLIED -restore-> RESTORED (Q12, decided with D13): when billing voids an
+ * invoice before anything was paid on it, its applied discounts give back what they took, a code's
+ * use and a credit discount's credit ({@link DiscountRestores}). A partial credit or refund of an
+ * invoice restores nothing yet: that needs billing's per-line split of every credit note
+ * (promotions.yaml, Follow-ups).
  */
 public final class InvoiceDiscountLifecycle {
 
@@ -23,7 +26,7 @@ public final class InvoiceDiscountLifecycle {
 
 	public enum Event {
 
-		COMMIT, REMOVE, EXPIRE, INVALIDATE
+		COMMIT, REMOVE, EXPIRE, INVALIDATE, RESTORE
 
 	}
 
@@ -37,7 +40,10 @@ public final class InvoiceDiscountLifecycle {
 	/** Billing issues the discount's credit note against the invoice, in the same transaction. */
 	public static final SideEffect ISSUE_CREDIT_NOTE = SideEffect.named("issue-credit-note");
 
-	/** The discount's use (or credit) is given back, in the same transaction. */
+	/**
+	 * The discount's use (or credit) is given back, in the same transaction: a held credit
+	 * discount's reservations, or an applied one's spent credit as new RESTORED grants.
+	 */
 	public static final SideEffect GIVE_BACK_USE = SideEffect.named("give-back-use");
 
 	public static final TransitionTable<InvoiceDiscountStatus, Event, Context> TABLE = TransitionTable
@@ -56,6 +62,10 @@ public final class InvoiceDiscountLifecycle {
 		.sideEffects(GIVE_BACK_USE)
 		.add()
 		.transition(InvoiceDiscountStatus.HELD, Event.INVALIDATE, InvoiceDiscountStatus.RELEASED)
+		.allowedActors(ActorType.SYSTEM)
+		.sideEffects(GIVE_BACK_USE)
+		.add()
+		.transition(InvoiceDiscountStatus.APPLIED, Event.RESTORE, InvoiceDiscountStatus.RESTORED)
 		.allowedActors(ActorType.SYSTEM)
 		.sideEffects(GIVE_BACK_USE)
 		.add()

@@ -34,6 +34,8 @@ import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.billing.CheckoutDiscountSource;
+import com.homeservice.api.communications.NotificationService;
+import com.homeservice.api.communications.Recipient;
 import com.homeservice.api.billing.InvoiceService;
 import com.homeservice.api.billing.InvoiceView;
 import com.homeservice.api.shared.id.UuidV7;
@@ -397,6 +399,16 @@ class ServiceCreditGrantsIntegrationTest {
 				assertThat(event.grantId()).isEqualTo(reminded.id());
 				assertThat(event.expiresAt()).isEqualTo(NOW.plus(EXPIRY));
 			});
+		// Sent through the communications module, with the market's texts.
+		ServiceCreditExpiring sent = this.events.stream(ServiceCreditExpiring.class)
+			.filter(event -> event.customerId().equals(payer))
+			.findFirst()
+			.orElseThrow();
+		NotificationService notifications = this.context.getBean(NotificationService.class);
+		org.awaitility.Awaitility.await()
+			.atMost(Duration.ofSeconds(30))
+			.until(() -> inEthiopia(() -> notifications.find(sent.eventId(), ServiceCreditExpiryNotices.TYPE,
+					Recipient.customer(payer))).isPresent());
 	}
 
 	// --- The published grant API ---

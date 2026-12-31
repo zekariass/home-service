@@ -572,30 +572,28 @@ home-service:
   # prod (PROMOTIONS_FINGERPRINT_KEY with its ID), where the API refuses to start without it; local
   # and test runs generate a throwaway one. Rotate it as training's, keeping the previous key for at
   # least idempotency-key-retention.
-  # Per market, by market code: every value ILLUSTRATIVE until decision D13 (AGENTS.md section 5).
-  # A market without an entry takes no promotion codes.
-  # OPEN-QUESTION (P1.Q0-C, https://github.com/zekariass/home-service/pull/98): Q9 discount-hold (the
-  # contract's discountHoldMinutes, 30), Q3 codes-per-invoice (1), Q8 minimum-amount-to-pay (one
-  # major unit of the market's currency, at its decimals), Q10 discount-rounding (DOWN to the minor
-  # unit). code-attempts-per-hour is an API limit (10 per customer, right or wrong; 429 beyond it),
-  # ILLUSTRATIVE until load-tested.
+  # Per market, by market code. D13 is decided as docs/DECISION_REGISTER.md recommends, with every
+  # amount configurable: the rules (Q3, Q8 to Q10, Q17, Q18) are as below, and the amounts and
+  # periods are ILLUSTRATIVE until the owner sets them (Design §5.2). A market without an entry takes
+  # no promotion codes and no service credit. code-attempts-per-hour is an API limit (10 per
+  # customer, right or wrong; 429 beyond it), ILLUSTRATIVE until load-tested.
   promotions:
     fingerprint-key-id: ${PROMOTIONS_FINGERPRINT_KEY_ID:}
     fingerprint-key: ${PROMOTIONS_FINGERPRINT_KEY:}
     previous-fingerprint-key-id: ${PROMOTIONS_PREVIOUS_FINGERPRINT_KEY_ID:}
     previous-fingerprint-key: ${PROMOTIONS_PREVIOUS_FINGERPRINT_KEY:}
     idempotency-key-retention: 24h
-    # Per-market promotion-code settings, keyed by market code; a market without an entry takes no
-    # codes (one answer for every code: code_not_found). Every value is ILLUSTRATIVE (Design §5.2).
-    # OPEN-QUESTION (P1.Q0-C, https://github.com/zekariass/home-service/pull/98): Q9 how long a code
-    # is held at checkout (discount-hold), Q3 how many codes one invoice takes (codes-per-invoice),
-    # Q8 the least a discounted invoice still asks the customer to pay, in the currency's exact
-    # decimals (minimum-amount-to-pay), Q10 how a percentage is rounded to the minor unit
-    # (discount-rounding), and the attempts per customer and hour before 429 (code-attempts-per-hour).
-    # Service credit (P1.Q1b): Q3 whether credit combines with a code (credit-with-code), Q17 the
-    # expiry of goodwill and guarantee credit and the reminder before it, Q18 the largest goodwill
-    # grant that needs no checker, in the currency's exact decimals (goodwill-approval-threshold),
-    # and how long finished grants stay listed to the customer (listed-grant-days).
+    # Per-market promotion settings, keyed by market code; a market without an entry takes no
+    # codes (one answer for every code: code_not_found) and no credit. Q9 how long a code is held at
+    # checkout (discount-hold), Q3 one code per invoice (codes-per-invoice) with credit on top, after
+    # it (credit-with-code), Q8 the least a discounted invoice still asks the customer to pay, the
+    # smallest amount the gateway accepts, in the currency's exact decimals (minimum-amount-to-pay),
+    # Q10 a percentage rounded down to the minor unit (discount-rounding). Service credit (P1.Q1b):
+    # Q17 the expiry of goodwill and guarantee credit and the reminder before it, Q18 the largest
+    # goodwill grant that needs no checker, in the currency's exact decimals
+    # (goodwill-approval-threshold), and how long finished grants stay listed to the customer
+    # (listed-grant-days). Amounts and periods ILLUSTRATIVE (Design §5.2).
+    # OPEN-QUESTION (D13, docs/DECISION_REGISTER.md): the amounts and periods are the owner's to set.
     markets:
       ET:
         discount-hold: 30m

@@ -103,9 +103,8 @@ class DiscountChecks {
 
 	/**
 	 * Whether the payer has an invoice in the market that a payment has paid or partly paid.
-	 * OPEN-QUESTION (P1.Q0-C, Q4; https://github.com/zekariass/home-service/pull/98): the meaning of
-	 * "first booking" is not decided; this placeholder is promotions.yaml's (a paid booking of any
-	 * agreement of the payer, business accounts' included).
+	 * "First booking" is promotions.yaml's rule (Q4, decided with D13): a paid booking of any
+	 * agreement of the payer, business accounts' included.
 	 */
 	boolean hasPaidBooking(UUID payerCustomerId) {
 		return !this.invoices.agreementIdsPaidBy(payerCustomerId).isEmpty();

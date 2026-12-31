@@ -70,9 +70,8 @@ public class ServiceCredits {
 	 * Grants the customer service credit, ACTIVE at once, expiring after the market's period for the
 	 * source (promotions.yaml CONFIGURATION, Q17). The same key returns the first grant.
 	 * <p>
-	 * OPEN-QUESTION (P1.Q0-C, Q20; https://github.com/zekariass/home-service/pull/98): the contract
-	 * proposes this method for support's guarantee remedies (P1.V0-C) and "any later module".
-	 * Placeholder: only {@link ServiceCreditSource#GUARANTEE} is accepted (expiring after
+	 * For support's guarantee remedies (P1.V0-C). No campaign grants credit at launch (Q20, decided
+	 * with D13), so only {@link ServiceCreditSource#GUARANTEE} is accepted (expiring after
 	 * {@code guaranteeCreditExpiryDays}); referral rewards and restores are promotions' own grants,
 	 * goodwill is staff's.
 	 * @param amount positive, in the market's currency at its exact decimals

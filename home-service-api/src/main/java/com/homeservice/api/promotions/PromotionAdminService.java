@@ -52,10 +52,8 @@ import com.homeservice.api.shared.timers.Timers;
  * {@code concurrent-change} otherwise), and writes the status history and the AuditLog last, in
  * the same transaction (LOCK ORDER step 7). Works in the caller's market.
  * <p>
- * OPEN-QUESTION (P1.Q0-C, Q18; https://github.com/zekariass/home-service/pull/98): the contract
- * mirrors a submission into identity's approval queue as an owner-decided request; identity has no
- * owner-decided request on main (pricing's Q4 prerequisite), so the maker-checker rule is enforced
- * here alone and the mirror is a follow-up.
+ * Every promotion needs a second approver (Q18, decided with D13). The rule is enforced here; the
+ * contract's mirror of a submission into identity's approval queue is a follow-up.
  */
 @Service
 public class PromotionAdminService {

@@ -43,6 +43,7 @@ import com.homeservice.api.shared.timers.Timers;
  * approval threshold is ETB 500.00 (application.yaml, illustrative).
  */
 @IntegrationTest
+@org.springframework.test.context.event.RecordApplicationEvents
 class ServiceCreditCheckoutIntegrationTest {
 
 	static final Instant NOW = Instant.parse("2029-05-02T07:00:00Z");
@@ -75,6 +76,9 @@ class ServiceCreditCheckoutIntegrationTest {
 
 	@Autowired
 	PlatformTransactionManager transactionManager;
+
+	@Autowired
+	org.springframework.test.context.event.ApplicationEvents events;
 
 	PromotionsFixtures fixtures;
 
@@ -353,7 +357,106 @@ class ServiceCreditCheckoutIntegrationTest {
 		assertThat(this.fixtures.panel(invoice, payer).discounts()).isEmpty();
 	}
 
+	// --- A voided invoice gives back what its discounts took (Q12) ---
+
+	@Test
+	void aVoidedInvoiceGivesBackItsCodeUseAndItsCreditWithTheOriginalExpiry() {
+		UUID payer = this.fixtures.newPayer();
+		ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "100.00");
+		PromotionView promotion = this.fixtures.active(code(PromotionsFixtures.uniqueCode("VOID"), 10, 1, VALID_UNTIL));
+		InvoiceView invoice = this.fixtures.visitInvoice(payer, "300.00");
+		this.fixtures.apply(invoice, payer, java.util.Objects.requireNonNull(promotion.code()));
+		UUID credit = this.fixtures.applyCredit(invoice, payer, null).panel().discounts().getLast().id();
+		commit(invoice);
+		assertThat(this.fixtures.usesCounted(promotion.id())).isEqualTo(1);
+		assertThat(this.fixtures.grantRow(grant.id())).isEqualTo(new PromotionsFixtures.GrantRow("EXHAUSTED", "0.00", "0.00"));
+		// Cancelled a day later: the credit keeps the original grant's expiry, not a fresh one.
+		Instant voidedAt = NOW.plus(Duration.ofDays(1));
+		this.clock.fixAt(voidedAt);
+
+		voidUnpaid(invoice);
+
+		org.awaitility.Awaitility.await()
+			.atMost(Duration.ofSeconds(30))
+			.until(() -> this.fixtures.discountStatuses(invoice.id()).equals(List.of("RESTORED", "RESTORED")));
+		assertThat(this.fixtures.usesCounted(promotion.id())).isZero();
+		ServiceCreditsView credits = inEthiopia(() -> this.context.getBean(ServiceCredits.class).forStaff(payer));
+		assertThat(credits.available()).isEqualTo(etb("100.00"));
+		assertThat(credits.grants()).filteredOn(view -> view.source() == ServiceCreditSource.RESTORED)
+			.singleElement()
+			.satisfies(restored -> {
+				assertThat(restored.status()).isEqualTo(ServiceCreditGrantStatus.ACTIVE);
+				assertThat(restored.amount()).isEqualTo(etb("100.00"));
+				assertThat(restored.sourceReference()).isEqualTo(credit);
+				assertThat(restored.activatedAt()).isEqualTo(voidedAt);
+				assertThat(restored.expiresAt()).isEqualTo(grant.expiresAt());
+			});
+		assertThat(this.fixtures.grantRow(grant.id())).isEqualTo(new PromotionsFixtures.GrantRow("EXHAUSTED", "0.00", "0.00"));
+		assertThat(inEthiopia(() -> this.context.getBean(com.homeservice.api.administration.StatusHistory.class)
+			.timeline(com.homeservice.api.billing.BillingFixtures.ETHIOPIA, InvoiceDiscountLifecycle.RECORD_TYPE, credit)))
+			.extracting(entry -> entry.newStatus())
+			.containsExactly("HELD", "APPLIED", "RESTORED");
+	}
+
+	@Test
+	void creditWhoseGrantHasExpiredIsNotRestored() {
+		UUID payer = this.fixtures.newPayer();
+		ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "100.00");
+		InvoiceView invoice = this.fixtures.visitInvoice(payer, "300.00");
+		this.fixtures.applyCredit(invoice, payer, null);
+		commit(invoice);
+		this.jdbc.sql("update service_credit_grants set expires_at = :at where id = :id")
+			.param("at", java.sql.Timestamp.from(NOW.plusSeconds(60)))
+			.param("id", grant.id())
+			.update();
+		this.clock.fixAt(NOW.plusSeconds(60));
+
+		voidUnpaid(invoice);
+
+		org.awaitility.Awaitility.await()
+			.atMost(Duration.ofSeconds(30))
+			.until(() -> this.fixtures.discountStatuses(invoice.id()).equals(List.of("RESTORED")));
+		assertThat(inEthiopia(() -> this.context.getBean(ServiceCredits.class).forStaff(payer)).grants())
+			.extracting(ServiceCreditGrantView::id)
+			.containsExactly(grant.id());
+	}
+
+	@Test
+	void aPaidInvoiceKeepsWhatItsDiscountsTook() {
+		UUID payer = this.fixtures.newPayer();
+		ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "100.00");
+		InvoiceView invoice = this.fixtures.visitInvoice(payer, "300.00");
+		this.fixtures.applyCredit(invoice, payer, null);
+		commit(invoice);
+
+		this.fixtures.pay(this.fixtures.invoiceNow(invoice.id()));
+
+		com.homeservice.api.billing.InvoiceStatusChanged paid = this.events
+			.stream(com.homeservice.api.billing.InvoiceStatusChanged.class)
+			.filter(event -> event.invoiceId().equals(invoice.id())
+					&& event.to() == com.homeservice.api.billing.InvoiceStatus.PAID)
+			.findFirst()
+			.orElseThrow();
+		org.awaitility.Awaitility.await()
+			.atMost(Duration.ofSeconds(30))
+			.until(() -> this.fixtures.count(
+					"select count(*) from shared_processed_event where consumer = :consumer and event_id = :id",
+					Map.of("consumer", InvoiceClosedReleases.CONSUMER, "id", paid.eventId())) == 1);
+		assertThat(this.fixtures.discountStatuses(invoice.id())).containsExactly("APPLIED");
+		assertThat(inEthiopia(() -> this.context.getBean(ServiceCredits.class).forStaff(payer)).grants())
+			.extracting(ServiceCreditGrantView::id)
+			.containsExactly(grant.id());
+	}
+
 	// --- Helpers ---
+
+	/** Credits what the invoice still owes before anything is paid: billing voids it (CANCEL_BY_CREDIT). */
+	private void voidUnpaid(InvoiceView invoice) {
+		InvoiceView current = inEthiopia(() -> this.invoices.get(invoice.id()));
+		inEthiopia(() -> this.invoices.issueCreditNote(invoice.id(), CreditNoteReason.CORRECTION, current.balance(),
+				Actor.system("test"), "test"));
+		assertThat(this.fixtures.statusOf("invoices", invoice.id())).isEqualTo("VOID");
+	}
 
 	private String activeCode() {
 		String code = PromotionsFixtures.uniqueCode("CREDIT");

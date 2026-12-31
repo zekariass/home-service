@@ -4,9 +4,10 @@
 -- source and expiry; their maker-checker lifecycle for goodwill above the approval threshold), and
 -- which grants each SERVICE_CREDIT discount reserves. Referrals follow in a later part.
 --
--- Decision D13 is not made: no value here is a business decision. Expiry periods, the approval
--- threshold and the reminder are market configuration (application.yaml,
--- home-service.promotions.markets), every value ILLUSTRATIVE.
+-- No value here is a business decision. D13 is decided as docs/DECISION_REGISTER.md recommends;
+-- expiry periods, the approval threshold and the reminder are market configuration
+-- (application.yaml, home-service.promotions.markets), every value ILLUSTRATIVE until the owner
+-- sets it.
 --
 -- Customers and staff are other modules' records, referenced by ID only. Status changes are recorded
 -- in the administration module's status history; staff actions in its AuditLog. Free-text staff
