@@ -621,23 +621,44 @@
 #   overtaken by the visit's completion gets 409 `extension-state-conflict`, never another
 #   request's price.
 # CONCURRENCY AND RETRIES (P1.V1). Approve, decline and the expiry timer each run in one
-# transaction, with ONE LOCK ORDER for the whole scheduling module (Follow-ups, scheduling: every
-# path that locks both follows it): read the change request WITHOUT a lock only to find its
-# agreement; take a PESSIMISTIC WRITE LOCK on the AGREEMENT's row; then lock the CHANGE REQUEST's
-# row and check its status again (it may have been decided while waiting). Agreement before change
-# request is the order the agreement-level paths already need (scheduling.yaml CONCURRENCY: every
-# change of one agreement is serialised; P1.N0-C's RESUME locks the agreement and then writes the
-# PAUSE request, and an agreement's cancellation would expire its open requests the same way), so no
-# two paths lock the two rows in opposite orders and none can deadlock another. Main's staff
-# `approve` moves to the same order (its Follow-ups). Assignment's hold rows (below) come after
-# both. So exactly one of them decides. Approving a request this customer already approved answers
-# 200 with it (APPLIED), declining one already declined answers 200 with it, so a retry on a poor
-# connection never approves twice and needs no Idempotency-Key (as `confirmMyChangeQuote`); any
-# other decided state is 409 `extension-state-conflict`. When the visit is COMPLETED, MISSED or
-# NO_ACCESS, or its occurrence ends otherwise, a REQUESTED extension EXPIRES at once (system;
-# Follow-ups: scheduling expires it from `OccurrenceStatusChanged`, and main's `targetChangeable`
-# already refuses an approval once the occurrence is not open), so a request still waiting at
-# completion is never charged.
+# transaction. Exactly one of them decides a request, and they cannot deadlock each other or the
+# assignment module, because every one of them takes its locks in ONE CROSS-MODULE ORDER, which
+# extends assignment's (assignment.yaml CONCURRENCY, "Lock order", #86: "a path may skip a step but
+# never goes back to an earlier one"):
+#   (0) TIMER ROWS. On main a timer handler holds its own timer row for its whole transaction, and
+#       `Timers.cancel` waits for it. So approve and decline first read the change request WITHOUT
+#       a lock (its agreement, occurrence, extra minutes and status) and CANCEL ITS EXPIRY TIMER
+#       before any other lock. If the expiry handler is running, they wait for it here and then, at
+#       (S2), find the request EXPIRED: 409 `extension-state-conflict`. The expiry handler starts
+#       from its own timer row, which is its step (0). A rollback later in the transaction undoes
+#       the cancel, because it is part of the same transaction. `ChangeRequestLifecycle`'s
+#       CANCEL_EXPIRY_TIMER side effect, run later, then finds the timer already cancelled by this
+#       transaction and waits for nothing.
+#   (S1) the AGREEMENT's row (PESSIMISTIC WRITE): every change of one agreement is serialised
+#       (scheduling.yaml CONCURRENCY);
+#   (S2) the CHANGE REQUEST's row, and its status checked again: it may have been decided while
+#       waiting. Agreement before change request is the order scheduling's agreement-level paths
+#       need too (P1.N0-C's RESUME locks the agreement and then writes the PAUSE request, and an
+#       agreement's cancellation would expire its open requests the same way); it is one rule for
+#       the whole scheduling module (Follow-ups, scheduling, including main's staff `approve` when
+#       it moves to it);
+#   then, for an approval only, assignment's steps (1) staffing record, (3) provider locks and (4)
+#       blocks and holds, through `AssignmentHolds.extendTo` (PROVIDER HOLDS, below);
+#   (5) scheduling's occurrence row: scheduling applies the request (CUSTOMER_APPROVE, then APPLY)
+#       and writes the occurrence's new end;
+#   (6) StatusHistory and the AuditLog, last.
+# This is safe because assignment never locks an agreement or a change request row (its step (5)
+# changes occurrence rows only; Follow-ups, scheduling: the occurrence entry points assignment
+# calls never lock the agreement), and no scheduling path takes an assignment lock, so (S1) and
+# (S2) can sit between (0) and (1). Decline and the expiry handler stop after (S2), (5) is not
+# reached by them (they change no occurrence), and they go straight to (6). Approving a request this
+# customer already approved answers 200 with it (APPLIED), declining one already declined answers
+# 200 with it, so a retry on a poor connection never approves twice and needs no Idempotency-Key (as
+# `confirmMyChangeQuote`); any other decided state is 409 `extension-state-conflict`. When the
+# visit is COMPLETED, MISSED or NO_ACCESS, or its occurrence ends otherwise, a REQUESTED extension
+# EXPIRES at once (system; Follow-ups: scheduling expires it from `OccurrenceStatusChanged`, in the
+# same order, and main's `targetChangeable` already refuses an approval once the occurrence is not
+# open), so a request still waiting at completion is never charged.
 # EXACTLY ONE ADDED INVOICE PER APPROVED EXTENSION (Plan P1.V1's "done when"). Four layers:
 # - one APPLIED transition per request: APPLIED is final in `ChangeRequestLifecycle`, the
 #   transition is taken under the row lock above, and StatusHistory refuses a second transition
@@ -658,27 +679,36 @@
 # published `InvoiceService`, Follow-ups: a lookup by source change request); until then it is
 # absent and the client polls the extension or `listMyInvoices` with the agreement.
 # PROVIDER HOLDS, IN THE APPROVAL ITSELF. An applied extension makes the visit longer, so the
-# holds of the visit's ACCEPTED assignments (P1.C1a's exclusion constraint on provider holds) must
-# grow with it, and the providers must still be free when the customer approves, which can be up to
-# `extensionResponseMinutes` after the request (Q4), long enough for the lead or a helper to accept
-# another job. So:
+# commitments of the visit's ACCEPTED assignments (P1.C1a's exclusion constraint on provider time
+# blocks) must grow with it, and the providers must still be free when the customer approves, which
+# can be up to `extensionResponseMinutes` after the request (Q4), long enough for the lead or a
+# helper to accept another job. So:
 # - When the request is made, fulfilment refuses it when the longer visit would overlap another
 #   ACCEPTED job of the lead or a present helper (`OVERLAPS_NEXT_JOB`, Q2), through assignment's
 #   published read. This is only a first answer for the provider; it holds nothing.
-# - `approveMyVisitExtension` runs ONE transaction, which fulfilment opens: scheduling's `approve`
-#   (customer approve, then apply: the occurrence's new end), then assignment's published entry
-#   point that extends the holds of the occurrence's ACCEPTED assignments to the new end
-#   (Follow-ups, assignment: for example `AssignmentHolds.extendTo(occurrenceId, newEndsAt)`;
-#   fulfilment may call assignment, and assignment never calls fulfilment), flushed before commit so
-#   the exclusion constraint is checked inside it. A conflict there (another hold of one of those
-#   providers overlaps the new end) is thrown as assignment's published exception, and fulfilment
-#   rolls the WHOLE transaction back and answers 409 `extension-unavailable` (OVERLAPS_NEXT_JOB):
-#   the request stays REQUESTED (it then expires, or the customer declines it), the occurrence keeps
-#   its end, no `ChangeRequestStatusChanged` to APPLIED is published (events are delivered only
-#   after commit), so billing raises no invoice and nothing is charged.
-# - There is no listener that extends holds after the fact: an extension is APPLIED only together
-#   with its holds. (Assignment may keep an idempotent repair on the APPLIED event, which finds the
-#   holds already extended and does nothing.)
+# - `approveMyVisitExtension` runs ONE transaction, which fulfilment opens, in the order of
+#   CONCURRENCY above: (0) cancel the request's expiry timer; (S1) lock the agreement; (S2) lock the
+#   change request and check it is still REQUESTED; then compute the new end FROM STORED DATA (the
+#   occurrence's stored end plus the request's stored minutes, read without a lock) and call
+#   assignment's published entry point that lengthens the commitments of the occurrence's ACCEPTED
+#   assignments to it (Follow-ups, assignment: for example `AssignmentHolds.extendTo(occurrenceId,
+#   newEndsAt)`, which takes assignment's steps (1), (3) and (4) itself and flushes, so the
+#   exclusion constraint is checked inside the transaction; fulfilment may call assignment, and
+#   assignment never calls fulfilment); only then (5) scheduling's `approve` applies the request
+#   and writes the occurrence's end, checking it is the end `extendTo` was given (409
+#   `concurrent-change` and a rollback otherwise); and (6) history and audit.
+# - A conflict in `extendTo` (another block of one of those providers overlaps the longer one) is
+#   thrown as assignment's published exception, and fulfilment rolls the WHOLE transaction back and
+#   answers 409 `extension-unavailable` (OVERLAPS_NEXT_JOB): the request stays REQUESTED (its
+#   expiry timer comes back with the rollback; it then expires, or the customer declines it), the
+#   occurrence keeps its end, and no `ChangeRequestStatusChanged` to APPLIED is published (events
+#   are delivered only after commit), so billing raises no invoice and nothing is charged. A
+#   commitment that only goes over a work limit is lengthened and flagged
+#   EXTENSION_OVER_WORK_LIMIT, as assignment does today: the customer is not refused for it.
+# - Assignment's existing listener for an APPLIED extension (assignment.yaml, OCCURRENCE CHANGES,
+#   #86) stays, for PENDING assignments' holds and as an idempotent repair: it finds the ACCEPTED
+#   commitments already lengthened and changes nothing, so EXTENSION_NOT_COVERED no longer arises
+#   for an extension approved through this contract.
 #
 # TIPS (Design §6.7: "Tips go 100% to the provider as a separate ledger entry. How any gateway fee
 # on a tip is handled is shown clearly"; Plan P1.V2: "tip after rating").
