@@ -196,6 +196,11 @@
 #      overpayment) and must not be used past this point. An intent cancelled here whose attempts
 #      still await the customer (only after step 2's acknowledged warning and fresh verify) follows
 #      billing's existing late-success path (CANCELLED -pay-> PAID, P1.D0-C Q7).
+#   A TIP invoice (P1.V0-C, fulfilment.yaml THE TIP INVOICE) never has a discount (Q7), so for it
+#   `commitHeld` returns nothing and steps 5 and 6 change nothing: its TIP lines stay exactly the
+#   amount the customer chose, and the `tip-received` posting per tip share in the ALLOCATION
+#   transaction (TIP 100% TO THE PROVIDER) is unaffected. Commit and credit notes happen at
+#   attempt start; nothing of promotions runs at confirmation or allocation.
 #   Then the attempt is recorded and the gateway called, as on main. P1.Q1 acceptance criterion: an
 #   OPEN intent at the old amount plus a new hold gives, at the next attempt start, a NEW intent at
 #   the discounted amount, and the old one CANCELLED.
@@ -417,10 +422,11 @@
 #     names among VISIT, MONTHLY_FEE, OVERTIME and EXTENSION (`DiscountableItem`); credit takes from
 #     all four. Never a late-cancellation fee, damage recovery, a tip or a payment fee, so a discount
 #     never pays a penalty, a tip or a gateway cost.
-#   OPEN-QUESTION (P1.Q0-C, Q7): whether a code or credit may pay a TIP (P1.V0-C adds TIP invoice
-#     lines). The design is silent; if it may, the platform would be funding a tip that the provider
-#     is owed as customer money. Placeholder: no; a tip line is never in a discount's base, and a
-#     discount is refused on an invoice that has only tip lines (`nothing_to_discount`).
+#   OPEN-QUESTION (P1.Q0-C, Q7): whether a code or credit may pay a TIP (P1.V0-C, merged: a TIP
+#     invoice of its own, with TIP lines per provider share and an optional PAYMENT_FEE line). The
+#     design is silent; if it may, the platform would be funding a tip that the provider is owed as
+#     customer money. Placeholder: no; neither a TIP nor a PAYMENT_FEE line is ever in a discount's
+#     base, so a discount on a TIP invoice is refused (`nothing_to_discount`).
 #   OPEN-QUESTION (P1.Q0-C, Q8, carrying PR #39's open question 12): an invoice charging nothing
 #     cannot be issued or settled by a payment (main's InvoiceService refuses ZERO_TOTAL), and the
 #     agreement waits for a payment. Placeholder: the discounts of an invoice together leave at least

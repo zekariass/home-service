@@ -490,6 +490,9 @@
 #   credit-note series lock until it commits); (6) the invoice READ AGAIN: an open intent is reused
 #   only if its amount equals the balance after the credit notes, otherwise it is cancelled and a
 #   new one raised. Main's snapshot and `raiseIntent` from before step 5 must not be used after it.
+#   A TIP invoice never has a discount (promotions.yaml Q7): `commitHeld` returns nothing for it, so
+#   these steps leave its TIP lines and the `tip-received` posting per tip share at ALLOCATION
+#   (fulfilment.yaml, TIP 100% TO THE PROVIDER) unchanged; promotions acts only at attempt start.
 # - LOCK ORDER across billing and promotions (a path may skip a step but never go back): (1) the
 #   checkout advisory lock, (2) the intent locks, (3) the customer's credit account, (4) promotion
 #   counters, (5) discount rows in ID order, (6) the invoice row and the credit-note series
