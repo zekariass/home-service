@@ -8,6 +8,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -44,15 +45,20 @@ import com.homeservice.api.shared.timers.Timers;
  * the event's market, recorded there with ProcessedEvents.
  * <p>
  * Every reaction decides on the records as they are now, never on the event's payload: it reads
- * them without locks, then takes the locks in the CONCURRENCY order and decides again under them,
- * leaving whatever has moved on. So any number of deliveries of any number of events, in any order,
- * end in the same state, and a late event never ends work made after it.
+ * them without locks, then takes the locks in the CONCURRENCY order and checks under them that each
+ * assignment is still in the status it read and, for a release, that the occurrence has not begun,
+ * leaving whatever has moved on. The provider's standing and the agreement's status are not read
+ * again under the locks: a later change of either publishes another event, whose reaction decides
+ * on the records as they are then. So any number of deliveries of any number of events, in any
+ * order, end in the same state, and a late event never ends work made after it.
  * <p>
  * The order: (0) the timers of the assignments it ends, cancelled in ascending assignment ID order;
  * (1) the staffing records, in ascending occurrence ID order; (2) the assignments, in ascending ID
  * order; (3) the providers' work locks, in ascending ID order; (4) their holds and commitments;
  * (5) the occurrence rows, in ascending ID order, only for a release that the occurrence's status
- * decides; (6) the StatusHistory. No reaction waits for a lock longer than
+ * decides; (6) the assignments' StatusHistory. A hold's StatusHistory row is written with the hold
+ * in (4), before (5): it waits for nothing, because every transition of a hold is made under its
+ * provider's work lock (3), which the reaction holds. No reaction waits for a lock longer than
  * {@link #LOCK_WAIT}: a request that cancels the same timers, or holds the same record, makes the
  * reaction fail with a {@link org.springframework.dao.CannotAcquireLockException}, and the listener
  * is delivered again later (shared.events). A deadlock or a changed row fails it the same way.
@@ -208,9 +214,11 @@ class AssignmentReactions {
 					.stream()
 					.filter(row -> AssignmentStatus.valueOf(row.status()).pending())
 					.toList();
-				if (rows.isEmpty() || ended.contains(occurrenceId)) {
+				if (rows.isEmpty()) {
 					continue;
 				}
+				// One also reported ended is decided by its status now, as every other: closed, it was
+				// ended above; open again, its holds decide.
 				OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
 				if (!occurrence.status().isOpen()) {
 					continue;
@@ -307,8 +315,11 @@ class AssignmentReactions {
 		// (6) The transitions and their history.
 		for (Ending ending : locked) {
 			AssignmentRow row = ending.seen();
+			// The transition table enforces the rule as well (RELEASABLE): a release only of an occurrence
+			// that has not begun, as read under its lock in (5).
 			AssignmentLifecycle.Context context = (ending.event() == AssignmentEvent.RELEASE)
-					? new AssignmentLifecycle.Context(false, true, false, true, true)
+					? new AssignmentLifecycle.Context(false, true, false, true,
+							AssignmentService.withdrawable(Objects.requireNonNull(decided.get(row.occurrenceId())), now))
 					: AssignmentLifecycle.Context.NONE;
 			this.service.transition(row.withEnd(new End(now, ending.reason().name(), null, null, null)),
 					ending.event(), ProviderTime.SYSTEM, context, SOURCE, ending.reason().name());

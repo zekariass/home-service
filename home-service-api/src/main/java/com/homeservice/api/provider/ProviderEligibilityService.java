@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.homeservice.api.catalogue.CatalogueService;
 import com.homeservice.api.catalogue.ServiceNotFoundException;
+import com.homeservice.api.catalogue.ServiceSummaryView;
 import com.homeservice.api.catalogue.ServiceView;
 import com.homeservice.api.markets.LocalizedName;
 import com.homeservice.api.provider.persistence.ProviderEntity;
@@ -86,20 +88,70 @@ public class ProviderEligibilityService {
 			// OPEN-QUESTION (P1.B0-C, Q4): no requirement set for the tier; nobody is eligible.
 			throw new ProviderInvalidInputException("/serviceCode", "requirements_not_configured");
 		}
+		Evaluation evaluation = evaluate(provider, service.categoryCode(), set, access);
+		boolean eligible = evaluation.reasons().isEmpty();
+		if (viewer != null && access.viewVettingDetails()
+				&& set.requiredStages().stream().anyMatch(PipelineStage::isVetting)) {
+			this.records.recordAccess(viewer, "provider.vetting-details.read", ProviderLifecycle.RECORD_TYPE, providerId,
+					Map.of("section", WithheldSection.VETTING_DETAILS.name(), "serviceCode", service.code()));
+		}
+		return new ProviderEligibilityView(providerId, service.code(), service.categoryCode(),
+				service.riskTier().code(), eligible, evaluation.reasons(),
+				(eligible && !evaluation.dependsOnWithheld()) ? evaluation.eligibleUntil() : null, this.records.now(),
+				ProviderRecords.withheldFromRecords(access));
+	}
+
+	/**
+	 * Whether the provider is eligible for the service now, for backend callers that hold a
+	 * transaction (assignment's re-checks and staff views): the same rules as
+	 * {@link #check(UUID, String)}, answered fail-closed instead of refused. A provider the market
+	 * does not have, a service not active in the market ({@code unknown_service}) and a risk tier
+	 * without a requirement set ({@code requirements_not_configured}, OPEN-QUESTION Q4) are all
+	 * {@code false}.
+	 * <p>
+	 * It throws no business exception, so it joins the caller's transaction on the caller's
+	 * connection without marking it rollback-only, and needs no transaction (or connection) of its
+	 * own. Only an infrastructure failure gets through. Records no access in the AuditLog.
+	 */
+	@Transactional(readOnly = true)
+	public boolean isEligible(UUID providerId, String serviceCode) {
+		Optional<ProviderEntity> provider = this.records.findOptional(providerId);
+		if (provider.isEmpty()) {
+			return false;
+		}
+		Optional<ServiceSummaryView> service = this.catalogue.findActiveServices(null, null)
+			.stream()
+			.filter(candidate -> candidate.code().equals(serviceCode))
+			.findFirst();
+		if (service.isEmpty()) {
+			return false;
+		}
+		RequirementSetRow set = this.records.requirementSets().get(service.get().riskTierCode());
+		if (set == null) {
+			// OPEN-QUESTION (P1.B0-C, Q4): no requirement set for the tier; nobody is eligible.
+			return false;
+		}
+		return evaluate(provider.get(), service.get().categoryCode(), set, ProviderAccess.BACKEND).reasons()
+			.isEmpty();
+	}
+
+	/** What a provider record lacks for a service of {@code categoryCode} under {@code set}. */
+	private Evaluation evaluate(ProviderEntity provider, String categoryCode, RequirementSetRow set,
+			ProviderAccess access) {
+		UUID providerId = provider.id();
 		List<EligibilityReason> reasons = new ArrayList<>();
 		if (provider.getStatus() != ProviderStatus.ACTIVE) {
 			reasons.add(new EligibilityReason(EligibilityReasonCode.PROVIDER_NOT_ACTIVE, null, null));
 		}
-		if (!this.records.activeCategoryCodes(providerId).contains(service.categoryCode())) {
-			reasons.add(new EligibilityReason(EligibilityReasonCode.CATEGORY_NOT_ACTIVATED, null,
-					service.categoryCode()));
+		if (!this.records.activeCategoryCodes(providerId).contains(categoryCode)) {
+			reasons.add(new EligibilityReason(EligibilityReasonCode.CATEGORY_NOT_ACTIVATED, null, categoryCode));
 		}
 		boolean hasSkill = this.skills.findByProviderIdOrderBySkillCodeAsc(providerId)
 			.stream()
 			.map(ProviderSkillEntity::getCategoryCode)
-			.anyMatch(service.categoryCode()::equals);
+			.anyMatch(categoryCode::equals);
 		if (!hasSkill) {
-			reasons.add(new EligibilityReason(EligibilityReasonCode.SKILL_MISSING, null, service.categoryCode()));
+			reasons.add(new EligibilityReason(EligibilityReasonCode.SKILL_MISSING, null, categoryCode));
 		}
 		Map<PipelineStage, StageRecordEntity> recorded = this.records.stagesOf(providerId);
 		Map<UUID, ProviderDocumentStatus> documentStatuses = this.records.documentStatuses(recorded.values());
@@ -119,16 +171,11 @@ public class ProviderEligibilityService {
 				eligibleUntil = record.getValidUntil();
 			}
 		}
-		boolean eligible = reasons.isEmpty();
-		if (viewer != null && access.viewVettingDetails()
-				&& set.requiredStages().stream().anyMatch(PipelineStage::isVetting)) {
-			this.records.recordAccess(viewer, "provider.vetting-details.read", ProviderLifecycle.RECORD_TYPE, providerId,
-					Map.of("section", WithheldSection.VETTING_DETAILS.name(), "serviceCode", service.code()));
-		}
-		return new ProviderEligibilityView(providerId, service.code(), service.categoryCode(),
-				service.riskTier().code(), eligible, reasons,
-				(eligible && !dependsOnWithheld) ? eligibleUntil : null, this.records.now(),
-				ProviderRecords.withheldFromRecords(access));
+		return new Evaluation(reasons, eligibleUntil, dependsOnWithheld);
+	}
+
+	private record Evaluation(List<EligibilityReason> reasons, @Nullable LocalDate eligibleUntil,
+			boolean dependsOnWithheld) {
 	}
 
 	/** The market's provider configuration (Q4, Q6, Q7, Q8), seeded by migration. */

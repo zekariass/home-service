@@ -122,14 +122,30 @@ public class StaffingService {
 	}
 
 	/**
-	 * An occurrence's staffing record; an open occurrence without a stored one answers its default
-	 * record (one OPEN LEAD slot, lockVersion 0).
+	 * An occurrence's staffing record, for staff views: with every attention code, including the
+	 * ACCEPTED providers' standings for the service now (read in this read's transaction, on its one
+	 * connection); an open occurrence without a stored one answers its default record (one OPEN LEAD
+	 * slot, lockVersion 0).
 	 * @throws com.homeservice.api.scheduling.agreement.OccurrenceNotFoundException if the market has no
 	 * such occurrence
 	 * @throws StaffingNotFoundException if it never had a record and is no longer open
 	 */
 	public StaffingView get(UUID occurrenceId) {
-		return Objects.requireNonNull(this.readOnly.execute(status -> view(occurrenceId)));
+		return Objects.requireNonNull(this.readOnly.execute(status -> view(occurrenceId, true)));
+	}
+
+	/**
+	 * {@link #get(UUID)} without the ACCEPTED providers' standings: the same record, whose attention
+	 * codes leave out PROVIDER_SUSPENDED and PROVIDER_NOT_ELIGIBLE derived from where an ACCEPTED
+	 * provider stands now (those of the slot's past assignments stay). For modules that need only who
+	 * is on the team, on every request (fulfilment's visit day): it reads nothing of the provider
+	 * module's eligibility.
+	 * @throws com.homeservice.api.scheduling.agreement.OccurrenceNotFoundException if the market has no
+	 * such occurrence
+	 * @throws StaffingNotFoundException if it never had a record and is no longer open
+	 */
+	public StaffingView getWithoutStandings(UUID occurrenceId) {
+		return Objects.requireNonNull(this.readOnly.execute(status -> view(occurrenceId, false)));
 	}
 
 	/**
@@ -259,7 +275,7 @@ public class StaffingService {
 		this.events.publishEvent(new OccurrenceTeamChanged(UuidV7.next(), marketId, occurrenceId, lead));
 	}
 
-	private StaffingView view(UUID occurrenceId) {
+	private StaffingView view(UUID occurrenceId, boolean withStandings) {
 		OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
 		Optional<RecordRow> record = this.staffing.find(occurrenceId);
 		if (record.isEmpty() && !occurrence.status().isOpen()) {
@@ -279,7 +295,7 @@ public class StaffingService {
 		Optional<ServiceLocationView> location = this.agreements.serviceLocation(occurrence.agreementId());
 		List<StaffingView.Slot> slotViews = new ArrayList<>();
 		Map<UUID, Standing> standings = new HashMap<>();
-		if (NOT_BEGUN.contains(occurrence.status())) {
+		if (withStandings && NOT_BEGUN.contains(occurrence.status())) {
 			rows.stream()
 				.filter(row -> row.status().equals(AssignmentStatus.ACCEPTED.name()))
 				.forEach(row -> standings.put(row.providerId(), standing(named.get(row.providerId()), agreed)));
@@ -359,6 +375,9 @@ public class StaffingService {
 			if (status == StaffingSlotStatus.FILLED && current != null) {
 				switch (standings.getOrDefault(current.providerId(), Standing.ASSIGNABLE)) {
 					case SUSPENDED -> attention.add(StaffingAttention.PROVIDER_SUSPENDED);
+					// An OFFBOARDED provider still on a job that has not begun (until the reaction releases
+					// them, or kept because its start has passed) is not eligible: the same code as any other
+					// ACCEPTED provider who may not do the job. PROVIDER_WITHDREW is the open slot's after.
 					case NOT_ELIGIBLE, OFFBOARDED -> attention.add(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
 					case ASSIGNABLE -> {
 					}

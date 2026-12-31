@@ -3,6 +3,7 @@ package com.homeservice.api.assignment;
 import static com.homeservice.api.assignment.AssignmentTestData.ETHIOPIA;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,6 +31,8 @@ import com.homeservice.api.provider.ProviderStatus;
 import com.homeservice.api.provider.ProviderStatusChanged;
 import com.homeservice.api.scheduling.agreement.AgreementEvent;
 import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.AgreementStatus;
+import com.homeservice.api.scheduling.agreement.AgreementStatusChanged;
 import com.homeservice.api.scheduling.agreement.LockReason;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatusChanged;
@@ -53,6 +56,8 @@ class AssignmentReactionsIntegrationTest {
 
 	/** Monday 2 May 2033, 09:00 in Addis Ababa: outside the illustrative quiet hours. */
 	static final Instant NOW = Instant.parse("2033-05-02T06:00:00Z");
+
+	static final LocalDate NOW_DAY = LocalDate.of(2033, 5, 2);
 
 	static final LocalDate VISIT_DAY = LocalDate.of(2033, 5, 3);
 
@@ -138,6 +143,82 @@ class AssignmentReactionsIntegrationTest {
 		assertThat(commitmentActive(accepted.id())).isTrue();
 		assertThat(slot(acceptedOn).status()).isEqualTo(StaffingSlotStatus.FILLED);
 		assertThat(slot(acceptedOn).attention()).containsExactly(StaffingAttention.PROVIDER_SUSPENDED);
+		// The read for modules that need only the team (fulfilment) reads no standing.
+		assertThat(MarketScope.call(ETHIOPIA, () -> this.staffing.getWithoutStandings(acceptedOn)).slots().getFirst()
+			.attention()).isEmpty();
+	}
+
+	@Test
+	void aLapsedCheckReportedByTheProviderModuleCancelsThePendingWork() {
+		UUID offeredOn = occurrence(VISIT_DAY);
+		UUID acceptedOn = occurrence(VISIT_DAY.plusDays(1));
+		AssignmentView offered = create(offeredOn, AssignmentMode.OFFER);
+		AssignmentView accepted = create(acceptedOn, AssignmentMode.RECORD_ACCEPTANCE);
+		// The provider's checks lapsed yesterday; the provider module reports it with its event.
+		this.jdbc.sql("UPDATE provider_stage_records SET valid_until = :day WHERE provider_id = :id")
+			.param("day", Date.valueOf(NOW_DAY.minusDays(1)))
+			.param("id", this.provider)
+			.update();
+
+		publish(new ProviderEligibilityChanged(UuidV7.next(), ETHIOPIA, this.provider));
+		awaitListeners();
+
+		AssignmentView cancelled = get(offered.id());
+		assertThat(cancelled.status()).isEqualTo(AssignmentStatus.CANCELLED);
+		assertThat(cancelled.ended().reason()).isEqualTo(AssignmentEndReason.PROVIDER_NOT_ELIGIBLE);
+		assertThat(holdStatus(offered.id())).isEqualTo("RELEASED");
+		assertThat(slot(offeredOn).attention()).containsExactly(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
+		assertThat(get(accepted.id()).status()).isEqualTo(AssignmentStatus.ACCEPTED);
+		assertThat(slot(acceptedOn).attention()).containsExactly(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
+	}
+
+	@Test
+	void pendingWorkOfAnAgreementWhoseServiceIsUnknownIsCancelledAsNotEligible() {
+		UUID offeredOn = occurrence(VISIT_DAY);
+		AssignmentView offered = create(offeredOn, AssignmentMode.OFFER);
+		// As an agreement made before the job-details snapshot existed: the service is unknown, so the
+		// provider's eligibility for it cannot be established (fail-closed). Scheduling's trigger keeps
+		// the snapshot unchanged, so the test sets triggers aside for this one transaction.
+		UUID agreement = agreementOf(offeredOn);
+		this.transactions.executeWithoutResult(status -> {
+			this.jdbc.sql("SET LOCAL session_replication_role = replica").update();
+			this.jdbc.sql("""
+					UPDATE agreements SET service_code = NULL, variant_code = NULL, risk_tier_code = NULL,
+					    recipient_first_name = NULL, customer_notes = NULL, job_details_taken_at = NULL
+					WHERE id = :id""").param("id", agreement).update();
+		});
+
+		MarketScope.run(ETHIOPIA, () -> this.reactions.providerChanged(this.provider));
+
+		AssignmentView cancelled = get(offered.id());
+		assertThat(cancelled.status()).isEqualTo(AssignmentStatus.CANCELLED);
+		assertThat(cancelled.ended().reason()).isEqualTo(AssignmentEndReason.PROVIDER_NOT_ELIGIBLE);
+	}
+
+	@Test
+	void anOffboardedProviderStillOnAJobIsShownNotEligible() {
+		UUID acceptedOn = occurrence(VISIT_DAY);
+		AssignmentView accepted = create(acceptedOn, AssignmentMode.RECORD_ACCEPTANCE);
+		// Offboarded, before the reaction releases them (no event yet).
+		this.jdbc.sql("UPDATE providers SET status = 'OFFBOARDED' WHERE id = :id").param("id", this.provider).update();
+
+		assertThat(get(accepted.id()).status()).isEqualTo(AssignmentStatus.ACCEPTED);
+		assertThat(slot(acceptedOn).status()).isEqualTo(StaffingSlotStatus.FILLED);
+		assertThat(slot(acceptedOn).attention()).containsExactly(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
+	}
+
+	@Test
+	void workOfAnEndedOccurrenceIsLeftForTheOccurrencesOwnReaction() {
+		UUID offeredOn = occurrence(VISIT_DAY);
+		AssignmentView offered = create(offeredOn, AssignmentMode.OFFER);
+		this.data.occurrenceStatus(offeredOn, OccurrenceStatus.CANCELLED);
+		this.jdbc.sql("UPDATE providers SET status = 'SUSPENDED' WHERE id = :id").param("id", this.provider).update();
+
+		MarketScope.run(ETHIOPIA, () -> this.reactions.providerChanged(this.provider));
+		assertThat(get(offered.id()).status()).isEqualTo(AssignmentStatus.AWAITING_RESPONSE);
+
+		MarketScope.run(ETHIOPIA, () -> this.reactions.occurrencesChanged(List.of(offeredOn), List.of()));
+		assertThat(get(offered.id()).ended().reason()).isEqualTo(AssignmentEndReason.OCCURRENCE_ENDED);
 	}
 
 	@Test
@@ -252,6 +333,22 @@ class AssignmentReactionsIntegrationTest {
 	}
 
 	@Test
+	void aRescheduledOccurrenceEndsItsWork() {
+		UUID occurrence = occurrence(VISIT_DAY);
+		AssignmentView accepted = create(occurrence, AssignmentMode.RECORD_ACCEPTANCE);
+		this.data.occurrenceStatus(occurrence, OccurrenceStatus.RESCHEDULED);
+
+		publish(new OccurrenceStatusChanged(UuidV7.next(), ETHIOPIA, agreementOf(occurrence), occurrence,
+				OccurrenceStatus.SCHEDULED, OccurrenceStatus.RESCHEDULED, null));
+		awaitListeners();
+
+		AssignmentView released = get(accepted.id());
+		assertThat(released.status()).isEqualTo(AssignmentStatus.RELEASED);
+		assertThat(released.ended().reason()).isEqualTo(AssignmentEndReason.OCCURRENCE_ENDED);
+		assertThat(commitmentActive(accepted.id())).isFalse();
+	}
+
+	@Test
 	void aStaleEventAboutAnOccurrenceThatIsOpenChangesNothing() {
 		UUID occurrence = occurrence(VISIT_DAY);
 		AssignmentView accepted = create(occurrence, AssignmentMode.RECORD_ACCEPTANCE);
@@ -294,6 +391,21 @@ class AssignmentReactionsIntegrationTest {
 	}
 
 	@Test
+	void anOccurrenceReportedBothEndedAndRetimedIsDecidedByItsStatusNow() {
+		UUID occurrence = occurrence(VISIT_DAY);
+		AssignmentView offered = create(occurrence, AssignmentMode.OFFER);
+		this.jdbc.sql("""
+				UPDATE occurrences SET starts_at = starts_at + interval '2 hours', ends_at = ends_at + interval '2 hours'
+				WHERE id = :id""").param("id", occurrence).update();
+
+		// Open now, with the offer held for the old times: the retiming decides.
+		publish(generated(occurrence, List.of(occurrence), List.of(occurrence)));
+		awaitListeners();
+
+		assertThat(get(offered.id()).ended().reason()).isEqualTo(AssignmentEndReason.OCCURRENCE_RETIMED);
+	}
+
+	@Test
 	void aCancelledOccurrenceInAGenerationRunEndsItsWork() {
 		UUID occurrence = occurrence(VISIT_DAY);
 		AssignmentView offered = create(occurrence, AssignmentMode.OFFER);
@@ -324,6 +436,22 @@ class AssignmentReactionsIntegrationTest {
 		assertThat(MarketScope.call(ETHIOPIA, () -> this.agreements.occurrence(occurrence)).status().isOpen()).isTrue();
 		assertThat(cancelled.ended().reason()).isEqualTo(AssignmentEndReason.AGREEMENT_ENDED);
 		assertThat(holdStatus(offered.id())).isEqualTo("RELEASED");
+	}
+
+	@Test
+	void aCompletedAgreementCancelsItsPendingWork() {
+		UUID occurrence = occurrence(VISIT_DAY);
+		AssignmentView offered = create(occurrence, AssignmentMode.OFFER);
+		UUID agreement = agreementOf(occurrence);
+		this.jdbc.sql("UPDATE agreements SET status = 'COMPLETED' WHERE id = :id").param("id", agreement).update();
+
+		publish(new AgreementStatusChanged(UuidV7.next(), ETHIOPIA, agreement, AgreementStatus.ACTIVE,
+				AgreementStatus.COMPLETED, AgreementEvent.COMPLETE));
+		awaitListeners();
+
+		AssignmentView cancelled = get(offered.id());
+		assertThat(cancelled.status()).isEqualTo(AssignmentStatus.CANCELLED);
+		assertThat(cancelled.ended().reason()).isEqualTo(AssignmentEndReason.AGREEMENT_ENDED);
 	}
 
 	@Test

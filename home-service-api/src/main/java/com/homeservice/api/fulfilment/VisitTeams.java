@@ -65,7 +65,7 @@ class VisitTeams {
 	Team team(UUID occurrenceId) {
 		StaffingView view;
 		try {
-			view = this.staffing.get(occurrenceId);
+			view = this.staffing.getWithoutStandings(occurrenceId);
 		}
 		catch (OccurrenceNotFoundException | StaffingNotFoundException ex) {
 			return new Team(List.of());
