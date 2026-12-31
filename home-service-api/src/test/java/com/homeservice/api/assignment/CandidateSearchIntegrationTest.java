@@ -117,6 +117,20 @@ class CandidateSearchIntegrationTest {
 	}
 
 	@Test
+	void aSlotAssessmentIsRefusedInsideATransaction() {
+		// The assessment takes a search turn and runs in its own transaction, before the assignment
+		// step's: inside a caller's transaction it would hold that transaction's connection while it
+		// waits for a turn and searches (review S1).
+		CandidateQuery.OccurrenceTarget target = new CandidateQuery.OccurrenceTarget(UuidV7.next(), null);
+		TransactionTemplate outer = new TransactionTemplate(this.transactionManager);
+
+		assertThatThrownBy(() -> MarketScope.run(ETHIOPIA, () -> outer.executeWithoutResult(
+				status -> this.search.assessForSlot(target, UuidV7.next(), UuidV7.next(), null))))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessage("A slot assessment runs before the assignment step's transaction");
+	}
+
+	@Test
 	void candidatesAreRankedWithTheirFlagsAndTheOthersListedWithTheirBlockers() {
 		UUID near = this.data.provider(cleaner("Near", BOLE_PIN), NOW);
 		UUID outside = this.data.provider(cleaner("Outside", offset(BOLE_PIN, 0, 6000)).coverage(KIRKOS), NOW);
