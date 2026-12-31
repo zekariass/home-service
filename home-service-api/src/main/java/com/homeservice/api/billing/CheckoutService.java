@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 import jakarta.persistence.EntityManager;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -39,6 +40,7 @@ import com.homeservice.api.billing.payment.persistence.PaymentIntentEntity;
 import com.homeservice.api.billing.payment.persistence.PaymentIntentInvoiceEntity;
 import com.homeservice.api.billing.payment.persistence.PaymentIntentInvoiceRepository;
 import com.homeservice.api.billing.payment.persistence.PaymentIntentRepository;
+import com.homeservice.api.billing.persistence.InvoiceEntity;
 import com.homeservice.api.markets.InvalidPhoneNumberException;
 import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.markets.MarketView;
@@ -70,6 +72,15 @@ import com.homeservice.api.shared.statemachine.Actor;
  * <p>
  * <b>Market scope.</b> Every method works in the caller's {@link MarketScope}. The starts call the
  * gateway, so they run outside any transaction and use their own short ones.
+ * <p>
+ * <b>Discounts</b> (contract promotions.yaml, "ATTEMPT START ORDER"; Plan P1.Q1). What the checkout
+ * asks for, {@code amountToPay}, is the invoice's balance less its held discounts
+ * ({@link CheckoutDiscountSource}, a plain read); methods, the attempt budget and the expected
+ * amount are judged against it. A start commits the held discounts as credit notes after every
+ * check that can refuse it (and after a {@code VerifyFirst} round, which commits nothing of them),
+ * reads the invoice again, and then reuses an open intent only if it pays exactly what the invoice
+ * owes after the credit notes; otherwise it cancels that intent and raises a new one. Without held
+ * discounts a start is exactly as before.
  */
 @Service
 public class CheckoutService {
@@ -119,11 +130,15 @@ public class CheckoutService {
 
 	private final TransactionTemplate readOnly;
 
+	/** Resolved when used: the promotions module's source depends on billing's published services. */
+	private final ObjectProvider<CheckoutDiscountSource> discountSources;
+
 	CheckoutService(PaymentService payments, InvoiceService invoices, PaymentIntentRepository intents,
 			PaymentIntentInvoiceRepository intentInvoices, PaymentAttemptRepository attempts,
 			PaymentIdempotencyKeyRepository keys, PaymentGatewayRouter router, PaymentProperties properties,
 			PaymentSecrets secrets, PaymentRateLimiter limiter, PhoneNumberService phoneNumbers, MarketService markets,
-			JdbcClient jdbc, EntityManager entityManager, PlatformTransactionManager transactionManager) {
+			JdbcClient jdbc, EntityManager entityManager, PlatformTransactionManager transactionManager,
+			ObjectProvider<CheckoutDiscountSource> discountSources) {
 		this.payments = payments;
 		this.invoices = invoices;
 		this.intents = intents;
@@ -141,6 +156,7 @@ public class CheckoutService {
 		this.transactions = new TransactionTemplate(transactionManager);
 		this.readOnly = new TransactionTemplate(transactionManager);
 		this.readOnly.setReadOnly(true);
+		this.discountSources = discountSources;
 	}
 
 	// --- Payment methods ---
@@ -260,6 +276,21 @@ public class CheckoutService {
 		return progress;
 	}
 
+	/**
+	 * Whether a discount may be held on or removed from the invoice now (contract promotions.yaml,
+	 * "WHERE A DISCOUNT APPEARS"): no attempt of it is still not final, no combined payment holds it,
+	 * and no confirmed payment is being allocated to it. A plain read, with no lock shared with an
+	 * attempt start: a best-effort check, as the contract describes. Works in the caller's market.
+	 * @throws InvoiceNotFoundException if the market has no such invoice
+	 */
+	public boolean acceptsDiscountChanges(UUID invoiceId) {
+		return inReadOnlyTransaction(() -> {
+			MarketScope.require();
+			Snapshot snapshot = snapshot(this.invoices.get(invoiceId));
+			return !snapshot.combinedOpen() && !snapshot.paymentBeingAllocated() && snapshot.notFinal().isEmpty();
+		});
+	}
+
 	private InvoiceView payersInvoice(UUID invoiceId, UUID customerId) {
 		MarketScope.require();
 		InvoiceView invoice = this.invoices.get(invoiceId);
@@ -286,10 +317,11 @@ public class CheckoutService {
 	CheckoutView checkoutOf(InvoiceView invoice, Viewer viewer) {
 		Snapshot snapshot = snapshot(invoice);
 		Map<UUID, PaymentIntentEntity> byId = snapshot.intentsById();
-		Situation situation = situation(snapshot, viewer);
+		Money amountToPay = amountToPay(invoice, heldDiscounts(invoice));
+		Situation situation = situation(snapshot, viewer, amountToPay);
 		PaymentIntentEntity current = snapshot.current();
 		return new CheckoutView(this.payments.marketCode(), invoice, situation.state(), situation.notPayableReason(),
-				situation.payNow() ? invoice.balance() : null,
+				situation.payNow() ? amountToPay : null,
 				(current != null) ? new CheckoutView.Intent(current.id(), current.getStatus(), current.getAmount(),
 						current.getExpiresAt(), current.getPaidAt()) : null,
 				snapshot.shown().stream().map(attempt -> attemptView(attempt, byId.get(attempt.getIntentId()), viewer)).toList(),
@@ -308,7 +340,8 @@ public class CheckoutService {
 				.orElseThrow(() -> new PaymentAttemptNotFoundException(attemptId));
 			PaymentIntentEntity intent = this.intents.findById(attempt.getIntentId()).orElseThrow();
 			UUID invoiceId = singleInvoiceOf(intent.id()).orElseThrow(() -> new PaymentAttemptNotFoundException(attemptId));
-			Situation situation = situation(snapshot(this.invoices.get(invoiceId)), viewer);
+			InvoiceView invoice = this.invoices.get(invoiceId);
+			Situation situation = situation(snapshot(invoice), viewer, amountToPay(invoice, heldDiscounts(invoice)));
 			return new AttemptProgressView(attemptView(attempt, intent, viewer), situation.state(),
 					attempt.getStatus().isFinal() ? null : this.properties.checkout().pollAfter());
 		});
@@ -420,11 +453,17 @@ public class CheckoutService {
 			throw new PaymentCheckoutConflictException(PaymentCheckoutConflictException.Kind.PAYMENT_IN_PROGRESS,
 					"invoice " + invoiceId + " has an attempt being processed");
 		}
-		if (!request.expectedAmount().equals(invoice.balance())) {
+		// ATTEMPT START ORDER, step 3: the held discounts valid now, a plain read that writes nothing.
+		// It is read before the attempt budget, so that budget is judged against the intent step 6
+		// will use (a new one when discounts are committed), and the checks answer in billing.yaml's
+		// order. Nothing of the discounts is written before the VerifyFirst round below.
+		CheckoutDiscountSource.HeldDiscounts held = heldDiscounts(invoice);
+		Money amountToPay = amountToPay(invoice, held);
+		if (!request.expectedAmount().equals(amountToPay)) {
 			throw new PaymentCheckoutConflictException(PaymentCheckoutConflictException.Kind.AMOUNT_CHANGED,
 					"invoice " + invoiceId + " no longer owes the expected amount");
 		}
-		if (exhausted(snapshot, viewer)) {
+		if (exhausted(snapshot, viewer, amountToPay)) {
 			throw new PaymentCheckoutConflictException(PaymentCheckoutConflictException.Kind.ATTEMPTS_EXHAUSTED,
 					"invoice " + invoiceId + " has no attempts left for this caller");
 		}
@@ -449,14 +488,26 @@ public class CheckoutService {
 		}
 		String marketCode = this.payments.marketCode();
 		String marketCurrency = marketCurrency(marketCode);
+		// Step 4: the method and gateway for the amount after the held discounts.
 		PaymentProperties.Method settings = this.properties.method(marketCode, request.method())
-			.filter(method -> takes(method, marketCurrency, invoice.balance()))
+			.filter(method -> takes(method, marketCurrency, amountToPay))
 			.orElseThrow(() -> new PaymentInvalidInputException("/method", PaymentInvalidInputException.METHOD_NOT_AVAILABLE));
 		PaymentGateway gateway = this.router.route(marketCode, request.method())
 			.orElseThrow(() -> new PaymentInvalidInputException("/method", PaymentInvalidInputException.METHOD_NOT_AVAILABLE));
 		Prompt prompt = prompt(settings, request, caller, now);
-		PaymentIntentEntity intent = (snapshot.usable() != null) ? lockedFreshIntent(snapshot.usable().id())
-				: raiseIntent(snapshot, invoice, caller);
+		PaymentIntentEntity intent;
+		if (held.isEmpty()) {
+			intent = (snapshot.usable() != null) ? lockedFreshIntent(snapshot.usable().id())
+					: raiseIntent(snapshot, invoice, caller);
+		}
+		else {
+			// Step 5: the held discounts become credit notes. Step 6: the invoice is read again, and
+			// the snapshot and InvoiceView read before step 5 are not used past this point.
+			commitDiscounts(invoice, held, caller);
+			InvoiceView credited = this.invoices.get(invoiceId);
+			PaymentIntentEntity open = openIntentPaying(credited);
+			intent = (open != null) ? open : raiseIntent(snapshot, credited, caller);
+		}
 		this.payments.requireOpen(intent);
 		PaymentAttemptEntity attempt = this.payments.recordNewAttempt(intent, request.method(), gateway, settings,
 				UuidV7.next().toString(), caller.linkId(), (prompt != null) ? prompt.masked() : null,
@@ -605,6 +656,69 @@ public class CheckoutService {
 		return masked.toString();
 	}
 
+	/** The checkout's discount source, or none. */
+	private CheckoutDiscountSource discountSource() {
+		return this.discountSources.getIfAvailable(() -> CheckoutDiscountSource.NONE);
+	}
+
+	/** The invoice's held discounts valid now (none for an invoice that owes nothing). */
+	private CheckoutDiscountSource.HeldDiscounts heldDiscounts(InvoiceView invoice) {
+		if (!owes(invoice)) {
+			return CheckoutDiscountSource.HeldDiscounts.none(invoice.currency());
+		}
+		return discountSource().heldDiscounts(invoice);
+	}
+
+	/** What the checkout asks for: the balance less the held discounts. */
+	private static Money amountToPay(InvoiceView invoice, CheckoutDiscountSource.HeldDiscounts held) {
+		return invoice.balance().minus(held.total());
+	}
+
+	/**
+	 * ATTEMPT START ORDER, step 5: commits the held discounts the checkout counted, each issuing its
+	 * credit note against the invoice. The invoice row is locked and read afresh before the first
+	 * credit note (LOCK ORDER step 6, after the discount source's steps 3 to 5); if it no longer owes
+	 * what step 3 saw, or the source finds the holds changed, the start is refused with
+	 * {@code payment-amount-changed} and the whole transaction rolls back.
+	 */
+	private void commitDiscounts(InvoiceView invoice, CheckoutDiscountSource.HeldDiscounts held, Caller caller) {
+		boolean[] fresh = { false };
+		CheckoutDiscountSource.CreditNoteIssuer issuer = (reason, amount) -> {
+			if (!fresh[0]) {
+				InvoiceEntity locked = this.invoices.locked(invoice.id());
+				this.entityManager.refresh(locked);
+				fresh[0] = true;
+				if (!locked.balance().equals(invoice.balance()) || locked.getStatus() != invoice.status()) {
+					throw new CheckoutDiscountSource.HeldDiscountsChangedException(
+							"invoice " + invoice.id() + " changed since its discounts were counted");
+				}
+			}
+			return this.invoices.issueCreditNote(invoice.id(), reason, amount, CHECKOUT, caller.source());
+		};
+		try {
+			discountSource().commitHeld(invoice, held, issuer);
+		}
+		catch (CheckoutDiscountSource.HeldDiscountsChangedException changed) {
+			throw new PaymentCheckoutConflictException(PaymentCheckoutConflictException.Kind.AMOUNT_CHANGED,
+					"the discounts of invoice " + invoice.id() + " changed: " + changed.getMessage());
+		}
+	}
+
+	/**
+	 * ATTEMPT START ORDER, step 6: the invoice's open single-invoice intent, locked and read afresh,
+	 * if it is unexpired and pays exactly what the invoice owes now; otherwise null.
+	 */
+	private @Nullable PaymentIntentEntity openIntentPaying(InvoiceView invoice) {
+		Optional<UUID> open = this.intentInvoices.findOpenIntentIdByInvoiceId(invoice.id());
+		if (open.isEmpty()) {
+			return null;
+		}
+		PaymentIntentEntity intent = lockedFreshIntent(open.get());
+		boolean pays = intent.getStatus() == PaymentIntentStatus.OPEN && this.payments.now().isBefore(intent.getExpiresAt())
+				&& this.intentInvoices.countByIntentId(intent.id()) == 1 && intent.getAmount().equals(invoice.balance());
+		return pays ? intent : null;
+	}
+
 	/**
 	 * A new single-invoice intent for what the invoice owes now. An open intent that no longer matches
 	 * it (the invoice was credited or partly paid since) is cancelled first; one past its expiry is
@@ -743,10 +857,10 @@ public class CheckoutService {
 	}
 
 	/** The checkout's state for the viewer (file header, "CHECKOUT STATE", rules in order). */
-	private Situation situation(Snapshot snapshot, Viewer viewer) {
+	private Situation situation(Snapshot snapshot, Viewer viewer, Money amountToPay) {
 		InvoiceView invoice = snapshot.invoice();
 		List<PaymentMethodView> methods = owes(invoice)
-				? methodsOf(this.payments.marketCode(), marketCurrency(this.payments.marketCode()), invoice.balance())
+				? methodsOf(this.payments.marketCode(), marketCurrency(this.payments.marketCode()), amountToPay)
 				: List.of();
 		if (invoice.status() == InvoiceStatus.PAID || snapshot.paymentBeingAllocated()) {
 			return new Situation(CheckoutState.PAID, null, false, methods);
@@ -763,7 +877,7 @@ public class CheckoutService {
 		if (!owes(invoice)) {
 			return new Situation(CheckoutState.NOT_PAYABLE, NotPayableReason.NOTHING_OWED, false, methods);
 		}
-		if (exhausted(snapshot, viewer)) {
+		if (exhausted(snapshot, viewer, amountToPay)) {
 			return new Situation(CheckoutState.NOT_PAYABLE, NotPayableReason.ATTEMPTS_EXHAUSTED, false, methods);
 		}
 		if (methods.isEmpty()) {
@@ -773,11 +887,14 @@ public class CheckoutService {
 	}
 
 	/**
-	 * Whether the caller has no attempt left: the usable intent has had all its attempts, or, for a
-	 * payment link, the link has used its own caps (file header, "ATTEMPT BUDGETS").
+	 * Whether the caller has no attempt left: the intent a start would use for {@code amountToPay}
+	 * has had all its attempts, or, for a payment link, the link has used its own caps (file header,
+	 * "ATTEMPT BUDGETS"). Without held discounts that intent is the snapshot's usable one; with them
+	 * it is an open intent at the discounted amount, usually none, since the start then raises a new
+	 * intent (promotions.yaml, ATTEMPT START ORDER step 6).
 	 */
-	private boolean exhausted(Snapshot snapshot, Viewer viewer) {
-		PaymentIntentEntity usable = snapshot.usable();
+	private boolean exhausted(Snapshot snapshot, Viewer viewer, Money amountToPay) {
+		PaymentIntentEntity usable = usableFor(snapshot, amountToPay);
 		if (usable != null && this.attempts.countByIntentId(usable.id()) >= this.properties.maxAttemptsPerIntent()) {
 			return true;
 		}
@@ -788,6 +905,14 @@ public class CheckoutService {
 				|| usable != null && this.attempts.countByIntentIdAndPaymentLinkIdIsNotNull(usable.id()) >= this.properties
 					.links()
 					.attemptsPerIntent();
+	}
+
+	/** The snapshot's current intent if it is open, unexpired and for exactly {@code amount}. */
+	private @Nullable PaymentIntentEntity usableFor(Snapshot snapshot, Money amount) {
+		PaymentIntentEntity current = snapshot.current();
+		return (current != null && current.getStatus() == PaymentIntentStatus.OPEN
+				&& this.payments.now().isBefore(current.getExpiresAt()) && current.getAmount().equals(amount)) ? current
+						: null;
 	}
 
 	private static boolean owes(InvoiceView invoice) {

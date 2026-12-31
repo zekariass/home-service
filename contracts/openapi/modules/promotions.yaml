@@ -1,8 +1,10 @@
 # Contract of the promotions module: promotion codes, the referral programme and service credits
 # (Design §6.1 steps 2 and 21, §6.8, §9.1, §9.2, §10.6, §10.7, §10.8, §10.9, §10.11, §15.2, §15.5,
-# §15.8; Plan P1.Q0-C). Owned by the promotions module. Not implemented yet: every operation is
-# `x-implementation: planned` until P1.Q1 (the backend) implements it and removes the marker. P1.Q2
-# (Admin, website and customer app) builds against the mock server meanwhile. Money: this pull
+# §15.8; Plan P1.Q0-C). Owned by the promotions module. P1.Q1a implemented promotion codes: the
+# checkout's discount panel, applying and removing a code, and the staff promotion operations. The
+# referral and service-credit operations stay `x-implementation: planned` until P1.Q1b implements
+# them and removes the marker. P1.Q2 (Admin, website and customer app) builds against the mock
+# server meanwhile. Money: this pull
 # request carries the `critical` label.
 #
 # Decision D13 (Plan §3: "promotion, referral and credit terms: credit amounts, who qualifies,
@@ -512,7 +514,6 @@ paths:
       - $ref: './billing.yaml#/components/parameters/InvoiceId'
     get:
       operationId: listMyInvoiceDiscounts
-      x-implementation: planned
       tags: [promotions]
       summary: The discount panel of an invoice at checkout
       description: >-
@@ -554,7 +555,6 @@ paths:
       - $ref: './billing.yaml#/components/parameters/InvoiceId'
     post:
       operationId: applyMyPromotionCode
-      x-implementation: planned
       tags: [promotions]
       summary: Apply a promotion code at checkout
       description: >-
@@ -711,7 +711,6 @@ paths:
       - $ref: '#/components/parameters/DiscountId'
     delete:
       operationId: removeMyInvoiceDiscount
-      x-implementation: planned
       tags: [promotions]
       summary: Remove a held code or credit from the checkout
       description: >-
@@ -981,7 +980,6 @@ paths:
   /api/v1/admin/promotions:
     get:
       operationId: listAdminPromotions
-      x-implementation: planned
       tags: [promotions]
       summary: List the market's promotions
       description: >-
@@ -1025,7 +1023,6 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
     post:
       operationId: createAdminPromotion
-      x-implementation: planned
       tags: [promotions]
       summary: Create a promotion as a draft
       description: >-
@@ -1122,7 +1119,6 @@ paths:
       - $ref: '#/components/parameters/PromotionId'
     get:
       operationId: getAdminPromotion
-      x-implementation: planned
       tags: [promotions]
       summary: Read a promotion with its usage
       description: >-
@@ -1157,7 +1153,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     put:
       operationId: updateAdminPromotion
-      x-implementation: planned
       tags: [promotions]
       summary: Edit a draft promotion
       description: >-
@@ -1225,7 +1220,6 @@ paths:
       - $ref: '#/components/parameters/PromotionId'
     post:
       operationId: submitAdminPromotion
-      x-implementation: planned
       tags: [promotions]
       summary: Send a draft promotion for approval
       description: >-
@@ -1277,7 +1271,6 @@ paths:
       - $ref: '#/components/parameters/PromotionId'
     post:
       operationId: withdrawAdminPromotion
-      x-implementation: planned
       tags: [promotions]
       summary: Withdraw a promotion awaiting approval
       description: >-
@@ -1325,7 +1318,6 @@ paths:
       - $ref: '#/components/parameters/PromotionId'
     post:
       operationId: decideAdminPromotion
-      x-implementation: planned
       tags: [promotions]
       summary: Approve or reject a promotion (checker)
       description: >-
@@ -1389,7 +1381,6 @@ paths:
       - $ref: '#/components/parameters/PromotionId'
     post:
       operationId: pauseAdminPromotion
-      x-implementation: planned
       tags: [promotions]
       summary: Pause an active promotion
       description: >-
@@ -1441,7 +1432,6 @@ paths:
       - $ref: '#/components/parameters/PromotionId'
     post:
       operationId: resumeAdminPromotion
-      x-implementation: planned
       tags: [promotions]
       summary: Resume a paused promotion
       description: >-
@@ -1491,7 +1481,6 @@ paths:
       - $ref: '#/components/parameters/PromotionId'
     post:
       operationId: endAdminPromotion
-      x-implementation: planned
       tags: [promotions]
       summary: End a promotion for good
       description: >-
@@ -1541,7 +1530,6 @@ paths:
       - $ref: '#/components/parameters/PromotionId'
     get:
       operationId: listAdminPromotionRedemptions
-      x-implementation: planned
       tags: [promotions]
       summary: List the uses of a promotion code
       description: >-
@@ -1581,7 +1569,6 @@ paths:
       - $ref: './billing.yaml#/components/parameters/InvoiceId'
     get:
       operationId: listAdminInvoiceDiscounts
-      x-implementation: planned
       tags: [promotions]
       summary: List an invoice's discounts (staff)
       description: >-

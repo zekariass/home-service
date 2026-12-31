@@ -15,7 +15,7 @@
 openapi: 3.1.1
 info:
   title: home-service API
-  version: 0.1.0
+  version: 0.2.0
   summary: REST API of the home-service platform, versioned under /api/v1.
   description: |
     Errors are RFC 9457 problem details (`application/problem+json`) and carry the request's

@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -473,6 +474,17 @@ public class InvoiceService {
 					.stream()
 					.map(BillingViews::allocation)
 					.toList());
+	}
+
+	/**
+	 * The agreements of the payer's invoices in the current market that a payment has paid or partly
+	 * paid (only the gateway and the system allocate payments). For the promotions module's "first
+	 * booking" rule (promotions.yaml Q4), which also leaves out business accounts' agreements.
+	 */
+	@Transactional(readOnly = true)
+	public Set<UUID> agreementIdsPaidBy(UUID payerCustomerId) {
+		MarketScope.require();
+		return Set.copyOf(this.invoices.findAgreementIdsWithPaymentsByPayer(payerCustomerId));
 	}
 
 	/** An agreement's invoices with their lines, oldest first. */

@@ -11116,8 +11116,11 @@ export interface components {
              */
             priceSnapshotId?: string;
         };
-        /** @enum {string} */
-        CreditNoteReason: "PARTIAL_REFUND" | "GOODWILL" | "PLACEMENT_GAP" | "CORRECTION";
+        /**
+         * @description Why a credit note was issued. PROMOTION_CODE: a promotion code's discount, issued when a payment attempt starts (promotions.yaml, ATTEMPT START ORDER); platform-funded, it never lowers provider pay.
+         * @enum {string}
+         */
+        CreditNoteReason: "PARTIAL_REFUND" | "GOODWILL" | "PLACEMENT_GAP" | "CORRECTION" | "PROMOTION_CODE";
         CreditNote: {
             /** Format: uuid */
             id: string;
@@ -14630,7 +14633,7 @@ export interface components {
             /** Format: date-time */
             confirmedAt?: string;
         };
-        /** @description The checkout of one invoice. `amountToPay` (present when PAYABLE, and when IN_PROGRESS while the invoice owes) is the open intent's fixed amount, or what the invoice owes when it has none; the customer sends it back as `expectedAmount` (Q5: no surcharge). `methods` are the market's methods usable for that amount, in display order (empty when PAID or NOT_PAYABLE, and when IN_PROGRESS while the invoice owes nothing). `intent` is absent before the first attempt. `attempts` are the current intent's attempts and every attempt still not final on an earlier single-invoice intent of the invoice (expired or cancelled; it can still succeed), newest first; never the attempts of a multi-invoice intent. `earlierPaymentUnderReview` is true when an earlier payment's allocation was refused and the invoice still owes (Q12, decided: paying again is allowed): say "an earlier payment is being reviewed by our team". `earlierPaymentReversed` is true when an earlier payment of the invoice was charged back and the invoice owes that amount again (Q11, decided): say "an earlier payment was reversed, and this amount is due again". `pollAfterSeconds` is present while IN_PROGRESS: poll the newest attempt not final (`getMyPaymentAttempt`, `getPaymentLinkAttempt`) after that many seconds, not the checkout. */
+        /** @description The checkout of one invoice. `amountToPay` (present when PAYABLE, and when IN_PROGRESS while the invoice owes) is what the invoice owes less its HELD discounts (promotions.yaml, `listMyInvoiceDiscounts`), the amount the next attempt's intent will be for; the customer sends it back as `expectedAmount` (Q5: no surcharge). `methods` are the market's methods usable for that amount, in display order (empty when PAID or NOT_PAYABLE, and when IN_PROGRESS while the invoice owes nothing). `intent` is absent before the first attempt. `attempts` are the current intent's attempts and every attempt still not final on an earlier single-invoice intent of the invoice (expired or cancelled; it can still succeed), newest first; never the attempts of a multi-invoice intent. `earlierPaymentUnderReview` is true when an earlier payment's allocation was refused and the invoice still owes (Q12, decided: paying again is allowed): say "an earlier payment is being reviewed by our team". `earlierPaymentReversed` is true when an earlier payment of the invoice was charged back and the invoice owes that amount again (Q11, decided): say "an earlier payment was reversed, and this amount is due again". `pollAfterSeconds` is present while IN_PROGRESS: poll the newest attempt not final (`getMyPaymentAttempt`, `getPaymentLinkAttempt`) after that many seconds, not the checkout. */
         Checkout: {
             /** @description The invoice's market, for formatting and language (markets module). */
             marketCode: string;

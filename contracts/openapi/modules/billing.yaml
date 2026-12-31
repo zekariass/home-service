@@ -500,10 +500,9 @@
 #   never take a billing lock.
 # - Applying or removing a discount is refused while an attempt of the invoice is not final (a
 #   best-effort plain read of billing's published API).
-# - Planned for P1.Q1, together with the Java enums (ApiContractIntegrationTest compares the
-#   implemented `getAdminInvoice` and `getMyInvoiceCheckout` responses exactly): the
-#   `CreditNoteReason` values PROMOTION_CODE and SERVICE_CREDIT, and the description of
-#   `amountToPay`. Until then the checkout's discount panel is promotions' `listMyInvoiceDiscounts`.
+# - P1.Q1a added the `CreditNoteReason` value PROMOTION_CODE (with the Java enum) and changed
+#   `amountToPay` to what the invoice owes less its held discounts. SERVICE_CREDIT follows with the
+#   service credits of P1.Q1b.
 # - A discount credit note never reverses or reduces a provider's earning (Design §6.8, §10.8): the
 #   platform funds it.
 #
@@ -3679,7 +3678,11 @@ components:
       enum: [VISIT, MONTHLY_FEE, OVERTIME, EXTENSION, LATE_CANCELLATION_FEE, DAMAGE_RECOVERY]
     CreditNoteReason:
       type: string
-      enum: [PARTIAL_REFUND, GOODWILL, PLACEMENT_GAP, CORRECTION]
+      description: >-
+        Why a credit note was issued. PROMOTION_CODE: a promotion code's discount, issued when a
+        payment attempt starts (promotions.yaml, ATTEMPT START ORDER); platform-funded, it never
+        lowers provider pay.
+      enum: [PARTIAL_REFUND, GOODWILL, PLACEMENT_GAP, CORRECTION, PROMOTION_CODE]
     AdminInvoiceSummary:
       type: object
       description: >-
@@ -4365,9 +4368,10 @@ components:
       type: object
       description: >-
         The checkout of one invoice. `amountToPay` (present when PAYABLE, and when IN_PROGRESS while
-        the invoice owes) is the open intent's fixed amount, or what the invoice owes when it has
-        none; the customer sends it back as `expectedAmount` (Q5: no surcharge). `methods` are the
-        market's methods usable for that amount, in display order (empty when PAID or NOT_PAYABLE,
+        the invoice owes) is what the invoice owes less its HELD discounts (promotions.yaml,
+        `listMyInvoiceDiscounts`), the amount the next attempt's intent will be for; the customer
+        sends it back as `expectedAmount` (Q5: no surcharge). `methods` are the market's methods
+        usable for that amount, in display order (empty when PAID or NOT_PAYABLE,
         and when IN_PROGRESS while the invoice owes nothing). `intent` is absent before the first
         attempt. `attempts` are the current intent's attempts and every attempt still not final on
         an earlier single-invoice intent of the invoice (expired or cancelled; it can still
