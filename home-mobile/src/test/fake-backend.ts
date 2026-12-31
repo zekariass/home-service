@@ -13,6 +13,7 @@
 // 4xx included; the same key with another body is 422 `idempotency-key-reused`; 5xx, 429 and
 // 409 `concurrent-change` are not kept. Every name, number and address here is fake.
 import type { FakeOrders } from './fake-orders';
+import type { FakePayments } from './fake-payments';
 import { jsonResponse, testCategories, testCities, testMarket } from './test-services';
 
 export const FAKE_CODE = '424242';
@@ -107,6 +108,8 @@ export class FakeBackend {
   readonly addresses: Address[] = [];
   /** The customer's orders, visits, invoices and receipts, when a test plugs them in (fake-orders.ts). */
   orders: FakeOrders | undefined;
+  /** The checkout of the fake invoice, when a test plugs it in (fake-payments.ts). */
+  payments: FakePayments | undefined;
 
   constructor(private readonly now: () => Date) {}
 
@@ -339,6 +342,8 @@ export class FakeBackend {
       if (current === undefined) return this.problem(401);
       return this.customer(request, query, current.steppedUp);
     }
+    const payments = this.payments?.handle(request, this.session(headers) !== undefined);
+    if (payments !== undefined) return payments;
     const orders = this.orders?.handle(request, query, this.session(headers) !== undefined);
     if (orders !== undefined) return orders;
     return this.problem(404);

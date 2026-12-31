@@ -6,6 +6,7 @@ import { AesGcmCacheCipher } from '@/cache/aes-cipher';
 import { OfflineCache } from '@/cache/offline-cache';
 import { buildApiConfig } from '@/config/api-config';
 import { deviceLocation } from '@/location/device-location';
+import { devicePaymentBrowser } from '@/payments/browser';
 import { AccessTokens } from '@/session/access-tokens';
 import { createAuthorizedApi } from '@/session/authorized-api';
 import { DeviceIdentity } from '@/session/device-id';
@@ -50,6 +51,7 @@ export function createDeviceServices(): AppServices {
     accessTokens,
     authorizedApi: api === null ? null : createAuthorizedApi(api, accessTokens),
     location: deviceLocation,
+    browser: devicePaymentBrowser,
     newId: randomUUID,
     isDevelopment: __DEV__,
     now,

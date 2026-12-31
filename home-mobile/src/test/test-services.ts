@@ -4,6 +4,7 @@ import { MemoryCacheStore } from '@/cache/memory-store';
 import { OfflineCache, type CacheCipher } from '@/cache/offline-cache';
 import type { ApiConfigResult } from '@/config/api-config';
 import type { DeviceLocation, LocateResult } from '@/location/device-location';
+import type { BrowserOutcome, PaymentBrowser } from '@/payments/browser';
 import { MemoryPreferenceStore } from '@/preferences/preferences';
 import type { AppServices } from '@/services/app-services';
 import { AccessTokens } from '@/session/access-tokens';
@@ -133,6 +134,10 @@ export interface TestServices extends AppServices {
   readonly fetch: jest.Mock;
   /** What "Use my location" answers next. */
   nextLocation: LocateResult;
+  /** The pages the in-app browser opened, in order (a test checks the URL, never a log). */
+  readonly opened: string[];
+  /** What opening the in-app browser answers next ('opened' is Android's answer). */
+  nextBrowserOutcome: BrowserOutcome;
 }
 
 export function createTestServices(
@@ -196,6 +201,12 @@ export function createTestServices(
     accessTokens,
     authorizedApi: api === null ? null : createAuthorizedApi(api, accessTokens),
     location: { locate: async () => services.nextLocation } satisfies DeviceLocation,
+    browser: {
+      open: async (url) => {
+        services.opened.push(url);
+        return services.nextBrowserOutcome;
+      },
+    } satisfies PaymentBrowser,
     newId: () => `0b7c2d3e-0000-4000-8000-${String(++ids).padStart(12, '0')}`,
     isDevelopment,
     now,
@@ -205,6 +216,8 @@ export function createTestServices(
     preferenceStore,
     fetch,
     nextLocation: { status: 'denied' },
+    opened: [],
+    nextBrowserOutcome: 'closed',
   };
   return services;
 }
