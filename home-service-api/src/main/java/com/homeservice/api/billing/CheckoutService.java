@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
@@ -507,6 +508,11 @@ public class CheckoutService {
 			InvoiceView credited = this.invoices.get(invoiceId);
 			PaymentIntentEntity open = openIntentPaying(credited);
 			intent = (open != null) ? open : raiseIntent(snapshot, credited, caller);
+			if (!intent.getAmount().equals(amountToPay)) {
+				// Never expected: step 5 refuses a start whose invoice or holds changed since step 3.
+				throw new IllegalStateException("invoice " + invoiceId + " would be paid " + intent.getAmount()
+						+ " after its discounts, not the " + amountToPay + " the checkout showed");
+			}
 		}
 		this.payments.requireOpen(intent);
 		PaymentAttemptEntity attempt = this.payments.recordNewAttempt(intent, request.method(), gateway, settings,
@@ -685,8 +691,10 @@ public class CheckoutService {
 		boolean[] fresh = { false };
 		CheckoutDiscountSource.CreditNoteIssuer issuer = (reason, amount) -> {
 			if (!fresh[0]) {
-				InvoiceEntity locked = this.invoices.locked(invoice.id());
-				this.entityManager.refresh(locked);
+				// Locked and read again in one step: the invoice was read at step 3 and is in the
+				// persistence context, where a lock query would throw on a version changed since.
+				InvoiceEntity locked = this.entityManager.find(InvoiceEntity.class, invoice.id());
+				this.entityManager.refresh(locked, LockModeType.PESSIMISTIC_WRITE);
 				fresh[0] = true;
 				if (!locked.balance().equals(invoice.balance()) || locked.getStatus() != invoice.status()) {
 					throw new CheckoutDiscountSource.HeldDiscountsChangedException(

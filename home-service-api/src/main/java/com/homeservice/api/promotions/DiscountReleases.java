@@ -76,11 +76,11 @@ class DiscountReleases {
 		Instant now = this.records.now();
 		List<Released> released = new ArrayList<>();
 		for (UUID id : ids) {
-			InvoiceDiscountEntity discount = this.discounts.findForUpdate(id).orElse(null);
+			InvoiceDiscountEntity discount = PromotionRecords.lockFresh(this.entityManager, InvoiceDiscountEntity.class,
+					id);
 			if (discount == null) {
 				continue;
 			}
-			this.entityManager.refresh(discount);
 			if (discount.getStatus() != InvoiceDiscountStatus.HELD) {
 				continue;
 			}

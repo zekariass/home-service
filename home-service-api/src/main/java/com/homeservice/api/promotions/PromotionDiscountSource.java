@@ -111,9 +111,10 @@ class PromotionDiscountSource implements CheckoutDiscountSource {
 					byId.put(promotionId, promotion);
 				});
 			});
-		// Step 5: the discounts, in ascending ID, read again after the lock.
+		// Step 5: the discounts, in ascending ID, locked and read again (PromotionRecords.lockFresh:
+		// the copies read above are in the persistence context and may be stale).
 		for (UUID id : ids) {
-			this.discounts.findForUpdate(id).ifPresent(this.entityManager::refresh);
+			PromotionRecords.lockFresh(this.entityManager, InvoiceDiscountEntity.class, id);
 		}
 		List<InvoiceDiscountEntity> onInvoice = this.discounts.findByInvoiceIdAndStatusInOrderByIdAsc(invoice.id(),
 				ON_INVOICE);

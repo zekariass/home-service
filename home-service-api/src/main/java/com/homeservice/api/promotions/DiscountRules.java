@@ -108,10 +108,6 @@ final class DiscountRules {
 			return new Refused(PromotionInvalidInputException.NOTHING_TO_DISCOUNT);
 		}
 		Money gross = eligible.stream().map(InvoiceLineView::amount).reduce(Money.zero(code), Money::plus);
-		Money minimumSpend = terms.minimumSpend();
-		if (minimumSpend != null && gross.isLessThan(minimumSpend)) {
-			return new Refused(PromotionInvalidInputException.MINIMUM_SPEND_NOT_MET);
-		}
 		Money applied = Money.zero(code);
 		Money held = Money.zero(code);
 		for (OtherDiscount other : others) {
@@ -122,7 +118,15 @@ final class DiscountRules {
 				held = held.plus(other.amount());
 			}
 		}
+		// The invoice's credit notes that are no discount (goodwill, a correction): they come off
+		// the base, as the discounts' own shares do below.
 		Money creditedElsewhere = max(invoice.credited().minus(applied), Money.zero(code));
+		// promotions.yaml Q4: the minimum spend is compared with the eligible base before any
+		// discount, the eligible lines less the credit notes that are no discount.
+		Money minimumSpend = terms.minimumSpend();
+		if (minimumSpend != null && max(gross.minus(creditedElsewhere), Money.zero(code)).isLessThan(minimumSpend)) {
+			return new Refused(PromotionInvalidInputException.MINIMUM_SPEND_NOT_MET);
+		}
 		List<Money> available = new ArrayList<>();
 		Money remaining = Money.zero(code);
 		for (InvoiceLineView line : eligible) {

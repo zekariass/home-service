@@ -477,9 +477,14 @@ public class InvoiceService {
 	}
 
 	/**
-	 * The agreements of the payer's invoices in the current market that a payment has paid or partly
-	 * paid (only the gateway and the system allocate payments). For the promotions module's "first
-	 * booking" rule (promotions.yaml Q4), which also leaves out business accounts' agreements.
+	 * The agreements of the payer's invoices in the current market with a payment allocated to them
+	 * (paid or partly paid), whatever the agreement: business accounts' agreements included, and
+	 * credit notes not counted. Payments are allocated by the gateway or the system only
+	 * ({@link #allocatePayment}). For the promotions module's "first booking" rule.
+	 * <p>
+	 * OPEN-QUESTION (P1.Q0-C, Q4; https://github.com/zekariass/home-service/pull/98): what counts as
+	 * a first booking is not decided. Placeholder, as promotions.yaml: the payer has no invoice in
+	 * the market that a payment has paid or partly paid.
 	 */
 	@Transactional(readOnly = true)
 	public Set<UUID> agreementIdsPaidBy(UUID payerCustomerId) {

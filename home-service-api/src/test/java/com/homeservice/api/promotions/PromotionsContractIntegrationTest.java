@@ -22,6 +22,7 @@ import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 
 import com.homeservice.api.IntegrationTest;
@@ -58,6 +59,9 @@ class PromotionsContractIntegrationTest {
 
 	@Autowired
 	TestClock clock;
+
+	@Autowired
+	PromotionsProperties properties;
 
 	private final OpenApiContract contract = OpenApiContract.load();
 
@@ -214,6 +218,30 @@ class PromotionsContractIntegrationTest {
 		assertThat(ended.get("status")).isEqualTo("ENDED");
 		call(HttpMethod.POST, PROMOTION + "/withdrawal", path + "/withdrawal",
 				Map.of("lockVersion", ended.get("lockVersion")), this.maker, 409);
+	}
+
+	@Test
+	void anotherCustomersInvoiceIs404AndTooManyCodesAre429WithRetryAfter() {
+		IdentityApi.Answer payer = signIn("+251900000612");
+		UUID payerId = UUID.fromString(payer.string("accountId"));
+		this.fixtures.trackCustomer(payerId);
+		String customer = payer.string("accessToken");
+		UUID strangerId = this.fixtures.newPayer();
+		InvoiceView theirs = this.fixtures.visitInvoice(strangerId, "1250.00");
+		String theirPath = "/api/v1/invoices/" + theirs.id() + "/discounts";
+		call(HttpMethod.GET, MY, theirPath, null, customer, 404);
+		call(HttpMethod.POST, MY + "/promotion-code", theirPath + "/promotion-code", Map.of("code", "NOSUCHCODE"),
+				customer, 404);
+
+		InvoiceView invoice = this.fixtures.visitInvoice(payerId, "1250.00");
+		String mine = "/api/v1/invoices/" + invoice.id() + "/discounts/promotion-code";
+		int limit = this.properties.market("ET").orElseThrow().codeAttemptsPerHour();
+		for (int i = 0; i < limit; i++) {
+			call(HttpMethod.POST, MY + "/promotion-code", mine, Map.of("code", "NOSUCHCODE" + i), customer, 422);
+		}
+		IdentityApi.Answer throttled = call(HttpMethod.POST, MY + "/promotion-code", mine,
+				Map.of("code", "NOSUCHCODE"), customer, 429);
+		assertThat(throttled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("3600");
 	}
 
 	@TestFactory

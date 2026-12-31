@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.http.HttpHeaders;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 import com.homeservice.api.IntegrationTest;
@@ -30,7 +31,9 @@ import com.homeservice.api.billing.CheckoutDiscountSource;
 import com.homeservice.api.billing.CheckoutDiscountSource.HeldDiscounts;
 import com.homeservice.api.billing.CheckoutDiscountSource.HeldDiscountsChangedException;
 import com.homeservice.api.billing.InvoiceItem;
+import com.homeservice.api.billing.InvoiceNotFoundException;
 import com.homeservice.api.billing.InvoiceView;
+import com.homeservice.api.promotions.persistence.InvoiceDiscountRepository;
 import com.homeservice.api.shared.time.TestClock;
 import com.homeservice.api.shared.timers.Timer;
 import com.homeservice.api.shared.timers.TimerHandler;
@@ -67,6 +70,9 @@ class PromotionCodeIntegrationTest {
 
 	@Autowired
 	List<TimerHandler> handlers;
+
+	@Autowired
+	PromotionsProperties properties;
 
 	PromotionsFixtures fixtures;
 
@@ -328,6 +334,91 @@ class PromotionCodeIntegrationTest {
 		assertThat(this.fixtures.discountStatuses(invoice.id())).containsExactly("HELD");
 	}
 
+	// --- Whose invoice, which discount, how many codes, how long a hold ---
+
+	@Test
+	void anotherCustomersInvoiceIsNotFoundToThePanelToApplyAndToRemove() {
+		String code = PromotionsFixtures.uniqueCode("OWNER");
+		PromotionView promotion = this.fixtures.active(code(code, 10, 5, VALID_UNTIL));
+		UUID owner = this.fixtures.newPayer();
+		UUID stranger = this.fixtures.newPayer();
+		InvoiceView invoice = this.fixtures.visitInvoice(owner, "1250.00");
+		UUID held = this.fixtures.apply(invoice, owner, code).panel().discounts().getFirst().id();
+
+		assertThatThrownBy(() -> this.fixtures.panel(invoice, stranger)).isInstanceOf(InvoiceNotFoundException.class);
+		assertThatThrownBy(() -> this.fixtures.apply(invoice, stranger, code))
+			.isInstanceOf(InvoiceNotFoundException.class);
+		assertThatThrownBy(() -> inEthiopia(() -> checkoutDiscounts().remove(invoice.id(), held, stranger)))
+			.isInstanceOf(InvoiceNotFoundException.class);
+		assertThat(this.fixtures.discountStatuses(invoice.id())).containsExactly("HELD");
+		assertThat(this.fixtures.usesCounted(promotion.id())).isEqualTo(1);
+	}
+
+	@Test
+	void aDiscountOfAnotherInvoiceIsNotFoundThroughTheCustomersOwnInvoice() {
+		String code = PromotionsFixtures.uniqueCode("WHICH");
+		PromotionView promotion = this.fixtures.active(code(code, 10, 5, VALID_UNTIL));
+		UUID customer = this.fixtures.newPayer();
+		UUID other = this.fixtures.newPayer();
+		InvoiceView own = this.fixtures.visitInvoice(customer, "1250.00");
+		InvoiceView theirs = this.fixtures.visitInvoice(other, "1250.00");
+		UUID theirDiscount = this.fixtures.apply(theirs, other, code).panel().discounts().getFirst().id();
+
+		assertThatThrownBy(() -> inEthiopia(() -> checkoutDiscounts().remove(own.id(), theirDiscount, customer)))
+			.isInstanceOf(InvoiceDiscountNotFoundException.class);
+		assertThat(this.fixtures.discountStatuses(theirs.id())).containsExactly("HELD");
+		assertThat(this.fixtures.usesCounted(promotion.id())).isEqualTo(1);
+	}
+
+	@Test
+	void codesPastTheHourlyLimitAreThrottledUntilTheHourEnds() {
+		int limit = this.properties.market("ET").orElseThrow().codeAttemptsPerHour();
+		String code = PromotionsFixtures.uniqueCode("GUESS");
+		this.fixtures.active(code(code, 10, 5, VALID_UNTIL));
+		UUID payer = this.fixtures.newPayer();
+		InvoiceView invoice = this.fixtures.visitInvoice(payer, "1250.00");
+		for (int i = 0; i < limit; i++) {
+			assertThat(this.fixtures.refusal(invoice, payer, "NOSUCHCODE" + i))
+				.isEqualTo(PromotionInvalidInputException.CODE_NOT_FOUND);
+		}
+
+		// Right or wrong, the next code this hour is refused, with the seconds left in the hour.
+		this.clock.fixAt(NOW.plus(Duration.ofMinutes(20)));
+		assertThatThrownBy(() -> this.fixtures.apply(invoice, payer, code))
+			.isInstanceOfSatisfying(PromotionCodeAttemptsThrottledException.class,
+					throttled -> assertThat(throttled.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("2400"));
+		assertThat(this.fixtures.discountStatuses(invoice.id())).isEmpty();
+
+		this.clock.fixAt(NOW.plus(Duration.ofHours(1)));
+		assertThat(this.fixtures.apply(invoice, payer, code).created()).isTrue();
+	}
+
+	@Test
+	void aHoldPastItsTimeIsNotCountedEvenBeforeItsTimerReleasesIt() {
+		String code = PromotionsFixtures.uniqueCode("UNTIL");
+		this.fixtures.active(code(code, 10, 5, VALID_UNTIL));
+		UUID payer = this.fixtures.newPayer();
+		InvoiceView invoice = this.fixtures.visitInvoice(payer, "1250.00");
+		UUID discountId = this.fixtures.apply(invoice, payer, code).panel().discounts().getFirst().id();
+		// The timer is cancelled, so only the hold's own time decides.
+		assertThat(this.fixtures.inTransaction(() -> this.timers
+			.cancel(TimerTarget.of(DiscountHoldExpiry.TARGET_TYPE, discountId), DiscountHoldExpiry.ACTION))).isEqualTo(1);
+		Instant heldUntil = this.fixtures.inTransaction(() -> this.context.getBean(InvoiceDiscountRepository.class)
+			.findById(discountId)
+			.orElseThrow()
+			.getHeldUntil());
+
+		this.clock.fixAt(heldUntil.minusMillis(1));
+		assertThat(heldOf(invoice).discountIds()).containsExactly(discountId);
+
+		this.clock.fixAt(heldUntil);
+		assertThat(heldOf(invoice).discountIds()).isEmpty();
+		InvoiceDiscountsView panel = this.fixtures.panel(invoice, payer);
+		assertThat(panel.discounts()).isEmpty();
+		assertThat(panel.amountToPay()).isEqualTo(etb("1250.00"));
+		assertThat(this.fixtures.statusOf("invoice_discounts", discountId)).isEqualTo("HELD");
+	}
+
 	// --- Maker-checker and lock versions ---
 
 	@Test
@@ -361,6 +452,10 @@ class PromotionCodeIntegrationTest {
 			.isInstanceOfSatisfying(PromotionInvalidInputException.class, refused -> assertThat(refused.errors())
 				.extracting(PromotionInvalidInputException.InputError::code)
 				.contains(PromotionInvalidInputException.CODE_TAKEN));
+	}
+
+	private CheckoutDiscountService checkoutDiscounts() {
+		return this.context.getBean(CheckoutDiscountService.class);
 	}
 
 	private HeldDiscounts heldOf(InvoiceView invoice) {

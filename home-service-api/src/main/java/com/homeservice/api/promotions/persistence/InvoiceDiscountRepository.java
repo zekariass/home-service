@@ -18,7 +18,11 @@ import com.homeservice.api.promotions.InvoiceDiscountStatus;
 /** The market's invoice discounts (every query is scoped to the current market). */
 public interface InvoiceDiscountRepository extends JpaRepository<InvoiceDiscountEntity, UUID> {
 
-	/** Locks the discount row (LOCK ORDER step 5, in ID order). Refresh it after the lock. */
+	/**
+	 * Locks the discount row. Only for a transaction that has not read it yet: on an instance already
+	 * in the persistence context with an older version, Hibernate throws an optimistic-lock failure.
+	 * The module locks with {@code PromotionRecords.lockFresh} instead (LOCK ORDER step 5).
+	 */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select d from InvoiceDiscountEntity d where d.id = :id")
 	Optional<InvoiceDiscountEntity> findForUpdate(UUID id);

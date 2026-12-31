@@ -1,7 +1,9 @@
 package com.homeservice.api.promotions;
 
+import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -9,6 +11,11 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
+
+import com.homeservice.api.markets.MarketView;
+import com.homeservice.api.shared.money.CurrencyDefinition;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
+import com.homeservice.api.shared.money.Money;
 
 /**
  * Promotions settings ({@code home-service.promotions}). Promotion terms are on the promotion
@@ -40,6 +47,22 @@ record PromotionsProperties(@Nullable String fingerprintKeyId, @Nullable String 
 		markets.forEach((code, market) -> market.check(code));
 	}
 
+	/**
+	 * Checks each configured market that is active against its currency (start-up, once the market
+	 * table can be read). A market that becomes active later is not checked here: until its minimum
+	 * is corrected, reading its discount settings fails (an {@link ArithmeticException}), so it never
+	 * calculates with a misaligned minimum.
+	 * @throws IllegalStateException if a market's minimum has more decimals than its currency allows
+	 */
+	void checkCurrencies(List<MarketView> activeMarkets, CurrencyDefinitions currencies) {
+		for (MarketView market : activeMarkets) {
+			Market settings = this.markets.get(market.code());
+			if (settings != null) {
+				settings.checkCurrency(market.code(), currencies.require(market.defaultCurrency().code()));
+			}
+		}
+	}
+
 	/** The settings of the market with this code, if it has any. */
 	Optional<Market> market(String code) {
 		return Optional.ofNullable(this.markets.get(code));
@@ -66,7 +89,8 @@ record PromotionsProperties(@Nullable String fingerprintKeyId, @Nullable String 
 	 * OPEN-QUESTION (P1.Q0-C, Q10; https://github.com/zekariass/home-service/pull/98): placeholder
 	 * DOWN, so a discount never exceeds its percentage.
 	 * @param codeAttemptsPerHour promotion codes a customer may try per hour, right or wrong (an API
-	 * limit, 429 beyond it, ILLUSTRATIVE until load-tested): placeholder 10.
+	 * limit, 429 beyond it). OPEN-QUESTION (P1.Q0-C, https://github.com/zekariass/home-service/pull/98):
+	 * the contract names the limit but not its value; ILLUSTRATIVE placeholder 10, until load-tested.
 	 */
 	record Market(Duration discountHold, int codesPerInvoice, String minimumAmountToPay, RoundingMode discountRounding,
 			int codeAttemptsPerHour) {
@@ -88,6 +112,25 @@ record PromotionsProperties(@Nullable String fingerprintKeyId, @Nullable String 
 			if (!this.minimumAmountToPay.matches("\\d+(\\.\\d+)?")) {
 				throw new IllegalStateException(
 						"home-service.promotions.markets." + code + ".minimum-amount-to-pay must be a plain decimal amount");
+			}
+			if (new BigDecimal(this.minimumAmountToPay).signum() <= 0) {
+				throw new IllegalStateException(
+						"home-service.promotions.markets." + code + ".minimum-amount-to-pay must be positive");
+			}
+		}
+
+		/**
+		 * Checks the minimum against the market's currency, which the binding cannot know: it may
+		 * have no more decimals than the currency's minor unit.
+		 */
+		void checkCurrency(String code, CurrencyDefinition currency) {
+			try {
+				Money.of(new BigDecimal(this.minimumAmountToPay), currency.code()).requireAligned(currency);
+			}
+			catch (ArithmeticException misaligned) {
+				throw new IllegalStateException("home-service.promotions.markets." + code + ".minimum-amount-to-pay "
+						+ this.minimumAmountToPay + " has more decimals than " + currency.code() + " allows ("
+						+ currency.exponent() + ")", misaligned);
 			}
 		}
 

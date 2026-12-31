@@ -125,6 +125,22 @@ class DiscountRulesTests {
 	}
 
 	@Test
+	void theMinimumSpendIsJudgedBeforeAnyDiscountButAfterOtherCreditNotes() {
+		Terms terms = new Terms(DiscountType.PERCENTAGE, new BigDecimal("10"), null, null, money("350.00"),
+				Set.of(DiscountableItem.VISIT));
+		// 400 of VISIT with a 100 discount APPLIED: before any discount the base is 400.
+		InvoiceView discounted = invoice(money("100.00"), line(1, InvoiceItem.VISIT, "400.00"));
+		OtherDiscount applied = new OtherDiscount(money("100.00"), true,
+				List.of(new LineShare(1, new BigDecimal("100.00"))));
+		assertThat(DiscountRules.calculate(discounted, terms, List.of(applied), SETTINGS)).isInstanceOf(Discount.class);
+
+		// 400 of VISIT with a 100 goodwill credit note: the base before any discount is 300.
+		InvoiceView credited = invoice(money("100.00"), line(1, InvoiceItem.VISIT, "400.00"));
+		assertThat(DiscountRules.calculate(credited, terms, List.of(), SETTINGS))
+			.isEqualTo(new Refused(PromotionInvalidInputException.MINIMUM_SPEND_NOT_MET));
+	}
+
+	@Test
 	void otherCreditNotesAndDiscountSharesComeOffTheBase() {
 		// 400 of VISIT; another discount APPLIED with 100 on it (its credit note is in credited),
 		// and a further 50 credit note that is no discount.

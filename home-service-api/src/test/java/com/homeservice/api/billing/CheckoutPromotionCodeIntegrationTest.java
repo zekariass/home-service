@@ -48,8 +48,8 @@ import com.homeservice.api.shared.time.TestClock;
  * Checkout with a held promotion code (P1.Q1; billing.yaml CHECKOUT STATE, promotions.yaml HOLDS
  * AND CHECKOUT): the amount to pay is the balance less the held discounts, starting an attempt
  * commits the holds as PROMOTION_CODE credit notes and pays the rest, an open intent raised at the
- * old amount is replaced, and the provider's pay for the visit is what it was without the
- * discount. Every amount is illustrative (Design §5.2).
+ * old amount is replaced, and the visit facts provider pay is evaluated from are what they were
+ * without the discount. Every amount is illustrative (Design §5.2).
  */
 @IntegrationTest
 class CheckoutPromotionCodeIntegrationTest {
@@ -183,8 +183,17 @@ class CheckoutPromotionCodeIntegrationTest {
 
 	// --- Done when: provider pay is unchanged by a discount ---
 
+	/**
+	 * A structural guard, not a test of the pay a provider is finally paid. Provider pay is evaluated
+	 * by the assignment module (AssignmentPay, package-private there) from the visit and the pay
+	 * book only, once, when the assignment is created; no published API evaluates it for a visit,
+	 * and earnings and payouts are not built yet (Plan P1.F1). What can change with a discount is
+	 * checked here: committing and paying a discount leaves unchanged the visit facts the pay rules
+	 * read, and the pay book evaluates them to the same pay. That the pay rules never read an
+	 * invoice, a credit note or a promotion is enforced by {@code PayRulesDependencyTests}.
+	 */
 	@Test
-	void theProvidersPayForTheVisitIsUnchangedByTheDiscount() {
+	void theVisitFactsThePayRulesReadAndTheirPayAreUnchangedByADiscount() {
 		UUID payer = this.promotions.newPayer();
 		String code = activeCode();
 		AgreementView order = this.promotions.order(payer);
@@ -205,6 +214,7 @@ class CheckoutPromotionCodeIntegrationTest {
 
 		// The pay rules read the visit as it is now, after the discount was committed and paid.
 		OccurrenceView after = onlyOccurrence(order);
+		assertThat(facts(assignmentId, after)).isEqualTo(facts(assignmentId, visit));
 		PayResult withDiscount = inEthiopia(() -> this.payRules.evaluate(payBook, facts(assignmentId, after)));
 		assertThat(withDiscount).isEqualTo(withoutDiscount);
 		assertThat(withDiscount.total()).isEqualTo(etb("280.00"));
