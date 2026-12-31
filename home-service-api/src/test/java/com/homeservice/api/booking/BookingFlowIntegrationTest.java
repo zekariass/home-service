@@ -697,13 +697,13 @@ class BookingFlowIntegrationTest {
 				    variant_code, schedule, time_zone, form_number, form_version_id, answers, conditions,
 				    price_snapshot_id, pay_book_key, pay_book_number, pay_book_hash, inclusions, exclusions,
 				    policies, provider_arrangement, provider_id, message_to_customer, created_by_staff_id, sent_at,
-				    expires_at, decided_at, rejection_reason, withdrawal_reason, withdrawal_message, accepted_at,
+				    expires_at, decided_at, rejection_reason, withdrawal_note_id, withdrawal_message, accepted_at,
 				    agreement_id, invoice_id, version, created_at, updated_at)
 				SELECT :copy, number + 100, market_id, offer_id, status, agreement_kind, service_code, variant_code,
 				    schedule, time_zone, form_number, form_version_id, answers, conditions, price_snapshot_id,
 				    pay_book_key, pay_book_number, pay_book_hash, inclusions, exclusions, policies,
 				    provider_arrangement, provider_id, message_to_customer, created_by_staff_id, sent_at, expires_at,
-				    decided_at, rejection_reason, withdrawal_reason, withdrawal_message, accepted_at, agreement_id,
+				    decided_at, rejection_reason, withdrawal_note_id, withdrawal_message, accepted_at, agreement_id,
 				    invoice_id, version, created_at, updated_at
 				FROM offer_versions WHERE id = :id
 				""").param("copy", UuidV7.next()).param("id", versionId).update();

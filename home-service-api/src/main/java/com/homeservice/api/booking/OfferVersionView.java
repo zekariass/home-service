@@ -40,7 +40,8 @@ import com.homeservice.api.scheduling.agreement.ScheduleRule;
  * @param expiresAt once sent, the deadline to accept and pay
  * @param decidedAt when it was accepted, rejected, withdrawn, superseded or expired
  * @param rejectionReason the customer's reason, when they rejected it
- * @param withdrawalReason the internal reason, when staff withdrew it (never shown to the customer)
+ * @param withdrawalReason the internal reason, from its staff note, when staff withdrew it (staff readers
+ * only; never shown to the customer)
  * @param withdrawalMessage what the customer was told when it was withdrawn
  * @param acceptedAt when it was accepted
  * @param agreementId the agreement its acceptance created

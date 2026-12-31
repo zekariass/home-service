@@ -28,6 +28,7 @@ import com.homeservice.api.booking.persistence.OfferVersionEntity;
 import com.homeservice.api.booking.persistence.OfferVersionRepository;
 import com.homeservice.api.booking.persistence.RequestEntity;
 import com.homeservice.api.booking.persistence.RequestRepository;
+import com.homeservice.api.booking.persistence.RequestStaffNoteEntity;
 import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.pricing.PriceSnapshotView;
 import com.homeservice.api.pricing.PricingService;
@@ -96,12 +97,14 @@ public class OfferService {
 
 	private final ReferenceCodeGenerator references;
 
+	private final StaffNotes staffNotes;
+
 	private final Clock clock;
 
 	OfferService(RequestRepository requests, OfferRepository offers, OfferVersionRepository versions, OfferTerms terms,
 			BookingWorkflow workflow, Safeguarding safeguarding, PricingService pricing, AgreementService agreements,
 			InvoiceService invoices, MarketService markets, BookingProperties properties, AuditLog audit,
-			ReferenceCodeGenerator references, Clock clock) {
+			ReferenceCodeGenerator references, StaffNotes staffNotes, Clock clock) {
 		this.requests = requests;
 		this.offers = offers;
 		this.versions = versions;
@@ -115,6 +118,7 @@ public class OfferService {
 		this.properties = properties;
 		this.audit = audit;
 		this.references = references;
+		this.staffNotes = staffNotes;
 		this.clock = clock;
 	}
 
@@ -344,18 +348,26 @@ public class OfferService {
 	public OfferView withdraw(StaffAccess staff, UUID offerId, long lockVersion, int offerVersion, String reason,
 			@Nullable String messageToCustomer) {
 		Locked locked = lockForStaff(offerId, lockVersion);
+		if (StaffNotes.invalid(reason)) {
+			throw new StaffReasonInvalidException();
+		}
 		OfferVersionEntity version = this.versions.findByOfferIdAndNumber(offerId, offerVersion)
 			.orElseThrow(() -> new BookingStateConflictException("No such version.", "no version"));
 		boolean wasSent = version.getStatus() == OfferStatus.SENT;
 		Instant now = this.clock.instant();
-		transition(locked, version, OfferEvent.WITHDRAW, staff.actor(), BookingRecords.STAFF_SOURCE, reason,
-				withdrawn -> {
+		// The reason is kept as an erasable staff note; the history and the audit entry carry only
+		// its ID.
+		UUID noteId = this.staffNotes.record(locked.request().id(), RequestStaffNoteEntity.Kind.OFFER_WITHDRAWAL,
+				reason, staff);
+		transition(locked, version, OfferEvent.WITHDRAW, staff.actor(), BookingRecords.STAFF_SOURCE,
+				BookingRecords.staffNoteReason(noteId), withdrawn -> {
 					withdrawn.decided(now);
-					withdrawn.withdrawnBecause(reason, wasSent ? messageToCustomer : null);
+					withdrawn.withdrawnBecause(noteId, wasSent ? messageToCustomer : null);
 				});
 		if (wasSent) {
 			this.audit.append(new AuditRecord(staff.actor(), WITHDRAWN_ACTION, BookingRecords.OFFER,
-					offerId.toString(), MarketScope.require(), Map.of("offerVersion", version.getNumber())));
+					offerId.toString(), MarketScope.require(), Map.of("offerVersion", version.getNumber(),
+							"reasonRecorded", true, "staffNoteId", noteId.toString())));
 		}
 		this.offers.saveAndFlush(locked.offer());
 		return staffView(locked.offer(), locked.request(), staff);
@@ -558,7 +570,7 @@ public class OfferService {
 			AnswersView form = this.safeguarding.answers(version.getServiceCode(), version.getFormNumber(),
 					version.getFormVersionId(), version.getAnswers(), false);
 			shown.add(BookingViews.version(version, form, this.pricing.getSnapshot(version.getPriceSnapshotId()),
-					false));
+					false, null));
 		}
 		if (shown.isEmpty()) {
 			return Optional.empty();
@@ -575,8 +587,10 @@ public class OfferService {
 			AnswersView form = this.safeguarding.answers(version.getServiceCode(), version.getFormNumber(),
 					version.getFormVersionId(), version.getAnswers(), withhold);
 			PriceSnapshotView price = this.pricing.getSnapshot(version.getPriceSnapshotId());
+			UUID withdrawalNote = version.getWithdrawalNoteId();
 			shown.add(BookingViews.version(version, form, price,
-					withhold && this.safeguarding.pricedFromProtectedAnswer(version.getServiceCode(), price)));
+					withhold && this.safeguarding.pricedFromProtectedAnswer(version.getServiceCode(), price),
+					(withdrawalNote != null) ? this.staffNotes.text(withdrawalNote).orElse(null) : null));
 			viewed.addAll(this.safeguarding.answeredWithheld(version.getServiceCode(), version.getFormNumber(),
 					version.getAnswers()));
 		}
