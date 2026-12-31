@@ -930,7 +930,7 @@
 # FAMILY UPDATES (Plan P1.X0-C; Design §6.1 step 22, §6.9, §15.2). P1.X1 implements it; P1.X4
 # (website, customer app) builds against the mock server. Every operation is
 # `x-implementation: planned`. The index of the whole task (module ownership, dependencies, the
-# lock order and the open questions Q1 to Q21) is customer.yaml's section BUSINESS ACCOUNTS, GIFTS
+# lock order and the open questions Q1 to Q22) is customer.yaml's section BUSINESS ACCOUNTS, GIFTS
 # AND FAMILY UPDATES; the option itself is scheduling's (scheduling.yaml, RECIPIENTS AND FAMILY
 # UPDATES ON AN AGREEMENT).
 #
@@ -956,6 +956,13 @@
 # WHO SEES THEM. The agreement's PAYER only; anyone else, the recipient customer included, is
 # answered with 404 (the recipient sees the visit itself through `getMyVisit`). Staff reads are
 # not in this contract (Follow-ups: support reads go with P1.X4's Admin screens if needed).
+#
+# BUSINESS AGREEMENTS. Family updates are not available on a business agreement (scheduling.yaml).
+# Every customer visit path of this file on a business agreement (visit reads, check-in codes,
+# photo consent, completion confirmation, ratings, extension approvals, tips) answers the
+# requester only while they are an ACTIVE REQUESTER of the account, checked at call time, and 404
+# otherwise; from a removal on, no new check-in code is issued to them (customer.yaml, BUSINESS
+# AGREEMENTS AFTER A MEMBER LEAVES, Q22; a new edge fulfilment -> customer).
 #
 # RETENTION (Q17). Placeholder: a family update is deleted `familyUpdateRetentionDays`
 # (ILLUSTRATIVE 90, market configuration) after it was made, by the timer

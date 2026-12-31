@@ -5874,9 +5874,35 @@ export interface paths {
         get: operations["getMyAgreementFamilyUpdates"];
         /**
          * Turn the agreement's family updates on or off (payer only)
-         * @description Turning them on needs `consentConfirmed: true`, the payer's confirmation that the recipient agreed (422 `consent_required` at `/consentConfirmed` without it; customer.yaml Q17), and that they are available (409 `agreement-recipient-state-conflict` otherwise, also when staff stopped them on the recipient's request). Turning them off always works while the agreement runs. The same setting again answers 200 without a change. Summaries start with the next finished visit; none is made for earlier visits. Sends the recipient's `lockVersion`. Customers only.
+         * @description Turning them on needs `consentConfirmed: true`, the payer's confirmation that the recipient agreed (422 `consent_required` at `/consentConfirmed` without it; customer.yaml Q17), and that they are available (409 `agreement-recipient-state-conflict` otherwise, also when staff stopped them on the recipient's request or the recipient objected). Turning them off always works while the agreement runs. The same setting again answers 200 without a change. Summaries start with the next finished visit; none is made for earlier visits. Sends the recipient's `lockVersion`. Customers only.
          */
         put: operations["updateMyAgreementFamilyUpdates"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agreements/{agreementId}/family-updates/objection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether family updates about the signed-in recipient are on, and their objection (recipient only)
+         * @description For a recipient with their own account (`role: RECIPIENT`): whether the payer has family updates about them on, and whether they objected (file header, STOPPING MESSAGES; customer.yaml Q17). The payer, and a payer who is also the recipient, are answered with 403; another customer's agreement with 404. Customers only.
+         */
+        get: operations["getMyFamilyUpdatesObjection"];
+        /**
+         * Stop, or allow again, family updates about the signed-in recipient (recipient only)
+         * @description `objected: true` turns the agreement's family updates off at once and keeps them off: the payer cannot turn them on again (409 `agreement-recipient-state-conflict`, unavailable reason STOPPED_ON_RECIPIENT_REQUEST). `objected: false` only lifts the objection; the payer turns them on again, with a new confirmation. The same setting again answers 200 without a change. Who may call it as `getMyFamilyUpdatesObjection`; on a business agreement only while an ACTIVE REQUESTER (customer.yaml, BUSINESS AGREEMENTS AFTER A MEMBER LEAVES). Sends the recipient record's `lockVersion`. Customers only.
+         */
+        put: operations["setMyFamilyUpdatesObjection"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6334,7 +6360,7 @@ export interface paths {
         put?: never;
         /**
          * Approve or reject a recorded bank transfer (staff checker)
-         * @description Only a staff user with `billing.approve-bank-transfers` (with view) who did not record it (403 for the maker). APPROVE allocates the payment to the invoices and issues the receipt in one transaction (file header, BANK TRANSFER); if an invoice no longer owes its allocation, 409 `bank-transfer-allocation-stale` and nothing changes. REJECT needs a reason code. The same decision again answers 200; the other decision on a decided transfer is 409 `business-billing-state-conflict`. Sends the transfer's `lockVersion`. In the AuditLog.
+         * @description Only a staff user with `billing.approve-bank-transfers` (with view) who did not record it (403 for the maker). APPROVE allocates the payment to the invoices and issues the receipt in one transaction (file header, BANK TRANSFER); if an invoice no longer owes its allocation, 409 `bank-transfer-allocation-stale` and nothing changes; while a gateway attempt of an allocated invoice is PROCESSING or VERIFICATION_PENDING, 409 `payment-in-progress`. APPROVE also cancels the open payment intents of the invoices it pays in full and posts payment-received to the ledger. REJECT needs a reason code. The same decision again answers 200; the other decision on a decided transfer is 409 `business-billing-state-conflict`. Sends the transfer's `lockVersion`. In the AuditLog.
          */
         post: operations["decideAdminBankTransfer"];
         delete?: never;
@@ -14791,6 +14817,8 @@ export interface components {
             name: components["schemas"]["RecipientContactName"];
             phoneNumberMasked: components["schemas"]["PhoneNumberMasked"];
             language: components["schemas"]["LanguageCode"];
+            /** @description Whether the payer confirmed the person agreed to get messages. False: no message is sent until the payer confirms (file header, CONSENT). */
+            consentConfirmed: boolean;
         };
         /** @description Whether visit messages to a CONTACT were stopped on the recipient's request (customer.yaml Q14, Q16); only staff resume them. */
         RecipientVisitMessages: {
@@ -14834,7 +14862,7 @@ export interface components {
         /** @description The new recipient (file header, CHANGING THE RECIPIENT). */
         MyAgreementRecipientInput: components["schemas"]["MyAgreementRecipientContactInput"] | components["schemas"]["MyAgreementRecipientPayerInput"];
         /**
-         * @description Why family updates cannot be turned on (customer.yaml Q17 placeholders): the service does not offer them (catalogue, Follow-ups), the payer is also the recipient, a business agreement, the agreement has ended, or staff stopped them on the recipient's request.
+         * @description Why family updates cannot be turned on (customer.yaml Q17 placeholders): the service does not offer them (catalogue, Follow-ups), the payer is also the recipient, a business agreement, the agreement has ended, or they were stopped on the recipient's request (by staff for a contact, or by the recipient's own objection).
          * @enum {string}
          */
         FamilyUpdatesUnavailableReason: "SERVICE_DOES_NOT_OFFER" | "NO_SEPARATE_RECIPIENT" | "BUSINESS_AGREEMENT" | "AGREEMENT_ENDED" | "STOPPED_ON_RECIPIENT_REQUEST";
@@ -14857,6 +14885,20 @@ export interface components {
              * @constant
              */
             consentConfirmed?: true;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description What a recipient with their own account sees of the family updates about them: whether the payer has them on, and whether the recipient objected (`objectedAt` while they do). */
+        MyFamilyUpdatesObjection: {
+            /** Format: uuid */
+            agreementId: string;
+            familyUpdatesEnabled: boolean;
+            objected: boolean;
+            /** Format: date-time */
+            objectedAt?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        MyFamilyUpdatesObjectionInput: {
+            objected: boolean;
             lockVersion: components["schemas"]["LockVersion"];
         };
         /** @description A recipient contact in full, for staff with `scheduling.view-recipient-contacts`. */
@@ -15240,7 +15282,7 @@ export interface components {
         BusinessBillingTerms: {
             mode: components["schemas"]["BusinessBillingMode"];
             creditLimit?: components["schemas"]["MoneyAmount"];
-            /** @description A consolidated invoice is due this many days after it is issued. */
+            /** @description A consolidated invoice is due this many days after it is issued. The maximum is an API limit (a technical bound), not a policy. */
             paymentTermDays?: number;
             /** @description Whether the account may pay by manual bank transfer (only where the market configures one, Q10). */
             bankTransferAllowed: boolean;
@@ -15303,6 +15345,7 @@ export interface components {
             lockVersion: components["schemas"]["LockVersion"];
             mode: components["schemas"]["BusinessBillingMode"];
             creditLimit?: components["schemas"]["MoneyAmount"];
+            /** @description Required for MONTHLY_CONSOLIDATED. The maximum is an API limit, not a policy. */
             paymentTermDays?: number;
             /** @default false */
             bankTransferAllowed: boolean;
@@ -18546,6 +18589,16 @@ export interface components {
                 "application/json": components["schemas"]["MyAgreementFamilyUpdates"];
             };
         };
+        /** @description The family updates about the signed-in recipient, and their objection. */
+        MyFamilyUpdatesObjectionOk: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["MyFamilyUpdatesObjection"];
+            };
+        };
         /** @description The agreement's recipient in full (staff). */
         AdminAgreementRecipientOk: {
             headers: {
@@ -18590,7 +18643,7 @@ export interface components {
                 "application/json": components["schemas"]["AdminBusinessBillingTerms"];
             };
         };
-        /** @description 409, one of four problem types. `urn:home-service:problem:business-billing-state-conflict`: the record's state does not allow this (a proposal already pending or decided, the maker deciding their own proposal or transfer, a transfer already decided the other way, terms the account's status does not allow); retrying does not help. `urn:home-service:problem:bank-transfer-allocation-stale`: an allocated invoice no longer owes its allocation (paid, credited or voided meanwhile); nothing changed; reject the transfer and record it again. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled. `urn:home-service:problem:concurrent-change`: a stale `lockVersion` or a concurrent change; reload and retry. */
+        /** @description 409, one of five problem types. `urn:home-service:problem:business-billing-state-conflict`: the record's state does not allow this (a proposal already pending or decided, the maker deciding their own proposal or transfer, a transfer already decided the other way, terms the account's status does not allow); retrying does not help. `urn:home-service:problem:bank-transfer-allocation-stale`: an allocated invoice no longer owes its allocation (paid, credited or voided meanwhile); nothing changed; reject the transfer and record it again. `urn:home-service:problem:payment-in-progress`: a gateway attempt of an allocated invoice is PROCESSING or VERIFICATION_PENDING; decide again when it is final. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled. `urn:home-service:problem:concurrent-change`: a stale `lockVersion` or a concurrent change; reload and retry. */
         BusinessBillingConflict: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];
@@ -32449,6 +32502,57 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["AgreementRecipientConflict"];
             422: components["responses"]["AgreementRecipientInvalidInput"];
+        };
+    };
+    getMyFamilyUpdatesObjection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["MyFamilyUpdatesObjectionOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setMyFamilyUpdatesObjection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                agreementId: components["parameters"]["AgreementId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyFamilyUpdatesObjectionInput"];
+            };
+        };
+        responses: {
+            200: components["responses"]["MyFamilyUpdatesObjectionOk"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AgreementRecipientConflict"];
         };
     };
     getAdminAgreementRecipient: {

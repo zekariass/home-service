@@ -134,7 +134,7 @@
 # BUSINESS REQUESTS AND SPENDING APPROVALS (Plan P1.X0-C; Design §6.1 step 23, §6.10, §15.2). P1.X3
 # implements it, P1.X4 builds against the mock server; every operation is `x-implementation:
 # planned`. The index of P1.X0-C (module decision, dependencies, the LOCK ORDER and every open
-# question Q1 to Q21) is customer.yaml's section BUSINESS ACCOUNTS, GIFTS AND FAMILY UPDATES.
+# question Q1 to Q22) is customer.yaml's section BUSINESS ACCOUNTS, GIFTS AND FAMILY UPDATES.
 # - A BUSINESS REQUEST is an ordinary request (this file's request lifecycle, unchanged) made by a
 #   REQUESTER of a business account for one of its ACTIVE sites (`createMyBusinessRequest`). Booking
 #   reads the account, the member and the site through customer's published API (booking ->
@@ -147,7 +147,10 @@
 #   `business_site_address`, Q20), and the implemented `acceptOffer` refuses its offer (409
 #   `booking-state-conflict`: accept it through `acceptMyBusinessOffer`, so the limit is never
 #   bypassed). Those are behaviours of implemented operations for records that cannot exist before
-#   P1.X3, so their descriptions change with P1.X3's code, not here (Follow-ups).
+#   P1.X3, so their descriptions change with P1.X3's code, not here (Follow-ups). The requester
+#   keeps these rights only while an ACTIVE REQUESTER of the account, checked at call time
+#   (customer.yaml, BUSINESS AGREEMENTS AFTER A MEMBER LEAVES): otherwise each of those operations
+#   answers 404.
 # - ACCEPTANCE (`acceptMyBusinessOffer`). The requester accepts the SENT version as on
 #   `acceptOffer`. Within the requester's EFFECTIVE spending limit (the member's, else the account's
 #   default; customer.yaml BUSINESS ROLES, Q5), the offer is accepted at once: one agreement whose
@@ -175,13 +178,16 @@
 #   LAPSED approval is never asked again for that version: the requester rejects it or staff send a
 #   revision, whose acceptance asks again. Waiting never extends the version's `expiresAt` (Q5); an
 #   approval whose version expires LAPSES with it, by the version's own expiry timer (one
-#   transaction: the version, then its approval, LOCK ORDER steps 1 and 2). Approving a version that
-#   expired but whose timer has not run yet is 409 `booking-state-conflict` and lapses it.
+#   transaction that keeps main's NOWAIT lock on the request and the offer, `OfferService.expire`
+#   with `lockWithoutWaiting`, retrying when they are taken; then the approval: LOCK ORDER steps 1
+#   and 2). Approving a version that expired but whose timer has not run yet is 409
+#   `booking-state-conflict` and changes nothing (a refusal commits nothing); the expiry timer
+#   lapses the approval.
 #   An approval that fails in its acceptance (the service location can no longer be agreed, the
 #   policies differ, billing refuses, credit unavailable) rolls back WHOLE: the approval stays
 #   PENDING, so the approver can retry or decline; nothing is shown as approved that was not.
-# - CONCURRENCY. An approval decision takes the request's row, then the approval's row (LOCK ORDER
-#   steps 1 and 2), then reads the account (step 3, FOR SHARE) and the approver's membership (step
+# - CONCURRENCY. An approval decision takes the request's row, then the offer's row, then the
+#   approval's row (LOCK ORDER steps 1 and 2), then reads the account (step 3, FOR SHARE) and the approver's membership (step
 #   4, FOR SHARE), so a member removed or an account suspended at the same moment either commits
 #   first (and the approval is refused, 403 or 409) or waits for it. Two approvers deciding at once:
 #   one wins, the other gets 200 with the decided approval if it made the same decision, or 409

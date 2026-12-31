@@ -283,7 +283,7 @@
 # the mock server. Every operation is `x-implementation: planned`. Money, identity and roles, and
 # personal data: this pull request carries the `critical` label.
 # THIS SECTION IS THE INDEX of P1.X0-C: the module decision, the lock order and every open question
-# (Q1 to Q21) are here; the other files have a section of their own for their part:
+# (Q1 to Q22) are here; the other files have a section of their own for their part:
 #   booking.yaml     BUSINESS REQUESTS AND SPENDING APPROVALS (P1.X0-C)
 #   billing.yaml     BUSINESS INVOICING, CONSOLIDATED INVOICES AND BANK TRANSFERS (P1.X0-C)
 #   scheduling.yaml  RECIPIENTS AND FAMILY UPDATES ON AN AGREEMENT (P1.X0-C)
@@ -347,8 +347,14 @@
 #   fulfilment -> scheduling (exists)  the agreement's family-updates setting and whether it has a
 #                           recipient contact
 #   booking -> billing (exists)  the credit check of a business on monthly terms, at acceptance
-# The customer module still calls NONE of booking, billing, fulfilment or communications, and
-# scheduling still calls none of customer, booking, billing or communications, so no cycle forms.
+#   scheduling, fulfilment, support -> customer  (new where not already there) whether the caller
+#                           is still an ACTIVE REQUESTER of a business agreement's account, at
+#                           call time (BUSINESS AGREEMENTS AFTER A MEMBER LEAVES, below)
+#   communications -> customer  the same check before a visit message goes to a business
+#                           agreement's payer
+# The customer module still calls NONE of booking, billing, scheduling, fulfilment, support or
+# communications, and scheduling still calls none of booking, billing or communications, so no
+# cycle forms.
 # Proposed published types: `customer.BusinessAccounts` (account, status, tax details),
 # `customer.BusinessMemberships` (`requireRole(accountId, customerId, role)`,
 # `spendingLimitOf(...)`, `lockForAcceptance(...)`), `customer.BusinessSites` (`get(accountId,
@@ -447,6 +453,19 @@
 # applicant]; ACTIVE -remove-> REMOVED [ACCOUNT_ADMINISTRATOR, the member themselves (leaving), or
 # staff; final]. A removed member's pending approvals lapse (booking listens to
 # `BusinessMembershipChanged`); requests and agreements they made stay the account's.
+#
+# BUSINESS AGREEMENTS AFTER A MEMBER LEAVES (Q18, Q22). On a request or an agreement with a
+# `businessAccountId`, the requester's rights as the request's customer, the agreement's payer or
+# its recipient hold only while they are an ACTIVE member with REQUESTER in that account. Every
+# module that answers such a customer path checks it at CALL TIME through
+# `customer.BusinessMemberships.requireRole`: booking (the request and its offers), scheduling
+# (agreement reads, P1.N0-C change requests and quotes, the recipient paths), fulfilment (visit
+# reads, check-in codes, photo consent, completion confirmation, ratings, P1.V0-C extension
+# approvals such as `approveMyVisitExtension`, which add charges to the business, and tips) and
+# support (P1.V0-C guarantee claims). Otherwise the path answers 404, as for anyone else's record.
+# From the removal on, fulfilment issues that member no new check-in code and communications sends
+# them no visit message for the account's agreements (it checks before sending). The agreements
+# continue and are invoiced to the business; who takes them over is Q22.
 # Invitation (`BusinessInvitationStatus`): (start) -> PENDING [ACCOUNT_ADMINISTRATOR, staff];
 # PENDING -accept-> ACCEPTED [the invitee: a signed-in customer whose verified phone number is the
 # invited one; side effect: the membership]; PENDING -decline-> DECLINED [the invitee]; PENDING
@@ -491,11 +510,15 @@
 #   2. booking: the spending-approval row
 #   3. customer: the business account's row (FOR SHARE when booking or billing read it inside their
 #      transaction; FOR UPDATE by customer's own changes to the account: verify, suspend, close,
-#      default limit)
+#      default limit). Always taken BEFORE any billing lock: a billing path that starts at step 5a
+#      or later and needs a customer fact either takes step 3 FOR SHARE first or reads it without
+#      a lock (a plain read), never step 3 after a billing lock.
 #   4. customer: membership rows in ID order (FOR SHARE by booking's acceptance and approval; FOR
 #      UPDATE by member changes), then invitation rows
 #   5. scheduling: the agreement's row (created at acceptance; FOR UPDATE for a recipient change or
 #      a family-updates change), then its recipient row (`agreement_recipients`)
+#  5a. billing: the agreement's billing-schedule row (main's `BillingScheduleRepository.lockById`;
+#      charge creation by the schedule's timer)
 #   6. billing: the business's billing-account row (its terms and credit; FOR UPDATE by the credit
 #      check at acceptance, by charge creation, by the consolidated invoice run and by a terms
 #      decision)
@@ -503,18 +526,35 @@
 #   8. billing: the bank-transfer row
 #   9. billing: the checkout advisory lock for each invoice, in invoice ID order, then the
 #      payment-intent locks (promotions.yaml LOCK ORDER steps 1 and 2)
+#  9a. promotions: the customer's credit-account row, the promotion counters, then discount rows
+#      (promotions.yaml LOCK ORDER steps 3 to 5, between its steps 2 and 6, so between this
+#      list's 9 and 10). No path of P1.X0-C takes them: a business invoice takes no discount
+#      (promotions.yaml Q21).
 #  10. billing: invoice rows in ID order, then the market's invoice, credit-note and receipt
-#      number series
+#      number series (promotions.yaml step 6)
+#  10a. ledger: postings, inserts only (a bank transfer's payment-received, billing.yaml BANK
+#      TRANSFER)
 #  11. StatusHistory and AuditLog appends
-#   Paths: a business ACCEPTANCE takes 1, 3, 4, 5, 6, 7 (monthly terms) or 10 (a first invoice), 11;
-#   an APPROVAL decision 1, 2, 3, 4, then as an acceptance; a decline or withdrawal 1, 2, 11; a
-#   lapse (booking's listener for an offer expiry, an account suspension or a member removal) 1, 2,
-#   11; customer's own changes 3, 4, 11 (customer never takes a booking, scheduling or billing
-#   lock); a RECIPIENT or FAMILY-UPDATES change 5, 11; the CONSOLIDATED RUN 6, 7, 10, 11; a BANK
-#   TRANSFER decision 8, 9, 10, 11 (a gateway payment allocated to a consolidated invoice takes 9
-#   and 10 as on main, never 6 or 8). Billing's credit check is one locked read of step 6 inside
-#   the acceptance's transaction, through `billing.BusinessCredit.reserve`, so two acceptances of
-#   one account are serialized and the credit limit is never passed by a race.
+#   Paths:
+#   - a business ACCEPTANCE: 1, 3, 4, 5, then 6 and 7 (monthly terms) or 10 (a first invoice), 11;
+#   - an APPROVAL decision: 1, 2, 3, 4, then as an acceptance; a decline or withdrawal: 1, 2, 11;
+#   - a LAPSE by booking's listener (an account suspension, a member removal): 1, 2, 11. The offer
+#     version's expiry timer keeps main's NOWAIT lock on the request and the offer
+#     (`OfferService.expire`, `lockWithoutWaiting`; it retries when they are taken), then takes
+#     the approval: 1, 2, 11;
+#   - customer's own changes: 3, 4, 11 (customer never takes a booking, scheduling or billing lock);
+#   - a RECIPIENT or FAMILY-UPDATES change: 5, 11;
+#   - CHARGE CREATION (monthly terms, by the billing schedule's timer): 5a, 6, 7, then it schedules
+#     the run (an insert, billing.yaml SCHEDULING THE RUN);
+#   - a SKIP OR CANCELLATION CREDIT on monthly terms: 6, 7, then 10 when the charge was already
+#     invoiced (a credit note, billing.yaml);
+#   - the CONSOLIDATED RUN: 3 (FOR SHARE, for the buyer's details), 6, 7, 10, 11;
+#   - a TERMS DECISION: 3 (FOR SHARE: the account must be ACTIVE), 6, 11;
+#   - a BANK TRANSFER decision: 8, 9, 10, 10a, 11, reading no customer fact (a gateway payment
+#     allocated to a consolidated invoice takes 9 and 10 as on main, never 6 or 8).
+#   Billing's credit check is one locked read of step 6 inside the acceptance's transaction,
+#   through `billing.BusinessCredit.reserve`, so two acceptances of one account are serialized and
+#   the credit limit is never passed by a race.
 #
 # EVENTS AND TIMERS (Design §15.8). Events carry IDs and the market, never names, phone numbers, tax
 # numbers or amounts beyond what a listener needs: customer's `BusinessAccountStatusChanged`,
@@ -577,6 +617,12 @@
 #     own request; approval happens at ACCEPTANCE, not at request submission (no price exists
 #     before the offer); waiting for approval never extends the offer's `expiresAt`; a declined
 #     approval is final for that offer version (the requester rejects it or asks for a revision).
+#     Also open: CHANGES THAT ADD CHARGES after acceptance. The requester (while an ACTIVE
+#     REQUESTER) can approve P1.V0-C visit extensions (`approveMyVisitExtension`) and confirm
+#     P1.N0-C change quotes that add charges to the business, with no spending approval and no new
+#     credit check. Placeholder: allowed, as for any payer, so a visit is never held up; a known
+#     gap in the control. Options: route such charges above the requester's limit through a
+#     spending approval; let only APPROVERs approve them; cap them per visit.
 #   OPEN-QUESTION (P1.X0-C, Q6): who sees what inside a business (WHO SEES WHAT INSIDE A BUSINESS).
 #     Also: whether requesters see the account's invoices (placeholder: no, FINANCE only) and
 #     whether approvers see invoices (placeholder: no).
@@ -593,7 +639,9 @@
 #     when a charge is dated (placeholder: when the agreement's billing schedule would have issued
 #     the invoice), charges recorded after a run go into the next month's invoice, and what an
 #     overdue consolidated invoice blocks (placeholder: new acceptances on credit, 409
-#     `business-credit-unavailable`; agreements already made continue).
+#     `business-credit-unavailable`; agreements already made continue). Placeholder: each
+#     agreement's invoicing mode is fixed at acceptance from the terms then in force and never
+#     follows a later change of terms (billing.yaml BILLING TERMS).
 #   OPEN-QUESTION (P1.X0-C, Q9): the consolidated invoice as a tax document (D6): numbering (the
 #     market's invoice series, as every invoice), the buyer's details (placeholder: legal name and
 #     tax number only; no address until D6), the seller's details and the VAT breakdown (absent
@@ -623,7 +671,9 @@
 #     the payer can never turn the messages on again after the recipient stopped them. The
 #     recipient's CONSENT is open: placeholder, the payer confirms they have the recipient's
 #     agreement when they change the contact (`consentConfirmed`), and P1.X1 adds the same
-#     confirmation to booking's RecipientContact at request time (Follow-ups).
+#     confirmation to booking's RecipientContact at request time (Follow-ups). It fails CLOSED: a
+#     CONTACT without the payer's confirmation (one made before P1.X1 asks for it) gets no message
+#     until the payer confirms (scheduling.yaml, CONSENT).
 #   OPEN-QUESTION (P1.X0-C, Q15): the recipient contact's data: the payer sees the name and the
 #     number masked to its last two digits, never in full; staff see it in full with a permission and
 #     every read in the AuditLog; the assigned provider reaches the person at home under Design
@@ -646,11 +696,14 @@
 #     gift), never photos, the check-in evidence or any other detail of the person at home; the
 #     message itself carries only a short text and a deep link; kept `familyUpdateRetentionDays`.
 #     Whether the provider's note may hold health details of an elderly person, and should be
-#     checked or structured instead, is the owner's (with D10's safeguarding procedures).
+#     checked or structured instead, is the owner's (with D10's safeguarding procedures). A
+#     recipient with their own account stops (or allows again) family updates about themselves
+#     (`setMyFamilyUpdatesObjection`, scheduling.yaml); a CONTACT asks support.
 #   OPEN-QUESTION (P1.X0-C, Q18): the recipient of a BUSINESS agreement. Placeholder: the requester
 #     is both payer (`payerCustomerId`) and recipient on the agreement, with the account's ID in
-#     `businessAccountId`; the check-in code goes to the requester. Whether a site needs its own
-#     contact for visit-day messages is Q7's.
+#     `businessAccountId`; the check-in code and visit messages go to the requester while they are
+#     an ACTIVE REQUESTER of the account (BUSINESS AGREEMENTS AFTER A MEMBER LEAVES). Whether a
+#     site needs its own contact for visit-day messages is Q7's.
 #   OPEN-QUESTION (P1.X0-C, Q19): who pays a business agreement's invoices (billing.yaml). The
 #     design says the business pays. Placeholder: billing copies the agreement's `businessAccountId`
 #     onto each of its invoices; such an invoice is reached only by FINANCE members of the account,
@@ -665,6 +718,13 @@
 #     CHANGING THE RECIPIENT). Placeholder: the payer may set, replace or remove a CONTACT while the
 #     agreement runs (never a CUSTOMER recipient, never on a business agreement); a replaced contact's
 #     data is deleted at once, and a number whose messages were stopped stays stopped.
+#   OPEN-QUESTION (P1.X0-C, Q22): who takes over a business's agreements when their requester
+#     leaves or is removed (BUSINESS AGREEMENTS AFTER A MEMBER LEAVES). Placeholder: nobody. The
+#     agreements continue and are invoiced to the business; visit-day messages and check-in codes
+#     go to nobody (the lead checks in by GPS or operations record it, as fulfilment.yaml Q19);
+#     staff make changes on the business's behalf. Options: staff reassign the agreements to
+#     another REQUESTER of the account (an added staff operation); any REQUESTER of the site
+#     takes them over.
 #
 # Problems. 409 `urn:home-service:problem:customer-state-conflict` (the account's, a member's, a
 # site's or an invitation's state does not allow this), `concurrent-change`,

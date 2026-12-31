@@ -558,6 +558,8 @@ paths:
     $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1recipient'
   /api/v1/agreements/{agreementId}/family-updates:
     $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1family-updates'
+  /api/v1/agreements/{agreementId}/family-updates/objection:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1family-updates~1objection'
   /api/v1/admin/agreements/{agreementId}/recipient:
     $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1recipient'
   /api/v1/admin/agreements/{agreementId}/recipient/notifications:

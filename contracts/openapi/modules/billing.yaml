@@ -541,14 +541,19 @@
 # BUSINESS INVOICING, CONSOLIDATED INVOICES AND BANK TRANSFERS (Plan P1.X0-C; Design §6.10, §9.2,
 # §10.1, §10.5, §10.10, §10.11, §15.5, §19 item 6). P1.X3 implements it [critical], P1.X4 builds
 # against the mock server; every operation is `x-implementation: planned`. The index of P1.X0-C
-# (module decision, dependencies, the LOCK ORDER and every open question Q1 to Q21) is
+# (module decision, dependencies, the LOCK ORDER and every open question Q1 to Q22) is
 # customer.yaml's section BUSINESS ACCOUNTS, GIFTS AND FAMILY UPDATES. Billing calls customer for the
 # account's status, legal name, tax registration number and its members' roles (billing ->
-# customer); customer never calls billing.
+# customer); customer never calls billing. Such a read is a plain read, or is made under LOCK ORDER
+# step 3 FOR SHARE taken BEFORE any billing lock; never step 3 after step 6 (a run holding 6 and
+# asking for 3 would deadlock with an acceptance holding 3 and waiting for 6).
 #
 # WHOSE INVOICES (Q19). Billing copies the agreement's `businessAccountId` (main's agreements
-# already hold it) onto every invoice and unbilled charge of that agreement (a new column, P1.X3). An
-# invoice with a business account is the BUSINESS's: FINANCE members reach it through
+# already hold it) onto every invoice and unbilled charge of that agreement (a new column, P1.X3),
+# EXCEPT a TIP invoice and its PAYMENT_FEE lines (fulfilment.yaml THE TIP INVOICE), which never
+# carry it: a tip is the tipper's own payment and stays their personal invoice (`listMyInvoices`,
+# the checkout as its payer), never the business's. An invoice with a business account is the
+# BUSINESS's: FINANCE members reach it through
 # `/api/v1/business-accounts/{businessAccountId}/invoices...` and pay it through the signed-in
 # checkout; the requester, although `payerCustomerId` on the agreement (customer.yaml Q18), never
 # sees it in `listMyInvoices` or `listMyReceipts` and gets 404 for it in `getMyInvoice`. P1.X3
@@ -558,7 +563,9 @@
 # account"; `getMyReceipt` likewise; the personal invoice and receipt lists leave business invoices
 # out. No schema of an implemented operation changes. Payment links work for business invoices as
 # for any (billing's PAYMENT-LINK TOKEN). No promotion code or service credit applies to a business
-# invoice (promotions.yaml Q21).
+# invoice (promotions.yaml Q21), and promotions leaves invoices with a `businessAccountId` out of
+# "first booking" (promotions.yaml Q4) and referral qualification (promotions.yaml Q14)
+# (Follow-ups).
 #
 # BILLING TERMS (Q8). Each business account has billing terms (billing's record, one row per
 # account: the BUSINESS BILLING ACCOUNT, LOCK ORDER step 6):
@@ -580,8 +587,14 @@
 # `billing.change-business-billing-terms`, subject `billing.business-billing-terms`, permission
 # `billing.approve-business-billing-terms`), decided only through
 # `decideAdminBusinessBillingTerms`, as pricing and promotions do. At most one proposal is PENDING
-# per account. Approved terms apply to acceptances from then on; moving an account from
-# MONTHLY_CONSOLIDATED back to PER_INVOICE leaves its unbilled charges to the next run. Proposal
+# per account. Approved terms apply to acceptances from then on. Each agreement's INVOICING MODE
+# (PER_INVOICE or MONTHLY_CONSOLIDATED) is fixed on its billing schedule at acceptance, from the
+# terms in force then, and never follows a later change of terms (Q8 placeholder), so no charge
+# is ever routed two ways: after a move back to PER_INVOICE, agreements already accepted on
+# monthly terms keep sending their charges to the monthly run; after a move to
+# MONTHLY_CONSOLIDATED, earlier agreements keep their own invoices. The decision reads the
+# account's status under LOCK ORDER step 3 FOR SHARE, taken before step 6 (409
+# `business-billing-state-conflict` when it is not ACTIVE): path 3, 6, 11. Proposal
 # lifecycle (`BusinessBillingTermsProposalStatus`): (start) -> PENDING_APPROVAL [staff maker];
 # PENDING_APPROVAL -approve-> APPROVED [staff checker, not the maker; side effect: the terms];
 # PENDING_APPROVAL -reject-> REJECTED [staff checker]; PENDING_APPROVAL -withdraw-> WITHDRAWN
@@ -607,13 +620,17 @@
 #   LATE_CANCELLATION_FEE, DAMAGE_RECOVERY), the amount, the occurrence or period it is for, and
 #   `chargedOn`, the date in the service location's time zone when the billing schedule would have
 #   issued the invoice. A TIP invoice is never consolidated: a tip is the tipper's own payment
-#   (fulfilment.yaml THE TIP INVOICE). A skip or cancellation credit for an unbilled charge reduces
-#   or removes the charge itself instead of a credit note (nothing was invoiced yet).
+#   (fulfilment.yaml THE TIP INVOICE). A skip or cancellation credit takes the business billing
+#   account and the charge's row (LOCK ORDER steps 6 and 7): if the charge is still unbilled, the
+#   credit reduces or removes the charge itself (nothing was invoiced yet); if the run invoiced it
+#   first, the credit becomes a credit note against that charge's line on the consolidated invoice
+#   (billing's existing credit notes, step 10).
 # - The RUN: one durable timer per account and month (`billing.consolidated-invoice-run:
 #   <businessAccountId>:<yyyy-MM>`), due `consolidationRunDelayHours` after the month ends in the
-#   market's time zone. It locks the business billing account, then the account's charges not yet
-#   invoiced with `chargedOn` in that month or earlier (late ones, recorded after an earlier run), in
-#   ID order (LOCK ORDER steps 6 and 7), and issues ONE CONSOLIDATED invoice per currency with one
+#   market's time zone. It reads the business account FOR SHARE first (LOCK ORDER step 3, for the
+#   buyer's details below, before any billing lock), then locks the business billing account, then
+#   the account's charges not yet invoiced with `chargedOn` in that month or earlier (late ones), in
+#   ID order (steps 6 and 7; path 3, 6, 7, 10, 11), and issues ONE CONSOLIDATED invoice per currency with one
 #   line per charge, numbered in the market's invoice series (step 10), due `paymentTermDays` after
 #   issue, then marks each charge with the invoice. A unique (account, month, currency) key makes a
 #   re-run (a redelivered timer, a retry) a no-op; a month with no charges issues nothing. The
@@ -621,6 +638,15 @@
 #   VERIFIED one) and its reference; a later change of either never alters it (Q9). The seller's
 #   details and the tax breakdown are absent until the market's rules are configured (as receipts,
 #   W0-C Q7; D6). Credit notes against it are billing's existing ones, per line.
+# - SCHEDULING THE RUN. Each charge, in the transaction that records it (under the step-6 lock),
+#   schedules the run of the month it will actually be invoiced in: its `chargedOn` month or, when
+#   that month's run has already happened (billing records each run of an account and month, under
+#   the same lock), the current month. `Timers.schedule` with an existing key returns that timer
+#   unchanged, so this is at most an insert and safe at any lock step; a key whose timer already
+#   fired would never run again, which is why a late charge names the current month instead. Each
+#   run, after invoicing, schedules the next month's run when uninvoiced charges remain. So a charge
+#   recorded after its month's run is invoiced by the next run, and never waits indefinitely while
+#   counting against the credit limit.
 # - What billing's invoice model needs (Follow-ups, P1.X3 migrations): `business_account_id` on
 #   invoices and the unbilled-charge table; `agreement_id` NULL for a CONSOLIDATED invoice, whose
 #   lines each carry the agreement, the site and the occurrence; the new kind CONSOLIDATED. The
@@ -644,15 +670,29 @@
 #   `billing.bank-transfer`, permission `billing.approve-bank-transfers`), decided only through
 #   `decideAdminBankTransfer`.
 # - A DIFFERENT staff user APPROVES it (checker; Design §9.2: a manual change of payment status). In
-#   one transaction (LOCK ORDER steps 8, 9, 10, 11): the transfer row; each invoice's checkout
-#   advisory lock and its intents, in invoice ID order; each invoice is re-read and must still owe at
-#   least its allocation, otherwise 409 `bank-transfer-allocation-stale` and nothing changes (the
-#   invoice was paid another way meanwhile: staff reject the transfer and record it again, the
-#   excess handled as a reconciliation exception, Q10); billing records ONE payment with the
-#   market's manual-transfer method code and no gateway, allocates it to the invoices (main's
-#   allocation, `PaymentAllocated` per invoice, so receipts, invoice statuses and the ledger's
-#   customer-receipt postings follow as for a gateway payment, with no gateway fee), and issues one
-#   receipt with the allocations. REJECTED (with a reason code) changes nothing else.
+#   one transaction (LOCK ORDER steps 8, 9, 10, 10a, 11; no customer fact is read):
+#   1. the transfer row; each invoice's checkout advisory lock and its intents, in invoice ID order;
+#   2. if an attempt of an allocated invoice is PROCESSING or VERIFICATION_PENDING, 409
+#      `payment-in-progress`, as the checkout refuses a second payment while money may be moving;
+#      staff decide again when the attempt is final;
+#   3. each invoice is re-read and must still owe at least its allocation, otherwise 409
+#      `bank-transfer-allocation-stale` and nothing changes (the invoice was paid another way
+#      meanwhile: staff reject the transfer and record it again, the excess handled as a
+#      reconciliation exception, Q10);
+#   4. billing records ONE payment with the market's manual-transfer method code and no gateway, and
+#      allocates it to the invoices (main's allocation: one `PaymentAllocated` for the payment, with
+#      its list of invoice IDs, so receipts and invoice statuses follow as for a gateway payment);
+#   5. it CANCELS the open payment intents of each invoice the transfer pays in full (OPEN -cancel->
+#      CANCELLED), so a late gateway success follows billing's existing late-success path (P1.D0-C
+#      Q7) instead of silently paying twice;
+#   6. it issues one receipt with the allocations (step 10);
+#   7. it posts PAYMENT-RECEIVED to the ledger for the transfer's amount, with its own source key
+#      `LedgerReference.of("billing.bank-transfer", transferId)` and no gateway fee (step 10a).
+#      Main posts payment-received only as a paid intent's POST_PAYMENT_RECEIVED side effect
+#      (`PaymentService`) and a bank transfer has no intent, so this posting is P1.X3's. Main's
+#      `PaymentToAllocate` and `PaymentAllocated.paymentId` (today an attempt's ID) also need a
+#      payment record that has no attempt (Follow-ups).
+#   REJECTED (with a reason code) changes nothing else.
 # - While a transfer is PENDING_APPROVAL, its invoices are not payable at checkout, so the business
 #   cannot pay twice: P1.X3 adds the NotPayableReason `BANK_TRANSFER_PENDING` to the implemented
 #   Checkout schema together with its Java enum (Follow-ups); until then the decision's stale check
@@ -672,10 +712,12 @@
 # CONFIGURATION (ILLUSTRATIVE, market configuration): `consolidationRunDelayHours` 24 (Q8);
 # `manualBankTransfer` {enabled false, methodCode, payeeAccounts} (Q10); `paymentTermDays` and
 # `creditLimit` are on each account's approved terms, never a market default (Q8).
+# `paymentTermDays` is at most 120, an API limit (technical bound), not a policy.
 #
 # Problems: 409 `urn:home-service:problem:business-billing-state-conflict` (the terms, the proposal
 # or the transfer is not in a state that allows this, or the account is not ACTIVE),
-# `urn:home-service:problem:bank-transfer-allocation-stale` (above), `concurrent-change`,
+# `urn:home-service:problem:bank-transfer-allocation-stale` (above), `payment-in-progress`
+# (above, as the checkout's), `concurrent-change`,
 # `idempotency-request-in-progress`; 422 InvalidInputProblem (booking's) or
 # `idempotency-key-reused`. Examples use XTS, fake bank details and ILLUSTRATIVE amounts.
 openapi: 3.1.1
@@ -2433,7 +2475,10 @@ paths:
         Only a staff user with `billing.approve-bank-transfers` (with view) who did not record it
         (403 for the maker). APPROVE allocates the payment to the invoices and issues the receipt in
         one transaction (file header, BANK TRANSFER); if an invoice no longer owes its allocation,
-        409 `bank-transfer-allocation-stale` and nothing changes. REJECT needs a reason code. The
+        409 `bank-transfer-allocation-stale` and nothing changes; while a gateway attempt of an
+        allocated invoice is PROCESSING or VERIFICATION_PENDING, 409 `payment-in-progress`. APPROVE
+        also cancels the open payment intents of the invoices it pays in full and posts
+        payment-received to the ledger. REJECT needs a reason code. The
         same decision again answers 200; the other decision on a decided transfer is 409
         `business-billing-state-conflict`. Sends the transfer's `lockVersion`. In the AuditLog.
       security:
@@ -3000,13 +3045,15 @@ components:
               $ref: '#/components/examples/AdminBankTransferApproved'
     BusinessBillingConflict:
       description: >-
-        409, one of four problem types. `urn:home-service:problem:business-billing-state-conflict`:
+        409, one of five problem types. `urn:home-service:problem:business-billing-state-conflict`:
         the record's state does not allow this (a proposal already pending or decided, the maker
         deciding their own proposal or transfer, a transfer already decided the other way, terms the
         account's status does not allow); retrying does not help.
         `urn:home-service:problem:bank-transfer-allocation-stale`: an allocated invoice no longer owes
         its allocation (paid, credited or voided meanwhile); nothing changed; reject the transfer and
-        record it again. `urn:home-service:problem:idempotency-request-in-progress`: a request with the
+        record it again. `urn:home-service:problem:payment-in-progress`: a gateway attempt of an
+        allocated invoice is PROCESSING or VERIFICATION_PENDING; decide again when it is final.
+        `urn:home-service:problem:idempotency-request-in-progress`: a request with the
         same Idempotency-Key is still being handled. `urn:home-service:problem:concurrent-change`: a
         stale `lockVersion` or a concurrent change; reload and retry.
       headers:
@@ -3034,6 +3081,14 @@ components:
                 title: Allocation no longer valid
                 status: 409
                 detail: An invoice this transfer is allocated to no longer owes that amount.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            paymentInProgress:
+              summary: A gateway payment of an allocated invoice is being processed
+              value:
+                type: urn:home-service:problem:payment-in-progress
+                title: Payment in progress
+                status: 409
+                detail: A payment for an invoice of this transfer is being processed. Decide again when it is final.
                 correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
             inProgress:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
@@ -4167,7 +4222,9 @@ components:
           type: integer
           minimum: 1
           maximum: 120
-          description: A consolidated invoice is due this many days after it is issued.
+          description: >-
+            A consolidated invoice is due this many days after it is issued. The maximum is an API
+            limit (a technical bound), not a policy.
         bankTransferAllowed:
           type: boolean
           description: Whether the account may pay by manual bank transfer (only where the market configures one, Q10).
@@ -4318,6 +4375,7 @@ components:
           type: integer
           minimum: 1
           maximum: 120
+          description: Required for MONTHLY_CONSOLIDATED. The maximum is an API limit, not a policy.
         bankTransferAllowed:
           type: boolean
           default: false
