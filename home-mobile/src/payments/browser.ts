@@ -14,6 +14,18 @@
 // yet (D2, "gateway return URLs"), so the page cannot send the customer back to the app by
 // itself (`openAuthSessionAsync` with a `homemobile://` redirect would). Until it does, the
 // customer closes the page and the app falls back to reading the attempt.
+//
+// Android task (expo-web-browser 58.1, CustomTabsActivitiesHelper.startCustomTabs). By default
+// (`createTask` and `useProxyActivity` true) the tab opens through a proxy activity in a task of
+// its own, which always has its own entry in Recents: the gateway's page would sit there beside
+// the app. With `createTask: false` the tab opens in the app's own task instead: one entry in
+// Recents (the app, with the page on top). The return is detected the same way: `openBrowserAsync`
+// still resolves 'opened' at once, the app's activity goes to the background under the tab, and
+// comes back to the foreground when the tab closes (AppState). The cost: the app's activity is
+// singleTask (Expo's default), so opening the app from its launcher icon while the page is open
+// closes the page. The app then records the return and reads the attempt as after any return, and
+// the customer opens the page again with "Continue to the payment page". (Read from the library's
+// source; to be checked on a device, P1.M3 follow-ups pull request.)
 import * as WebBrowser from 'expo-web-browser';
 
 /** What opening the page ended with. */
@@ -37,6 +49,7 @@ export const devicePaymentBrowser: PaymentBrowser = {
         showTitle: true,
         readerMode: false,
         dismissButtonStyle: 'close',
+        createTask: false,
       });
       if (result.type === WebBrowser.WebBrowserResultType.OPENED) {
         return 'opened';

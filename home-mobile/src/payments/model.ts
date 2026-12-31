@@ -120,9 +120,15 @@ export function pollSeconds(pollAfterSeconds: number | undefined): number {
   return Math.max(5, Math.min(Math.round(pollAfterSeconds), 60));
 }
 
-/** How long to wait before reading again after a read failed (no answer, 5xx, 429 with Retry-After). */
+/**
+ * How long to wait before reading again after a read failed (no answer, 5xx, 429 with Retry-After):
+ * the Retry-After, kept between 5 and 60 seconds like `pollSeconds`, or 10 without one.
+ */
 export function retryReadSeconds(retryAfterSeconds: number | undefined): number {
-  return Math.max(5, Math.min(retryAfterSeconds ?? 10, 60));
+  if (retryAfterSeconds === undefined || !Number.isFinite(retryAfterSeconds)) {
+    return 10;
+  }
+  return Math.max(5, Math.min(retryAfterSeconds, 60));
 }
 
 /**
