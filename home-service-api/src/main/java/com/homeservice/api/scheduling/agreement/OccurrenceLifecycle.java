@@ -60,9 +60,9 @@ final class OccurrenceLifecycle {
 	static final Guard<Context> MISSED_WINDOW_OPEN = Guard.of("missed-window-open",
 			context -> context.facts().windowOpen());
 
-	/** Fulfilment holds the lead's PENDING no-access report (P1.E1b; its evidence, as fulfilment's fact). */
+	/** Fulfilment holds the lead's PENDING no-access report (P1.E1b; fulfilment's fact). */
 	static final Guard<Context> NO_ACCESS_REPORT_PENDING = Guard.of("no-access-report-pending",
-			context -> context.facts().evidenceAccepted());
+			context -> context.facts().noAccessReportPending());
 
 	static final TransitionTable<OccurrenceStatus, OccurrenceEvent, Context> TABLE = TransitionTable
 		.builder("scheduling.occurrence", OccurrenceStatus.class, OccurrenceEvent.class, Context.class)

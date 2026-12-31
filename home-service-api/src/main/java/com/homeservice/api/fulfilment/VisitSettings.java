@@ -1,6 +1,7 @@
 package com.homeservice.api.fulfilment;
 
 import java.time.Instant;
+import java.util.Set;
 
 import org.springframework.stereotype.Component;
 
@@ -23,6 +24,16 @@ class VisitSettings {
 	/** The current market's settings. */
 	FulfilmentProperties.Market current() {
 		return this.properties.market(this.markets.currentMarket().code());
+	}
+
+	/**
+	 * Whether a visit of this agreed (recorded) risk tier, for a service whose current catalogue tier
+	 * is {@code currentTierCode}, may have completion photos: only when both are on the allow-list
+	 * (fail-closed, {@link FulfilmentProperties#completionPhotoRiskTierCodes}).
+	 */
+	boolean completionPhotoTier(String recordedTierCode, String currentTierCode) {
+		Set<String> allowed = this.properties.completionPhotoRiskTierCodes();
+		return allowed.contains(recordedTierCode) && allowed.contains(currentTierCode);
 	}
 
 	/** The windows of an occurrence, from its stored start and end and the market's settings. */

@@ -6,6 +6,7 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
@@ -28,11 +29,15 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * for its retries ({@code idempotencyKeyRetentionHours}, an API limit)
  * @param idempotencyInProgressLease how long a key stays IN_PROGRESS for its first request before a
  * retry may take it over; ILLUSTRATIVE, an engineering value
+ * @param completionPhotoRiskTierCodes the catalogue risk tiers whose services may have completion
+ * photos at all (Design §3.2, §12.4; Q9). Fail-closed: every other tier code (enhanced-safeguarding,
+ * any tier added later, any code the backend does not know) never has photos, and a visit has none
+ * unless both its agreed (recorded) tier and the catalogue's current tier for the service are listed
  * @param markets the settings of each market, by market code
  */
 @ConfigurationProperties("home-service.fulfilment")
 record FulfilmentProperties(Duration idempotencyKeyRetention, Duration idempotencyInProgressLease,
-		Map<String, Market> markets) {
+		Set<String> completionPhotoRiskTierCodes, Map<String, Market> markets) {
 
 	FulfilmentProperties {
 		Objects.requireNonNull(idempotencyKeyRetention, "home-service.fulfilment.idempotency-key-retention");
@@ -44,6 +49,8 @@ record FulfilmentProperties(Duration idempotencyKeyRetention, Duration idempoten
 			throw new IllegalArgumentException(
 					"home-service.fulfilment.idempotency-in-progress-lease must be positive and below the retention");
 		}
+		completionPhotoRiskTierCodes = Set.copyOf(Objects.requireNonNull(completionPhotoRiskTierCodes,
+				"home-service.fulfilment.completion-photo-risk-tier-codes"));
 		markets = Map.copyOf(Objects.requireNonNull(markets, "home-service.fulfilment.markets"));
 	}
 

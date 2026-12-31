@@ -7,6 +7,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
@@ -16,7 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.homeservice.api.fulfilment.persistence.RatingQueries;
 import com.homeservice.api.markets.MarketService;
+import com.homeservice.api.shared.timers.Timer;
 import com.homeservice.api.shared.timers.TimerRequest;
+import com.homeservice.api.shared.timers.TimerStatus;
 import com.homeservice.api.shared.timers.TimerTarget;
 import com.homeservice.api.shared.timers.Timers;
 
@@ -67,7 +70,10 @@ class RatingSummaries {
 
 	/**
 	 * After a change to the provider's ratings, under (R): schedules their publication at the next slot
-	 * when one of their averages has a complete batch.
+	 * when one of their averages has a complete batch. One timer per provider and slot date: when it
+	 * exists already, its stored due time stands (the publication time or the market's time zone may
+	 * have changed since it was scheduled, AGENTS.md "take the due time from stored data"), and when
+	 * that slot's publication has run, the batch waits for the following slot.
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	void changed(UUID providerId, Instant now) {
@@ -77,10 +83,27 @@ class RatingSummaries {
 			return;
 		}
 		ZonedDateTime slot = nextSlot(now, this.markets.currentMarket().timeZone(), market);
-		LocalDate slotDate = slot.toLocalDate();
-		this.timers.schedule(new TimerRequest(TimerTarget.of(FulfilmentRecords.RATING_SUMMARY, providerId), ACTION,
-				slot.toInstant(), Map.of(SLOT_DATE, slotDate.toString()),
-				ACTION + ":" + providerId + ":" + slotDate));
+		TimerTarget target = TimerTarget.of(FulfilmentRecords.RATING_SUMMARY, providerId);
+		Map<String, Timer> scheduled = new HashMap<>();
+		for (Timer timer : this.timers.findByTarget(target)) {
+			if (timer.idempotencyKey() != null) {
+				scheduled.put(timer.idempotencyKey(), timer);
+			}
+		}
+		while (true) {
+			LocalDate slotDate = slot.toLocalDate();
+			String key = ACTION + ":" + providerId + ":" + slotDate;
+			Timer existing = scheduled.get(key);
+			if (existing == null) {
+				this.timers.schedule(new TimerRequest(target, ACTION, slot.toInstant(),
+						Map.of(SLOT_DATE, slotDate.toString()), key));
+				return;
+			}
+			if (existing.status() == TimerStatus.SCHEDULED) {
+				return;
+			}
+			slot = slot.plusWeeks(1);
+		}
 	}
 
 	/**

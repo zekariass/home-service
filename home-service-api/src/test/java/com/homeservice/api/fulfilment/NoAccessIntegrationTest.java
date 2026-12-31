@@ -257,6 +257,30 @@ class NoAccessIntegrationTest {
 		assertThat(arrived.occurrenceStatus()).isEqualTo(OccurrenceStatus.ARRIVED);
 		assertThat(reports()).containsExactly("WITHDRAWN");
 		assertThat(outcome("NO_ACCESS_REPORTED")).isEqualTo("NO_ACCESS_WITHDRAWN");
+		// The report's history continues with the withdrawal, in the check-in's transaction.
+		assertThat(reportHistory()).containsExactly("PENDING", "WITHDRAWN");
+	}
+
+	@Test
+	void aVisitWithAPendingReportIsNotMarkedMissedUntilStaffDecideIt() {
+		at(START.plus(Duration.ofMinutes(20)));
+		report(key());
+		long version = inMarket(() -> this.staffVisits.get(this.occurrence)).lockVersion();
+		assertThatThrownBy(() -> inMarket(
+				() -> this.staffVisits.markMissed(this.occurrence, version, "No show", STAFF_USER)))
+			.isInstanceOf(FulfilmentStateConflictException.class);
+		assertThat(reports()).containsExactly("PENDING");
+		assertThat(inMarket(() -> this.agreements.occurrence(this.occurrence)).status())
+			.isEqualTo(OccurrenceStatus.PROVIDER_CONFIRMED);
+		assertThat(notes()).isZero();
+
+		// Decided first, the visit can be marked missed.
+		StaffVisitView rejected = inMarket(() -> this.staffVisits.decideNoAccess(this.occurrence, version,
+				NoAccessDecision.REJECT, "Customer is home", STAFF_USER));
+		StaffVisitView missed = inMarket(
+				() -> this.staffVisits.markMissed(this.occurrence, rejected.lockVersion(), "No show", STAFF_USER));
+		assertThat(missed.occurrenceStatus()).isEqualTo(OccurrenceStatus.MISSED);
+		assertThat(reports()).containsExactly("REJECTED");
 	}
 
 	@Test
@@ -321,6 +345,17 @@ class NoAccessIntegrationTest {
 			.sql("SELECT r.status FROM fulfilment_no_access_reports r JOIN fulfilment_visits v ON v.id = r.visit_id "
 					+ "WHERE v.occurrence_id = :id ORDER BY r.reported_at")
 			.param("id", this.occurrence)
+			.query(String.class)
+			.list();
+	}
+
+	private List<String> reportHistory() {
+		return this.data.jdbc()
+			.sql("SELECT h.new_status FROM status_history h JOIN fulfilment_no_access_reports r ON r.id = h.record_id "
+					+ "JOIN fulfilment_visits v ON v.id = r.visit_id WHERE v.occurrence_id = :id "
+					+ "AND h.record_type = :type ORDER BY h.record_seq")
+			.param("id", this.occurrence)
+			.param("type", FulfilmentRecords.NO_ACCESS_REPORT)
 			.query(String.class)
 			.list();
 	}

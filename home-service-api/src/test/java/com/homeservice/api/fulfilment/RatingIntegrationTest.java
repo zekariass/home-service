@@ -34,6 +34,7 @@ import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.time.TestClock;
 import com.homeservice.api.shared.timers.Timer;
+import com.homeservice.api.shared.timers.TimerStatus;
 import com.homeservice.api.shared.timers.TimerTarget;
 import com.homeservice.api.shared.timers.Timers;
 
@@ -373,6 +374,93 @@ class RatingIntegrationTest {
 	}
 
 	@Test
+	void anAspectThatFallsBelowTheMinimumIsLeftOutWhileTheOverallAverageStays() {
+		List<UUID> rated = new ArrayList<>();
+		for (int i = 0; i < 11; i++) {
+			rated.add(completedVisit(this.customer));
+		}
+		at(COMPLETED.plus(Duration.ofDays(1)));
+		List<CustomerRatingView> withQuality = new ArrayList<>();
+		for (int i = 0; i < 11; i++) {
+			CustomerRatingView rating = rate(rated.get(i), 4,
+					(i < 6) ? List.of(new RatingAspect("quality", 5)) : List.of(), null, key());
+			if (i < 6) {
+				withQuality.add(rating);
+			}
+		}
+		at(SLOT);
+		handle(publicationTimers().getFirst());
+		assertThat(summary().aspects()).containsExactly(new ProviderRatingSummaryView.AspectAverage("quality", "5.0"));
+
+		// Staff hide five of the six with the aspect: both averages have a complete batch, the overall
+		// is published with six ratings, the aspect with one, below the minimum.
+		for (CustomerRatingView rating : withQuality.subList(0, 5)) {
+			StaffRatingView seen = inMarket(() -> this.ratings.get(rating.id()));
+			inMarket(() -> this.ratings.moderate(seen.id(), seen.lockVersion(), RatingModeration.HIDE,
+					RatingModerationReason.OTHER, null, STAFF_USER));
+		}
+		Instant nextSlot = SLOT.plus(Duration.ofDays(7));
+		Timer next = publicationTimers().stream()
+			.filter(timer -> timer.dueAt().equals(nextSlot))
+			.findFirst()
+			.orElseThrow();
+		at(nextSlot);
+		handle(next);
+		ProviderRatingSummaryView published = summary();
+		assertThat(published.publishedOn()).isEqualTo(LocalDate.parse("2033-06-13"));
+		assertThat(published.belowMinimumCount()).isFalse();
+		assertThat(published.overallAverage()).isEqualTo("4.0");
+		assertThat(published.aspects()).isEmpty();
+	}
+
+	@Test
+	void aSlotScheduledUnderAnEarlierSettingKeepsItsStoredDueTime() {
+		List<UUID> rated = new ArrayList<>();
+		for (int i = 0; i < 6; i++) {
+			rated.add(completedVisit(this.customer));
+		}
+		at(COMPLETED.plus(Duration.ofDays(1)));
+		for (UUID occurrence : rated.subList(0, 5)) {
+			rate(occurrence, 4, List.of(), null, key());
+		}
+		// As if the publication time or the market's time zone changed after this slot was scheduled.
+		Instant stored = SLOT.plus(Duration.ofHours(1));
+		setTimer(publicationTimers().getFirst(), stored, "SCHEDULED");
+
+		// A sixth rating still completes a batch for the same slot date: it neither fails nor moves it.
+		assertThat(rate(rated.get(5), 5, List.of(), null, key()).overall()).isEqualTo(5);
+		assertThat(publicationTimers()).singleElement().satisfies(timer -> {
+			assertThat(timer.dueAt()).isEqualTo(stored);
+			assertThat(timer.payload()).containsEntry(RatingSummaries.SLOT_DATE, "2033-06-06");
+		});
+	}
+
+	@Test
+	void aBatchAfterItsSlotDatesPublicationWaitsForTheFollowingSlot() {
+		List<UUID> rated = new ArrayList<>();
+		for (int i = 0; i < 6; i++) {
+			rated.add(completedVisit(this.customer));
+		}
+		at(COMPLETED.plus(Duration.ofDays(1)));
+		for (UUID occurrence : rated.subList(0, 5)) {
+			rate(occurrence, 4, List.of(), null, key());
+		}
+		// The slot of 6 June was published an hour early under an earlier publication time, which has
+		// since moved later on the same date: the next slot falls on a date whose publication has run.
+		setTimer(publicationTimers().getFirst(), SLOT.minus(Duration.ofHours(1)), "FIRED");
+		at(SLOT.minus(Duration.ofMinutes(30)));
+
+		rate(rated.get(5), 5, List.of(), null, key());
+		Instant following = SLOT.plus(Duration.ofDays(7));
+		assertThat(publicationTimers()).filteredOn(timer -> timer.status() == TimerStatus.SCHEDULED)
+			.singleElement()
+			.satisfies(timer -> {
+				assertThat(timer.dueAt()).isEqualTo(following);
+				assertThat(timer.payload()).containsEntry(RatingSummaries.SLOT_DATE, "2033-06-13");
+			});
+	}
+
+	@Test
 	void thePublicationNeverWaitsOnARatingChangeThatHoldsTheProvidersLock() throws Exception {
 		List<UUID> rated = new ArrayList<>();
 		for (int i = 0; i < 5; i++) {
@@ -468,6 +556,18 @@ class RatingIntegrationTest {
 	private List<Timer> publicationTimers() {
 		return inMarket(
 				() -> this.timers.findByTarget(TimerTarget.of(FulfilmentRecords.RATING_SUMMARY, this.lead)));
+	}
+
+	private void setTimer(Timer timer, Instant dueAt, String status) {
+		this.data.jdbc()
+			.sql("""
+					UPDATE shared_timer SET due_at = :dueAt, next_attempt_at = :dueAt, status = :status,
+					       fired_at = CASE WHEN :status = 'FIRED' THEN CAST(:dueAt AS timestamptz) END
+					WHERE id = :id""")
+			.param("dueAt", java.sql.Timestamp.from(dueAt))
+			.param("status", status)
+			.param("id", timer.id())
+			.update();
 	}
 
 	private void handle(Timer timer) {

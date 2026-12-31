@@ -420,6 +420,13 @@ home-service:
     # ILLUSTRATIVE engineering value: how long a key stays IN_PROGRESS for a first request that never
     # finished (its instance stopped) before a retry takes it over.
     idempotency-in-progress-lease: 2m
+    # The catalogue risk tiers whose services may have completion photos at all (Design §3.2, §12.4;
+    # fulfilment.yaml COMPLETION AND EVIDENCE). Fail-closed: every other tier, including
+    # enhanced-safeguarding and any tier added or renamed later, never has photos, and a visit has
+    # none unless both its agreed tier and the service's current tier are listed. A market also lists
+    # the services (completion-photo-services), empty until someone decides.
+    # OPEN-QUESTION (P1.E0-C, Q9, https://github.com/zekariass/home-service/pull/46): ILLUSTRATIVE.
+    completion-photo-risk-tier-codes: [standard]
     # Keys from the secrets manager, Base64, at least 32 bytes each: the HMAC key that derives each
     # visit's check-in code and QR value from its stored seed (the code itself is never stored),
     # and the HMAC key of the Idempotency-Key fingerprints. Local and test runs generate throwaway

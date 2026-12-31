@@ -10,6 +10,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -22,6 +24,8 @@ import com.homeservice.api.assignment.AssignmentStatus;
 import com.homeservice.api.assignment.StaffingNotFoundException;
 import com.homeservice.api.assignment.StaffingService;
 import com.homeservice.api.assignment.StaffingView;
+import com.homeservice.api.catalogue.CatalogueService;
+import com.homeservice.api.catalogue.ServiceNotFoundException;
 import com.homeservice.api.fulfilment.persistence.CheckInRepository;
 import com.homeservice.api.fulfilment.persistence.PhotoConsentEntity;
 import com.homeservice.api.fulfilment.persistence.PhotoConsentRepository;
@@ -49,12 +53,6 @@ public class CustomerVisitService {
 	private static final Set<OccurrenceStatus> FINAL = Set.of(OccurrenceStatus.COMPLETED, OccurrenceStatus.MISSED,
 			OccurrenceStatus.NO_ACCESS, OccurrenceStatus.SKIPPED, OccurrenceStatus.RESCHEDULED, OccurrenceStatus.CANCELLED);
 
-	/**
-	 * The catalogue's enhanced-safeguarding risk tier (Design §3.2, §12.4): its services never have
-	 * completion photos (fulfilment.yaml COMPLETION AND EVIDENCE; P0.16's open question).
-	 */
-	static final String ENHANCED_SAFEGUARDING_TIER = "enhanced-safeguarding";
-
 	private final AgreementService agreements;
 
 	private final VisitRepository visits;
@@ -73,6 +71,8 @@ public class CustomerVisitService {
 
 	private final RatingRepository ratings;
 
+	private final CatalogueService catalogue;
+
 	private final Clock clock;
 
 	private final TransactionTemplate transaction;
@@ -81,7 +81,7 @@ public class CustomerVisitService {
 
 	CustomerVisitService(AgreementService agreements, VisitRepository visits, CheckInRepository checkIns,
 			CheckInCodes codes, VisitSettings settings, VisitRecipients recipients, StaffingService staffing,
-			PhotoConsentRepository consents, RatingRepository ratings, Clock clock,
+			PhotoConsentRepository consents, RatingRepository ratings, CatalogueService catalogue, Clock clock,
 			PlatformTransactionManager transactionManager) {
 		this.agreements = agreements;
 		this.visits = visits;
@@ -92,6 +92,7 @@ public class CustomerVisitService {
 		this.staffing = staffing;
 		this.consents = consents;
 		this.ratings = ratings;
+		this.catalogue = catalogue;
 		this.clock = clock;
 		this.transaction = new TransactionTemplate(transactionManager);
 		this.outside = new TransactionTemplate(transactionManager);
@@ -176,9 +177,12 @@ public class CustomerVisitService {
 	 * Records whether completion photos may be taken in this visit ({@code setMyCompletionPhotoConsent};
 	 * Q9). Only the recipient with an account grants; the payer of a gift can only refuse, and a
 	 * refusal by either wins. Granting needs a service configured for completion photos
-	 * ({@code completionPhotoServices}, empty by default) that is not of the enhanced-safeguarding
-	 * tier, and an occurrence that is not final. Refusing is always possible. Setting the same value
-	 * again changes nothing.
+	 * ({@code completionPhotoServices}, empty by default) whose agreed tier and current catalogue tier
+	 * are both on the allow-list ({@code completionPhotoRiskTierCodes}: fail-closed, so the
+	 * enhanced-safeguarding tier and any unknown or renamed tier never have photos), and an occurrence
+	 * that is not final. These are checked under the visit's and the consent's row locks, so a
+	 * completion cannot slip in between. Refusing is always possible. Setting the same value again
+	 * changes nothing.
 	 * <p>
 	 * OPEN-QUESTION (P1.E0-C, Q9; https://github.com/zekariass/home-service/pull/46): where a service
 	 * is configured for photos, per-visit consent, and that safeguarding-tier services never have
@@ -189,37 +193,70 @@ public class CustomerVisitService {
 	 * @throws AccessNotPermittedException for a payer of a gift who grants, and anyone who grants when
 	 * the recipient has no account (Q19)
 	 * @throws FulfilmentStateConflictException when granting for a service not configured for photos,
-	 * of the enhanced-safeguarding tier, or for a final occurrence
+	 * of a tier not on the allow-list (recorded or current), no longer active, or for a final occurrence
+	 * @throws OptimisticLockingFailureException when another request set the visit's consent at the same
+	 * time (409 concurrent-change)
 	 */
 	public StaffVisitView.PhotoConsent setPhotoConsent(UUID customerId, UUID occurrenceId, boolean granted) {
 		Party party = party(customerId, occurrenceId);
-		if (granted) {
-			if (!party.recipient()) {
-				throw new AccessNotPermittedException();
-			}
-			if (FINAL.contains(party.occurrence().status())) {
-				throw new FulfilmentStateConflictException("no consent in " + party.occurrence().status());
-			}
-			AgreedServiceView service = this.agreements.agreedService(party.occurrence().agreementId())
-				.orElseThrow(() -> new FulfilmentStateConflictException("no agreed service"));
-			if (!this.settings.current().completionPhotoServices().contains(service.serviceCode())
-					|| ENHANCED_SAFEGUARDING_TIER.equals(service.riskTierCode())) {
-				throw new FulfilmentStateConflictException("service not configured for completion photos");
-			}
+		if (granted && !party.recipient()) {
+			throw new AccessNotPermittedException();
 		}
 		Instant now = this.clock.instant();
-		PhotoConsentEntity consent = VisitSteps.concurrent(() -> this.transaction.execute(status -> {
-			PhotoConsentEntity row = this.consents.lockByOccurrenceId(occurrenceId)
-				.orElseGet(() -> this.consents.saveAndFlush(new PhotoConsentEntity(occurrenceId)));
-			if (party.recipient()) {
-				row.decideAsRecipient(granted, now);
-			}
-			else {
-				row.refuseAsPayer(now);
-			}
-			return this.consents.saveAndFlush(row);
-		}));
+		PhotoConsentEntity consent;
+		try {
+			consent = VisitSteps.concurrent(() -> this.transaction.execute(status -> {
+				// (V) when the visit is open: its completion changes the occurrence's status under it.
+				this.visits.lockByOccurrenceId(occurrenceId);
+				Optional<PhotoConsentEntity> existing = this.consents.lockByOccurrenceId(occurrenceId);
+				if (granted) {
+					// Under the locks and before any write.
+					requireGrantable(occurrenceId);
+				}
+				PhotoConsentEntity row = existing
+					.orElseGet(() -> this.consents.saveAndFlush(new PhotoConsentEntity(occurrenceId)));
+				if (party.recipient()) {
+					row.decideAsRecipient(granted, now);
+				}
+				else {
+					row.refuseAsPayer(now);
+				}
+				return this.consents.saveAndFlush(row);
+			}));
+		}
+		catch (DataIntegrityViolationException ex) {
+			// The first decision of each of two requests at once: one consent row per occurrence.
+			throw new OptimisticLockingFailureException("Another request set the visit's consent at the same time",
+					ex);
+		}
 		return new StaffVisitView.PhotoConsent(consent.granted(), consent.decidedAt());
+	}
+
+	/**
+	 * Refuses a grant unless the occurrence is not final and its agreed service is configured for
+	 * completion photos, still active, and of an allowed tier both as agreed and as the catalogue has
+	 * it now (fail-closed, {@link VisitSettings#completionPhotoTier}).
+	 */
+	private void requireGrantable(UUID occurrenceId) {
+		OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
+		if (FINAL.contains(occurrence.status())) {
+			throw new FulfilmentStateConflictException("no consent in " + occurrence.status());
+		}
+		AgreedServiceView service = this.agreements.agreedService(occurrence.agreementId())
+			.orElseThrow(() -> new FulfilmentStateConflictException("no agreed service"));
+		if (!this.settings.current().completionPhotoServices().contains(service.serviceCode())) {
+			throw new FulfilmentStateConflictException("service not configured for completion photos");
+		}
+		String currentTier;
+		try {
+			currentTier = this.catalogue.getActiveService(service.serviceCode()).riskTier().code();
+		}
+		catch (ServiceNotFoundException ex) {
+			throw new FulfilmentStateConflictException("service no longer active");
+		}
+		if (!this.settings.completionPhotoTier(service.riskTierCode(), currentTier)) {
+			throw new FulfilmentStateConflictException("risk tier not allowed completion photos");
+		}
 	}
 
 	/**

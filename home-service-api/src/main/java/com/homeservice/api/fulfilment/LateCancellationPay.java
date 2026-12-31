@@ -1,5 +1,6 @@
 package com.homeservice.api.fulfilment;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -49,7 +50,8 @@ import com.homeservice.api.scheduling.agreement.OccurrenceNotFoundException;
  * {@link PayOutcome#LATE_CANCELLED}, for the scheduled period).
  * <p>
  * <b>Who is owed.</b> Every assignment that was ACCEPTED on the occurrence when it was skipped or
- * rescheduled: ACCEPTED still, or RELEASED because the occurrence ended or moved. The pay book's
+ * rescheduled: ACCEPTED still, or RELEASED because the occurrence ended or moved, at or after the
+ * change request's decision (a provider released by an earlier change, or replaced, is not). The pay book's
  * conditions (job type, skill, certification level) decide what each one is paid, so a pay book can
  * pay helpers differently or not at all.
  * <p>
@@ -115,12 +117,17 @@ class LateCancellationPay {
 		this.outside.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
 	}
 
-	/** The share of every assignment that was ACCEPTED on the occurrence, the lead first. */
-	List<Share> shares(UUID occurrenceId) {
-		return Objects.requireNonNull(this.outside.execute(status -> sharesOutside(occurrenceId)));
+	/**
+	 * The share of every assignment owed one, the lead first: ACCEPTED on the occurrence, or released
+	 * because the occurrence ended or was retimed at or after {@code decidedAt}, when the change was
+	 * decided (that release is the change itself; one before it belongs to an earlier change). A
+	 * provider released or replaced for any other reason is owed nothing.
+	 */
+	List<Share> shares(UUID occurrenceId, Instant decidedAt) {
+		return Objects.requireNonNull(this.outside.execute(status -> sharesOutside(occurrenceId, decidedAt)));
 	}
 
-	private List<Share> sharesOutside(UUID occurrenceId) {
+	private List<Share> sharesOutside(UUID occurrenceId, Instant decidedAt) {
 		StaffingView view;
 		try {
 			view = this.staffing.get(occurrenceId);
@@ -140,7 +147,7 @@ class LateCancellationPay {
 			}
 			candidates.addAll(slot.past());
 			for (StaffingView.Summary summary : candidates) {
-				if (owed(summary) && !shares.containsKey(summary.assignmentId())) {
+				if (owed(summary, decidedAt) && !shares.containsKey(summary.assignmentId())) {
 					shares.put(summary.assignmentId(), share(view, slot, summary));
 				}
 			}
@@ -148,9 +155,14 @@ class LateCancellationPay {
 		return List.copyOf(shares.values());
 	}
 
-	private static boolean owed(StaffingView.Summary summary) {
-		return summary.status() == AssignmentStatus.ACCEPTED || (summary.status() == AssignmentStatus.RELEASED
-				&& summary.endReason() != null && ENDED_WITH_OCCURRENCE.contains(summary.endReason()));
+	private static boolean owed(StaffingView.Summary summary, Instant decidedAt) {
+		if (summary.status() == AssignmentStatus.ACCEPTED) {
+			return true;
+		}
+		Instant endedAt = summary.endedAt();
+		return summary.status() == AssignmentStatus.RELEASED && summary.endReason() != null
+				&& ENDED_WITH_OCCURRENCE.contains(summary.endReason()) && endedAt != null
+				&& !endedAt.isBefore(decidedAt);
 	}
 
 	private Share share(StaffingView view, StaffingView.Slot slot, StaffingView.Summary summary) {

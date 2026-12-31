@@ -20,9 +20,11 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
@@ -32,6 +34,8 @@ import com.homeservice.api.administration.versioning.ConfigType;
 import com.homeservice.api.administration.versioning.ConfigVersion;
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
 import com.homeservice.api.administration.versioning.ConfigVersions;
+import com.homeservice.api.billing.InvoiceNumberingNotConfiguredException;
+import com.homeservice.api.billing.InvoiceService;
 import com.homeservice.api.fulfilment.persistence.LateCancellationQueries;
 import com.homeservice.api.ledger.EarningView;
 import com.homeservice.api.ledger.EarningsService;
@@ -42,9 +46,13 @@ import com.homeservice.api.scheduling.agreement.NewChangeRequest;
 import com.homeservice.api.scheduling.policy.ChargeOutcome;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.time.TestClock;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * A late cancellation's money (Plan P1.E1 "done when": "A late cancellation produces both the
@@ -127,6 +135,12 @@ class LateCancellationIntegrationTest {
 
 	@Autowired
 	TransactionTemplate transactions;
+
+	@Autowired
+	PlatformTransactionManager transactionManager;
+
+	@Autowired
+	InvoiceService invoices;
 
 	@Autowired
 	TestClock clock;
@@ -303,6 +317,120 @@ class LateCancellationIntegrationTest {
 		assertThat(invoicesOf(visit.agreementId())).hasSize(1);
 	}
 
+	// --- Who is owed: the assignments ACCEPTED when the occurrence was cancelled ---
+
+	@Test
+	void aLeadReplacedBeforeTheLateSkipIsNotPaidOnlyTheReplacementIs() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		Visit visit = visit(payBook);
+		UUID replacementProvider = this.data.provider(UuidV7.next(), "Bekele");
+		UUID replacement = this.data.replace(visit.leadAssignmentId(), replacementProvider, "RELEASED_BY_STAFF",
+				this.clock.instant());
+
+		ChangeRequestView applied = lateSkip(visit);
+
+		awaitRecorded(applied.id());
+		assertThat(earningsOf(visit.leadProviderId())).isEmpty();
+		assertThat(earningsOf(replacementProvider)).singleElement()
+			.satisfies(earning -> assertThat(earning.gross()).isEqualTo(Money.of("90.00", "ETB")));
+		assertThat(shares(applied.id())).singleElement().satisfies(share -> {
+			assertThat(share.assignmentId()).isEqualTo(replacement);
+			assertThat(share.outcome()).isEqualTo("EARNING_RECORDED");
+		});
+	}
+
+	@Test
+	void aLeadReleasedForAnEarlierRetimingIsNotOwedTheLaterCancellation() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		Visit visit = visit(payBook);
+		UUID replacementProvider = this.data.provider(UuidV7.next(), "Bekele");
+		// Released when an earlier change retimed the visit, three days before this cancellation.
+		UUID replacement = this.data.replace(visit.leadAssignmentId(), replacementProvider, "OCCURRENCE_RETIMED",
+				this.clock.instant());
+
+		ChangeRequestView applied = lateSkip(visit);
+
+		awaitRecorded(applied.id());
+		assertThat(earningsOf(visit.leadProviderId())).isEmpty();
+		assertThat(shares(applied.id())).extracting(LateCancellationQueries.ShareRow::assignmentId)
+			.containsExactly(replacement);
+	}
+
+	// --- A refusal of billing or the ledger: recorded, the rest settled, alerted once, never retried ---
+
+	@Test
+	void aShareTheLedgerRefusesIsRecordedAndTheFeeIsStillInvoiced() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		Visit visit = visit(payBook);
+		ChangeRequestView applied = lateSkip(visit);
+		awaitRecorded(applied.id());
+		forget(applied.id());
+		int invoicesBefore = invoicesOf(visit.agreementId()).size();
+		// The ledger refusing as it does when the net pay after withholding is not positive: inside the
+		// caller's transaction, which a joined transactional service marks for rollback.
+		EarningsService refusing = Mockito.mock(EarningsService.class);
+		Mockito.when(refusing.recordEarning(Mockito.any(), Mockito.any(), Mockito.anyString()))
+			.thenAnswer(call -> joined(() -> {
+				throw new IllegalArgumentException("An earning's net pay after withholding must be positive");
+			}));
+		double alertsBefore = unsettledCount("share");
+
+		boolean recorded = record(lateCancellations(this.invoices, refusing), applied.id());
+
+		assertThat(recorded).isTrue();
+		assertThat(invoicesOf(visit.agreementId())).hasSize(invoicesBefore + 1);
+		assertThat(MarketScope.call(ETHIOPIA, () -> this.queries.findByChangeRequest(applied.id())))
+			.hasValueSatisfying(row -> {
+				assertThat(row.invoiceId()).isNotNull();
+				assertThat(row.feeRefusal()).isNull();
+			});
+		assertThat(shares(applied.id())).singleElement().satisfies(share -> {
+			assertThat(share.outcome()).isEqualTo("LEDGER_REFUSED");
+			assertThat(share.refusal()).isEqualTo("LEDGER_REFUSED_EARNING");
+			assertThat(share.earningId()).isNull();
+		});
+		// Asked once, recorded, alerted once; a redelivery asks nothing again.
+		assertThat(record(lateCancellations(this.invoices, refusing), applied.id())).isFalse();
+		Mockito.verify(refusing, Mockito.times(1)).recordEarning(Mockito.any(), Mockito.any(), Mockito.anyString());
+		assertThat(unsettledCount("share")).isEqualTo(alertsBefore + 1);
+	}
+
+	@Test
+	void aMarketWithoutInvoiceNumberingRecordsTheFeeUninvoicedAndStillPaysTheShare() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
+		Visit visit = visit(payBook);
+		ChangeRequestView applied = lateSkip(visit);
+		awaitRecorded(applied.id());
+		forget(applied.id());
+		int invoicesBefore = invoicesOf(visit.agreementId()).size();
+		// Billing refusing to issue as it does in a market without a number series (decision D6).
+		InvoiceService refusing = Mockito.mock(InvoiceService.class);
+		Mockito.when(refusing.createDraft(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyString()))
+			.thenAnswer(call -> this.invoices.createDraft(call.getArgument(0), call.getArgument(1),
+					call.getArgument(2), call.getArgument(3)));
+		Mockito.when(refusing.issue(Mockito.any(), Mockito.any(), Mockito.anyString()))
+			.thenAnswer(call -> joined(() -> {
+				throw new InvoiceNumberingNotConfiguredException("ADDITIONAL");
+			}));
+		double alertsBefore = unsettledCount("fee");
+
+		boolean recorded = record(lateCancellations(refusing, this.earnings), applied.id());
+
+		assertThat(recorded).isTrue();
+		assertThat(invoicesOf(visit.agreementId())).hasSize(invoicesBefore);
+		assertThat(MarketScope.call(ETHIOPIA, () -> this.queries.findByChangeRequest(applied.id())))
+			.hasValueSatisfying(row -> {
+				assertThat(row.invoiceId()).isNull();
+				assertThat(row.fee()).isEqualTo(Money.of("625.00", "ETB"));
+				assertThat(row.feeRefusal()).isEqualTo("INVOICE_NUMBERING_NOT_CONFIGURED");
+			});
+		assertThat(shares(applied.id())).extracting(LateCancellationQueries.ShareRow::outcome)
+			.containsExactly("EARNING_RECORDED");
+		assertThat(record(lateCancellations(refusing, this.earnings), applied.id())).isFalse();
+		Mockito.verify(refusing, Mockito.times(1)).issue(Mockito.any(), Mockito.any(), Mockito.anyString());
+		assertThat(unsettledCount("fee")).isEqualTo(alertsBefore + 1);
+	}
+
 	@Test
 	void aSkipWithEnoughNoticeChargesNothingAndOwesNothing() {
 		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
@@ -369,6 +497,41 @@ class LateCancellationIntegrationTest {
 		assertThat(applied.status()).isEqualTo(ChangeRequestStatus.APPLIED);
 		assertThat(applied.providerCompensated()).isTrue();
 		return applied;
+	}
+
+	/** Removes what the listener recorded (its invoice cannot be deleted), to record the request again. */
+	private void forget(UUID changeRequestId) {
+		this.jdbc.sql("DELETE FROM fulfilment_late_cancellation_shares WHERE late_cancellation_id IN "
+				+ "(SELECT id FROM fulfilment_late_cancellations WHERE change_request_id = :id)")
+			.param("id", changeRequestId)
+			.update();
+		this.jdbc.sql("DELETE FROM fulfilment_late_cancellations WHERE change_request_id = :id")
+			.param("id", changeRequestId)
+			.update();
+	}
+
+	/** The recorder with billing or the ledger replaced, as the listener's delivery runs it. */
+	private LateCancellations lateCancellations(InvoiceService invoiceService, EarningsService earningsService) {
+		return new LateCancellations(this.changeRequests, invoiceService, earningsService,
+				this.context.getBean(LateCancellationPay.class), this.queries,
+				this.context.getBean(CurrencyDefinitions.class), this.context.getBeanProvider(MeterRegistry.class),
+				this.clock, this.transactionManager);
+	}
+
+	private boolean record(LateCancellations recorder, UUID changeRequestId) {
+		return MarketScope.call(ETHIOPIA, () -> this.transactions.execute(status -> recorder.record(changeRequestId)));
+	}
+
+	/** Runs the refusal as a joined transactional service does: the exception marks the transaction. */
+	private <T> T joined(java.util.function.Supplier<T> refusal) {
+		return this.transactions.execute(status -> refusal.get());
+	}
+
+	private double unsettledCount(String part) {
+		MeterRegistry registry = this.context.getBeanProvider(MeterRegistry.class).getIfAvailable();
+		assertThat(registry).as("a meter registry").isNotNull();
+		Counter counter = registry.find(LateCancellations.UNSETTLED).tag("part", part).counter();
+		return (counter != null) ? counter.count() : 0;
 	}
 
 	private void awaitRecorded(UUID changeRequestId) {

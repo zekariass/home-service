@@ -36,7 +36,7 @@ public enum VisitDayEvent {
 
 	/**
 	 * PROVIDER_CONFIRMED or EN_ROUTE to NO_ACCESS [staff]: confirming the lead's PENDING no-access
-	 * report; guard: the report is pending ({@link VisitDayFacts#evidenceAccepted()}).
+	 * report; guard: the report is pending ({@link VisitDayFacts#noAccessReportPending()}).
 	 */
 	CONFIRM_NO_ACCESS(OccurrenceEvent.CONFIRM_NO_ACCESS);
 

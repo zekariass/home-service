@@ -270,6 +270,38 @@ public final class FulfilmentTestData {
 			.update();
 	}
 
+	/**
+	 * Ends the assignment as RELEASED for {@code endReason} at {@code endedAt}, and puts another
+	 * provider in its slot, ACCEPTED, with the same pay book version (as assignment's replacement does).
+	 */
+	public UUID replace(UUID assignmentId, UUID providerId, String endReason, Instant endedAt) {
+		this.jdbc.sql("""
+				UPDATE assignments SET status = 'RELEASED', end_reason = :reason, ended_at = :endedAt
+				WHERE id = :id AND status = 'ACCEPTED'""")
+			.param("reason", endReason)
+			.param("endedAt", Timestamp.from(endedAt))
+			.param("id", assignmentId)
+			.update();
+		UUID id = UuidV7.next();
+		int inserted = this.jdbc.sql("""
+				insert into assignments (id, market_id, occurrence_id, slot_id, provider_id, role, status, mode,
+				    sms_requested, pay_total_amount, pay_total_currency, pay_public_holiday, pay_book_ref, pay_book_hash,
+				    pay_evaluated_at, replaces_assignment_id, version, created_at, updated_at)
+				select :id, market_id, occurrence_id, slot_id, :provider, role, 'ACCEPTED', 'RECORD_ACCEPTANCE', false,
+				    pay_total_amount, pay_total_currency, pay_public_holiday, pay_book_ref, pay_book_hash, :now, a.id, 0,
+				    :now, :now
+				from assignments a where a.id = :old""")
+			.param("id", id)
+			.param("provider", providerId)
+			.param("now", Timestamp.from(endedAt))
+			.param("old", assignmentId)
+			.update();
+		if (inserted != 1) {
+			throw new IllegalStateException("no assignment " + assignmentId);
+		}
+		return id;
+	}
+
 	/** Records the assignments as present at the visit (as a check-in listing them does). */
 	public void present(UUID occurrenceId, UUID... assignmentIds) {
 		for (UUID assignmentId : assignmentIds) {

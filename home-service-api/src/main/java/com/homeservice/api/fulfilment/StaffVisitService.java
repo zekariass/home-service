@@ -248,8 +248,8 @@ public class StaffVisitService {
 			this.steps.bump(visit);
 			UUID noteId = this.queries.addNote(visit.id(), "no-access-decided", staffUserId, note, now);
 			if (decision == NoAccessDecision.CONFIRM) {
-				this.steps.apply(occurrenceId, VisitDayEvent.CONFIRM_NO_ACCESS, actor, new VisitDayFacts(false, true),
-						SOURCE, "no-access-confirmed");
+				this.steps.apply(occurrenceId, VisitDayEvent.CONFIRM_NO_ACCESS, actor,
+						new VisitDayFacts(false, false, true), SOURCE, "no-access-confirmed");
 			}
 			// StatusHistory and the AuditLog last.
 			decided.run();
@@ -326,7 +326,8 @@ public class StaffVisitService {
 
 	/**
 	 * A provider no-show ({@code markAdminVisitMissed}): PROVIDER_CONFIRMED or EN_ROUTE to MISSED, once
-	 * {@code lateCheckInAlertMinutes} after the start have passed (Q2: never automatically).
+	 * {@code lateCheckInAlertMinutes} after the start have passed (Q2: never automatically), and only
+	 * while no no-access report is PENDING (staff decide it first).
 	 */
 	public StaffVisitView markMissed(UUID occurrenceId, long lockVersion, String note, UUID staffUserId) {
 		write(occurrenceId, () -> {
@@ -340,6 +341,11 @@ public class StaffVisitService {
 			}
 			if (!this.settings.windows(occurrence).missedOpen(now)) {
 				throw new CheckInWindowException();
+			}
+			// A PENDING no-access report is decided first: MISSED would leave it PENDING for good (no
+			// decision is possible from MISSED), and the two outcomes differ for the customer.
+			if (this.noAccess.pending(visit).isPresent()) {
+				throw new FulfilmentStateConflictException("a no-access report is pending");
 			}
 			Actor actor = staff(staffUserId);
 			this.steps.bump(visit);

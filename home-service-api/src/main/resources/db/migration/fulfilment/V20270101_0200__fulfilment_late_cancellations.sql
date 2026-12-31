@@ -11,6 +11,10 @@
 -- fee_amount, fee_currency: the charge stored on the change request when it was requested (P0.22:
 --   evaluated once), copied here as invoiced; null when the evaluation charged nothing.
 -- invoice_id: the ADDITIONAL invoice issued for the fee, null without a fee.
+-- fee_refusal: why billing refused to invoice the fee (INVOICE_NUMBERING_NOT_CONFIGURED, or
+--   BILLING_REFUSED_ and billing's reason); the fee is then recorded uninvoiced, the shares are still
+--   recorded, and a LATE_CANCELLATION_UNSETTLED alert is raised for finance, once, never retried.
+--   A fee has either its invoice or its refusal.
 CREATE TABLE fulfilment_late_cancellations (
     id                   uuid          PRIMARY KEY,
     market_id            uuid          NOT NULL REFERENCES markets (id),
@@ -21,6 +25,7 @@ CREATE TABLE fulfilment_late_cancellations (
     fee_amount           numeric(19,4) CHECK (fee_amount > 0),
     fee_currency         char(3)       REFERENCES currencies (code),
     invoice_id           uuid,
+    fee_refusal          varchar(64)   CHECK (fee_refusal ~ '^[A-Z][A-Z_]{0,63}$'),
     provider_compensated boolean       NOT NULL,
     applied_at           timestamptz   NOT NULL,
     version              bigint        NOT NULL,
@@ -29,14 +34,17 @@ CREATE TABLE fulfilment_late_cancellations (
     UNIQUE (market_id, change_request_id),
     UNIQUE (id, market_id),
     CONSTRAINT fulfilment_late_cancellations_fee CHECK ((fee_amount IS NULL) = (fee_currency IS NULL)
-        AND (fee_amount IS NULL) = (invoice_id IS NULL))
+        AND (fee_amount IS NULL) = (invoice_id IS NULL AND fee_refusal IS NULL)
+        AND (invoice_id IS NULL OR fee_refusal IS NULL))
 );
 
 -- The provider's share of each assignment that was ACCEPTED on the occurrence, as the pay rules
 -- gave it (ledger pay book, LATE_CANCELLATION_SHARE). outcome: EARNING_RECORDED (earning_id set),
 -- or why nothing was recorded, so finance can see every share that was owed but not paid: the pay
 -- book has no share rule for the assignment, the share came to zero, the pay facts or the stored
--- pay-book version could not be used. No amount is copied here: the earning holds it.
+-- pay-book version could not be used, or the ledger refused the earning (LEDGER_REFUSED, with the
+-- ledger's reason in refusal, and a LATE_CANCELLATION_UNSETTLED alert for finance). No amount is
+-- copied here: the earning holds it.
 CREATE TABLE fulfilment_late_cancellation_shares (
     id                     uuid        PRIMARY KEY,
     market_id              uuid        NOT NULL REFERENCES markets (id),
@@ -44,12 +52,14 @@ CREATE TABLE fulfilment_late_cancellation_shares (
     assignment_id          uuid        NOT NULL,
     provider_id            uuid        NOT NULL,
     outcome                varchar(32) NOT NULL CHECK (outcome IN ('EARNING_RECORDED', 'NO_SHARE_RULE', 'ZERO_SHARE',
-                               'PAY_FACTS_UNKNOWN', 'PAY_BOOK_NOT_USABLE')),
+                               'PAY_FACTS_UNKNOWN', 'PAY_BOOK_NOT_USABLE', 'LEDGER_REFUSED')),
     earning_id             uuid,
+    refusal                varchar(64) CHECK (refusal ~ '^[A-Z][A-Z_]{0,63}$'),
     version                bigint      NOT NULL,
     created_at             timestamptz NOT NULL,
     updated_at             timestamptz NOT NULL,
     UNIQUE (late_cancellation_id, assignment_id),
     FOREIGN KEY (late_cancellation_id, market_id) REFERENCES fulfilment_late_cancellations (id, market_id),
-    CONSTRAINT fulfilment_late_cancellation_shares_earning CHECK ((outcome = 'EARNING_RECORDED') = (earning_id IS NOT NULL))
+    CONSTRAINT fulfilment_late_cancellation_shares_earning CHECK ((outcome = 'EARNING_RECORDED') = (earning_id IS NOT NULL)),
+    CONSTRAINT fulfilment_late_cancellation_shares_refusal CHECK ((outcome = 'LEDGER_REFUSED') = (refusal IS NOT NULL))
 );

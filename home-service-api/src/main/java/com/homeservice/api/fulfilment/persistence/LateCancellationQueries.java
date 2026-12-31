@@ -31,12 +31,14 @@ public class LateCancellationQueries {
 
 	/** A recorded late cancellation. */
 	public record LateCancellationRow(UUID id, UUID changeRequestId, UUID agreementId, UUID occurrenceId, String kind,
-			@Nullable Money fee, @Nullable UUID invoiceId, boolean providerCompensated, Instant appliedAt) {
+			@Nullable Money fee, @Nullable UUID invoiceId, @Nullable String feeRefusal, boolean providerCompensated,
+			Instant appliedAt) {
 
 	}
 
 	/** One assignment's share. */
-	public record ShareRow(UUID assignmentId, UUID providerId, String outcome, @Nullable UUID earningId) {
+	public record ShareRow(UUID assignmentId, UUID providerId, String outcome, @Nullable UUID earningId,
+			@Nullable String refusal) {
 
 	}
 
@@ -85,14 +87,36 @@ public class LateCancellationQueries {
 		}
 	}
 
-	/** Records one assignment's share. */
+	/**
+	 * Records the fee that billing refused to invoice, and why ({@code fee_refusal}): the fee stays
+	 * uninvoiced, for finance.
+	 */
+	public void recordFeeRefused(UUID id, Money fee, String refusal, Instant now) {
+		int updated = this.jdbc.sql("""
+				update fulfilment_late_cancellations
+				set fee_amount = :amount, fee_currency = :currency, fee_refusal = :refusal, version = version + 1,
+				    updated_at = :now
+				where market_id = :marketId and id = :id and invoice_id is null and fee_refusal is null""")
+			.param("amount", fee.amount())
+			.param("currency", fee.currency())
+			.param("refusal", refusal)
+			.param("now", at(now))
+			.param("marketId", MarketScope.require())
+			.param("id", id)
+			.update();
+		if (updated != 1) {
+			throw new IllegalStateException("Late cancellation " + id + " already has its fee recorded");
+		}
+	}
+
+	/** Records one assignment's share; {@code refusal} is the ledger's reason for LEDGER_REFUSED. */
 	public void insertShare(UUID lateCancellationId, UUID assignmentId, UUID providerId, String outcome,
-			@Nullable UUID earningId, Instant now) {
+			@Nullable UUID earningId, @Nullable String refusal, Instant now) {
 		this.jdbc.sql("""
 				insert into fulfilment_late_cancellation_shares (id, market_id, late_cancellation_id, assignment_id,
-				    provider_id, outcome, earning_id, version, created_at, updated_at)
-				values (:id, :marketId, :lateCancellationId, :assignmentId, :providerId, :outcome, :earningId, 0, :now,
-				    :now)""")
+				    provider_id, outcome, earning_id, refusal, version, created_at, updated_at)
+				values (:id, :marketId, :lateCancellationId, :assignmentId, :providerId, :outcome, :earningId, :refusal,
+				    0, :now, :now)""")
 			.param("id", UuidV7.next())
 			.param("marketId", MarketScope.require())
 			.param("lateCancellationId", lateCancellationId)
@@ -100,6 +124,7 @@ public class LateCancellationQueries {
 			.param("providerId", providerId)
 			.param("outcome", outcome)
 			.param("earningId", earningId)
+			.param("refusal", refusal)
 			.param("now", at(now))
 			.update();
 	}
@@ -108,7 +133,7 @@ public class LateCancellationQueries {
 	public Optional<LateCancellationRow> findByChangeRequest(UUID changeRequestId) {
 		return this.jdbc.sql("""
 				select id, change_request_id, agreement_id, occurrence_id, kind, fee_amount, fee_currency, invoice_id,
-				    provider_compensated, applied_at
+				    fee_refusal, provider_compensated, applied_at
 				from fulfilment_late_cancellations
 				where market_id = :marketId and change_request_id = :changeRequestId""")
 			.param("marketId", MarketScope.require())
@@ -120,8 +145,8 @@ public class LateCancellationQueries {
 						rs.getObject("change_request_id", UUID.class), rs.getObject("agreement_id", UUID.class),
 						rs.getObject("occurrence_id", UUID.class), rs.getString("kind"),
 						(amount != null && currency != null) ? Money.of(amount, currency) : null,
-						rs.getObject("invoice_id", UUID.class), rs.getBoolean("provider_compensated"),
-						rs.getObject("applied_at", OffsetDateTime.class).toInstant());
+						rs.getObject("invoice_id", UUID.class), rs.getString("fee_refusal"),
+						rs.getBoolean("provider_compensated"), rs.getObject("applied_at", OffsetDateTime.class).toInstant());
 			})
 			.optional();
 	}
@@ -129,14 +154,14 @@ public class LateCancellationQueries {
 	/** The shares of a late cancellation, in the order they were recorded. */
 	public List<ShareRow> shares(UUID lateCancellationId) {
 		return this.jdbc.sql("""
-				select assignment_id, provider_id, outcome, earning_id from fulfilment_late_cancellation_shares
+				select assignment_id, provider_id, outcome, earning_id, refusal from fulfilment_late_cancellation_shares
 				where market_id = :marketId and late_cancellation_id = :id
 				order by id""")
 			.param("marketId", MarketScope.require())
 			.param("id", lateCancellationId)
 			.query((rs, n) -> new ShareRow(rs.getObject("assignment_id", UUID.class),
 					rs.getObject("provider_id", UUID.class), rs.getString("outcome"),
-					rs.getObject("earning_id", UUID.class)))
+					rs.getObject("earning_id", UUID.class), rs.getString("refusal")))
 			.list();
 	}
 

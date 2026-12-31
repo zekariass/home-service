@@ -366,7 +366,15 @@
 #     assignments ACCEPTED, or released because the occurrence ended or was retimed, lead first.
 #     A pay book without a share rule, a zero share, a skill or certification level that cannot be
 #     worked out, or an unusable pay-book version pays nothing and records why; the fee invoice
-#     still issues. Fulfilment never computes or guesses an amount.
+#     still issues. Fulfilment never computes or guesses an amount. Owed are the assignments
+#     ACCEPTED, and those released because the occurrence ended or was retimed at or after the
+#     change request was decided (a release by staff, a replacement or an earlier change is not).
+#   - When billing refuses the fee (for example a market without an invoice number series) or the
+#     ledger refuses a share (for example a net pay after withholding that is not positive), the
+#     refusal is recorded with its reason, the rest is settled, and operations are alerted once
+#     (the counter `homeservice.fulfilment.late-cancellations.unsettled` and an error log with IDs
+#     only); it is never retried. A staff-visible finance alert for it needs a new VisitAlertKind,
+#     a breaking change to this contract (Follow-ups).
 #   OPEN-QUESTION (P1.E1b, Q8): whether helpers of a team are owed a share, whether the share waits
 #   until the fee is paid, and the skill and level the pay used (assignment does not store them).
 #   Cancelling a one-time order ends its agreement, and on main no charge is evaluated for that:
@@ -2273,9 +2281,10 @@ paths:
       description: >-
         PROVIDER_CONFIRMED or EN_ROUTE to MISSED (Design §8.5: provider no-show), once
         `lateCheckInAlertMinutes` after `startsAt` have passed and there is no check-in (409
-        `check-in-window` before; 409 `fulfilment-state-conflict` in any other state; Q2).
-        Resolves the visit's open LATE_CHECK_IN alert with outcome MARKED_MISSED and deletes any
-        uploads. MISSED is final: a replacement is a new occurrence with its own link to this one
+        `check-in-window` before; 409 `fulfilment-state-conflict` in any other state, and while
+        the lead's no-access report is PENDING, which staff decide first with
+        `decideAdminNoAccessReport`; Q2, Q8). Resolves the visit's open LATE_CHECK_IN alert with
+        outcome MARKED_MISSED and deletes any uploads. MISSED is final: a replacement is a new occurrence with its own link to this one
         (proposed `replacementForOccurrenceId`, not scheduling's `replacesOccurrenceId`, which
         means a reschedule; Q2), created by scheduling and assigned by assignment, not a
         transition here. Recorded in the AuditLog. Staff:
