@@ -27,7 +27,6 @@ import com.homeservice.api.booking.persistence.OffsetPage;
 import com.homeservice.api.booking.persistence.RequestEntity;
 import com.homeservice.api.booking.persistence.RequestRepository;
 import com.homeservice.api.booking.persistence.RequestStaffNoteEntity;
-import com.homeservice.api.booking.persistence.RequestStaffNoteRepository;
 import com.homeservice.api.catalogue.CatalogueService;
 import com.homeservice.api.catalogue.ServiceFormNotFoundException;
 import com.homeservice.api.catalogue.ServiceForms;
@@ -37,6 +36,7 @@ import com.homeservice.api.catalogue.ServiceView;
 import com.homeservice.api.catalogue.VariantView;
 import com.homeservice.api.catalogue.forms.AnswerError;
 import com.homeservice.api.catalogue.forms.AnswerErrorCode;
+import com.homeservice.api.catalogue.forms.FormDefinition;
 import com.homeservice.api.catalogue.forms.FormValidation;
 import com.homeservice.api.markets.BusinessCalendarService;
 import com.homeservice.api.markets.MarketService;
@@ -106,14 +106,14 @@ public class RequestService {
 
 	private final AuditLog audit;
 
-	private final RequestStaffNoteRepository staffNotes;
+	private final StaffNotes staffNotes;
 
 	private final Clock clock;
 
 	RequestService(RequestRepository requests, OfferRepository offers, OfferVersionRepository versions,
 			CatalogueService catalogue, ServiceForms forms, ServiceLocationCheck locations, MarketService markets,
 			BusinessCalendarService calendar, BookingProperties properties, BookingWorkflow workflow,
-			Safeguarding safeguarding, ReferenceCodeGenerator references, AuditLog audit, RequestStaffNoteRepository staffNotes,
+			Safeguarding safeguarding, ReferenceCodeGenerator references, AuditLog audit, StaffNotes staffNotes,
 			Clock clock) {
 		this.requests = requests;
 		this.offers = offers;
@@ -201,7 +201,8 @@ public class RequestService {
 	 * @throws RequestNotFoundException if the customer has none with this ID
 	 * @throws OptimisticLockingFailureException if {@code lockVersion} is not the current one
 	 * @throws BookingStateConflictException if the customer cannot change it in its status
-	 * @throws InvalidBookingInputException if a variant, model or form version is unknown
+	 * @throws InvalidBookingInputException if a variant, model or form version is unknown, or, for a
+	 * request awaiting clarification, if what the change touches is not complete as at submission
 	 */
 	@Transactional
 	public RequestView update(UUID customerId, UUID requestId, RequestChanges changes) {
@@ -211,6 +212,12 @@ public class RequestService {
 					"status " + request.getStatus());
 		}
 		change(request, changes, new ArrayList<>());
+		if (request.getStatus() != RequestStatus.DRAFT) {
+			// A request awaiting clarification was submitted: it stays complete, as a staff change
+			// keeps it (the answers are validated and a new address has its zone resolved again).
+			// The customer is told about their own answers, safeguarding ones included.
+			checkComplete(request, Checks.of(changes), Set.of());
+		}
 		this.requests.saveAndFlush(request);
 		return view(request, null);
 	}
@@ -309,12 +316,20 @@ public class RequestService {
 		return view(request, staff);
 	}
 
-	/** To DECLINED, with the internal reason kept in the history. */
+	/**
+	 * To DECLINED. The internal reason is kept as an erasable staff note; the history carries only
+	 * the note's ID.
+	 * @throws StaffReasonInvalidException if the reason is blank or holds a NUL character
+	 */
 	@Transactional
 	public RequestView decline(StaffAccess staff, UUID requestId, long lockVersion, String reason) {
 		RequestEntity request = lockForStaff(requestId, lockVersion);
+		if (StaffNotes.invalid(reason)) {
+			throw new StaffReasonInvalidException();
+		}
+		UUID noteId = note(request, RequestStaffNoteEntity.Kind.DECLINE, reason, staff);
 		transition(request, RequestEvent.DECLINE, staff.actor(), RequestLifecycle.Context.NONE,
-				BookingRecords.STAFF_SOURCE, reason);
+				BookingRecords.STAFF_SOURCE, BookingRecords.staffNoteReason(noteId));
 		this.requests.saveAndFlush(request);
 		return view(request, staff);
 	}
@@ -366,7 +381,7 @@ public class RequestService {
 			this.safeguarding.requireMayChange(staff, request.getServiceCode(), request.getFormNumber(), form);
 		}
 		List<InputError> errors = new ArrayList<>();
-		if (reason != null && (NulCharacters.in(reason) || reason.isBlank())) {
+		if (reason != null && StaffNotes.invalid(reason)) {
 			errors.add(new InputError("/reason", "invalid"));
 		}
 		if (form != null && namesUnknown(request.getServiceCode(), form)) {
@@ -450,7 +465,7 @@ public class RequestService {
 	@Transactional
 	public RequestView withdrawOnBehalf(StaffAccess staff, UUID requestId, long lockVersion, String reason) {
 		RequestEntity request = lockForStaff(requestId, lockVersion);
-		if (NulCharacters.in(reason) || reason.isBlank()) {
+		if (StaffNotes.invalid(reason)) {
 			throw new StaffReasonInvalidException();
 		}
 		RequestStatus from = request.getStatus();
@@ -466,7 +481,7 @@ public class RequestService {
 
 	/** Keeps a staff reason as an erasable note on the request; returns its ID. */
 	private UUID note(RequestEntity request, RequestStaffNoteEntity.Kind kind, String text, StaffAccess staff) {
-		return this.staffNotes.saveAndFlush(new RequestStaffNoteEntity(request.id(), kind, text, staff.staffId())).id();
+		return this.staffNotes.record(request.id(), kind, text, staff);
 	}
 
 	/** Whether a staff change names a question its form version does not have. */
@@ -592,10 +607,8 @@ public class RequestService {
 		}
 		if (changes.form() != null) {
 			AnswersChange form = changes.form();
-			ObjectNode current = (request.getAnswers() != null && Integer.valueOf(form.formVersion())
-				.equals(request.getFormNumber())) ? request.getAnswers() : JsonNodeFactory.instance.objectNode();
 			request.answer(form.formVersion(), formVersionId(request.getServiceCode(), form.formVersion()),
-					form.applyTo(current));
+					form.applyTo(kept(request, form.formVersion())));
 		}
 		if (changes.serviceAddress() != null) {
 			request.locate(changes.serviceAddress());
@@ -648,6 +661,29 @@ public class RequestService {
 				errors.add(new InputError(formPointer, "unknown_version"));
 			}
 		}
+	}
+
+	/**
+	 * The stored answers a change to this form version starts from: all of them for the request's
+	 * own version; for another version (contract FormAnswersChange), those to questions it still
+	 * has, which are validated against it with the rest of the form.
+	 */
+	private ObjectNode kept(RequestEntity request, int formVersion) {
+		ObjectNode stored = request.getAnswers();
+		if (stored == null) {
+			return JsonNodeFactory.instance.objectNode();
+		}
+		if (Integer.valueOf(formVersion).equals(request.getFormNumber())) {
+			return stored;
+		}
+		FormDefinition target = this.forms.getPublishedForm(request.getServiceCode(), formVersion).form();
+		ObjectNode kept = JsonNodeFactory.instance.objectNode();
+		for (String question : stored.propertyNames()) {
+			if (target.question(question).isPresent()) {
+				kept.set(question, stored.get(question).deepCopy());
+			}
+		}
+		return kept;
 	}
 
 	private UUID formVersionId(String serviceCode, int formVersion) {

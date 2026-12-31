@@ -10,7 +10,8 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Answers changed one by one: those in {@code set} are given or replaced, those in {@code remove}
  * are taken away, and the others are kept. A change to another form version than the stored one
- * starts from no answers (answers are kept with the version they were given to, Design §5.6).
+ * moves the kept answers to it: those to questions the version no longer has are dropped, and the
+ * rest are validated against it (Design §5.6; contract FormAnswersChange).
  */
 public record AnswersChange(int formVersion, @Nullable ObjectNode set, List<String> remove) {
 

@@ -36,15 +36,19 @@ final class BookingViews {
 				created(request.getUpdatedAt()), request.getVersion());
 	}
 
+	/**
+	 * @param withdrawalReason the internal reason staff withdrew it for, from its staff note, for
+	 * staff readers; null for the customer
+	 */
 	static OfferVersionView version(OfferVersionEntity version, AnswersView form, PriceSnapshotView price,
-			boolean priceLinesWithheld) {
+			boolean priceLinesWithheld, @Nullable String withdrawalReason) {
 		return new OfferVersionView(version.getNumber(), version.getStatus(), version.getAgreementKind(),
 				version.getServiceCode(), version.getVariantCode(), version.getSchedule(), version.getTimeZone(), form,
 				price, version.getConditions(), priceLinesWithheld, version.getInclusions(), version.getExclusions(),
 				version.getPolicies(), version.getProviderArrangement(), version.getMessageToCustomer(),
 				created(version.getCreatedAt()), version.getCreatedByStaffId(), version.getSentAt(),
 				version.getExpiresAt(), version.getDecidedAt(), version.getRejectionReason(),
-				version.getWithdrawalReason(), version.getWithdrawalMessage(), version.getAcceptedAt(),
+				withdrawalReason, version.getWithdrawalMessage(), version.getAcceptedAt(),
 				version.getAgreementId(), version.getInvoiceId());
 	}
 

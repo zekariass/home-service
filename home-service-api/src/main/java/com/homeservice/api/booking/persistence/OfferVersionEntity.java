@@ -126,8 +126,12 @@ public class OfferVersionEntity extends MarketScopedEntity {
 	@Column(name = "rejection_reason", length = 500)
 	private @Nullable String rejectionReason;
 
-	@Column(name = "withdrawal_reason", length = 500)
-	private @Nullable String withdrawalReason;
+	/**
+	 * The staff note with the internal reason the version was withdrawn for: the text is kept on
+	 * the request's erasable notes, not on the version (P1.A1a).
+	 */
+	@Column(name = "withdrawal_note_id")
+	private @Nullable UUID withdrawalNoteId;
 
 	@Column(name = "withdrawal_message", length = 500)
 	private @Nullable String withdrawalMessage;
@@ -293,8 +297,13 @@ public class OfferVersionEntity extends MarketScopedEntity {
 		this.rejectionReason = reason;
 	}
 
-	public void withdrawnBecause(@Nullable String reason, @Nullable String messageToCustomer) {
-		this.withdrawalReason = reason;
+	/**
+	 * Records why staff withdrew the version.
+	 * @param noteId the staff note with the internal reason
+	 * @param messageToCustomer what the customer is told, if the version was sent
+	 */
+	public void withdrawnBecause(UUID noteId, @Nullable String messageToCustomer) {
+		this.withdrawalNoteId = Objects.requireNonNull(noteId, "noteId");
 		this.withdrawalMessage = messageToCustomer;
 	}
 
@@ -397,8 +406,8 @@ public class OfferVersionEntity extends MarketScopedEntity {
 		return this.rejectionReason;
 	}
 
-	public @Nullable String getWithdrawalReason() {
-		return this.withdrawalReason;
+	public @Nullable UUID getWithdrawalNoteId() {
+		return this.withdrawalNoteId;
 	}
 
 	public @Nullable String getWithdrawalMessage() {

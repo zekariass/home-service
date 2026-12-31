@@ -28,7 +28,13 @@ public class RequestStaffNoteEntity extends MarketScopedEntity {
 		CHANGE,
 
 		/** The request's withdrawal at the customer's wish ({@code withdrawRequestOnBehalf}). */
-		WITHDRAWAL
+		WITHDRAWAL,
+
+		/** The request's decline by staff ({@code declineRequest}). */
+		DECLINE,
+
+		/** The withdrawal of an offer version by staff ({@code withdrawOffer}). */
+		OFFER_WITHDRAWAL
 
 	}
 
