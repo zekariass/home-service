@@ -3,7 +3,7 @@
 // market's address fields (markets.yaml getAddressSchema), so a saved job's title and address
 // read the same offline. Neither is personal.
 import type { Schema } from '@home-service/api-client';
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/provider';
 import { useCallback } from 'react';
 
 import type { ApiClient } from '@/api/client';

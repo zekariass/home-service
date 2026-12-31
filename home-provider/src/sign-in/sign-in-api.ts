@@ -10,7 +10,7 @@
 // tried too many codes), and the app shows the "Sign-in paused" screen with the wait.
 // FOLLOW-UP (identity, carried from P1.M1): a problem type for each would let the app word them exactly.
 import type { Schema } from '@home-service/api-client';
-import type { MessageKey } from '@home-service/i18n';
+import type { MessageKey } from '@home-service/i18n/provider';
 
 import { ApiError, type ApiClient } from '@/api/client';
 import type { SessionTokens } from '@/session/session-store';

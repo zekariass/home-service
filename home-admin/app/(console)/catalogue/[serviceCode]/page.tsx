@@ -1,4 +1,4 @@
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator } from "@home-service/i18n/admin";
 
 import { loadService } from "@/features/catalogue/load";
 import { ContextProblem } from "@/features/catalogue/ServicesView";

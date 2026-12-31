@@ -1,4 +1,4 @@
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/website";
 
 import { signInAgain } from "@/app/actions";
 import { buttonClass, Notice } from "@/components/ui/ui";

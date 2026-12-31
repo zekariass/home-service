@@ -1,4 +1,4 @@
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/website";
 import type { ReactNode } from "react";
 
 import { FocusTarget } from "@/components/ui/FocusTarget";

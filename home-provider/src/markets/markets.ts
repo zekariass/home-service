@@ -7,7 +7,7 @@ import {
   formatTimeWithEthiopianLocalTime,
   wallClockAt,
   type Locale,
-} from '@home-service/i18n';
+} from '@home-service/i18n/provider';
 
 import type { ApiClient } from '@/api/client';
 import type { CachedResource } from '@/cache/offline-cache';

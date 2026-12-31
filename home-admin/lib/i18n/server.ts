@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/admin";
 import { cookies } from "next/headers";
 import { cache } from "react";
 

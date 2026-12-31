@@ -2,7 +2,7 @@
 // could not load, empty, signed out, and the loading skeleton. Every screen uses these, so the
 // wording and layout stay the same everywhere.
 import { space } from '@home-service/design-tokens';
-import type { MessageKey } from '@home-service/i18n';
+import type { MessageKey } from '@home-service/i18n/mobile';
 import { useRouter } from 'expo-router';
 import type { ReactNode } from 'react';
 import { View } from 'react-native';

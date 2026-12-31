@@ -1,6 +1,6 @@
 import { loadServices } from "@/features/catalogue/load";
 import { ContextProblem, ServicesView } from "@/features/catalogue/ServicesView";
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator } from "@home-service/i18n/admin";
 
 import { catalogueRequest } from "./_lib/request";
 

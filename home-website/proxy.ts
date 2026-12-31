@@ -1,4 +1,4 @@
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { returnPath } from "@/features/sign-in/outcome";

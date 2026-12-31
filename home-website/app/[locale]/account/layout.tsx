@@ -1,4 +1,4 @@
-import { isLocale } from "@home-service/i18n";
+import { isLocale } from "@home-service/i18n/website";
 import { notFound } from "next/navigation";
 
 import { AccountNav } from "@/features/account/AccountNav";

@@ -83,8 +83,8 @@ const LINK_COOKIE = "__Secure-hs-pay-link";
 // features/payment-link/token.ts tokenFingerprint: the first 8 bytes of the token's SHA-256.
 const FAKE_LINK_FINGERPRINT = createHash("sha256").update(FAKE_LINK_TOKEN, "utf8").digest().subarray(0, 8).toString("base64url");
 // The most JavaScript, gzipped, the payment-link checkout may load (P1.D3 "minimal JavaScript"):
-// measured at 209 KiB, React and the Next.js runtime plus the shared message catalogue, which every
-// client component of the website imports whole (follow-up: one catalogue per namespace).
+// measured at 180 KiB, React and the Next.js runtime plus the website's message namespaces
+// (@home-service/i18n/website; other apps' namespaces are never bundled here).
 const LINK_SCRIPT_BUDGET_GZIP = 230 * 1024;
 
 function freePort() {

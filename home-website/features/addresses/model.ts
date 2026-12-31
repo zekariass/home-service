@@ -1,4 +1,4 @@
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 
 import type { SavedAddress } from "@/lib/api/customer";
 import type { AddressField, AddressSchema, City, SubCity } from "@/lib/api/markets";

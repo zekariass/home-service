@@ -3,7 +3,7 @@
 // 29:2614, 29:2863, "Rate the visit" 30:2933, "Payments / Invoices" 32:3852, "Invoice detail"
 // 32:3999), built from the design tokens only.
 import { color, radius, size, space } from '@home-service/design-tokens';
-import type { DayOfWeek } from '@home-service/i18n';
+import type { DayOfWeek } from '@home-service/i18n/mobile';
 import { Image } from 'expo-image';
 import { disableAppSwitcherProtectionAsync, enableAppSwitcherProtectionAsync, usePreventScreenCapture } from 'expo-screen-capture';
 import { useEffect, useId, useState, type ReactNode } from 'react';

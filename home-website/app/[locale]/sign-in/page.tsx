@@ -1,4 +1,4 @@
-import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
+import { createTranslator, isLocale, type Locale } from "@home-service/i18n/website";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 

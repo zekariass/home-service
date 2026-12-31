@@ -4,7 +4,7 @@
 // skeleton of the States page. The same set as the provider app's (home-provider/src/ui), with
 // the customer's additions.
 import { color, radius, size, space } from '@home-service/design-tokens';
-import { createTranslator, type Locale, type Translator } from '@home-service/i18n';
+import { createTranslator, type Locale, type Translator } from '@home-service/i18n/mobile';
 import type { ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 

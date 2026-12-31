@@ -1,4 +1,4 @@
-import { createTranslator, formatEthiopianDate, wallClockAt, type Locale } from "@home-service/i18n";
+import { createTranslator, formatEthiopianDate, wallClockAt, type Locale } from "@home-service/i18n/website";
 
 import { signOut } from "@/app/actions";
 import { buttonClass, Chip, Notice, ui, type ChipTone } from "@/components/ui/ui";

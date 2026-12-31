@@ -254,7 +254,7 @@ jobs:
 
   # The shared packages in packages/: typecheck, unit tests, and the message catalogue
   # check (every key English has exists in Amharic, valid ICU, same arguments, a review
-  # status for every Amharic message, src/catalog.ts current). Also checks that the
+  # status for every Amharic message, packages/i18n/src/generated current). Also checks that the
   # workspace installs React once: npm would quietly nest a second copy if two apps asked
   # for different versions.
   packages:

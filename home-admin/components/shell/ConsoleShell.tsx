@@ -1,4 +1,4 @@
-import { createTranslator, type Locale, type MessageKey, type Namespace } from "@home-service/i18n";
+import { createTranslator, type Locale, type MessageKey, type Namespace } from "@home-service/i18n/admin";
 import type { ReactNode } from "react";
 
 import { selectMarket, signOut } from "@/app/actions";

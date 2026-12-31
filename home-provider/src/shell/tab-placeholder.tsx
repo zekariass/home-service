@@ -1,7 +1,7 @@
 // A tab root that has no content yet: its title and the empty state the States page draws
 // ("Empty: say what will appear"). P1.K1 (jobs), P1.K3 (earnings) and the training and
 // schedule tasks replace these with real lists.
-import type { MessageKey } from '@home-service/i18n';
+import type { MessageKey } from '@home-service/i18n/provider';
 
 import { useT } from '@/i18n/locale';
 import { useNetworkStatus } from '@/network/network-status';
