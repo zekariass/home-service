@@ -5315,6 +5315,330 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/safeguarding/requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The market's safeguarding requirements (staff)
+         * @description The requirement sets per risk tier and the service overrides, the first-visit review settings and the access-log retention (SafeguardingRequirements; file header, SAFEGUARDING REQUIREMENTS; Q2, Q3, Q4, Q7, Q10). Seeded configuration, read-only here. Staff, in the market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+         */
+        get: operations["getAdminSafeguardingRequirements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/providers/{providerId}/clearance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Check a provider's safeguarding clearance for a service (staff)
+         * @description Whether the provider meets the service's safeguarding requirements now, item by item (SafeguardingClearance; file header, CLEARANCE). The same computation the assignment module asks before an enhanced-tier assignment. It covers this module's items only; the provider record's eligibility is `getProviderEligibility`, and coverage, availability and holds are the candidate search's. Without `customerId`, MEET_AND_GREET items are NOT_EVALUATED and the clearance is not met. A service that is not active in the market is answered with 422 `service_unknown`; a `customerId` that is no customer of the market is answered with 422 `customer_unknown`, the same whether or not it exists elsewhere. A provider of another market is answered with 404. PROVIDER_CHECK items are left out for a caller without `provider.view-vetting-details` (`withheld` VETTING_DETAILS, provider Q25). Writes nothing to the access log: it holds no household details. Staff, in the market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+         */
+        get: operations["getAdminProviderSafeguardingClearance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the safeguarding work waiting for staff (staff)
+         * @description The safeguarding queue (Plan P1.S2): meet-and-greets SCHEDULED whose `scheduledEnd` has passed without an outcome (MEET_AND_GREET_OUTCOME_DUE), meet-and-greets AWAITING_APPROVAL, first-visit reviews PENDING (FIRST_VISIT_REVIEW_DUE, with `overdue` once `dueBy` has passed) and first-visit reviews AWAITING_APPROVAL. Overdue items first, then by `dueAt`, oldest first. Items carry IDs, codes and times only, never a name, an address or a note. Filters are codes only. The enhanced-tier work decided elsewhere is not repeated here: Admin shows identity's approvals of action `assignment.enhanced-tier-override` (`listApprovals`) and the provider module's category activations beside it. Staff, in the market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+         */
+        get: operations["listAdminSafeguardingQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/meet-and-greets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List meet-and-greets (staff)
+         * @description Meet-and-greets of the market, newest `scheduledStart` first, filtered by provider, household (the recipient customer's ID) and status. Summaries only, without staff notes. Staff, in the market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+         */
+        get: operations["listAdminMeetAndGreets"];
+        put?: never;
+        /**
+         * Schedule a meet-and-greet for an enhanced-tier request or agreement (staff)
+         * @description Arranges a meet-and-greet of a provider with the household of a booking request or a scheduling agreement (exactly one; 400 with both or neither), in person or by video (Design §4.2 step 3, §12.4). The household, service and category come from that record, never from the body (Q5). Refused with 422: `context_unknown` (no such request or agreement in the market, or one that is closed), `meet_and_greet_not_required` (the service's requirement set has no MEET_AND_GREET), `provider_unknown`, `provider_not_cleared` (the provider fails the provider record's eligibility or a PROVIDER_CHECK or TRAINING_MODULE item of the service, so an unvetted or untrained provider never meets the household; the reasons are the clearance's, withheld as it withholds them; an ILLUSTRATIVE placeholder, Q6(b)), `in_past`, `ends_before_start`. 409 `safeguarding-state-conflict` when the provider already has an open or an approved, in-date meet-and-greet with this household in this category. After a REVOKED one, needs `support.approve-safeguarding` (403 otherwise; ILLUSTRATIVE placeholder, Q6(c)). A `note` is kept as an erasable safeguarding staff note (file header, STAFF NOTES). Idempotent with the `Idempotency-Key` header. Recorded in StatusHistory; the provider and the household are notified (communications module). Staff, in the market named by `X-Market` (400 without the header): `support.manage-meet-and-greets` and `support.view-safeguarding`.
+         */
+        post: operations["scheduleAdminMeetAndGreet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a meet-and-greet (staff)
+         * @description The meet-and-greet with its outcome, decision and history. Its staff notes are included only for a caller who also holds `support.view-safeguarding-notes`, and such a response is recorded in the access log first (section `staff-notes`, purpose `safeguarding-review`; 503 `access-log-unavailable`, with nothing shown, if it cannot be); otherwise `withheld` lists SAFEGUARDING_NOTES, whether or not the record has notes. A meet-and-greet of another market is answered with 404. Staff, in the market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+         */
+        get: operations["getAdminMeetAndGreet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/rescheduling": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a scheduled meet-and-greet (staff)
+         * @description Changes the time or mode of a SCHEDULED meet-and-greet (409 `safeguarding-state-conflict` in any other state). The same time rules as scheduling (422 `in_past`, `ends_before_start`). A `note` is kept as an erasable staff note. Recorded in StatusHistory (SCHEDULED to SCHEDULED); the provider and the household are notified. Staff, in the market named by `X-Market` (400 without the header): `support.manage-meet-and-greets` and `support.view-safeguarding`.
+         */
+        post: operations["rescheduleAdminMeetAndGreet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record how a meet-and-greet went (staff)
+         * @description Records the outcome of a SCHEDULED meet-and-greet (Design §4.2 step 3: "its outcome is recorded"): SUITABLE (to AWAITING_APPROVAL: it counts only once the safeguarding officer approves it, Q6(a)) or NOT_SUITABLE (to NOT_SUITABLE, final). `heldAt` is when it took place: not before `scheduledStart` (422 `too_early`) and not in the future (422 `in_future`). `conductedBy` is the staff member who conducted it (attended in person or hosted the video call), required, a staff user of the market (422 `staff_unknown`); it may be the caller. A SUITABLE outcome re-checks that the provider is still cleared for the other requirements (422 `provider_not_cleared`, Q6(b)). Any other state is a 409 `safeguarding-state-conflict`. A `note` is kept as an erasable staff note, never in the history. Neither the staff member who records it nor the one who conducted it can ever decide it. Staff, in the market named by `X-Market` (400 without the header): `support.manage-meet-and-greets` and `support.view-safeguarding`.
+         */
+        post: operations["recordAdminMeetAndGreetOutcome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject a meet-and-greet as the safeguarding officer (staff)
+         * @description The safeguarding officer's decision on a meet-and-greet AWAITING_APPROVAL (Q6): APPROVE (to APPROVED: from now the provider's MEET_AND_GREET requirement for this household and category is met, and `SafeguardingClearanceChanged` is published) or REJECT (to REJECTED, final). Never the staff member who recorded the outcome and never the one who conducted it (`outcome.conductedBy`): 403, with the same generic body as every refusal (Q6(a)). With MEET_AND_GREET's `reverifyAfterMonths` set, an approval gets a `validUntil` and its expiry timer. Any other state is a 409 `safeguarding-state-conflict`. Recorded in StatusHistory and the AuditLog (`support.meet-and-greet.decided`, with the decision and whether a note was given, never the note). A `note` is kept as an erasable staff note. Staff, in the market named by `X-Market` (400 without the header): `support.approve-safeguarding` and `support.view-safeguarding`.
+         */
+        post: operations["decideAdminMeetAndGreet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a scheduled meet-and-greet (staff)
+         * @description Cancels a SCHEDULED meet-and-greet (to CANCELLED, final), with a reason code; for a no-show, record it here with NO_SHOW_PROVIDER or NO_SHOW_HOUSEHOLD. Any other state is a 409 `safeguarding-state-conflict`. A `note` is kept as an erasable staff note. Recorded in StatusHistory; the provider and the household are notified. Staff, in the market named by `X-Market` (400 without the header): `support.manage-meet-and-greets` and `support.view-safeguarding`.
+         */
+        post: operations["cancelAdminMeetAndGreet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/revocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke an approved meet-and-greet as the safeguarding officer (staff)
+         * @description Revokes an APPROVED meet-and-greet (to REVOKED, final), with a reason code: from now the provider's MEET_AND_GREET requirement for this household and category is not met; `SafeguardingClearanceChanged` is published and assignment's re-check entry point is called, so the assignment module blocks new assignments and flags the provider's ACCEPTED ones (Q8, Q9). Only staff with `support.approve-safeguarding` may schedule a new one for the same provider, household and category. Any other state is a 409 `safeguarding-state-conflict`. Recorded in StatusHistory and the AuditLog (`support.meet-and-greet.revoked`, with the reason code and whether a note was given). A `note` is kept as an erasable staff note. Staff, in the market named by `X-Market` (400 without the header): `support.approve-safeguarding` and `support.view-safeguarding`.
+         */
+        post: operations["revokeAdminMeetAndGreet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/first-visit-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List first-visit reviews (staff)
+         * @description First-visit reviews of the market, soonest `dueBy` first, filtered by provider, household and status, and with `overdue=true` only those PENDING past `dueBy`. Summaries only, without staff notes. Staff, in the market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+         */
+        get: operations["listAdminFirstVisitReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/first-visit-reviews/{reviewId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a first-visit review (staff)
+         * @description The first-visit review with its finding, decision and history. Its staff notes are included only for a caller who also holds `support.view-safeguarding-notes`, and such a response is recorded in the access log first (section `staff-notes`, purpose `safeguarding-review`; 503 `access-log-unavailable`, with nothing shown, if it cannot be); otherwise `withheld` lists SAFEGUARDING_NOTES. A review of another market is answered with 404. Staff, in the market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+         */
+        get: operations["getAdminFirstVisitReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/first-visit-reviews/{reviewId}/finding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the supervisor's review or check-in call of a first visit (staff)
+         * @description Records the finding of a PENDING review (Design §12.4: "supervisor review, or a check-in call, during the first visits"): the method (SUPERVISOR_VISIT or CHECK_IN_CALL) and the result (NO_CONCERNS or CONCERNS), to AWAITING_APPROVAL. `performedAt` is not before the occurrence's start (422 `before_visit`) and not in the future (422 `in_future`). `performedBy` is the staff member who made the supervisor visit or the call, required, a staff user of the market (422 `staff_unknown`); it may be the caller. Any other state is a 409 `safeguarding-state-conflict`. A `note` is kept as an erasable staff note, never in the history; a concern that needs action goes to the safeguarding officer through the decision, and, once P1.G3 exists, to a case (Q8). Neither the staff member who records it nor the one who performed it can ever decide it. Recorded in StatusHistory. Staff, in the market named by `X-Market` (400 without the header): `support.record-first-visit-reviews` and `support.view-safeguarding`.
+         */
+        post: operations["recordAdminFirstVisitReviewFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/first-visit-reviews/{reviewId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve, return or escalate a first-visit review as the safeguarding officer (staff)
+         * @description The safeguarding officer's decision on a review AWAITING_APPROVAL (Plan P1.S2: "the safeguarding officer approves a first-visit review in Admin"): APPROVE (to APPROVED), RETURN (back to PENDING, to be done again; the finding stays in the history) or ESCALATE (to ESCALATED, Q8). Never the staff member who recorded the latest finding and never the one who performed it (`finding.performedBy`): 403, with the same generic body as every refusal. Any other state is a 409 `safeguarding-state-conflict`. Recorded in StatusHistory and the AuditLog (`support.first-visit-review.decided`, with the decision and whether a note was given, never the note). A `note` is kept as an erasable staff note. Staff, in the market named by `X-Market` (400 without the header): `support.approve-safeguarding` and `support.view-safeguarding`.
+         */
+        post: operations["decideAdminFirstVisitReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/safeguarding/access-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List accesses to sensitive household details (staff)
+         * @description The access log of sensitive household details (file header, ACCESS LOG; Design §12.2: "every access is logged"), newest first: who saw which household's child or elderly details, when, in which record and sections, and why (the purpose of the operation). It never holds the details themselves. Filters are IDs, codes and times only: the household (`customerId`), the accessor (`accessorId`, a staff user or a provider), a record (`recordType`, with `recordId` optional), the purpose and the outcome, between `from` and `to` (instants; default the last 31 days up to now; at most 366 days, 422 `range_too_long` otherwise; `to` before `from` is 422 `ends_before_start`). Each read is recorded in the AuditLog (`support.access-log.viewed`, with the filters). INCOMPLETE UNTIL BOOKING MOVES TO THE RECORDER (file header, ACCESS LOG): booking's reads of `child_or_elderly` answers are recorded today only in the AuditLog (`booking.safeguarding-details.viewed`), not here, so until booking records through `SensitiveDetailsAccessRecorder` this log does not show a household's whole history; Admin says so beside the list. Staff, in the market named by `X-Market` (400 without the header): `support.view-access-log`.
+         */
+        get: operations["listAdminSensitiveDetailsAccessLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -11731,6 +12055,599 @@ export interface components {
             items: components["schemas"]["CertificationAward"][];
             nextCursor?: string;
         };
+        /**
+         * @description The item's stable code within its set, chosen in the configuration; clearances name items by it. Lower case letters and digits in words joined by hyphens.
+         * @example police-clearance
+         */
+        SafeguardingRequirementCode: string;
+        /** @description Re-verification interval (Q3): the item is met only when what it rests on was recorded (the check's outcome, the completion, the approval) within this many months. Absent: no interval here (a check still lapses when the provider module says so). */
+        ReverifyAfterMonths: number;
+        ProviderCheckRequirement: {
+            code: components["schemas"]["SafeguardingRequirementCode"];
+            /** @constant */
+            kind: "PROVIDER_CHECK";
+            providerStage: components["schemas"]["RecordableStage"];
+            reverifyAfterMonths?: components["schemas"]["ReverifyAfterMonths"];
+            illustrative: boolean;
+        };
+        TrainingModuleRequirement: {
+            code: components["schemas"]["SafeguardingRequirementCode"];
+            /** @constant */
+            kind: "TRAINING_MODULE";
+            /** @description The training module that must be completed (training.yaml TrainingModuleCode). The safeguarding module of Design §3.2 and §12.4 (Q4). */
+            trainingModuleCode: components["schemas"]["TrainingModuleCode"];
+            reverifyAfterMonths?: components["schemas"]["ReverifyAfterMonths"];
+            illustrative: boolean;
+        };
+        MeetAndGreetRequirement: {
+            code: components["schemas"]["SafeguardingRequirementCode"];
+            /** @constant */
+            kind: "MEET_AND_GREET";
+            reverifyAfterMonths?: components["schemas"]["ReverifyAfterMonths"];
+            illustrative: boolean;
+        };
+        FirstVisitReviewRequirement: {
+            code: components["schemas"]["SafeguardingRequirementCode"];
+            /** @constant */
+            kind: "FIRST_VISIT_REVIEW";
+            /** @description How many first visits of a provider with a household in the category get a review (Q7). */
+            reviewedVisitCount: number;
+            /** @description Hours after the visit's end by which the review is due (Q7). */
+            reviewDueHoursAfterVisit: number;
+            illustrative: boolean;
+        };
+        /** @description One requirement item (file header, SAFEGUARDING REQUIREMENTS). The kind is a mechanism the module checks; what it checks (a stage, a training module) is configuration. */
+        SafeguardingRequirement: components["schemas"]["ProviderCheckRequirement"] | components["schemas"]["TrainingModuleRequirement"] | components["schemas"]["MeetAndGreetRequirement"] | components["schemas"]["FirstVisitReviewRequirement"];
+        /** @description The requirement items of a set; each `code` once. */
+        SafeguardingRequirementList: components["schemas"]["SafeguardingRequirement"][];
+        /** @description The safeguarding requirement set of one risk tier in the market (Q2). */
+        RiskTierSafeguardingRequirements: {
+            riskTierCode: components["schemas"]["Code"];
+            requirements: components["schemas"]["SafeguardingRequirementList"];
+            /** @description True while the set is a placeholder, not confirmed for the market. */
+            illustrative: boolean;
+        };
+        /** @description A service's own safeguarding requirement set, which replaces its risk tier's (for example a health check for one service only, Design §7.3 step 7: "where configured"). */
+        ServiceSafeguardingRequirements: {
+            serviceCode: components["schemas"]["Code"];
+            requirements: components["schemas"]["SafeguardingRequirementList"];
+            illustrative: boolean;
+        };
+        /** @description The market's safeguarding requirements (file header, SAFEGUARDING REQUIREMENTS): a requirement set per risk tier, the service overrides, and the access-log retention. Seeded configuration (AGENTS.md, seed data), read-only. A service with an override uses the override's set instead of its tier's; a service whose tier has no set and no override is never cleared (fail closed). */
+        SafeguardingRequirements: {
+            /** @description The configuration version, named in every clearance. */
+            version: number;
+            riskTiers: components["schemas"]["RiskTierSafeguardingRequirements"][];
+            serviceOverrides: components["schemas"]["ServiceSafeguardingRequirements"][];
+            /** @description How long access-log entries are kept (Q10). Absent: kept; nothing deletes them. */
+            accessLogRetentionMonths?: number;
+            /** @description True while the retention is a placeholder, not confirmed for the market. */
+            accessLogRetentionIllustrative: boolean;
+        };
+        /**
+         * @description PROVIDER_CHECK: a provider-module check (`providerStage`) satisfied, optionally recorded within `reverifyAfterMonths`. TRAINING_MODULE: a COMPLETED completion of `trainingModuleCode`, optionally within `reverifyAfterMonths`. MEET_AND_GREET: an APPROVED, in-date meet-and-greet with the household in the service's category. FIRST_VISIT_REVIEW: the first visits get a supervisor review (not a condition for assignment).
+         * @enum {string}
+         */
+        SafeguardingRequirementKind: "PROVIDER_CHECK" | "TRAINING_MODULE" | "MEET_AND_GREET" | "FIRST_VISIT_REVIEW";
+        /**
+         * @description MET; NOT_MET (with `reason`); NOT_EVALUATED: a MEET_AND_GREET item without a household given (HOUSEHOLD_NOT_GIVEN), which never counts as met.
+         * @enum {string}
+         */
+        SafeguardingClearanceItemStatus: "MET" | "NOT_MET" | "NOT_EVALUATED";
+        /**
+         * @description Why an item is not met. CHECK_NOT_SATISFIED: the provider module reports the check not satisfied (never why: not done, failed, expired or revoked, provider Q25). REVERIFICATION_DUE: met once, but recorded longer ago than `reverifyAfterMonths`. TRAINING_NOT_COMPLETED: no COMPLETED completion of the module. MEET_AND_GREET_NOT_APPROVED: no APPROVED meet-and-greet with the household in the category (none, open, rejected, revoked or expired, never which). HOUSEHOLD_NOT_GIVEN: no `customerId`. SOURCE_UNAVAILABLE: the provider or training module did not answer, so the item is not met (fail closed).
+         * @enum {string}
+         */
+        SafeguardingClearanceReason: "CHECK_NOT_SATISFIED" | "REVERIFICATION_DUE" | "TRAINING_NOT_COMPLETED" | "MEET_AND_GREET_NOT_APPROVED" | "HOUSEHOLD_NOT_GIVEN" | "SOURCE_UNAVAILABLE";
+        SafeguardingClearanceItem: {
+            code: components["schemas"]["SafeguardingRequirementCode"];
+            kind: components["schemas"]["SafeguardingRequirementKind"];
+            status: components["schemas"]["SafeguardingClearanceItemStatus"];
+            reason?: components["schemas"]["SafeguardingClearanceReason"];
+            /**
+             * Format: date
+             * @description When MET and it lapses by date: the last day it holds, in the market's time zone (a check's `validUntil`, or `reverifyAfterMonths` from what it rests on, whichever is earlier).
+             */
+            validUntil?: string;
+            /**
+             * Format: uuid
+             * @description For a MET MEET_AND_GREET item, the approved meet-and-greet it rests on.
+             */
+            meetAndGreetId?: string;
+        };
+        /**
+         * @description VETTING_DETAILS (`provider.view-vetting-details`): the PROVIDER_CHECK items of a clearance (provider Q25). SAFEGUARDING_NOTES (`support.view-safeguarding-notes`): the staff notes of a meet-and-greet or first-visit review.
+         * @enum {string}
+         */
+        SafeguardingWithheldSection: "VETTING_DETAILS" | "SAFEGUARDING_NOTES";
+        /** @description Every section this response leaves out for the caller, whatever the record holds. Absent when nothing is withheld. */
+        SafeguardingWithheld: components["schemas"]["SafeguardingWithheldSection"][];
+        /** @description A provider's safeguarding clearance for a service, and for a household (file header, CLEARANCE). `met` is true only when the service's requirements are configured and every PROVIDER_CHECK, TRAINING_MODULE and MEET_AND_GREET item is MET. FIRST_VISIT_REVIEW items are not conditions and are not listed. Withheld items (PROVIDER_CHECK without `provider.view-vetting-details`) still count towards `met`. */
+        SafeguardingClearance: {
+            /** Format: uuid */
+            providerId: string;
+            serviceCode: components["schemas"]["Code"];
+            riskTierCode: components["schemas"]["Code"];
+            /**
+             * Format: uuid
+             * @description The household checked for MEET_AND_GREET, when given.
+             */
+            customerId?: string;
+            requirementsVersion: number;
+            /** @description False when the service's risk tier has no set and the service no override: nobody is cleared (fail closed). */
+            requirementsConfigured: boolean;
+            met: boolean;
+            items: components["schemas"]["SafeguardingClearanceItem"][];
+            /** Format: date-time */
+            checkedAt: string;
+            withheld?: components["schemas"]["SafeguardingWithheld"];
+        };
+        /**
+         * @description MEET_AND_GREET_OUTCOME_DUE: SCHEDULED, `scheduledEnd` passed, no outcome yet (due at `scheduledEnd`). MEET_AND_GREET_AWAITING_APPROVAL: the officer's decision (due from the outcome). FIRST_VISIT_REVIEW_DUE: PENDING (due at `dueBy`). FIRST_VISIT_REVIEW_AWAITING_APPROVAL: the officer's decision (due from the finding).
+         * @enum {string}
+         */
+        SafeguardingQueueItemKind: "MEET_AND_GREET_OUTCOME_DUE" | "MEET_AND_GREET_AWAITING_APPROVAL" | "FIRST_VISIT_REVIEW_DUE" | "FIRST_VISIT_REVIEW_AWAITING_APPROVAL";
+        /** @description One piece of safeguarding work. IDs, codes and times only. */
+        SafeguardingQueueItem: {
+            kind: components["schemas"]["SafeguardingQueueItemKind"];
+            /**
+             * Format: uuid
+             * @description The meet-and-greet's or the review's ID.
+             */
+            recordId: string;
+            /** Format: uuid */
+            providerId: string;
+            /**
+             * Format: uuid
+             * @description The household (Q5).
+             */
+            customerId: string;
+            serviceCode: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            /**
+             * Format: uuid
+             * @description For a first-visit review, the visit.
+             */
+            occurrenceId?: string;
+            /** Format: date-time */
+            dueAt: string;
+            /** @description True for a FIRST_VISIT_REVIEW_DUE item past `dueBy` and a MEET_AND_GREET_OUTCOME_DUE item. */
+            overdue: boolean;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        SafeguardingQueuePage: {
+            items: components["schemas"]["SafeguardingQueueItem"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
+         * @description SCHEDULED: arranged, not held yet. AWAITING_APPROVAL: held, recorded SUITABLE, waiting for the safeguarding officer (Q6). APPROVED: counts for the provider's MEET_AND_GREET requirement with the household in the category. NOT_SUITABLE: held, not suitable; final. REJECTED: the officer rejected it; final. CANCELLED: not held; final. REVOKED: an approval withdrawn by the officer; final. EXPIRED: past its `validUntil` (only with `reverifyAfterMonths`, Q3); final.
+         * @enum {string}
+         */
+        MeetAndGreetStatus: "SCHEDULED" | "AWAITING_APPROVAL" | "APPROVED" | "NOT_SUITABLE" | "REJECTED" | "CANCELLED" | "REVOKED" | "EXPIRED";
+        /**
+         * @description In person or by video (Design §4.2 step 3); both count the same (Q6).
+         * @enum {string}
+         */
+        MeetAndGreetMode: "IN_PERSON" | "VIDEO";
+        /**
+         * @description SUITABLE: the provider and the household met and staff found nothing against the provider working there, the household included (Q6). NOT_SUITABLE: otherwise.
+         * @enum {string}
+         */
+        MeetAndGreetResult: "SUITABLE" | "NOT_SUITABLE";
+        /** @description A meet-and-greet in a list. IDs, codes and times only. */
+        AdminMeetAndGreetSummary: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["MeetAndGreetStatus"];
+            /** Format: uuid */
+            providerId: string;
+            /**
+             * Format: uuid
+             * @description The household (Q5).
+             */
+            customerId: string;
+            serviceCode: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            mode: components["schemas"]["MeetAndGreetMode"];
+            /** Format: date-time */
+            scheduledStart: string;
+            /** Format: date-time */
+            scheduledEnd: string;
+            result?: components["schemas"]["MeetAndGreetResult"];
+            /**
+             * Format: date
+             * @description For an APPROVED one with `reverifyAfterMonths` set, the last day it counts (Q3).
+             */
+            validUntil?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminMeetAndGreetPage: {
+            items: components["schemas"]["AdminMeetAndGreetSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description The record a meet-and-greet is arranged for: a booking request or a scheduling agreement, exactly one (400 otherwise). The household, service and category come from it. */
+        SafeguardingContext: {
+            /** Format: uuid */
+            requestId?: string;
+            /** Format: uuid */
+            agreementId?: string;
+        } & (unknown | unknown);
+        /** @description Internal, never shown to the provider or the household. Kept as an erasable safeguarding staff note of the record, never in its history, the AuditLog or the access log, which record only that a note was given. Never logged. Never health details, ID numbers or contact details; keep it to what the record needs. */
+        SafeguardingNoteInput: string;
+        MeetAndGreetScheduleInput: {
+            /** Format: uuid */
+            providerId: string;
+            context: components["schemas"]["SafeguardingContext"];
+            mode: components["schemas"]["MeetAndGreetMode"];
+            /** Format: date-time */
+            scheduledStart: string;
+            /** Format: date-time */
+            scheduledEnd: string;
+            note?: components["schemas"]["SafeguardingNoteInput"];
+        };
+        /** @description Who did something and when (a staff user ID; names come from identity). */
+        SafeguardingStaffAction: {
+            /** Format: uuid */
+            staffId: string;
+            /** Format: date-time */
+            at: string;
+            /**
+             * Format: uuid
+             * @description The staff note given with it, when one was.
+             */
+            noteId?: string;
+        };
+        MeetAndGreetOutcome: {
+            result: components["schemas"]["MeetAndGreetResult"];
+            /** Format: date-time */
+            heldAt: string;
+            mode: components["schemas"]["MeetAndGreetMode"];
+            /**
+             * Format: uuid
+             * @description The staff user who conducted it; never the officer who decides it.
+             */
+            conductedBy: string;
+            recorded: components["schemas"]["SafeguardingStaffAction"];
+        };
+        /** @description The safeguarding officer's latest decision on the record. */
+        SafeguardingDecision: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT" | "RETURN" | "ESCALATE";
+            decided: components["schemas"]["SafeguardingStaffAction"];
+        };
+        /**
+         * @description Why it was not held. Proposed codes; SYSTEM_CONTEXT_ENDED is set by the system only.
+         * @enum {string}
+         */
+        MeetAndGreetCancellationReason: "PROVIDER_UNAVAILABLE" | "HOUSEHOLD_UNAVAILABLE" | "NO_SHOW_PROVIDER" | "NO_SHOW_HOUSEHOLD" | "NO_LONGER_NEEDED" | "SYSTEM_CONTEXT_ENDED" | "OTHER";
+        MeetAndGreetCancellation: {
+            reasonCode: components["schemas"]["MeetAndGreetCancellationReason"];
+            /** Format: date-time */
+            cancelledAt: string;
+            /**
+             * Format: uuid
+             * @description Absent when the system cancelled it (SYSTEM_CONTEXT_ENDED).
+             */
+            staffId?: string;
+            /** Format: uuid */
+            noteId?: string;
+        };
+        /**
+         * @description Why an approval was withdrawn. Proposed codes.
+         * @enum {string}
+         */
+        MeetAndGreetRevocationReason: "SAFEGUARDING_CONCERN" | "FIRST_VISIT_REVIEW_ESCALATED" | "RECORDED_IN_ERROR" | "OTHER";
+        MeetAndGreetRevocation: {
+            reasonCode: components["schemas"]["MeetAndGreetRevocationReason"];
+            revoked: components["schemas"]["SafeguardingStaffAction"];
+        };
+        /** @description One row of the record's StatusHistory, as staff see it (codes only, never free text). */
+        SafeguardingStatusChange: {
+            /** @description The previous status (a MeetAndGreetStatus or FirstVisitReviewStatus); absent for the creation. */
+            from?: string;
+            /** @description The new status (a MeetAndGreetStatus or FirstVisitReviewStatus). */
+            to: string;
+            /** @enum {string} */
+            actorType: "STAFF" | "SYSTEM";
+            /** Format: uuid */
+            staffId?: string;
+            /** @description The transition's reason code, never free text: a MeetAndGreetCancellationReason or a MeetAndGreetRevocationReason. */
+            reasonCode?: components["schemas"]["MeetAndGreetCancellationReason"] | components["schemas"]["MeetAndGreetRevocationReason"];
+            /** @description Whether a staff note was given with it (the note itself is in `notes`). */
+            noteRecorded?: boolean;
+            /** Format: date-time */
+            at: string;
+        };
+        /**
+         * @description What the note was given with.
+         * @enum {string}
+         */
+        SafeguardingStaffNoteKind: "SCHEDULING" | "RESCHEDULING" | "OUTCOME" | "FINDING" | "DECISION" | "CANCELLATION" | "REVOCATION";
+        /** @description A safeguarding staff note (file header, STAFF NOTES). Free text a staff member wrote; never logged; erasable. */
+        SafeguardingStaffNote: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["SafeguardingStaffNoteKind"];
+            text: string;
+            /** Format: uuid */
+            staffId: string;
+            /** Format: date-time */
+            writtenAt: string;
+        };
+        /** @description A meet-and-greet as staff see it. `notes` only from `getAdminMeetAndGreet`, for staff with `support.view-safeguarding-notes` (each such response is in the access log); other responses leave it out, and `getAdminMeetAndGreet` then lists SAFEGUARDING_NOTES in `withheld`. */
+        AdminMeetAndGreet: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["MeetAndGreetStatus"];
+            /** Format: uuid */
+            providerId: string;
+            /**
+             * Format: uuid
+             * @description The household (Q5), from the context.
+             */
+            customerId: string;
+            serviceCode: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            context: components["schemas"]["SafeguardingContext"];
+            mode: components["schemas"]["MeetAndGreetMode"];
+            /** Format: date-time */
+            scheduledStart: string;
+            /** Format: date-time */
+            scheduledEnd: string;
+            scheduled: components["schemas"]["SafeguardingStaffAction"];
+            outcome?: components["schemas"]["MeetAndGreetOutcome"];
+            decision?: components["schemas"]["SafeguardingDecision"];
+            cancellation?: components["schemas"]["MeetAndGreetCancellation"];
+            revocation?: components["schemas"]["MeetAndGreetRevocation"];
+            /**
+             * Format: date
+             * @description For an APPROVED one with `reverifyAfterMonths` set, the last day it counts (Q3).
+             */
+            validUntil?: string;
+            /** @description Every status change, oldest first. */
+            history: components["schemas"]["SafeguardingStatusChange"][];
+            notes?: components["schemas"]["SafeguardingStaffNote"][];
+            withheld?: components["schemas"]["SafeguardingWithheld"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        MeetAndGreetRescheduleInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            mode: components["schemas"]["MeetAndGreetMode"];
+            /** Format: date-time */
+            scheduledStart: string;
+            /** Format: date-time */
+            scheduledEnd: string;
+            note?: components["schemas"]["SafeguardingNoteInput"];
+        };
+        MeetAndGreetOutcomeInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            result: components["schemas"]["MeetAndGreetResult"];
+            /**
+             * Format: date-time
+             * @description When it took place; not before `scheduledStart` and not in the future (422).
+             */
+            heldAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user who conducted it (attended in person or hosted the video call), who may be the caller; a staff user of the market (422 `staff_unknown`). Neither they nor the recorder can decide it (Q6(a)).
+             */
+            conductedBy: string;
+            mode: components["schemas"]["MeetAndGreetMode"];
+            note?: components["schemas"]["SafeguardingNoteInput"];
+        };
+        MeetAndGreetDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            note?: components["schemas"]["SafeguardingNoteInput"];
+        };
+        MeetAndGreetCancellationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Any code but SYSTEM_CONTEXT_ENDED (422 `invalid` at `/reasonCode`). */
+            reasonCode: components["schemas"]["MeetAndGreetCancellationReason"];
+            note?: components["schemas"]["SafeguardingNoteInput"];
+        };
+        MeetAndGreetRevocationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            reasonCode: components["schemas"]["MeetAndGreetRevocationReason"];
+            note?: components["schemas"]["SafeguardingNoteInput"];
+        };
+        /**
+         * @description PENDING: waiting for the supervisor's visit or check-in call. AWAITING_APPROVAL: finding recorded, waiting for the safeguarding officer. APPROVED: final. ESCALATED: the officer escalated it (Q8); final. CANCELLED: the visit did not happen with this provider; final.
+         * @enum {string}
+         */
+        FirstVisitReviewStatus: "PENDING" | "AWAITING_APPROVAL" | "APPROVED" | "ESCALATED" | "CANCELLED";
+        /** @enum {string} */
+        FirstVisitReviewResult: "NO_CONCERNS" | "CONCERNS";
+        /** @description A first-visit review in a list. IDs, codes and times only. */
+        AdminFirstVisitReviewSummary: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["FirstVisitReviewStatus"];
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            assignmentId: string;
+            /** Format: uuid */
+            providerId: string;
+            /**
+             * Format: uuid
+             * @description The household (Q5).
+             */
+            customerId: string;
+            serviceCode: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            /** @description Which first visit of the provider with the household in the category this is (1 to `reviewedVisitCount`). */
+            visitNumber: number;
+            /** Format: date-time */
+            visitStartsAt: string;
+            /** Format: date-time */
+            visitEndsAt: string;
+            /**
+             * Format: date-time
+             * @description The visit's end plus `reviewDueHoursAfterVisit` (Q7).
+             */
+            dueBy: string;
+            /** @description PENDING and past `dueBy`. */
+            overdue: boolean;
+            result?: components["schemas"]["FirstVisitReviewResult"];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminFirstVisitReviewPage: {
+            items: components["schemas"]["AdminFirstVisitReviewSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
+         * @description A supervisor's visit or a check-in call (Design §12.4).
+         * @enum {string}
+         */
+        FirstVisitReviewMethod: "SUPERVISOR_VISIT" | "CHECK_IN_CALL";
+        FirstVisitReviewFinding: {
+            method: components["schemas"]["FirstVisitReviewMethod"];
+            result: components["schemas"]["FirstVisitReviewResult"];
+            /** Format: date-time */
+            performedAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user who made the visit or the call; never the officer who decides it.
+             */
+            performedBy: string;
+            recorded: components["schemas"]["SafeguardingStaffAction"];
+        };
+        /** @description A first-visit review as staff see it. `notes` only from `getAdminFirstVisitReview`, for staff with `support.view-safeguarding-notes` (each such response is in the access log); other responses leave it out, and `getAdminFirstVisitReview` then lists SAFEGUARDING_NOTES in `withheld`. `finding` is the latest one; a returned review keeps earlier findings in its history. */
+        AdminFirstVisitReview: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["FirstVisitReviewStatus"];
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            assignmentId: string;
+            /** Format: uuid */
+            providerId: string;
+            /**
+             * Format: uuid
+             * @description The household (Q5).
+             */
+            customerId: string;
+            serviceCode: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            visitNumber: number;
+            /** Format: date-time */
+            visitStartsAt: string;
+            /** Format: date-time */
+            visitEndsAt: string;
+            /** Format: date-time */
+            dueBy: string;
+            overdue: boolean;
+            finding?: components["schemas"]["FirstVisitReviewFinding"];
+            decision?: components["schemas"]["SafeguardingDecision"];
+            /** @description Every status change, oldest first. */
+            history: components["schemas"]["SafeguardingStatusChange"][];
+            notes?: components["schemas"]["SafeguardingStaffNote"][];
+            withheld?: components["schemas"]["SafeguardingWithheld"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        FirstVisitReviewFindingInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            method: components["schemas"]["FirstVisitReviewMethod"];
+            result: components["schemas"]["FirstVisitReviewResult"];
+            /**
+             * Format: date-time
+             * @description When the visit or call took place; not before the visit's start and not in the future (422).
+             */
+            performedAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user who made the supervisor visit or the check-in call, who may be the caller; a staff user of the market (422 `staff_unknown`). Neither they nor the recorder can decide the review.
+             */
+            performedBy: string;
+            note?: components["schemas"]["SafeguardingNoteInput"];
+        };
+        FirstVisitReviewDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "APPROVE" | "RETURN" | "ESCALATE";
+            note?: components["schemas"]["SafeguardingNoteInput"];
+        };
+        /**
+         * @description The type of the record whose details were shown: `<module>.<record>`, for example `booking.request`, `booking.offer`, `assignment.assignment`, `support.meet-and-greet`, `support.first-visit-review` or `storage.file`. Each module that shows such details names its record types (Follow-ups).
+         * @example booking.request
+         */
+        AccessedRecordType: string;
+        /**
+         * @description Why the details were shown, fixed by the operation that showed them (Q11), for example `request-review` (staff reviewing or changing a request), `offer-preparation`, `job-details` (the assigned provider's job), `safeguarding-review` (the safeguarding officer's records), `case-handling` (P1.G3), `file-download`.
+         * @example request-review
+         */
+        AccessPurposeCode: string;
+        /**
+         * @description GRANTED: the details were shown. DENIED: an explicit read of protected details was refused (Q11); a response that only withholds them writes nothing.
+         * @enum {string}
+         */
+        SensitiveDetailsAccessOutcome: "GRANTED" | "DENIED";
+        /** @description Who saw the details, by ID only. */
+        SensitiveDetailsAccessor: {
+            /** @enum {string} */
+            type: "STAFF" | "PROVIDER";
+            /**
+             * Format: uuid
+             * @description The staff user's ID, or the provider record's ID.
+             */
+            id: string;
+        };
+        /** @description What allowed it: STAFF_PERMISSION, with the permission code (for example `booking.view-safeguarding-details`), or ASSIGNED_PROVIDER, with the provider's assignment. For a DENIED entry, what was checked. */
+        SensitiveDetailsAccessBasis: {
+            /** @enum {string} */
+            kind: "STAFF_PERMISSION" | "ASSIGNED_PROVIDER";
+            permission?: string;
+            /** Format: uuid */
+            assignmentId?: string;
+        };
+        /** @description One access to sensitive household details (file header, ACCESS LOG): who, when, which record and sections, and why. Never the details, a name, a contact detail or free text. */
+        SensitiveDetailsAccessEntry: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            occurredAt: string;
+            accessor: components["schemas"]["SensitiveDetailsAccessor"];
+            basis: components["schemas"]["SensitiveDetailsAccessBasis"];
+            /**
+             * Format: uuid
+             * @description The household whose details they were (the recipient customer's ID, Q5).
+             */
+            customerId: string;
+            recordType: components["schemas"]["AccessedRecordType"];
+            /** Format: uuid */
+            recordId: string;
+            /** @description Which parts were shown, as codes, for example `form-answers`, `job-details`, `staff-notes`, `file`. Never question IDs or field values. */
+            sections: string[];
+            /**
+             * @description The data classification shown (Design §15.5; P0.16's CHILD_OR_ELDERLY).
+             * @enum {string}
+             */
+            classification: "CHILD_OR_ELDERLY";
+            purpose: components["schemas"]["AccessPurposeCode"];
+            /** @description The API operation, or the internal operation, that showed them. */
+            operationId: string;
+            outcome: components["schemas"]["SensitiveDetailsAccessOutcome"];
+            correlationId: string;
+        };
+        SensitiveDetailsAccessPage: {
+            items: components["schemas"]["SensitiveDetailsAccessEntry"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -12562,6 +13479,45 @@ export interface components {
                 "application/problem+json": components["schemas"]["QuizAttemptOpenProblem"] | components["schemas"]["QuizRetakeNotAllowedProblem"] | components["schemas"]["Problem"];
             };
         };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): for example `provider_not_cleared`, `meet_and_greet_not_required`, `context_unknown`, `provider_unknown`, `service_unknown`, `customer_unknown`, `in_past`, `in_future`, `too_early`, `before_visit`, `ends_before_start`, `range_too_long` or `invalid`. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
+        SafeguardingInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 409, with one of three problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale `lockVersion`, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:safeguarding-state-conflict`: the record's state does not allow this, or another open or approved meet-and-greet exists for the same provider, household and category; retrying does not help. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
+        SafeguardingConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 503, problem type `urn:home-service:problem:access-log-unavailable`: the response would show sensitive household details, and the access could not be recorded, so nothing is shown (fail closed; file header, ACCESS LOG). Nothing was changed; retry later. Other modules' operations that show such details reference this response (Follow-ups). */
+        AccessLogUnavailable: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:access-log-unavailable",
+                 *       "title": "Access log unavailable",
+                 *       "status": 503,
+                 *       "detail": "The access could not be recorded, so the details are not shown. Retry later.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -12749,6 +13705,38 @@ export interface components {
         SkillCode: components["schemas"]["Code"];
         SignOffId: string;
         CertificationAwardId: string;
+        /** @description The service to check the provider for. */
+        ClearanceServiceCode: components["schemas"]["Code"];
+        /** @description The household (the recipient customer's ID, Q5), for the MEET_AND_GREET items. An ID, never a name or phone number. */
+        ClearanceCustomerId: string;
+        /** @description Only items of these kinds (default all). */
+        QueueKindFilter: components["schemas"]["SafeguardingQueueItemKind"][];
+        /** @description Only this provider's records. */
+        SafeguardingProviderIdFilter: string;
+        /** @description Only this household's records (the recipient customer's ID, Q5). */
+        SafeguardingCustomerIdFilter: string;
+        /** @description Only meet-and-greets in one of these statuses. */
+        MeetAndGreetStatusFilter: components["schemas"]["MeetAndGreetStatus"][];
+        MeetAndGreetId: string;
+        /** @description Only reviews in one of these statuses. */
+        FirstVisitReviewStatusFilter: components["schemas"]["FirstVisitReviewStatus"][];
+        /** @description With `true`, only PENDING reviews whose `dueBy` has passed. */
+        OverdueFilter: boolean;
+        ReviewId: string;
+        /** @description Only accesses by this staff user or provider. */
+        AccessorIdFilter: string;
+        /** @description Only accesses to records of this type. */
+        AccessRecordTypeFilter: components["schemas"]["AccessedRecordType"];
+        /** @description Only accesses to this record (with `recordType`; 400 without it). */
+        AccessRecordIdFilter: string;
+        /** @description Only accesses with this purpose code. */
+        AccessPurposeFilter: components["schemas"]["AccessPurposeCode"];
+        /** @description Only GRANTED or only DENIED accesses. */
+        AccessOutcomeFilter: components["schemas"]["SensitiveDetailsAccessOutcome"];
+        /** @description The earliest `occurredAt` (inclusive). Default `to` minus 31 days. */
+        FromInstant: string;
+        /** @description The latest `occurredAt` (exclusive). Default now. */
+        ToInstant: string;
     };
     requestBodies: never;
     headers: {
@@ -25172,6 +26160,631 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["TrainingConflict"];
+        };
+    };
+    getAdminSafeguardingRequirements: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requirements. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafeguardingRequirements"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminProviderSafeguardingClearance: {
+        parameters: {
+            query: {
+                /** @description The service to check the provider for. */
+                serviceCode: components["parameters"]["ClearanceServiceCode"];
+                /** @description The household (the recipient customer's ID, Q5), for the MEET_AND_GREET items. An ID, never a name or phone number. */
+                customerId?: components["parameters"]["ClearanceCustomerId"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The clearance. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafeguardingClearance"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    listAdminSafeguardingQueue: {
+        parameters: {
+            query?: {
+                /** @description Only items of these kinds (default all). */
+                kind?: components["parameters"]["QueueKindFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the queue. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafeguardingQueuePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listAdminMeetAndGreets: {
+        parameters: {
+            query?: {
+                /** @description Only this provider's records. */
+                providerId?: components["parameters"]["SafeguardingProviderIdFilter"];
+                /** @description Only this household's records (the recipient customer's ID, Q5). */
+                customerId?: components["parameters"]["SafeguardingCustomerIdFilter"];
+                /** @description Only meet-and-greets in one of these statuses. */
+                status?: components["parameters"]["MeetAndGreetStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of meet-and-greets. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMeetAndGreetPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    scheduleAdminMeetAndGreet: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetAndGreetScheduleInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet, SCHEDULED. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    /** @description The meet-and-greet's path. */
+                    Location?: string;
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["SafeguardingConflict"];
+            422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    getAdminMeetAndGreet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The meet-and-greet. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["AccessLogUnavailable"];
+        };
+    };
+    rescheduleAdminMeetAndGreet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetAndGreetRescheduleInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet after the change. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SafeguardingConflict"];
+            422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    recordAdminMeetAndGreetOutcome: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetAndGreetOutcomeInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet after the outcome. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SafeguardingConflict"];
+            422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    decideAdminMeetAndGreet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetAndGreetDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet after the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SafeguardingConflict"];
+            422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    cancelAdminMeetAndGreet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetAndGreetCancellationInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet, CANCELLED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SafeguardingConflict"];
+            422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    revokeAdminMeetAndGreet: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                meetAndGreetId: components["parameters"]["MeetAndGreetId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetAndGreetRevocationInput"];
+            };
+        };
+        responses: {
+            /** @description The meet-and-greet, REVOKED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMeetAndGreet"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SafeguardingConflict"];
+            422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    listAdminFirstVisitReviews: {
+        parameters: {
+            query?: {
+                /** @description Only this provider's records. */
+                providerId?: components["parameters"]["SafeguardingProviderIdFilter"];
+                /** @description Only this household's records (the recipient customer's ID, Q5). */
+                customerId?: components["parameters"]["SafeguardingCustomerIdFilter"];
+                /** @description Only reviews in one of these statuses. */
+                status?: components["parameters"]["FirstVisitReviewStatusFilter"];
+                /** @description With `true`, only PENDING reviews whose `dueBy` has passed. */
+                overdue?: components["parameters"]["OverdueFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of first-visit reviews. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFirstVisitReviewPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminFirstVisitReview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The review. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFirstVisitReview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["AccessLogUnavailable"];
+        };
+    };
+    recordAdminFirstVisitReviewFinding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirstVisitReviewFindingInput"];
+            };
+        };
+        responses: {
+            /** @description The review after the finding. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFirstVisitReview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SafeguardingConflict"];
+            422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    decideAdminFirstVisitReview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                reviewId: components["parameters"]["ReviewId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirstVisitReviewDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The review after the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFirstVisitReview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SafeguardingConflict"];
+            422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    listAdminSensitiveDetailsAccessLog: {
+        parameters: {
+            query?: {
+                /** @description Only this household's records (the recipient customer's ID, Q5). */
+                customerId?: components["parameters"]["SafeguardingCustomerIdFilter"];
+                /** @description Only accesses by this staff user or provider. */
+                accessorId?: components["parameters"]["AccessorIdFilter"];
+                /** @description Only accesses to records of this type. */
+                recordType?: components["parameters"]["AccessRecordTypeFilter"];
+                /** @description Only accesses to this record (with `recordType`; 400 without it). */
+                recordId?: components["parameters"]["AccessRecordIdFilter"];
+                /** @description Only accesses with this purpose code. */
+                purpose?: components["parameters"]["AccessPurposeFilter"];
+                /** @description Only GRANTED or only DENIED accesses. */
+                outcome?: components["parameters"]["AccessOutcomeFilter"];
+                /** @description The earliest `occurredAt` (inclusive). Default `to` minus 31 days. */
+                from?: components["parameters"]["FromInstant"];
+                /** @description The latest `occurredAt` (exclusive). Default now. */
+                to?: components["parameters"]["ToInstant"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the access log. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensitiveDetailsAccessPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["SafeguardingInvalidInput"];
         };
     };
 }
