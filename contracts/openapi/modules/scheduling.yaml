@@ -902,7 +902,9 @@
 #       choose from; on MONTHLY_CONSOLIDATED terms (#101) the month's fee is an unbilled charge until
 #       the run, so a gap credit, and the settlement's UNUSED_PREPAID_CREDIT, follow #101's skip-credit
 #       rule: they reduce the charge while it is unbilled, and become a credit note against its line
-#       on the consolidated invoice once the run invoiced it (billing.yaml, GAP CREDITS).
+#       on the consolidated invoice once the run invoiced it; the charge keeps its original amount
+#       and each reduction is its own record, so the basis and the credits already given count a
+#       reduction once, before and after the run (billing.yaml, THE CHARGE MODEL).
 #   Q20 LABOUR LAW. Minimum wage, leave law, termination rules, notice owed to a worker, maximum
 #       working hours and who employs the provider (D1, Design §4.2, §19 items 1 and 2) are never
 #       asserted by this contract: every value is the market's configuration or an owner decision,
@@ -920,7 +922,13 @@
 # add to P1.P1, besides its own: two gaps whose segments of one month complete at the same moment
 # (gap A's period-end timer and gap B's close, concurrently) credit that month exactly once, with
 # the combined amount; a business placement on MONTHLY_CONSOLIDATED terms gets its gap credit as a
-# reduction of the unbilled charge, or as a credit note on the consolidated line once invoiced.
+# reduction of the unbilled charge, or as a credit note on the consolidated line once invoiced; and
+# when gap A reduces the unbilled charge, the run invoices it and gap B then completes, the month's
+# total gap credit equals basis x (a + b) / period shifts (billing.yaml, THE CHARGE MODEL: 9000.00,
+# 27 shifts, a = 4, b = 3: 1333.33 reduction, then a 1000.00 credit note, 2333.33 in total).
+# Billing follow-up (P1.X3 with P1.P1): a MONTHLY_FEE charge keeps its original amount and every
+# reduction, #101's skip and cancellation reductions included, is its own record with reason,
+# amount and source key.
 #
 # Problems: 409 `urn:home-service:problem:placement-state-conflict` (the agreement is not a
 # placement, or its status or notice does not allow this; retrying does not help);

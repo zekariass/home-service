@@ -753,6 +753,20 @@
 #                           with the reason PLACEMENT_GAP and the source key, LOCK ORDER P11, steps
 #                           6 and 7); once the run invoiced it, the credit is a credit note against
 #                           that charge's line on the consolidated invoice (P13)
+#   THE CHARGE MODEL ON MONTHLY_CONSOLIDATED TERMS (so a reduction before the run and a credit note
+#   after it are counted once, never twice and never lost):
+#     (1) a MONTHLY_FEE charge keeps its ORIGINAL amount, `charged`, which never changes; every
+#         reduction is its own record with its reason, amount and source key, #101's skip and
+#         cancellation reductions on placement months included (Follow-ups: billing's charge model,
+#         P1.X3/P1.P1, instead of #101's single changeable `amount`)
+#     (2) the run invoices the charge's line at `charged` less ALL its reductions
+#     (3) the basis (below) is `charged` less the reductions and the credit notes on its line whose
+#         reasons are neither PLACEMENT_GAP nor PLACEMENT_SETTLEMENT
+#     (4) the PLACEMENT_GAP credits already given are the charge's PLACEMENT_GAP reductions PLUS the
+#         PLACEMENT_GAP credit notes on its line
+#     (5) the settlement's UNUSED_PREPAID_CREDIT and its cap use the same definitions
+#   On a PERIOD invoice the same rules read: `charged` is the MONTHLY_FEE line, and there are no
+#   reductions, only credit notes.
 #   ONE TRANSACTION, LOCK FIRST (scheduling.yaml LOCK ORDER, GAP CREDIT). The billing row is locked
 #   BEFORE anything is read for the credit: the PERIOD invoice's row (P13); or the business billing
 #   account and the charge row (P11) and, when invoiced, the consolidated invoice's row (P13). Then,
@@ -770,15 +784,18 @@
 #                     credit, a credit note of another reason; counting them would credit the shift
 #                     twice; a rescheduled shift's replacement counts at its own start). Facts from
 #                     assignment's `PlacementCover` and scheduling's occurrences, plain reads
-#     basis           THE ONE BASIS of gap and settlement credits: the month's MONTHLY_FEE line (or
-#                     charge) less its credit notes (or charge reductions) of every reason other
-#                     than PLACEMENT_GAP and PLACEMENT_SETTLEMENT (as #96 and #98: the invoiced
-#                     amount less earlier credit notes)
+#     basis           THE ONE BASIS of gap and settlement credits: the month's `charged` (the
+#                     MONTHLY_FEE line, or the charge's original amount) less the reductions and
+#                     the credit notes on its line whose reasons are neither PLACEMENT_GAP nor
+#                     PLACEMENT_SETTLEMENT (as #96 and #98: the invoiced amount less earlier credit
+#                     notes; rule (3) above)
 #     target          main's REFUND policy, case PLACEMENT_COVER_GAP, rule PRO_RATA
 #                     (`RefundBasis.withCoverGap(uncovered, periodShifts)`): basis x uncovered /
 #                     period shifts, rounded by the policy's rounding, capped at the basis
-#     credit          target less the PLACEMENT_GAP credits already on the billing row (read under
-#                     its lock); nothing when 0 or less
+#     credit          target less the PLACEMENT_GAP credits already given for the month (read under
+#                     the billing row's lock): the PLACEMENT_GAP credit notes on its line, plus on
+#                     MONTHLY_CONSOLIDATED terms the charge's PLACEMENT_GAP reductions (rule (4));
+#                     nothing when 0 or less
 #   Source key `placement-gap:<gapId>:<periodNumber>` (the writer's segment) with a UNIQUE index
 #   (Follow-ups), so a retried timer or a repeated event issues nothing twice; a credit that also
 #   covers other segments complete by then lists their gaps (`coveredGapIds`), and their own writers
@@ -791,7 +808,13 @@
 #   on P1.D4. An invoice issued while a gap is open is issued in full.
 #   ACCEPTANCE CRITERION for P1.P1: two gaps whose segments of one month complete at the same
 #   moment (concurrently: gap A's period-end timer and gap B's close) credit that month exactly
-#   once, with the combined amount.
+#   once, with the combined amount. And on MONTHLY_CONSOLIDATED terms: gap A reduces the unbilled
+#   charge, the run invoices it, gap B completes, and the month's total gap credit equals basis x
+#   (a + b) / period shifts. Example (ILLUSTRATIVE, XTS): `charged` 9000.00, 27 shifts; gap A, 4
+#   shifts, reduces the charge by 9000.00 x 4 / 27 = 1333.33; the run invoices 7666.67; gap B, 3
+#   shifts, completes: basis 9000.00 (rule 3: PLACEMENT_GAP reductions are not subtracted), target
+#   9000.00 x 7 / 27 = 2333.33, already given 1333.33 (rule 4: the reduction counts), so B's credit
+#   note is 1000.00 and the month's total is 2333.33.
 #   Worked example (ILLUSTRATIVE, XTS, rounding half-up to the currency's minor unit): month 2
 #   (2027-03-01 to 2027-04-01) of a Monday-to-Saturday placement has 27 shifts; the gap from
 #   2027-03-10T00:00:00Z to 2027-03-15T08:00:00Z covers the 4 shifts of 10 to 13 March; basis
@@ -805,7 +828,8 @@
 #                                        at or after the end (not SKIPPED, CANCELLED or
 #                                        RESCHEDULED) / period shifts, with THE ONE BASIS and the
 #                                        rounding of the gap credit, CAPPED at that basis less the
-#                                        period's PLACEMENT_GAP credits (rounding could otherwise
+#                                        period's PLACEMENT_GAP credits as rule (4) counts them
+#                                        (reductions and credit notes; rounding could otherwise
 #                                        go one minor unit over); `settlement.unusedPrepaid`
 #                                        PRO_RATA_SHIFTS (NONE gives no line); a credit note each,
 #                                        or on MONTHLY_CONSOLIDATED terms #101's rule as for gap
@@ -5302,6 +5326,29 @@ components:
         charge not yet invoiced by the run. CONSOLIDATED_INVOICE: that charge, invoiced as a line
         of the business's consolidated invoice.
       enum: [PERIOD_INVOICE, UNBILLED_CHARGE, CONSOLIDATED_INVOICE]
+    PlacementChargeReduction:
+      type: object
+      description: >-
+        A reduction of a placement month's MONTHLY_FEE charge on MONTHLY_CONSOLIDATED terms, kept as
+        its own record (file section PLACEMENT BILLING, THE CHARGE MODEL): the charge keeps its
+        original `charged` amount, and the run invoices it less all reductions.
+      required: [reason, amount, sourceKey, recordedAt]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          pattern: '^[A-Z][A-Z_]{0,63}$'
+          description: >-
+            The credit reason, for example PLACEMENT_GAP, PLACEMENT_SETTLEMENT, or the reason of a
+            #101 skip or cancellation reduction.
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        sourceKey:
+          type: string
+          maxLength: 200
+        recordedAt:
+          type: string
+          format: date-time
     PlacementCreditAppliedAs:
       type: string
       description: >-
@@ -5485,6 +5532,14 @@ components:
           type: string
           format: uuid
           description: The month's MONTHLY_FEE charge, on MONTHLY_CONSOLIDATED terms.
+        chargeReductions:
+          type: array
+          maxItems: 50
+          description: >-
+            Every reduction of that charge, each its own record, oldest first (MONTHLY_CONSOLIDATED
+            terms only; absent on a PERIOD invoice).
+          items:
+            $ref: '#/components/schemas/PlacementChargeReduction'
         periodNumber:
           type: integer
           minimum: 1

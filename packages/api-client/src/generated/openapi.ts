@@ -19591,6 +19591,15 @@ export interface components {
             lines?: components["schemas"]["PlacementSettlementCustomerLine"][];
             creditTotal?: components["schemas"]["MoneyAmount"];
         };
+        /** @description A reduction of a placement month's MONTHLY_FEE charge on MONTHLY_CONSOLIDATED terms, kept as its own record (file section PLACEMENT BILLING, THE CHARGE MODEL): the charge keeps its original `charged` amount, and the run invoices it less all reductions. */
+        PlacementChargeReduction: {
+            /** @description The credit reason, for example PLACEMENT_GAP, PLACEMENT_SETTLEMENT, or the reason of a #101 skip or cancellation reduction. */
+            reason: string;
+            amount: components["schemas"]["MoneyAmount"];
+            sourceKey: string;
+            /** Format: date-time */
+            recordedAt: string;
+        };
         /** @description A gap credit as staff see it. `creditNoteId` and `creditNoteNumber` for CREDIT_NOTE, `unbilledChargeId` for CHARGE_REDUCTION. */
         AdminPlacementGapCredit: {
             appliedAs: components["schemas"]["PlacementCreditAppliedAs"];
@@ -19632,6 +19641,8 @@ export interface components {
              * @description The month's MONTHLY_FEE charge, on MONTHLY_CONSOLIDATED terms.
              */
             unbilledChargeId?: string;
+            /** @description Every reduction of that charge, each its own record, oldest first (MONTHLY_CONSOLIDATED terms only; absent on a PERIOD invoice). */
+            chargeReductions?: components["schemas"]["PlacementChargeReduction"][];
             periodNumber: number;
             /** Format: date */
             startsOn: string;
