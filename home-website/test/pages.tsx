@@ -1,4 +1,4 @@
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

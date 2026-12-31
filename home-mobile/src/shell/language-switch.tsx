@@ -2,7 +2,7 @@
 // its own language and script whatever the UI language is, so a customer who cannot read the
 // current one still finds theirs.
 import { space } from '@home-service/design-tokens';
-import { createTranslator } from '@home-service/i18n';
+import { createTranslator } from '@home-service/i18n/mobile';
 import { View } from 'react-native';
 
 import { useLocale } from '@/i18n/locale';

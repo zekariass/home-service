@@ -1,4 +1,4 @@
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 
 import type { ApiProblem } from "@/lib/api/http";
 import { isLocalPath } from "@/lib/session/cookies";

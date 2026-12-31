@@ -3,7 +3,7 @@
 // P1.M1). Design tokens only; the label is always visible above a field, and an error is a 2 px
 // danger border with an icon and a message, never colour alone.
 import { color, radius, size, space } from '@home-service/design-tokens';
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/provider';
 import { useRef, useState, type ComponentRef } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 

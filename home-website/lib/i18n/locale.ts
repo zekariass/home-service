@@ -1,4 +1,4 @@
-import { isLocale, locales, type Locale } from "@home-service/i18n";
+import { isLocale, locales, type Locale } from "@home-service/i18n/website";
 
 /*
  * The website's language is the first segment of every path (/en/…, /am/…), so a page and its

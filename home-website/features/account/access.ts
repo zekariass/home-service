@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 import { redirect } from "next/navigation";
 
 import type { CustomerCaller } from "@/lib/api/customer";

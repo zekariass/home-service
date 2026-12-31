@@ -1,4 +1,4 @@
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/website";
 
 import type { Schedule } from "@/lib/api/booking";
 import type { CatalogueNames } from "@/lib/catalogue/server";

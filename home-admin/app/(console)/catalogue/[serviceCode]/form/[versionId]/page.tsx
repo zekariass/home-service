@@ -1,4 +1,4 @@
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator } from "@home-service/i18n/admin";
 
 import { FormVersionView } from "@/features/catalogue/FormVersionView";
 import { loadFormVersion } from "@/features/catalogue/load";

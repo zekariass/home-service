@@ -1,4 +1,4 @@
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator } from "@home-service/i18n/admin";
 
 import { loadNewPriceBook } from "@/features/catalogue/load";
 import { NewPriceBookView } from "@/features/catalogue/PriceBookVersionView";

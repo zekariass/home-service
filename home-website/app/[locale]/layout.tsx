@@ -1,7 +1,7 @@
 import "@home-service/design-tokens/tokens.css";
 import "../globals.css";
 
-import { createTranslator, isLocale, locales } from "@home-service/i18n";
+import { createTranslator, isLocale, locales } from "@home-service/i18n/website";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";

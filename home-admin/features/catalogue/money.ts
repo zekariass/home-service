@@ -1,4 +1,4 @@
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/admin";
 
 /** A MoneyAmount from the API (shared.yaml): a decimal string with the currency's exponent, and its currency. */
 export interface MoneyAmount {

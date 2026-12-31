@@ -1,4 +1,4 @@
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 
 /*
  * The signed-in pay flow's pages (P1.W1c). None carries a secret: the IDs are the customer's own

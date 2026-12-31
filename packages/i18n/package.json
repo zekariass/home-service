@@ -5,7 +5,11 @@
   "description": "Shared translations (English and Amharic, ICU MessageFormat) for the home-service apps",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./admin": "./src/admin.ts",
+    "./mobile": "./src/mobile.ts",
+    "./provider": "./src/provider.ts",
+    "./website": "./src/website.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",

@@ -1,4 +1,4 @@
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/website";
 
 import { Icon } from "@/components/ui/Icon";
 import { Chip, Notice, buttonClass, ui } from "@/components/ui/ui";

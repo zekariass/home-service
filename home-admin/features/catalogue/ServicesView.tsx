@@ -1,4 +1,4 @@
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/admin";
 import Link from "next/link";
 import type { ReactNode } from "react";
 

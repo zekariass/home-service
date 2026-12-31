@@ -20,7 +20,9 @@ import {
   type WallClockTime,
 } from './calendar';
 import { plainSpaces, twoDigits } from './text';
-import { createTranslator, isLocale, type Locale, type Translator } from './translator';
+import { createTranslator, type Translator } from './generated/catalogs/shared';
+import type { Locale } from './generated/locales';
+import { isLocale } from './translator';
 
 /**
  * How each language shows a time with its Ethiopian local time. English puts the international

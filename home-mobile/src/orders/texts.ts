@@ -1,6 +1,6 @@
 // How a visit, a schedule or an amount reads on screen, in the customer's language. Display only:
 // amounts are shown as the API sent them (src/format/money.ts), never computed.
-import type { DayOfWeek, Locale, Translator } from '@home-service/i18n';
+import type { DayOfWeek, Locale, Translator } from '@home-service/i18n/mobile';
 
 import { useProfile } from '@/account/customer-account';
 import { durationParts, formatInstant, formatLocalDate, formatWallTime, minutesBetween, type CalendarDisplay } from '@/format/when';

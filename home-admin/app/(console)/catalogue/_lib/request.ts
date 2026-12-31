@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/admin";
 
 import { getLocale } from "@/lib/i18n/server";
 import { getMarketContext } from "@/lib/market/server";

@@ -1,4 +1,4 @@
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator } from "@home-service/i18n/admin";
 
 import { ConsoleShell } from "@/components/shell/ConsoleShell";
 import { getLocale } from "@/lib/i18n/server";

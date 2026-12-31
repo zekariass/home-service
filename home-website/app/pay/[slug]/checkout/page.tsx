@@ -1,4 +1,4 @@
-import { isLocale } from "@home-service/i18n";
+import { isLocale } from "@home-service/i18n/website";
 import { io } from "next/cache";
 
 import { LinkCheckoutView, LinkProblemView, LinkShell, type LinkProblem } from "@/features/payment-link/LinkViews";

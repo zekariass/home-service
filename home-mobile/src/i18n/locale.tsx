@@ -1,5 +1,5 @@
 // The UI language, Amharic first (Design §7.1), and translators for it from @home-service/i18n.
-import { createTranslator, type Locale, type Namespace, type Translator } from '@home-service/i18n';
+import { createTranslator, type Locale, type Namespace, type Translator } from '@home-service/i18n/mobile';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 
 interface LocaleContextValue {

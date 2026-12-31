@@ -1,4 +1,4 @@
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/admin";
 
 /**
  * An instant from the API (UTC) as the wall clock of the market's time zone, with the zone named:

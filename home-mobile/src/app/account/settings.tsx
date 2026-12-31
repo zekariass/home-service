@@ -8,7 +8,7 @@
 // FOLLOW-UP (P1.M1): the Market contract does not say whether a market offers the Ethiopian
 // calendar and local time; both are shown, and a market without them refuses the change (422).
 import { color, space } from '@home-service/design-tokens';
-import { createTranslator, type Locale } from '@home-service/i18n';
+import { createTranslator, type Locale } from '@home-service/i18n/mobile';
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { View } from 'react-native';

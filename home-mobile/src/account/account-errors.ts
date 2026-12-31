@@ -1,7 +1,7 @@
 // What an account screen says when a save fails (customer.yaml: 409 CustomerConflict, 422
 // CustomerInvalidInput, 429 CustomerTooManyRequests). Field problems come back with a JSON pointer
 // each (`/values/landmark`, `/label`), and the form shows them next to their field.
-import type { MessageKey } from '@home-service/i18n';
+import type { MessageKey } from '@home-service/i18n/mobile';
 
 import { ApiError } from '@/api/client';
 import { minutesOf } from '@/sign-in/sign-in-api';
