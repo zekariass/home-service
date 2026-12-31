@@ -1,10 +1,10 @@
 # Home-service decision register
 
-As of 2026-12-31. Answer by comment on the pull request that changes this file, or in chat; each answer is then recorded in the design or the plan.
+As of 2026-12-31.
 
 ## How to read this register
 
-This register lists every business decision the system is waiting on. One decision is taken (D16, go-live sign-off), and every other is still yours. Agents never guess these answers (AGENTS.md rule 3). They build the feature behind a placeholder marked `OPEN-QUESTION` in the code and labelled ILLUSTRATIVE, and nothing that depends on the answer goes live until you decide.
+This register lists the business decisions the system was waiting on. **On 2026-12-31 the owner decided D1 to D16 and accepted the Recommended answer to every contract question below**, so each Recommended column is now the rule. The owner also asked for a simple system: build the simplest thing that meets these rules. Agents never guess these answers (AGENTS.md rule 3). They build the feature behind a placeholder marked `OPEN-QUESTION` in the code and labelled ILLUSTRATIVE, and nothing that depends on the answer goes live until you decide.
 
 **There are two kinds of decision:**
 
@@ -31,6 +31,31 @@ This register lists every business decision the system is waiting on. One decisi
 Answers can also be given in a Claude Code session, for example “accept all recommendations in Promotions except Q4”. Each answer is then recorded in the design or plan through a docs pull request, and the agents replace the placeholders.
 
 **Urgency.** D1, D2, D3, D6, D7 and D8 come first: the launch cannot go live without them. Most contract questions can wait until their feature is close to release.
+
+
+## Decisions taken on 2026-12-31
+
+| ID | Decision |
+| --- | --- |
+| D1 | Independent contractors paid per job (option b); pay rules stay configuration, so a market can change model later. |
+| D2 | A large international cloud in the nearest region; the system stays cell-ready (Design §15.9) so a market can move to its own cell later if the law requires it. |
+| D3 | The domain is qelel.com (brand Qelel); app names and bundle identifiers follow it. |
+| D4 | Google Maps Platform. |
+| D5 | Staff sign in with a company email address on the company domain (SSO with MFA). |
+| D6 | Configurable per country: tax, VAT, invoice numbering and receipt format are market configuration, set at market set-up. |
+| D7 | As recommended in the decision register: free until 24 hours before a visit, a partial fee inside 24 hours, the full price for a no-access visit, and a share of each fee to the provider; the hours and percentages are configuration. |
+| D8 | Configurable: prices and pay rates are set in the price books and pay books per market. |
+| D9 | Hire-direct is allowed for a conversion fee, behind an on/off switch per market. |
+| D10 | No cash at launch, reviewed with data after launch. |
+| D11 | Capacity-checked hold, then payment, then assignment. |
+| D12 | Manual only at launch; reconsider with safeguarding data. |
+| D13 | As recommended in the decision register, all configurable: one referral credit for both sides once the referred customer's first paid visit is completed, with an expiry, and one reward per phone number and per address. |
+| D14 | International payments go through an international payment gateway, configured as a market payment method. |
+| D15 | A free re-do when a complaint comes within 24 hours of the visit, then a credit or refund if the re-do fails; the windows are configuration. |
+| D16 | Only the owner approves a market going live, after a super admin requests it, never their own request. |
+| Contract questions | Every Recommended answer in the tables below, including market set-up Q18 (lock the reviewed versions of other modules' settings in the go-live approval). |
+
+The sections below keep the explanation of each question and what the system did before the decision. Agents apply each answer in the task that owns it.
 
 ## Plan decisions D1 to D15
 

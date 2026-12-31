@@ -6,7 +6,7 @@
 | **Builders** | Claude and other AI coding agents, several at a time where tasks are independent. The repository owner orchestrates, decides and reviews. There is no human engineering team. |
 | **Source of truth for *what* to build** | [HOME_SERVICE_DESIGN_REQUIREMENTS.md](HOME_SERVICE_DESIGN_REQUIREMENTS.md) (v2.3), cited below as "Design §n". This plan covers *how* and *in what order*. Where they disagree, the design document wins, and this plan is corrected. |
 | **Planning approach** | Phase 0 and Phase 1, the complete launch (owner decision of 2026-12-24: "There is no middle launch. I need the complete system."), are planned task by task. Phases 2 (further markets, Uganda first) and 3 (Scale) are planned at milestone level and re-planned in detail when the launch is done. |
-| **Version** | 1.3 (December 2026): D16 decided, only the owner approves go-live. 1.2: any market by configuration (workstream Y). 1.1: one complete launch; configurable assignment mode |
+| **Version** | 1.4 (December 2026): D1 to D15 decided, and every contract question in docs/DECISION_REGISTER.md answered as recommended. 1.3: D16 decided, only the owner approves go-live. 1.2: any market by configuration (workstream Y). 1.1: one complete launch; configurable assignment mode |
 
 ---
 
@@ -124,21 +124,21 @@ Agents cannot do these. Each one lists the tasks it blocks. Until a decision is 
 
 | ID | Decision | Design ref | Needed by | Blocks |
 |---|---|---|---|---|
-| D1 | **Provider employment model** for Ethiopia (employed, contractor, agency placement) | §4.2, §19.1 | Start of Wave 0.3 | P0.24 pay-rule defaults, P1.F payouts, all placement work |
-| D2 | Hosting provider and region, including whether Ethiopian law requires in-country data (and so whether Ethiopia starts in its own cell, Design §15.9) | §15.6, §15.9, §19.7 | Start of Phase 1 | P1.L1 to L3 (staging and production) |
-| D3 | Brand name, domain, app names and bundle identifiers | §20, §15.12 | Before P1.W1 and P1.K1 | Store listings, SMS sender ID, payment-link domain |
-| D4 | Maps and geocoding provider (cost and Addis Ababa coverage) | §13.2 | Wave 0.2 | P0.13 address and zone tooling, P1.C map view |
-| D5 | Staff sign-in: which identity provider for staff SSO with MFA | §15.10 | Wave 0.2 | P0.12 staff login |
-| D6 | Invoice numbering, VAT treatment and receipt format (with a tax advisor) | §10.11, §19.6 | Before milestone M4 | Live invoices and receipts (the mechanism is built configurable in P0.26) |
-| D7 | Cancellation, refund and replacement policies for launch services | §5.1, §10.7 | Before P1.A | Policy configuration seed data |
-| D8 | Launch prices and provider pay rates (illustrative values until then) | §5.2, §10.8 | Before milestone M4 | Live pricing and pay seed data |
-| D9 | Hire-direct terms and non-solicitation (with counsel) | §1.4, §19.16 | Before milestone M4 | Customer terms text |
-| D10 | Cash policy (current rule: no cash) | §19.15 | Review after launch | Nothing before launch |
-| D11 | Binding instant price model | §5.3, §19.10 | Before P1.A4 | P1.A4, P1.A5 (quote and estimate modes don't wait for it) |
-| D12 | Automatic assignment for the enhanced-safeguarding tier (allowed or not, and any extra checks) | §8.2, §19.18 | Before milestone M6 | Nothing: until decided, enhanced-tier services are manual only (P1.C3) |
-| D13 | Promotion, referral and credit terms: credit amounts, who qualifies, expiry, limits, abuse rules | §6.8, §10.9 | Before milestone M6 | Live promotion seed data (the mechanism is built configurable in P1.Q1) |
-| D14 | Diaspora payments: which international methods, foreign-currency display and settlement rules | §6.9, §19.5 | Before P1.X2 | P1.X2 |
-| D15 | Service guarantee terms per service (re-do window, partial credit or refund) | §6.7 | Before milestone M6 | The guarantee is not advertised until configured |
+| D1 | **Provider employment model** for Ethiopia (employed, contractor, agency placement). **Decided 2026-12-31:** independent contractors paid per job (option b); pay rules stay configuration, so a market can change model later | §4.2, §19.1 | Decided | P0.24 pay-rule defaults, P1.F payouts, all placement work |
+| D2 | Hosting provider and region, including whether Ethiopian law requires in-country data (and so whether Ethiopia starts in its own cell, Design §15.9). **Decided 2026-12-31:** a large international cloud in the nearest region; the system stays cell-ready (Design §15.9) so a market can move to its own cell later if the law requires it | §15.6, §15.9, §19.7 | Decided | P1.L1 to L3 (staging and production) |
+| D3 | Brand name, domain, app names and bundle identifiers. **Decided 2026-12-31:** the domain is qelel.com (brand Qelel); app names and bundle identifiers follow it | §20, §15.12 | Decided | Store listings, SMS sender ID, payment-link domain |
+| D4 | Maps and geocoding provider (cost and Addis Ababa coverage). **Decided 2026-12-31:** Google Maps Platform | §13.2 | Decided | P0.13 address and zone tooling, P1.C map view |
+| D5 | Staff sign-in: which identity provider for staff SSO with MFA. **Decided 2026-12-31:** staff sign in with a company email address on the company domain (SSO with MFA) | §15.10 | Decided | P0.12 staff login |
+| D6 | Invoice numbering, VAT treatment and receipt format (with a tax advisor). **Decided 2026-12-31:** configurable per country: tax, VAT, invoice numbering and receipt format are market configuration, set at market set-up | §10.11, §19.6 | Decided | Live invoices and receipts (the mechanism is built configurable in P0.26) |
+| D7 | Cancellation, refund and replacement policies for launch services. **Decided 2026-12-31:** as recommended in the decision register: free until 24 hours before a visit, a partial fee inside 24 hours, the full price for a no-access visit, and a share of each fee to the provider; the hours and percentages are configuration | §5.1, §10.7 | Decided | Policy configuration seed data |
+| D8 | Launch prices and provider pay rates (illustrative values until then). **Decided 2026-12-31:** configurable: prices and pay rates are set in the price books and pay books per market | §5.2, §10.8 | Decided | Live pricing and pay seed data |
+| D9 | Hire-direct terms and non-solicitation (with counsel). **Decided 2026-12-31:** hire-direct is allowed for a conversion fee, behind an on/off switch per market | §1.4, §19.16 | Decided | Customer terms text |
+| D10 | Cash policy (current rule: no cash). **Decided 2026-12-31:** no cash at launch, reviewed with data after launch | §19.15 | Decided | Nothing before launch |
+| D11 | Binding instant price model. **Decided 2026-12-31:** capacity-checked hold, then payment, then assignment | §5.3, §19.10 | Decided | P1.A4, P1.A5 (quote and estimate modes don't wait for it) |
+| D12 | Automatic assignment for the enhanced-safeguarding tier (allowed or not, and any extra checks). **Decided 2026-12-31:** manual only at launch; reconsider with safeguarding data | §8.2, §19.18 | Decided | Nothing: until decided, enhanced-tier services are manual only (P1.C3) |
+| D13 | Promotion, referral and credit terms: credit amounts, who qualifies, expiry, limits, abuse rules. **Decided 2026-12-31:** as recommended in the decision register, all configurable: one referral credit for both sides once the referred customer's first paid visit is completed, with an expiry, and one reward per phone number and per address | §6.8, §10.9 | Decided | Live promotion seed data (the mechanism is built configurable in P1.Q1) |
+| D14 | Diaspora payments: which international methods, foreign-currency display and settlement rules. **Decided 2026-12-31:** international payments go through an international payment gateway, configured as a market payment method | §6.9, §19.5 | Decided | P1.X2 |
+| D15 | Service guarantee terms per service (re-do window, partial credit or refund). **Decided 2026-12-31:** a free re-do when a complaint comes within 24 hours of the visit, then a credit or refund if the re-do fails; the windows are configuration | §6.7 | Decided | The guarantee is not advertised until configured |
 | D16 | Market go-live sign-off. **Decided 2026-12-31:** a super admin requests go-live and only the owner approves it, never their own request; the approval is the owner's account alone | §9.2, §13.5, §19.19 | Decided | Nothing |
 
 ### 3.2 External work
