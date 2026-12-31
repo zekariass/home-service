@@ -1,4 +1,4 @@
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator } from "@home-service/i18n/admin";
 
 import { PageHeader } from "@/components/states/States";
 import { loadPriceBookVersion } from "@/features/catalogue/load";

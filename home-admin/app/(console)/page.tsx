@@ -1,4 +1,4 @@
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator } from "@home-service/i18n/admin";
 import { redirect } from "next/navigation";
 
 import { EmptyState } from "@/components/states/States";

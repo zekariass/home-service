@@ -3,7 +3,7 @@
 // home-website/features/payments/model.ts (P1.W1c, P1.D3), adapted to the app's ApiError. Pure
 // functions, tested without a server. Nothing here calculates an amount: every amount is the
 // API's MoneyAmount, shown as it came (src/format/money.ts).
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/mobile';
 
 import { ApiError } from '@/api/client';
 import type { ChipTone } from '@/orders/model';

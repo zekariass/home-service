@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";

@@ -1,4 +1,4 @@
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator } from "@home-service/i18n/website";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 

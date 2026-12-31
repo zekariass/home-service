@@ -89,7 +89,7 @@ Run these from the repository root.
 | `npm run packages:typecheck` / `packages:test` | Typecheck or test every shared package in `packages/` |
 | `npm run i18n:check` | Check the message catalogue: Amharic has every English key, valid ICU syntax, the same arguments |
 | `npm run i18n:needs-review` | List the Amharic messages marked `needs-review` (written by AI, not yet checked by a native speaker) |
-| `npm run i18n:generate` | Regenerate `packages/i18n/src/catalog.ts` after adding a message namespace |
+| `npm run i18n:generate` | Regenerate `packages/i18n/src/generated/` after adding a message namespace (on a merge conflict there, regenerate) |
 | `npm run i18n:mark-reviewed -- am/<namespace> <key>...` | Record that a native speaker checked these Amharic messages |
 | `npm run check:react` | Check that the workspace installs `react` and `react-dom` exactly once |
 | `npm run api` | Run the API (the local services must be running) |

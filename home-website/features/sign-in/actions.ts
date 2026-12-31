@@ -1,6 +1,6 @@
 "use server";
 
-import { isLocale, type Locale } from "@home-service/i18n";
+import { isLocale, type Locale } from "@home-service/i18n/website";
 import { redirect } from "next/navigation";
 
 import { requestSignInChallenge, verifySignInChallenge } from "@/lib/api/sign-in";

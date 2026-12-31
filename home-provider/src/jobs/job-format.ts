@@ -1,7 +1,7 @@
 // How an offer or a job reads on screen: its time in the service location's time zone, its
 // length, its area and the time left to answer. Display only: pay is shown as the API sent it
 // (src/format/money.ts), never computed.
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/provider';
 import { useEffect, useState } from 'react';
 
 import { formatInstant } from '@/markets/markets';

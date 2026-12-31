@@ -5,7 +5,7 @@ import {
   wallClockAt,
   type IsoDate,
   type Locale,
-} from "@home-service/i18n";
+} from "@home-service/i18n/website";
 
 /*
  * Dates and times as the customer chose to see them (customer.yaml CustomerProfile: calendarDisplay

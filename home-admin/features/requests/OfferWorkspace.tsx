@@ -1,6 +1,6 @@
 "use client";
 
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/admin";
 import { useState } from "react";
 
 import { ActionForm, type ServerAction } from "./ActionForm";

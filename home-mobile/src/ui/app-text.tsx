@@ -1,5 +1,5 @@
 import { color, textStyle, toNativeTextStyle, type NativeTextStyle, type Script } from '@home-service/design-tokens';
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/mobile';
 import { createContext, useContext, type ReactNode } from 'react';
 import { Text, type StyleProp, type TextProps, type TextStyle } from 'react-native';
 

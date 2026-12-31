@@ -2,7 +2,7 @@
 // its own language and script whatever the UI language is, so a provider who cannot read the
 // current one still finds theirs. Amharic is the default (Design §7.1).
 import { space } from '@home-service/design-tokens';
-import { createTranslator } from '@home-service/i18n';
+import { createTranslator } from '@home-service/i18n/provider';
 import { View } from 'react-native';
 
 import { useLocale } from '@/i18n/locale';

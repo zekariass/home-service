@@ -3,7 +3,7 @@
 //
 //   node scripts/check-messages.mjs                       check the catalogue
 //   node scripts/check-messages.mjs --needs-review        also list every message awaiting review
-//   node scripts/check-messages.mjs --generate            rewrite src/catalog.ts from the files
+//   node scripts/check-messages.mjs --generate            rewrite src/generated from the files
 //   node scripts/check-messages.mjs --mark-reviewed am/common welcome visitCount
 //                                                         record that a native speaker checked
 //                                                         these keys (moves them to reviewed/)
@@ -14,7 +14,7 @@
 //   - a message is not a string or is not valid ICU MessageFormat (plurals need `other`);
 //   - a message's ICU arguments differ from the English message's (a dropped {count});
 //   - a plural uses a category the language does not have (for example `few` in Amharic);
-//   - a message has no review status (below), or src/catalog.ts is out of date.
+//   - a message has no review status (below), or a file under src/generated is out of date.
 //
 // Review status (AGENTS.md §7, task H.10). Every non-English message must be in exactly one of:
 //   needs-review/<lang>/<namespace>.json  an array of keys: written by AI, not yet checked
@@ -29,14 +29,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, TYPE } from '@formatjs/icu-messageformat-parser';
 
 import {
-  CATALOG_FILE,
+  GENERATED_DIR,
   LOCALES,
   NAMESPACE_NAME,
   NEEDS_REVIEW_DIR,
   REFERENCE_LOCALE,
   REVIEWED_DIR,
-  catalogFor,
   fingerprint,
+  generatedFilesIn,
+  generatedFor,
   namespacesIn,
 } from './catalog.mjs';
 
@@ -200,10 +201,16 @@ export function checkMessages(root, locales = LOCALES) {
       errors.push(`en/${namespace}.json: namespace names are lower camelCase, for example "serviceForms"`);
     }
   }
-  const catalogPath = join(root, CATALOG_FILE);
-  const current = existsSync(catalogPath) ? readFileSync(catalogPath, 'utf8').replaceAll('\r\n', '\n') : '';
-  if (current !== catalogFor(root, locales)) {
-    errors.push(`${CATALOG_FILE}: out of date with the message files; run npm run i18n:generate`);
+  const expected = generatedFor(root, locales);
+  const stale = [...new Set([...Object.keys(expected), ...generatedFilesIn(root)])]
+    .sort()
+    .filter((file) => {
+      const path = join(root, file);
+      const current = existsSync(path) ? readFileSync(path, 'utf8').replaceAll('\r\n', '\n') : undefined;
+      return current !== expected[file];
+    });
+  if (stale.length > 0) {
+    errors.push(`${GENERATED_DIR}: out of date with the message files (${stale.join(', ')}); run npm run i18n:generate`);
   }
 
   return { errors, needsReview, locales };
@@ -331,11 +338,20 @@ export function markReviewed(root, target, keys) {
   writeJson(reviewedPath, Object.fromEntries(Object.entries(reviewed).sort(([a], [b]) => a.localeCompare(b))));
 }
 
+/** Rewrites src/generated from the message files, removing what is no longer generated. */
+export function writeGenerated(root, locales = LOCALES) {
+  rmSync(join(root, GENERATED_DIR), { recursive: true, force: true });
+  for (const [file, content] of Object.entries(generatedFor(root, locales))) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), content);
+  }
+}
+
 function main(argv) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   if (argv[0] === '--generate') {
-    writeFileSync(join(root, CATALOG_FILE), catalogFor(root));
-    console.log(`Wrote ${CATALOG_FILE}.`);
+    writeGenerated(root);
+    console.log(`Wrote ${GENERATED_DIR}.`);
     return 0;
   }
   if (argv[0] === '--mark-reviewed') {

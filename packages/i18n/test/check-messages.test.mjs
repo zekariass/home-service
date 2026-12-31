@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { locales } from '../src/index';
-import { catalogFor } from '../scripts/catalog.mjs';
-import { checkMessages, fingerprint, LOCALES, markReviewed } from '../scripts/check-messages.mjs';
+import { appOf, generatedFor } from '../scripts/catalog.mjs';
+import { checkMessages, fingerprint, LOCALES, markReviewed, writeGenerated } from '../scripts/check-messages.mjs';
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const roots = [];
@@ -15,7 +15,8 @@ const roots = [];
 /**
  * Writes a catalogue: { 'en/common.json': {...}, 'needs-review/am/common.json': [...] }.
  * Unless the test gives an Amharic file's review status, every key in it is marked
- * needs-review. src/catalog.ts is generated unless the test writes its own.
+ * needs-review. src/generated is generated, then any src/generated file the test gives
+ * replaces the generated one.
  */
 function catalogue(files) {
   const root = mkdtempSync(join(tmpdir(), 'i18n-check-'));
@@ -27,14 +28,15 @@ function catalogue(files) {
       all[`needs-review/${file}`] = Object.keys(content);
     }
   }
-  for (const [file, content] of Object.entries(all)) {
-    mkdirSync(dirname(join(root, file)), { recursive: true });
-    writeFileSync(join(root, file), typeof content === 'string' ? content : JSON.stringify(content));
-  }
-  if (!('src/catalog.ts' in files)) {
-    mkdirSync(join(root, 'src'), { recursive: true });
-    writeFileSync(join(root, 'src/catalog.ts'), catalogFor(root));
-  }
+  const write = (entries) => {
+    for (const [file, content] of entries) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), typeof content === 'string' ? content : JSON.stringify(content));
+    }
+  };
+  write(Object.entries(all).filter(([file]) => !file.startsWith('src/generated/')));
+  writeGenerated(root);
+  write(Object.entries(all).filter(([file]) => file.startsWith('src/generated/')));
   return root;
 }
 
@@ -129,11 +131,55 @@ describe('checkMessages', () => {
     expect(checkMessages(root).needsReview).toEqual([]);
   });
 
-  it('fails when src/catalog.ts does not match the message files', () => {
+  it('fails when a generated file does not match the message files', () => {
     const { errors } = checkMessages(
-      catalogue({ 'en/common.json': en, 'am/common.json': am, 'src/catalog.ts': '// stale\n' }),
+      catalogue({ 'en/common.json': en, 'am/common.json': am, 'src/generated/messages/common.ts': '// stale\n' }),
     );
-    expect(errors).toEqual(['src/catalog.ts: out of date with the message files; run npm run i18n:generate']);
+    expect(errors).toEqual([
+      'src/generated: out of date with the message files (src/generated/messages/common.ts); run npm run i18n:generate',
+    ]);
+  });
+
+  it('fails when a generated file is missing or no longer generated', () => {
+    const root = catalogue({ 'en/common.json': en, 'am/common.json': am, 'src/generated/messages/gone.ts': '' });
+    rmSync(join(root, 'src/generated/catalogs/website.ts'));
+    expect(checkMessages(root).errors).toEqual([
+      'src/generated: out of date with the message files (src/generated/catalogs/website.ts, src/generated/messages/gone.ts); run npm run i18n:generate',
+    ]);
+  });
+
+  it('regenerates the same files, removing those no longer generated', () => {
+    const root = catalogue({ 'en/common.json': en, 'am/common.json': am, 'src/generated/messages/gone.ts': '' });
+    writeGenerated(root);
+    expect(checkMessages(root).errors).toEqual([]);
+    expect(existsSync(join(root, 'src/generated/messages/gone.ts'))).toBe(false);
+  });
+
+  it("gives each app's catalogue only its own and the shared namespaces", () => {
+    const root = catalogue({
+      'en/common.json': en,
+      'am/common.json': am,
+      'en/adminThings.json': { pay: 'Pay' },
+      'am/adminThings.json': { pay: 'ክፈል' },
+      'en/websiteThings.json': { pay: 'Pay' },
+      'am/websiteThings.json': { pay: 'ክፈል' },
+    });
+    const files = generatedFor(root);
+    const imported = (group) =>
+      [...files[`src/generated/catalogs/${group}.ts`].matchAll(/from '\.\.\/messages\/(\w+)'/g)].map((m) => m[1]);
+    expect(imported('shared')).toEqual(['common']);
+    expect(imported('admin')).toEqual(['adminThings', 'common']);
+    expect(imported('website')).toEqual(['common', 'websiteThings']);
+    expect(imported('mobile')).toEqual(['common']);
+    expect(checkMessages(root).errors).toEqual([]);
+  });
+
+  it('assigns a namespace to an app only by its `<app><Name>` prefix', () => {
+    expect(appOf('websiteShell')).toBe('website');
+    expect(appOf('adminMarketSetup')).toBe('admin');
+    expect(appOf('website')).toBeUndefined();
+    expect(appOf('administration')).toBeUndefined();
+    expect(appOf('common')).toBeUndefined();
   });
 
   it('fails when Amharic is missing a key that English has', () => {

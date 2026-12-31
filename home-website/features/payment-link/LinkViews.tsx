@@ -1,4 +1,4 @@
-import { createTranslator, locales, type Locale } from "@home-service/i18n";
+import { createTranslator, locales, type Locale } from "@home-service/i18n/website";
 import type { ReactNode } from "react";
 
 import { Icon } from "@/components/ui/Icon";

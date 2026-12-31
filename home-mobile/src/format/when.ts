@@ -16,7 +16,7 @@ import {
   type DayOfWeek,
   type IsoDate,
   type Locale,
-} from '@home-service/i18n';
+} from '@home-service/i18n/mobile';
 
 /** The calendar the customer chose to see first (customer.yaml CustomerProfile.calendarDisplay). */
 export type CalendarDisplay = 'GREGORIAN' | 'ETHIOPIAN';

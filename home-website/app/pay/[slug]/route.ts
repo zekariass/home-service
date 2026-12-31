@@ -1,4 +1,4 @@
-import { isLocale } from "@home-service/i18n";
+import { isLocale } from "@home-service/i18n/website";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { linkCheckoutPath } from "@/features/payment-link/paths";

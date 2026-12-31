@@ -1,6 +1,6 @@
 "use client";
 
-import { createTranslator, isLocale, type Locale } from "@home-service/i18n";
+import { createTranslator, isLocale, type Locale } from "@home-service/i18n/admin";
 import { useSyncExternalStore } from "react";
 
 import { ErrorState } from "@/components/states/States";

@@ -1,4 +1,4 @@
-import { isLocale } from "@home-service/i18n";
+import { isLocale } from "@home-service/i18n/website";
 
 import { callerOf } from "@/features/account/access";
 import { attemptPath } from "@/features/payments/paths";

@@ -1,4 +1,4 @@
-import { isLocale } from "@home-service/i18n";
+import { isLocale } from "@home-service/i18n/website";
 import { locale as localeParam } from "next/root-params";
 
 import { NotFoundView } from "@/features/shell/NotFoundView";

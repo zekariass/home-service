@@ -1,4 +1,4 @@
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/admin";
 
 import { Money, pickLabel } from "@/features/catalogue/ui";
 import { formatInstant } from "@/features/catalogue/time";

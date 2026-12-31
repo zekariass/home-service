@@ -1,4 +1,4 @@
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 
 /*
  * The payment-link checkout's pages (P1.D3). None carries the token: it is in the link's cookie

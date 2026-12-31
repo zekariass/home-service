@@ -3,7 +3,7 @@
 // offline use. Nothing here is hard-coded: the cities, the currency and the service categories
 // all come from the API (or the contract mock, `npm run contract:mock`).
 import type { Schema } from '@home-service/api-client';
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/mobile';
 import { useCallback } from 'react';
 
 import type { ApiClient } from '@/api/client';

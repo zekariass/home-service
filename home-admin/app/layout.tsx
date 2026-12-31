@@ -1,7 +1,7 @@
 import "@home-service/design-tokens/tokens.css";
 import "./globals.css";
 
-import { createTranslator } from "@home-service/i18n";
+import { createTranslator } from "@home-service/i18n/admin";
 import type { Metadata } from "next";
 
 import { getLocale } from "@/lib/i18n/server";

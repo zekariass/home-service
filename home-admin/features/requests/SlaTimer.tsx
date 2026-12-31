@@ -1,6 +1,6 @@
 "use client";
 
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/admin";
 import { useEffect, useState } from "react";
 
 import { slaState, type DeadlineKind } from "./sla";

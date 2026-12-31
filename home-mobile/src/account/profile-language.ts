@@ -4,7 +4,7 @@
 //   phone, and it is saved as theirs, so SMS and notices come in it;
 // - an existing customer's profile language is adopted by the app, when the app has it.
 // Best effort: offline or failing, nothing changes and nothing is reported.
-import { isLocale, type Locale } from '@home-service/i18n';
+import { isLocale, type Locale } from '@home-service/i18n/mobile';
 
 import type { AuthorizedApi } from '@/session/authorized-api';
 

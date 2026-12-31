@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 import { io } from "next/cache";
 
 import { addressFormModel, addressSummary } from "@/features/addresses/model";

@@ -1,6 +1,6 @@
 "use server";
 
-import { isLocale } from "@home-service/i18n";
+import { isLocale } from "@home-service/i18n/admin";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
