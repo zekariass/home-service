@@ -8159,7 +8159,7 @@ export interface paths {
         put?: never;
         /**
          * Ask for other candidates
-         * @description The customer turns down the presented candidates, with a reason code and an optional comment: the shortlist returns to DRAFT and is hidden from the customer until staff present it again; the request stays SHORTLISTING. Only while no candidate is CHOSEN (409 `shortlist-state-conflict` otherwise; the customer lets a chosen candidate go after the meet-and-greet instead). `lockVersion` is the shortlist's. The comment is the customer's own text, kept with the shortlist for staff, never shown to providers. Customers only; another customer's request 404.
+         * @description The customer turns down the presented candidates, with a reason code and an optional comment: the shortlist returns to DRAFT and is hidden from the customer until staff present it again; the request stays SHORTLISTING. Only while no candidate is CHOSEN (409 `shortlist-state-conflict` otherwise; the customer lets a chosen candidate go after the meet-and-greet instead). `lockVersion` is the shortlist's. The comment is the customer's own text, kept with the shortlist for staff, never shown to providers. Answers 204, unlike the other customer actions, which return the record: after the rejection the shortlist is DRAFT and hidden from the customer, so there is no customer view to return (`getMyRequestShortlist` answers 404 until staff present it again). Customers only; another customer's request 404.
          */
         post: operations["rejectMyShortlist"];
         delete?: never;
@@ -19495,7 +19495,12 @@ export interface components {
             note: components["schemas"]["StaffNote"];
             lockVersion: components["schemas"]["LockVersion"];
         };
-        /** @description A placement month's PERIOD invoice, without its lines. */
+        /**
+         * @description How a placement month is billed. PERIOD_INVOICE: its own PERIOD invoice (main). UNBILLED_CHARGE: a business on MONTHLY_CONSOLIDATED terms (#101), the month's MONTHLY_FEE charge not yet invoiced by the run. CONSOLIDATED_INVOICE: that charge, invoiced as a line of the business's consolidated invoice.
+         * @enum {string}
+         */
+        PlacementMonthBilledAs: "PERIOD_INVOICE" | "UNBILLED_CHARGE" | "CONSOLIDATED_INVOICE";
+        /** @description The invoice a placement month is billed on, without its lines: its PERIOD invoice, or the business's consolidated invoice (whose total and amount due are the whole invoice's). */
         PlacementPeriodInvoice: {
             /** Format: uuid */
             invoiceId: string;
@@ -19507,11 +19512,17 @@ export interface components {
             /** Format: date-time */
             dueAt?: string;
         };
-        /** @description A gap credit on a month's invoice (file section PLACEMENT BILLING, GAP CREDITS AND FINAL SETTLEMENT): uncovered shifts of the month's paid shifts, and the credit note. */
+        /**
+         * @description CREDIT_NOTE: a credit note against the month's invoice line. CHARGE_REDUCTION: a reduction of the month's unbilled charge (MONTHLY_CONSOLIDATED terms, #101's skip-credit rule).
+         * @enum {string}
+         */
+        PlacementCreditAppliedAs: "CREDIT_NOTE" | "CHARGE_REDUCTION";
+        /** @description A gap credit on a month (file section PLACEMENT BILLING, GAP CREDITS AND FINAL SETTLEMENT): uncovered shifts of the month's paid shifts, and the credit note, or the reduction of the month's unbilled charge (`appliedAs`). */
         CustomerPlacementGapCredit: {
+            appliedAs: components["schemas"]["PlacementCreditAppliedAs"];
             /** Format: uuid */
-            creditNoteId: string;
-            creditNoteNumber: string;
+            creditNoteId?: string;
+            creditNoteNumber?: string;
             amount: components["schemas"]["MoneyAmount"];
             /** @description Uncovered shifts this credit note pays for. */
             uncoveredShifts: number;
@@ -19519,7 +19530,10 @@ export interface components {
             /** Format: date-time */
             issuedAt: string;
         };
+        /** @description One billing month. `invoice` for PERIOD_INVOICE and CONSOLIDATED_INVOICE; `charged`, the month's MONTHLY_FEE (line or charge) before credits. */
         CustomerPlacementBillingPeriod: {
+            billedAs: components["schemas"]["PlacementMonthBilledAs"];
+            charged?: components["schemas"]["MoneyAmount"];
             periodNumber: number;
             /** Format: date */
             startsOn: string;
@@ -19543,12 +19557,16 @@ export interface components {
          * @enum {string}
          */
         PlacementSettlementCustomerLineKind: "UNUSED_PREPAID_CREDIT" | "UNPAID_INVOICE";
+        /** @description `invoiceId` when the month is invoiced (its PERIOD or consolidated invoice); `unbilledChargeId` for a month still an unbilled charge on MONTHLY_CONSOLIDATED terms, which an UNUSED_PREPAID_CREDIT reduces (`appliedAs` CHARGE_REDUCTION). */
         PlacementSettlementCustomerLine: {
+            appliedAs?: components["schemas"]["PlacementCreditAppliedAs"];
+            /** Format: uuid */
+            unbilledChargeId?: string;
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["PlacementSettlementCustomerLineKind"];
             /** Format: uuid */
-            invoiceId: string;
+            invoiceId?: string;
             invoiceNumber?: string;
             amount: components["schemas"]["MoneyAmount"];
             /** @description For UNUSED_PREPAID_CREDIT. */
@@ -19573,10 +19591,16 @@ export interface components {
             lines?: components["schemas"]["PlacementSettlementCustomerLine"][];
             creditTotal?: components["schemas"]["MoneyAmount"];
         };
+        /** @description A gap credit as staff see it. `creditNoteId` and `creditNoteNumber` for CREDIT_NOTE, `unbilledChargeId` for CHARGE_REDUCTION. */
         AdminPlacementGapCredit: {
+            appliedAs: components["schemas"]["PlacementCreditAppliedAs"];
             /** Format: uuid */
-            creditNoteId: string;
-            creditNoteNumber: string;
+            unbilledChargeId?: string;
+            /** @description Other gaps whose segments of this month were complete when this credit was computed and that it therefore also covers (their own writers find nothing left). */
+            coveredGapIds?: string[];
+            /** Format: uuid */
+            creditNoteId?: string;
+            creditNoteNumber?: string;
             /** Format: uuid */
             gapId: string;
             /** @description `placement-gap:<gapId>:<periodNumber>`, unique. */
@@ -19601,6 +19625,13 @@ export interface components {
             dueAt: string;
         };
         AdminPlacementBillingPeriod: {
+            billedAs: components["schemas"]["PlacementMonthBilledAs"];
+            charged?: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: uuid
+             * @description The month's MONTHLY_FEE charge, on MONTHLY_CONSOLIDATED terms.
+             */
+            unbilledChargeId?: string;
             periodNumber: number;
             /** Format: date */
             startsOn: string;

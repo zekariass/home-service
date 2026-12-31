@@ -589,12 +589,18 @@
 #   P7.  assignment: assignments, placement and occurrence ones, in ID order (assignment's (2))
 #   P8.  assignment: provider locks in provider ID order, then time blocks and holds (assignment's
 #        (3) and (4))
+#   P8a. billing: the agreement's billing-schedule row (customer.yaml 5a, main's
+#        `BillingScheduleRepository.lockById`). It comes BEFORE the occurrences because main's
+#        `BillingService.issueDuePeriods` locks the schedule and then writes occurrence locks
+#        (`agreements.lock(occurrenceId, INVOICED)`, for SINGLE and CYCLE schedules) before it
+#        issues the invoice: schedule, then P9, then P13. No assignment path takes it, and no path
+#        holding it takes an assignment lock.
 #   P9.  scheduling: occurrence rows in occurrence ID order (assignment's and fulfilment's (5))
 #   P10. fulfilment: the attendance-week row, then attendance rows in occurrence ID order, then
 #        attendance-dispute rows in ID order (NEW)
-#   P11. billing: the billing-schedule row (customer.yaml 5a), then billing's steps 6 to 9 and
-#        promotions' 9a (business billing account, unbilled charges, bank transfer, checkout and
-#        intents, credit and discounts), unchanged
+#   P11. billing: billing's steps 6 to 9 and promotions' 9a (customer.yaml: the business billing
+#        account, unbilled-charge rows in ID order, the bank transfer, the checkout and intents,
+#        credit and discounts), unchanged; the billing-schedule row is P8a
 #   P12. billing: the PLACEMENT SETTLEMENT row (NEW)
 #   P13. billing: invoice rows in ID order, then the market's invoice, credit-note and receipt
 #        number series (customer.yaml step 10; promotions' step 6)
@@ -632,21 +638,36 @@
 #     is scheduled (an insert).
 #   - COVER START (timer `assignment.placement-cover-start`) and COVER END (timer
 #     `assignment.placement-cover-end`): P0 (their own rows), then P4 and P5 through
-#     `lockForCoverChange` taken with NOWAIT (a staff change of the same placement may hold P4 and
-#     wait at P0 for this timer; the handler throws and retries), P6, P7, P8, P9, P15.
-#   - REPLACEMENT DEADLINE (timer `assignment.placement-replacement-due`): P0, P6 (the gap row, the
-#     guarantee MISSED), P15; it takes no scheduling lock.
+#     `lockForCoverChange`, P6 (the staffing row, then its gap rows), P7, P8, P9, P15. By the P0
+#     rule no path holds P4 or P5 while it waits at P0 for these timers (every request and listener
+#     cancels or reschedules its timers before any other lock), so there is no deadlock to break:
+#     the handler takes P4 and P5 with NOWAIT only DEFENSIVELY, so that it never queues behind a
+#     long staff transaction on the agreement (a notice, a replacement), and throws and retries
+#     instead.
+#   - REPLACEMENT DEADLINE (timer `assignment.placement-replacement-due`): P0 (its own row), P6
+#     (the placement staffing row FIRST, because every gap change bumps the staffing record's
+#     `lockVersion`, then the gap row: the guarantee MISSED), P15; it takes no scheduling lock.
 #   - ATTENDANCE (check-in of a shift: fulfilment's visit-day order, then P10; a customer
 #     confirmation, a staff record, a dispute or its resolution: P0 (the week's final timer, when
 #     a confirmation ends the week early), P10, P15; the week-final timer: P0 (its own row), P10,
 #     P15).
-#   - MONTHLY INVOICE RUN (billing's schedule timer, main): P0, P11, P13, P15, unchanged.
+#   - MONTHLY INVOICE RUN (billing's schedule timer, main): P0, P8a (the schedule), P9 (occurrences
+#     locked INVOICED, SINGLE and CYCLE only), P13, P15, as on main. On a business's
+#     MONTHLY_CONSOLIDATED terms the schedule records a charge instead: P0, P8a, P11 (6, 7), P15
+#     (customer.yaml CHARGE CREATION), and the consolidated run is customer.yaml's path.
 #   - GAP CREDIT (billing's listener of `PlacementCoverGapClosed`, or its period-end timer): P0 (the
 #     listener cancels the gap's pending period-end timer; the timer handler is on its own row),
-#     P13 (the invoice row, then the credit-note series), P14, P15; facts from assignment and
-#     scheduling are plain reads.
-#   - SETTLEMENT (calculation timer, recalculation, decision): P0, P12, P13, P14, P15; attendance
-#     facts are a plain read through billing's SPI (fulfilment implements it, no lock).
+#     then the month's BILLING ROW locked FIRST, before anything is read for the credit: the PERIOD
+#     invoice's row (P13), or on MONTHLY_CONSOLIDATED terms the business billing account and the
+#     month's MONTHLY_FEE charge row (P11, steps 6 and 7) and, when the run already invoiced it,
+#     the consolidated invoice's row (P13); then, under that lock, the gap credits already on it are
+#     read and the credit computed and issued (the credit-note series, P13), P14, P15. So two gap
+#     writers of the same month (gap A's period-end timer and gap B's close) serialise on that row,
+#     and the second sees the first's credit. Facts from assignment and scheduling are plain reads.
+#   - SETTLEMENT (calculation timer, recalculation, decision): P0, P11 (6, 7: a business's
+#     MONTHLY_FEE charge rows, on MONTHLY_CONSOLIDATED terms only), P12, P13 (each invoice row
+#     before its existing credits are read), P14, P15; attendance facts are a plain read through
+#     billing's SPI (fulfilment implements it, no lock).
 #   A deadlock (40P01) or serialisation failure (40001) that still happens rolls back: a staff or
 #   customer request is answered with 409 `concurrent-change`, a timer handler or listener throws
 #   and is retried.
@@ -689,14 +710,19 @@
 #     UNIQUE index on the source change request (as fulfilment's extensions). Follow-ups: P1.P1 adds
 #     InvoiceItem REPLACEMENT_FEE to billing's Java enum and the implemented contract together.
 #   - GAP CREDIT: a credit note of reason PLACEMENT_GAP (main) against the MONTHLY_FEE line of each
-#     invoiced month the gap overlaps (billing.yaml, GAP CREDITS; Q4).
+#     invoiced month the gap overlaps, or on a business's MONTHLY_CONSOLIDATED terms a reduction of
+#     the month's unbilled MONTHLY_FEE charge (a credit note on its consolidated line once the run
+#     invoiced it), as #101's skip credits (billing.yaml, GAP CREDITS; Q4, Q19).
 #   - SETTLEMENT: credit notes (unused prepaid shifts; Follow-ups: CreditNoteReason
 #     PLACEMENT_SETTLEMENT, added with the Java enum in P1.P1), an ADDITIONAL invoice for anything
 #     owed, and ledger earnings for the provider's settlement lines, each with a source key
 #     (billing.yaml, FINAL SETTLEMENT; Q6).
 #   - Refunds: a credit note on a paid invoice is refunded to the original payment method through
 #     billing's refund path, as N0-C's Q2 placeholder (maker-checker above its threshold, or the
-#     manual refund workflow of Design §10.7); service credit is not offered (Q4).
+#     manual refund workflow of Design §10.7); service credit is not offered (Q4). Monthly fees are
+#     paid in advance, so most gap and settlement credits land on PAID invoices, which main's
+#     `InvoiceService.issueCreditNote` refuses until the refund flow exists: P1.P1's credits depend
+#     on P1.D4 (manual refund workflow with maker-checker).
 #   - Provider pay: per attended shift, from the pay book (Q10); never shown to the customer.
 #
 # PRIVACY AND SAFETY (Design §4.2 step 2, §12.2, §12.4).
@@ -774,8 +800,11 @@
 #       end without notice once the guarantee is missed.
 #   Q4  PRO-RATA GAP CREDIT. Design §4.2 step 7: "a pro-rata credit or refund for any gap in cover,
 #       according to policy". Placeholder (billing.yaml, GAP CREDITS): unit SHIFT (a shift of the
-#       schedule whose start falls in the gap and that no temporary provider completed); basis the
-#       month's MONTHLY_FEE line less earlier credit notes of other reasons; the REFUND policy's
+#       schedule whose start falls in the gap, that no temporary provider completed, and that was
+#       not SKIPPED, CANCELLED or RESCHEDULED: those have their own outcome, for example #96's skip
+#       credit, so counting them would credit the shift twice); basis the month's MONTHLY_FEE line
+#       (or charge) less its credit notes (or charge reductions) of every reason other than
+#       PLACEMENT_GAP and PLACEMENT_SETTLEMENT, the same basis as the settlement's; the REFUND policy's
 #       PRO_RATA rule and rounding (main) applied to the month's cumulative uncovered shifts; a
 #       credit note, refunded to the original method on a paid invoice (N0-C Q2); credited at the
 #       end of each month the gap reaches and when it closes; an invoice issued while a gap is open
@@ -870,8 +899,10 @@
 #       NOTICE_PERIOD or ACTIVE -cancel-> CANCELLED, staff only); both are settled like any end.
 #   Q19 BUSINESS PLACEMENTS (Design §6.10). Placeholder: a business may hold a placement like any
 #       agreement (customer.yaml's business rules apply); the shortlist is the requester's to
-#       choose from; consolidated monthly terms do not change the gap credit (a credit on the
-#       consolidated invoice's line, billing.yaml).
+#       choose from; on MONTHLY_CONSOLIDATED terms (#101) the month's fee is an unbilled charge until
+#       the run, so a gap credit, and the settlement's UNUSED_PREPAID_CREDIT, follow #101's skip-credit
+#       rule: they reduce the charge while it is unbilled, and become a credit note against its line
+#       on the consolidated invoice once the run invoiced it (billing.yaml, GAP CREDITS).
 #   Q20 LABOUR LAW. Minimum wage, leave law, termination rules, notice owed to a worker, maximum
 #       working hours and who employs the provider (D1, Design §4.2, §19 items 1 and 2) are never
 #       asserted by this contract: every value is the market's configuration or an owner decision,
@@ -884,7 +915,12 @@
 # arrangement; InvoiceItem REPLACEMENT_FEE and CreditNoteReason PLACEMENT_SETTLEMENT (implemented
 # enums, with their Java enums); assignment's `CandidateChecks` for request targets; fulfilment's
 # attendance on the visit record of a shift; the provider app's placement views (a provider-app
-# task); communications' categories for the new events.
+# task); communications' categories for the new events. P1.P1's credits on paid invoices depend on
+# P1.D4 (the refund flow; main's `issueCreditNote` refuses a PAID invoice). Acceptance criteria to
+# add to P1.P1, besides its own: two gaps whose segments of one month complete at the same moment
+# (gap A's period-end timer and gap B's close, concurrently) credit that month exactly once, with
+# the combined amount; a business placement on MONTHLY_CONSOLIDATED terms gets its gap credit as a
+# reduction of the unbilled charge, or as a credit note on the consolidated line once invoiced.
 #
 # Problems: 409 `urn:home-service:problem:placement-state-conflict` (the agreement is not a
 # placement, or its status or notice does not allow this; retrying does not help);

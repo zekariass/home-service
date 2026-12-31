@@ -1497,8 +1497,10 @@
 #   P0 (its own timers first), then scheduling's P4 and P5 through
 #   `PlacementAgreements.lockForCoverChange` before any assignment lock, then P6 (this record, then
 #   its gaps), P7, P8, P9 (through the occurrence entry points), P15. The cover-start and
-#   cover-end timers take P4 and P5 with NOWAIT and retry; the replacement-due timer takes only P0,
-#   P6 and P15.
+#   cover-end timers take P4 and P5 with NOWAIT, defensively (no path holds them while it waits at
+#   P0 for these timers), and retry; the replacement-due timer takes only P0, then P6 in its order
+#   (the staffing row first, since every gap change bumps the staffing record's `lockVersion`, then
+#   the gap row), and P15.
 # - Problems: as the rest of this file (AssignmentConflict, AssignmentInvalidInput), with the 422
 #   codes `provider_not_assignable` (one error more per blocker), `cover_overlaps`, `in_past`,
 #   `not_a_placement`, `agreement_not_open` and `ends_before_start`. Permissions

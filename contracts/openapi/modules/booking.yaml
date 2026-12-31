@@ -2244,7 +2244,10 @@ paths:
         it again; the request stays SHORTLISTING. Only while no candidate is CHOSEN (409
         `shortlist-state-conflict` otherwise; the customer lets a chosen candidate go after the
         meet-and-greet instead). `lockVersion` is the shortlist's. The comment is the customer's own
-        text, kept with the shortlist for staff, never shown to providers. Customers only; another
+        text, kept with the shortlist for staff, never shown to providers. Answers 204, unlike the
+        other customer actions, which return the record: after the rejection the shortlist is DRAFT
+        and hidden from the customer, so there is no customer view to return
+        (`getMyRequestShortlist` answers 404 until staff present it again). Customers only; another
         customer's request 404.
       security:
         - bearerAuth: []

@@ -738,33 +738,60 @@
 #   credits and the settlement. An overdue month does not pause or end the placement (Q9).
 # - GAP CREDITS (Design §4.2 step 7, §10.11: "placement gap credits ... become credit notes"; Q4).
 #   For each cover gap (assignment.yaml, COVER GAPS) and each billing period it overlaps (a
-#   SEGMENT: the gap's part inside the period), billing issues one credit note of reason
-#   PLACEMENT_GAP (main) against that period's invoice, once the segment is complete: at the
-#   period's end (timer `billing.placement-gap-period-end:<gapId>:<periodNumber>`, scheduled when
-#   the gap opens or reaches the period, at the period's stored end) or when the gap closes
-#   (listener of `PlacementCoverGapClosed`, which first cancels the gap's pending period-end timer,
-#   P0). The handler of a period-end timer schedules the next period's timer if the gap is still
-#   open (an insert; it never ends another timer). Computed in one transaction:
+#   SEGMENT: the gap's part inside the period), billing credits the period once the segment is
+#   complete: at the period's end (timer `billing.placement-gap-period-end:<gapId>:<periodNumber>`,
+#   scheduled when the gap opens or reaches the period, at the period's stored end) or when the gap
+#   closes (listener of `PlacementCoverGapClosed`, which first cancels the gap's pending period-end
+#   timer, P0). The handler of a period-end timer schedules the next period's timer if the gap is
+#   still open (an insert; it never ends another timer).
+#   WHERE THE CREDIT GOES (the month's BILLING ROW):
+#     PERIOD invoice        a credit note of reason PLACEMENT_GAP (main) against the month's PERIOD
+#                           invoice, its MONTHLY_FEE line
+#     MONTHLY_CONSOLIDATED  (a business on #101's monthly terms, Q19) the month's MONTHLY_FEE is an
+#                           UNBILLED CHARGE until the run; #101's skip-credit rule applies: while the
+#                           charge is unbilled the credit REDUCES the charge (a recorded reduction
+#                           with the reason PLACEMENT_GAP and the source key, LOCK ORDER P11, steps
+#                           6 and 7); once the run invoiced it, the credit is a credit note against
+#                           that charge's line on the consolidated invoice (P13)
+#   ONE TRANSACTION, LOCK FIRST (scheduling.yaml LOCK ORDER, GAP CREDIT). The billing row is locked
+#   BEFORE anything is read for the credit: the PERIOD invoice's row (P13); or the business billing
+#   account and the charge row (P11) and, when invoiced, the consolidated invoice's row (P13). Then,
+#   under that lock, billing reads the gap credits already on it, computes, and issues. Two writers
+#   of one month (gap A's period-end timer and gap B's close, with different source keys, which the
+#   unique index does not stop) therefore serialise on that row, and the second sees the first's
+#   credit: the month is never credited twice. Computed under the lock:
 #     period shifts   the slot dates of the period (main's `slotDates` of the agreement's schedule
 #                     rule, the shifts the month's fee pays for; never 0, else no credit)
 #     uncovered       shifts of the period whose start falls in a gap segment of the period that is
-#                     complete (this one and earlier ones of any gap), less those COMPLETED (or
-#                     ARRIVED or IN_PROGRESS) by a temporary provider's occurrence assignment
-#                     (facts from assignment's `PlacementCover` and scheduling's occurrences, plain
-#                     reads)
-#     basis           the invoice's MONTHLY_FEE line less credit notes of other reasons on the same
-#                     invoice (as #96 and #98: the invoiced amount less earlier credit notes)
+#                     complete (this one and earlier ones of any gap, so the credit covers every
+#                     segment complete by now), less those COMPLETED (or ARRIVED or IN_PROGRESS) by
+#                     a temporary provider's occurrence assignment, and less those SKIPPED,
+#                     CANCELLED or RESCHEDULED (they have their own outcome, for example #96's skip
+#                     credit, a credit note of another reason; counting them would credit the shift
+#                     twice; a rescheduled shift's replacement counts at its own start). Facts from
+#                     assignment's `PlacementCover` and scheduling's occurrences, plain reads
+#     basis           THE ONE BASIS of gap and settlement credits: the month's MONTHLY_FEE line (or
+#                     charge) less its credit notes (or charge reductions) of every reason other
+#                     than PLACEMENT_GAP and PLACEMENT_SETTLEMENT (as #96 and #98: the invoiced
+#                     amount less earlier credit notes)
 #     target          main's REFUND policy, case PLACEMENT_COVER_GAP, rule PRO_RATA
 #                     (`RefundBasis.withCoverGap(uncovered, periodShifts)`): basis x uncovered /
 #                     period shifts, rounded by the policy's rounding, capped at the basis
-#     credit          target less PLACEMENT_GAP credit notes already on the invoice; nothing when 0
-#                     or less
-#   Source key `placement-gap:<gapId>:<periodNumber>` with a UNIQUE index (Follow-ups), so a
-#   retried timer or a repeated event issues nothing twice. A period with no invoice (the schedule
-#   ended) gets no credit; an invoice credited in full becomes VOID or is refunded as main's credit
-#   notes are. A credit note on a paid invoice is refunded to the original payment method through
-#   billing's refund path (N0-C Q2's placeholder: maker-checker above its threshold); no service
-#   credit (Q4). An invoice issued while a gap is open is issued in full.
+#     credit          target less the PLACEMENT_GAP credits already on the billing row (read under
+#                     its lock); nothing when 0 or less
+#   Source key `placement-gap:<gapId>:<periodNumber>` (the writer's segment) with a UNIQUE index
+#   (Follow-ups), so a retried timer or a repeated event issues nothing twice; a credit that also
+#   covers other segments complete by then lists their gaps (`coveredGapIds`), and their own writers
+#   then find nothing left to credit. A period with no billing row (the schedule ended) gets no
+#   credit; an invoice credited in full becomes VOID or is refunded as main's credit notes are. A
+#   credit note on a paid invoice is refunded to the original payment method through billing's
+#   refund path (N0-C Q2's placeholder: maker-checker above its threshold); no service credit
+#   (Q4). Monthly fees are paid in advance, so most credits land on PAID invoices, which main's
+#   `InvoiceService.issueCreditNote` refuses until the refund flow exists: P1.P1's credits depend
+#   on P1.D4. An invoice issued while a gap is open is issued in full.
+#   ACCEPTANCE CRITERION for P1.P1: two gaps whose segments of one month complete at the same
+#   moment (concurrently: gap A's period-end timer and gap B's close) credit that month exactly
+#   once, with the combined amount.
 #   Worked example (ILLUSTRATIVE, XTS, rounding half-up to the currency's minor unit): month 2
 #   (2027-03-01 to 2027-04-01) of a Monday-to-Saturday placement has 27 shifts; the gap from
 #   2027-03-10T00:00:00Z to 2027-03-15T08:00:00Z covers the 4 shifts of 10 to 13 March; basis
@@ -774,10 +801,16 @@
 #   SCHEDULED, with the timer `billing.placement-settlement-calculation:<agreementId>` at its
 #   stored `calculateAt`: the end plus the last attendance week's window (fulfilment.yaml). At it
 #   (or at a staff recalculation) billing computes the LINES, as placeholders (Q6):
-#     CUSTOMER  UNUSED_PREPAID_CREDIT    per invoiced period after the end: basis x shifts starting
-#                                        at or after the end / period shifts (the gap credit's
-#                                        basis and rounding; `settlement.unusedPrepaid`
-#                                        PRO_RATA_SHIFTS; NONE gives no line); a credit note each
+#     CUSTOMER  UNUSED_PREPAID_CREDIT    per billed period after the end: basis x shifts starting
+#                                        at or after the end (not SKIPPED, CANCELLED or
+#                                        RESCHEDULED) / period shifts, with THE ONE BASIS and the
+#                                        rounding of the gap credit, CAPPED at that basis less the
+#                                        period's PLACEMENT_GAP credits (rounding could otherwise
+#                                        go one minor unit over); `settlement.unusedPrepaid`
+#                                        PRO_RATA_SHIFTS (NONE gives no line); a credit note each,
+#                                        or on MONTHLY_CONSOLIDATED terms #101's rule as for gap
+#                                        credits (a reduction of the unbilled charge, or a credit
+#                                        note on its consolidated line)
 #               UNPAID_INVOICE           each invoice of the agreement still owing, listed with its
 #                                        amount due and left due (no write-off)
 #     PROVIDER  PENDING_EARNINGS         earnings of final attended shifts not yet paid out (read
@@ -793,9 +826,12 @@
 # - MAKER-CHECKER (Design §9.2, as billing's business terms): the calculation is PENDING_APPROVAL;
 #   a second staff member APPROVES it (never the one who last recalculated it; a system
 #   calculation has no maker) or REJECTS it with a reason (it waits for a recalculation). On
-#   approval, in one transaction (P12, P13, P14, P15): each customer credit line becomes a credit
-#   note (Follow-ups: CreditNoteReason PLACEMENT_SETTLEMENT, an implemented enum, added with its
-#   Java enum by P1.P1; until then the contract shows the line, not the reason) with source key
+#   approval, in one transaction (P11 for a business's charge rows on MONTHLY_CONSOLIDATED terms,
+#   then P12, then P13 with each invoice row locked before its credits are read and the caps
+#   checked again, P14, P15): each customer credit line becomes a credit note (or a charge
+#   reduction) (Follow-ups: CreditNoteReason PLACEMENT_SETTLEMENT, an implemented enum, added with its
+#   Java enum by P1.P1; until then the contract shows the line, not the reason; on a PAID invoice
+#   it needs P1.D4's refund flow, as gap credits do) with source key
 #   `placement-settlement:<settlementId>:<lineId>`, each provider LEAVE_OWED line an earning
 #   posted through the ledger with the same source-key form, and the refunds follow billing's
 #   refund path. The settlement is then POSTED (final). A recalculation of a POSTED settlement is
@@ -5258,9 +5294,25 @@ components:
           minLength: 1
           maxLength: 500
     # --- Placement billing, gap credits and final settlement (P1.P0-C) ---
+    PlacementMonthBilledAs:
+      type: string
+      description: >-
+        How a placement month is billed. PERIOD_INVOICE: its own PERIOD invoice (main).
+        UNBILLED_CHARGE: a business on MONTHLY_CONSOLIDATED terms (#101), the month's MONTHLY_FEE
+        charge not yet invoiced by the run. CONSOLIDATED_INVOICE: that charge, invoiced as a line
+        of the business's consolidated invoice.
+      enum: [PERIOD_INVOICE, UNBILLED_CHARGE, CONSOLIDATED_INVOICE]
+    PlacementCreditAppliedAs:
+      type: string
+      description: >-
+        CREDIT_NOTE: a credit note against the month's invoice line. CHARGE_REDUCTION: a reduction
+        of the month's unbilled charge (MONTHLY_CONSOLIDATED terms, #101's skip-credit rule).
+      enum: [CREDIT_NOTE, CHARGE_REDUCTION]
     PlacementPeriodInvoice:
       type: object
-      description: A placement month's PERIOD invoice, without its lines.
+      description: >-
+        The invoice a placement month is billed on, without its lines: its PERIOD invoice, or the
+        business's consolidated invoice (whose total and amount due are the whole invoice's).
       required: [invoiceId, status, total, amountDue]
       additionalProperties: false
       properties:
@@ -5283,11 +5335,14 @@ components:
     CustomerPlacementGapCredit:
       type: object
       description: >-
-        A gap credit on a month's invoice (file section PLACEMENT BILLING, GAP CREDITS AND FINAL
-        SETTLEMENT): uncovered shifts of the month's paid shifts, and the credit note.
-      required: [creditNoteId, creditNoteNumber, amount, uncoveredShifts, periodShifts, issuedAt]
+        A gap credit on a month (file section PLACEMENT BILLING, GAP CREDITS AND FINAL
+        SETTLEMENT): uncovered shifts of the month's paid shifts, and the credit note, or the
+        reduction of the month's unbilled charge (`appliedAs`).
+      required: [appliedAs, amount, uncoveredShifts, periodShifts, issuedAt]
       additionalProperties: false
       properties:
+        appliedAs:
+          $ref: '#/components/schemas/PlacementCreditAppliedAs'
         creditNoteId:
           type: string
           format: uuid
@@ -5308,9 +5363,16 @@ components:
           format: date-time
     CustomerPlacementBillingPeriod:
       type: object
-      required: [periodNumber, startsOn, endsBefore, gapCredits]
+      description: >-
+        One billing month. `invoice` for PERIOD_INVOICE and CONSOLIDATED_INVOICE; `charged`, the
+        month's MONTHLY_FEE (line or charge) before credits.
+      required: [periodNumber, startsOn, endsBefore, billedAs, gapCredits]
       additionalProperties: false
       properties:
+        billedAs:
+          $ref: '#/components/schemas/PlacementMonthBilledAs'
+        charged:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
         periodNumber:
           type: integer
           minimum: 1
@@ -5346,9 +5408,27 @@ components:
             $ref: '#/components/schemas/CustomerPlacementBillingPeriod'
     AdminPlacementGapCredit:
       type: object
-      required: [creditNoteId, creditNoteNumber, gapId, sourceKey, basis, amount, uncoveredShifts, periodShifts, issuedAt]
+      description: >-
+        A gap credit as staff see it. `creditNoteId` and `creditNoteNumber` for CREDIT_NOTE,
+        `unbilledChargeId` for CHARGE_REDUCTION.
+      required: [appliedAs, gapId, sourceKey, basis, amount, uncoveredShifts, periodShifts, issuedAt]
       additionalProperties: false
       properties:
+        appliedAs:
+          $ref: '#/components/schemas/PlacementCreditAppliedAs'
+        unbilledChargeId:
+          type: string
+          format: uuid
+        coveredGapIds:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          description: >-
+            Other gaps whose segments of this month were complete when this credit was computed
+            and that it therefore also covers (their own writers find nothing left).
+          items:
+            type: string
+            format: uuid
         creditNoteId:
           type: string
           format: uuid
@@ -5394,9 +5474,17 @@ components:
           description: The period-end timer's due time, or the gap's close.
     AdminPlacementBillingPeriod:
       type: object
-      required: [periodNumber, startsOn, endsBefore, periodShifts, gapCredits]
+      required: [periodNumber, startsOn, endsBefore, billedAs, periodShifts, gapCredits]
       additionalProperties: false
       properties:
+        billedAs:
+          $ref: '#/components/schemas/PlacementMonthBilledAs'
+        charged:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        unbilledChargeId:
+          type: string
+          format: uuid
+          description: The month's MONTHLY_FEE charge, on MONTHLY_CONSOLIDATED terms.
         periodNumber:
           type: integer
           minimum: 1
@@ -5462,9 +5550,18 @@ components:
       enum: [PENDING_EARNINGS, LEAVE_OWED]
     PlacementSettlementCustomerLine:
       type: object
-      required: [id, kind, invoiceId, amount]
+      description: >-
+        `invoiceId` when the month is invoiced (its PERIOD or consolidated invoice);
+        `unbilledChargeId` for a month still an unbilled charge on MONTHLY_CONSOLIDATED terms, which
+        an UNUSED_PREPAID_CREDIT reduces (`appliedAs` CHARGE_REDUCTION).
+      required: [id, kind, amount]
       additionalProperties: false
       properties:
+        appliedAs:
+          $ref: '#/components/schemas/PlacementCreditAppliedAs'
+        unbilledChargeId:
+          type: string
+          format: uuid
         id:
           type: string
           format: uuid
@@ -6261,6 +6358,10 @@ components:
           currency: XTS
         periods:
           - periodNumber: 2
+            billedAs: PERIOD_INVOICE
+            charged:
+              amount: '9000.00'
+              currency: XTS
             startsOn: '2027-03-01'
             endsBefore: '2027-04-01'
             invoice:
@@ -6275,7 +6376,8 @@ components:
                 currency: XTS
               dueAt: '2027-03-01T00:00:00Z'
             gapCredits:
-              - creditNoteId: 01950c00-0000-7000-8000-00000000a701
+              - appliedAs: CREDIT_NOTE
+                creditNoteId: 01950c00-0000-7000-8000-00000000a701
                 creditNoteNumber: EXC-2027-000017
                 amount:
                   amount: '1333.33'
@@ -6284,6 +6386,10 @@ components:
                 periodShifts: 27
                 issuedAt: '2027-03-15T08:00:05Z'
           - periodNumber: 1
+            billedAs: PERIOD_INVOICE
+            charged:
+              amount: '9000.00'
+              currency: XTS
             startsOn: '2027-02-01'
             endsBefore: '2027-03-01'
             invoice:
@@ -6308,6 +6414,10 @@ components:
           currency: XTS
         periods:
           - periodNumber: 2
+            billedAs: PERIOD_INVOICE
+            charged:
+              amount: '9000.00'
+              currency: XTS
             startsOn: '2027-03-01'
             endsBefore: '2027-04-01'
             periodShifts: 27
@@ -6323,7 +6433,8 @@ components:
                 currency: XTS
               dueAt: '2027-03-01T00:00:00Z'
             gapCredits:
-              - creditNoteId: 01950c00-0000-7000-8000-00000000a701
+              - appliedAs: CREDIT_NOTE
+                creditNoteId: 01950c00-0000-7000-8000-00000000a701
                 creditNoteNumber: EXC-2027-000017
                 gapId: 01950c00-0000-7000-8000-00000000e201
                 sourceKey: placement-gap:01950c00-0000-7000-8000-00000000e201:2
@@ -6349,6 +6460,7 @@ components:
         lines:
           - id: 01950c00-0000-7000-8000-00000000a511
             kind: UNUSED_PREPAID_CREDIT
+            appliedAs: CREDIT_NOTE
             invoiceId: 01950c00-0000-7000-8000-00000000a603
             invoiceNumber: EX-2027-000177
             amount:
@@ -6392,6 +6504,7 @@ components:
           - line:
               id: 01950c00-0000-7000-8000-00000000a511
               kind: UNUSED_PREPAID_CREDIT
+              appliedAs: CREDIT_NOTE
               invoiceId: 01950c00-0000-7000-8000-00000000a603
               invoiceNumber: EX-2027-000177
               amount:
@@ -6444,6 +6557,7 @@ components:
           - line:
               id: 01950c00-0000-7000-8000-00000000a511
               kind: UNUSED_PREPAID_CREDIT
+              appliedAs: CREDIT_NOTE
               invoiceId: 01950c00-0000-7000-8000-00000000a603
               invoiceNumber: EX-2027-000177
               amount:
