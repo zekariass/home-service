@@ -36,7 +36,8 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * | OFFERED, AWAITING_RESPONSE             | EXPIRE             | EXPIRED           | SYSTEM, STAFF           |                  |
  * | CANDIDATE_IDENTIFIED, OFFERED, AWAITING_RESPONSE | CANCEL   | CANCELLED         | STAFF, SYSTEM           |                  |
  * | CANDIDATE_IDENTIFIED, OFFERED, AWAITING_RESPONSE | OCCURRENCE_CHANGED | CANCELLED | SYSTEM              |                  |
- * | ACCEPTED                               | RELEASE            | RELEASED          | STAFF, PROVIDER, SYSTEM | releasable       |
+ * | ACCEPTED                               | RELEASE            | RELEASED          | STAFF, SYSTEM           | releasable       |
+ * | ACCEPTED                               | WITHDRAW           | RELEASED          | PROVIDER                | withdrawable     |
  * | ACCEPTED                               | REPLACED           | RELEASED          | SYSTEM                  |                  |
  * | ACCEPTED                               | OCCURRENCE_CHANGED | RELEASED          | SYSTEM                  |                  |
  * </pre>
@@ -53,7 +54,8 @@ final class AssignmentLifecycle {
 	 * @param quietHours the offer is made inside the market's offer quiet hours
 	 * @param beforeRespondBy {@code respondBy} has not passed, or staff record an answer they confirmed
 	 * @param occurrenceAllows the occurrence's status allows this step for the slot's role, and its
-	 * {@code endsAt} has not passed
+	 * {@code endsAt} has not passed; for a provider's withdrawal, the occurrence is SCHEDULED or
+	 * PROVIDER_CONFIRMED and its {@code startsAt} has not passed (PROVIDER WITHDRAWAL)
 	 */
 	record Context(boolean holdActive, boolean approvalSettled, boolean quietHours, boolean beforeRespondBy,
 			boolean occurrenceAllows) {
@@ -76,6 +78,8 @@ final class AssignmentLifecycle {
 					&& context.occurrenceAllows());
 
 	static final Guard<Context> RELEASABLE = Guard.of("releasable", Context::occurrenceAllows);
+
+	static final Guard<Context> WITHDRAWABLE = Guard.of("withdrawable", Context::occurrenceAllows);
 
 	static final TransitionTable<AssignmentStatus, AssignmentEvent, Context> TABLE = TransitionTable
 		.builder(RECORD_TYPE, AssignmentStatus.class, AssignmentEvent.class, Context.class)
@@ -139,8 +143,12 @@ final class AssignmentLifecycle {
 		.allowedActors(ActorType.SYSTEM)
 		.add()
 		.transition(ACCEPTED, AssignmentEvent.RELEASE, RELEASED)
-		.allowedActors(ActorType.STAFF, ActorType.PROVIDER, ActorType.SYSTEM)
+		.allowedActors(ActorType.STAFF, ActorType.SYSTEM)
 		.guard(RELEASABLE)
+		.add()
+		.transition(ACCEPTED, AssignmentEvent.WITHDRAW, RELEASED)
+		.allowedActors(ActorType.PROVIDER)
+		.guard(WITHDRAWABLE)
 		.add()
 		.transition(ACCEPTED, AssignmentEvent.REPLACED, RELEASED)
 		.allowedActors(ActorType.SYSTEM)

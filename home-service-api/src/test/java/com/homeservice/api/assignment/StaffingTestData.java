@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -130,10 +131,19 @@ final class StaffingTestData {
 
 	/** As {@link #occurrence(LocalDate, LocalTime, Duration)}, left AWAITING_PAYMENT unless {@code paid}. */
 	UUID occurrence(LocalDate date, LocalTime start, Duration length, boolean paid) {
+		return occurrence(date, start, length, paid, null, null);
+	}
+
+	/**
+	 * As {@link #occurrence(LocalDate, LocalTime, Duration)}, with the job card the booking recorded:
+	 * the first name of the person at home and the customer's notes (fake values only).
+	 */
+	UUID occurrence(LocalDate date, LocalTime start, Duration length, boolean paid, @Nullable String recipientFirstName,
+			@Nullable String customerNotes) {
 		NewAgreement order = new NewAgreement(UuidV7.next(), 1, AgreementKind.ONE_TIME_ORDER, UuidV7.next(),
 				UuidV7.next(), null, "test-" + UuidV7.next(), ADDIS_ABABA, new ScheduleRule.OneTime(date, start, length),
 				Money.of("1250.00", "ETB"), null, new NewServiceLocation(fakeAddress(), AssignmentTestData.BOLE),
-				new NewJobDetails("house-cleaning", "deep", null, null));
+				new NewJobDetails("house-cleaning", "deep", recipientFirstName, customerNotes));
 		AgreementView agreement = MarketScope.call(ETHIOPIA,
 				() -> this.agreements.createFromAcceptedOffer(order, STAFF, "test"));
 		this.agreementIds.add(agreement.id());

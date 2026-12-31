@@ -33,7 +33,8 @@ public record AssignmentView(UUID id, UUID occurrenceId, UUID slotId, Assignment
 
 	/** The provider's answer, how it came and who recorded it (Design §8.1). */
 	public record Response(RecordedResponse response, ResponseChannel channel, Instant respondedAt,
-			Instant recordedAt, @Nullable UUID recordedBy, @Nullable JobDeclineReasonCode declineReasonCode) {
+			Instant recordedAt, @Nullable UUID recordedBy, @Nullable JobDeclineReasonCode declineReasonCode,
+			@Nullable Instant deviceRecordedAt) {
 
 	}
 

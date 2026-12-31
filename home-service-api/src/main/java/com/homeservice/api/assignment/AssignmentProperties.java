@@ -78,15 +78,17 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 	 * @param maxAssignedMinutesPerDay held and committed minutes per local day (Q5)
 	 * @param maxAssignedMinutesPerWeek held and committed minutes per ISO week (Q5)
 	 * @param offers how assignments are made and offered in the market
+	 * @param jobs what an accepted provider sees of their jobs, and when
 	 */
 	record Market(Duration travelBuffer, int candidateSearchDefaultRadiusMeters, int candidateSearchMaxRadiusMeters,
 			int candidateDistanceRoundingMeters, int candidateSearchesPerStaffPerHour,
 			int providerSearchPointMinOffsetMeters, int providerSearchPointMaxOffsetMeters,
 			int providerSearchPointRedrawsPerYear, Duration requestTargetRetention, int maxAssignedMinutesPerDay,
-			int maxAssignedMinutesPerWeek, Offers offers) {
+			int maxAssignedMinutesPerWeek, Offers offers, Jobs jobs) {
 
 		Market {
 			Objects.requireNonNull(offers, "home-service.assignment.markets.*.offers");
+			Objects.requireNonNull(jobs, "home-service.assignment.markets.*.jobs");
 			Objects.requireNonNull(travelBuffer, "home-service.assignment.markets.*.travel-buffer");
 			if (travelBuffer.isNegative() || travelBuffer.toSecondsPart() != 0 || travelBuffer.toNanosPart() != 0) {
 				throw new IllegalArgumentException(
@@ -196,6 +198,56 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 				return !time.isBefore(this.quietHoursStart) && time.isBefore(this.quietHoursEnd);
 			}
 			return !time.isBefore(this.quietHoursStart) || time.isBefore(this.quietHoursEnd);
+		}
+
+	}
+
+	/**
+	 * What a provider sees of their accepted jobs, and when (assignment.yaml, CUSTOMER DATA IN OFFERS
+	 * AND JOBS, PROVIDER WITHDRAWAL).
+	 * <p>
+	 * OPEN-QUESTION (P1.C0-C, Q8, Q13; https://github.com/zekariass/home-service/pull/50): when the
+	 * job details are released, how long the app may keep them, how late a withdrawal is escalated,
+	 * what in a customer's notes counts as contact details, and how far a phone's clock may run ahead
+	 * of the server's are privacy and fair-work rules the design does not settle. Placeholder: the
+	 * contract's ILLUSTRATIVE values; in the notes, every email address is masked, and so is every run
+	 * of at least {@code notesPhoneMinDigits} digits (any script's decimal digits, with an optional
+	 * leading plus and, between them, spaces of any kind, dots, commas, underscores, slashes,
+	 * brackets or dashes of any kind, for example {@code 0911,234,567}, {@code 0911_234_567},
+	 * {@code 0911–234–567} or Arabic-Indic digits); a run of fewer digits, such as a room number, is
+	 * kept. A device time up to {@code recordedAtMaxClockSkew} ahead of the server is accepted
+	 * (ILLUSTRATIVE, as fulfilment's {@code gpsFixMaxClockSkew}).
+	 *
+	 * @param detailsReleaseBefore how long before the start the details are released
+	 * ({@code jobDetailsReleaseHoursBefore})
+	 * @param detailsRetainAfterVisit how long after the end the app may keep them
+	 * ({@code jobDetailsRetainAfterVisitHours})
+	 * @param lateWithdrawalBefore a withdrawal this close to the start is escalated at once
+	 * ({@code lateWithdrawalHoursBefore}; the escalation comes with P1.C1b-2c)
+	 * @param notesPhoneMinDigits the fewest digits of a run in the customer's notes that is masked as
+	 * a phone number
+	 * @param recordedAtMaxClockSkew how far a provider's device time ({@code recordedAt}) may be ahead
+	 * of the server's before it is refused as in the future
+	 */
+	record Jobs(Duration detailsReleaseBefore, Duration detailsRetainAfterVisit, Duration lateWithdrawalBefore,
+			int notesPhoneMinDigits, Duration recordedAtMaxClockSkew) {
+
+		Jobs {
+			notNegative(detailsReleaseBefore, "details-release-before");
+			notNegative(detailsRetainAfterVisit, "details-retain-after-visit");
+			notNegative(lateWithdrawalBefore, "late-withdrawal-before");
+			notNegative(recordedAtMaxClockSkew, "recorded-at-max-clock-skew");
+			if (notesPhoneMinDigits < 1) {
+				throw new IllegalArgumentException(
+						"home-service.assignment.markets.*.jobs.notes-phone-min-digits is at least 1");
+			}
+		}
+
+		private static void notNegative(Duration value, String name) {
+			Objects.requireNonNull(value, "home-service.assignment.markets.*.jobs." + name);
+			if (value.isNegative()) {
+				throw new IllegalArgumentException("home-service.assignment.markets.*.jobs." + name + " must not be negative");
+			}
 		}
 
 	}

@@ -375,6 +375,17 @@ home-service:
           quiet-hours-end: "07:00"
           pay-book-key: standard
           max-team-size: 10
+        # What an accepted provider sees of their jobs, and when (Q8, Q13; ILLUSTRATIVE): the details
+        # from 24 hours before the start, kept by the app until 2 hours after the end; a withdrawal
+        # within 24 hours of the start is escalated; a run of 7 or more digits in the customer's
+        # notes is masked as a phone number, and so is every email address; a device time up to
+        # 2 minutes ahead of the server's is accepted.
+        jobs:
+          details-release-before: 24h
+          details-retain-after-visit: 2h
+          late-withdrawal-before: 24h
+          notes-phone-min-digits: 7
+          recorded-at-max-clock-skew: 2m
       UG:
         travel-buffer: 30m
         candidate-search-default-radius-meters: 10000
@@ -396,6 +407,12 @@ home-service:
           quiet-hours-end: "07:00"
           pay-book-key: standard
           max-team-size: 10
+        jobs:
+          details-release-before: 24h
+          details-retain-after-visit: 2h
+          late-withdrawal-before: 24h
+          notes-phone-min-digits: 7
+          recorded-at-max-clock-skew: 2m
   # Payments (billing module, Design §10.1, §10.2, §10.5). Every value here is required.
   # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): intent-lifetime and
   # max-attempts-per-intent are ILLUSTRATIVE; the design gives an intent an expiry (§10.1) and lets a

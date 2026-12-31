@@ -32,7 +32,7 @@ class AssignmentOpenApiCustomizer implements GlobalOpenApiCustomizer {
 	private static final String REF = "#/components/schemas/";
 
 	private static final List<Class<?>> UNIONS = List.of(CandidateSearchRequests.TargetInput.class,
-			AssignmentRequests.AssignmentInput.class);
+			AssignmentRequests.AssignmentInput.class, AssignmentRequests.ReplacementInput.class);
 
 	@Override
 	@SuppressWarnings({ "rawtypes", "unchecked" })

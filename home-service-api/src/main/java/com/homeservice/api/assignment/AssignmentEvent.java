@@ -36,8 +36,10 @@ public enum AssignmentEvent {
 	/** The occurrence ended or was retimed (OCCURRENCE CHANGES). */
 	OCCURRENCE_CHANGED,
 
-	/** Staff, the provider or the system release an accepted provider. */
+	/** Staff or the system release an accepted provider. */
 	RELEASE,
+	/** The provider withdraws from an accepted job in the app, before it begins (PROVIDER WITHDRAWAL). */
+	WITHDRAW,
 
 	/** The replacement of an accepted provider was accepted. */
 	REPLACED
