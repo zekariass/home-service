@@ -75,7 +75,11 @@
 #   directory. Staff read a DRAFT market's set-up through the Admin operations. `getMarketLocale`
 #   takes the optional token here already; for the implemented reference-data operations above,
 #   P1.Y1 adds the same optional bearer token to their contract together with the code, since that
-#   changes their behaviour (Follow-ups). A DRAFT market's answers are never cached publicly.
+#   changes their behaviour (Follow-ups). The token is optional: an invalid or expired token is
+#   treated as no token (never 401), so it sees what an anonymous caller sees. Caching: these
+#   answers carry `Vary: Authorization`; a 404 carries `Cache-Control: no-store`, so a cached
+#   anonymous 404 is never served to the market's own provider; a DRAFT market's answer carries
+#   `Cache-Control: private, no-store`.
 # - STAFF in Admin: `/api/v1/admin/markets/...` and `/api/v1/admin/go-live-requests`,
 #   `/api/v1/admin/reference/...`, Admin* schemas. Per-market set-up is addressed by the market's
 #   code in the path, and permissions are checked in that market; an `X-Market` header, if sent,
@@ -168,11 +172,12 @@
 #     the module sections kept in them, cities, sub-cities, zones and evidence. Configuration other
 #     modules keep in their own versioned configuration (catalogue, price books, communications
 #     templates, translations, assignment's settings and ranking, scheduling's policies and placement
-#     terms, MODULE SECTIONS) counts only as the pass or fail of its Market Pack check, evaluated in
-#     the approving transaction; a change there that keeps its check passing does not change the
-#     fingerprint. OPEN-QUESTION (P1.Y0-C, Q18): whether the owner's approval must also pin those
-#     modules' version refs (each check SPI would then return the refs it evaluated, and they would
-#     enter the fingerprint).
+#     terms; see MODULES' OWN VERSIONED CONFIGURATION) counts only as the pass or fail of its Market
+#     Pack check, evaluated in the approving transaction; a change there that keeps its check passing
+#     does not change the fingerprint. As written, that configuration can therefore change in a DRAFT
+#     market, or be scheduled to take effect after go-live, without the owner seeing it; the
+#     placeholder relies on those modules' own maker-checker, where they have one (pricing's price
+#     books). This is OPEN-QUESTION (P1.Y0-C, Q18), not a decision.
 #   - THE OWNER READS THE WHOLE SET-UP UNDER REVIEW. While a market has a PENDING go-live request, the
 #     owner account may call every read operation of that market's set-up without any permission:
 #     `getAdminMarket`, `getAdminMarketSettings`, `listAdminMarketSettingsVersions`,
@@ -197,6 +202,49 @@
 #     differs from the last one recorded, so a change of who can approve go-live is never silent
 #     (Follow-ups: identity).
 #
+# LOCK ORDER (go-live against set-up writes). The approval evaluates the Market Pack and the
+# fingerprint and sets LIVE in one transaction; under READ COMMITTED nothing else would make a
+# set-up write wait for it, so a publication, a city, sub-city or zone change or an evidence change
+# could commit after the evaluation and before LIVE, go live outside the fingerprint and
+# NO_SCHEDULED_SETTINGS_VERSIONS, and skip Q4's maker-checker because it was decided under DRAFT
+# rules. The MARKET ROW (`markets`, the market's own row) is therefore the gate:
+#   - GO-LIVE PATHS take the market row `FOR UPDATE` before they evaluate anything: the go-live
+#     request (`createAdminGoLiveRequest`), its withdrawal (`withdrawAdminGoLiveRequest`) and the
+#     decision (`decideAdminGoLiveRequest`, approve and reject). Then the go-live request's row, then
+#     the evaluation (plain reads, check SPIs included), then the market row's update to LIVE, then
+#     StatusHistory and AuditLog.
+#   - EVERY SET-UP WRITE takes the market row `FOR SHARE` first, before any other lock, and decides
+#     under that lock, from the row the locking statement returns (never from an earlier read),
+#     whether the market is DRAFT or LIVE and so whether approval is required (Q4) and what is fixed
+#     (Q3). Set-up writes are: settings version create, update, publish, submit, decide, cancel and
+#     discard; city, sub-city and coverage zone create and update; Market Pack evidence record and
+#     withdraw; and module-section publication through the SPI.
+#   - THE SPI'S OBLIGATION. A module that publishes or changes a version of its module section (or
+#     validates one) does it only through the markets module's published entry point, which takes the
+#     market row FOR SHARE first; the module calls it holding NO lock of its own (no row of its own
+#     tables, no timer row), because the market row comes before every module row. The module's
+#     validator runs under that lock and takes no lock at all: plain reads only.
+#   - RESULT. A set-up write either commits before the go-live path takes its lock, so the
+#     evaluation sees it (and a pending request goes stale through the fingerprint), or waits and
+#     runs after the go-live path commits, under the rules of the market's new status: after an
+#     approval, LIVE rules (maker-checker where required, fixed fields). FOR SHARE writes do not
+#     block each other; they only exclude a go-live path.
+#   - PLACE IN THE PLATFORM'S ORDERS (scheduling.yaml LOCK ORDER P0 to P15; billing's; customer's;
+#     assignment's CONCURRENCY; a path may skip a step but never go back). The market row comes after
+#     P0 (timer rows, which a path cancels or reschedules first) and BEFORE P1 and every other
+#     module's own rows; the markets module's own rows (the go-live request, then settings version
+#     rows through P0.20's ConfigVersions, then cities, sub-cities and zones in ID order, then
+#     evidence rows in item order) follow it; StatusHistory and AuditLog appends stay last (P15).
+#     No path that already holds a module's own row takes the market row afterwards; a module that
+#     needs a market's status inside its own transaction reads it with a plain read (the market row
+#     changes only DRAFT to LIVE, once).
+#   - THE AUDIT CHAIN. AuditLog appends are last and take the chain locks in the AuditLog's own order:
+#     market chains in ascending market ID, then the platform chain. Every append here is to the
+#     market's own chain; `createAdminMarket` inserts the market row and appends to the new market's
+#     chain; identity's `identity.owner-account.configured` is a platform-chain append at start-up,
+#     in a transaction that holds no market row. A refused attempt's audit (GO-LIVE, AUDIT) runs in
+#     its own transaction after the refused one has rolled back, so it holds no market row lock.
+#
 # MARKET PACK (Design §13.4, §13.5). `getAdminMarketPack` evaluates every item on each read, and the
 # go-live request and approval evaluate it again; `evaluatedAt` says when. Items (`MarketPackItemCode`,
 # with the number of the §13.4 entry they belong to; A automatic, E evidence):
@@ -206,7 +254,10 @@
 #                                  `getAdminMarketTranslationStatus`
 #   4  ADDRESS_SCHEMA A            `address` in effect, with a required LOCATION field;
 #      GEOCODING_TESTED E          "geocoding coverage tested in the launch city"
-#   5  COVERAGE_ZONES A            at least one active coverage zone (§13.5), not `illustrative`
+#   5  COVERAGE_ZONES A            at least one active coverage zone that is not `illustrative`
+#                                  (§13.5), and failing (`zone_illustrative`, the zone as `subject`)
+#                                  while any ACTIVE zone is illustrative, as holidays do: an active
+#                                  zone is served by `getCoverage` after go-live
 #   6  GATEWAYS_CONTRACTED E       contracts and certified adapters;
 #      PAYMENT_METHODS_ROUTED A    at least one enabled method, and every enabled method routed to an
 #                                  adapter available in this cell with its credentials present (§13.5);
@@ -554,12 +605,18 @@
 #     test-payment operation (Follow-ups); a signed-in provider of the market, and its staff, read
 #     its reference data through the public operations, which answer them for a DRAFT market
 #     (AUDIENCES AND PATHS).
-#   OPEN-QUESTION (P1.Y0-C, Q18): whether the go-live approval must pin the versions of other modules'
-#     own configuration (catalogue, price books, templates, translations, assignment's settings,
-#     scheduling's policies), not only their checks passing. Placeholder: the fingerprint covers the
-#     markets module's configuration only (GO-LIVE, WHAT THE FINGERPRINT COVERS). Options: as
-#     placeholder; or each check SPI returns the version refs it evaluated and they enter the
-#     fingerprint.
+#   OPEN-QUESTION (P1.Y0-C, Q18): what the owner's go-live approval covers of other modules' own
+#     configuration (catalogue, price books, scheduling's policies and placement terms, templates,
+#     translations, assignment's settings and ranking). As written, that configuration can change in
+#     a DRAFT market, or be scheduled to take effect after go-live, without the owner seeing it: the
+#     approval sees only each module's check passing. Placeholder: the fingerprint covers the markets
+#     module's configuration only (GO-LIVE, WHAT THE FINGERPRINT COVERS), and the placeholder relies
+#     on those modules' own maker-checker where they have one (pricing's price books; the others have
+#     none in a DRAFT market). Options: (a) as placeholder; (b) each check SPI returns the version
+#     refs it evaluated, and they enter the fingerprint; (c) each module's check FAILS while that
+#     module has a version for the market published but not yet in effect, as
+#     NO_SCHEDULED_SETTINGS_VERSIONS does for the markets module; (b) and (c) can be combined. No
+#     option is decided here.
 #
 # Examples use the user-assigned market code XA, the test currency XTS (ISO 4217's code for testing)
 # with two decimals, the zone Etc/GMT-3, made-up secret names, sender IDs and references, and fake
@@ -999,9 +1056,12 @@ paths:
         is not a LIVE market's is answered with 404, except that a DRAFT market is served to a
         signed-in caller of it: a provider token whose market it is, or staff holding
         `markets.view-setup` there, or the owner account (placeholder, Q17; file header, AUDIENCES
-        AND PATHS). The token is optional; without one only LIVE markets are served. It may be
-        cached for a short time, but never a DRAFT market's answer (`Cache-Control: private,
-        no-store`).
+        AND PATHS). The token is optional; without one only LIVE markets are served, and an invalid
+        or expired token is treated as no token (never 401), so a stale token sees exactly what an
+        anonymous caller sees. Caching: every answer carries `Vary: Authorization`; a 404 carries
+        `Cache-Control: no-store`, so a cached anonymous 404 is never served to the market's own
+        provider; a DRAFT market's answer carries `Cache-Control: private, no-store`; a LIVE
+        market's may be cached for a short time.
       security:
         - {}
         - bearerAuth: []
@@ -2194,7 +2254,9 @@ paths:
         backend stores and returns the rings in right-hand order. Also
         `language_not_enabled`. Overlapping zones are allowed (`getCoverage` lists every zone that
         covers a point). `illustrative` marks a placeholder zone that is not a real operating area;
-        an illustrative zone does not count for COVERAGE_ZONES. In the status history and the
+        an illustrative zone does not count for COVERAGE_ZONES, and while any ACTIVE zone is
+        illustrative COVERAGE_ZONES fails (`zone_illustrative`), because `getCoverage` would serve it
+        after go-live: deactivate it, or redraw it as a real zone. In the status history and the
         AuditLog (`markets.coverage-zone.created`, with the boundary's hash). Idempotency-Key
         required. Staff: `markets.manage-setup` and `markets.view-setup` in the market.
       security:
@@ -2682,8 +2744,9 @@ paths:
         refused with 403 `go-live-own-request`, because the owner can never approve their own
         request (D16); that refusal is audited as `markets.go-live.request-refused` in a
         transaction of its own. The recorded `packFingerprint` is the state the owner may approve;
-        any later change makes the request stale (`decideAdminGoLiveRequest`). Nothing goes live
-        until the owner approves. In the status history and the
+        any later change makes the request stale (`decideAdminGoLiveRequest`). It takes the market
+        row FOR UPDATE before evaluating (file header, LOCK ORDER). Nothing goes live until the
+        owner approves. In the status history and the
         AuditLog (`markets.go-live.requested`); publishes `GoLiveRequestStatusChanged`.
         Idempotency-Key required. Staff: `markets.request-go-live` and `markets.view-setup` in the
         market.
@@ -2853,8 +2916,9 @@ paths:
         requester, the owner account and the fingerprint); publishes `GoLiveRequestStatusChanged`
         and `MarketWentLive`. A call refused with 403 `go-live-owner-only` or `go-live-own-request`
         is a security event: it is audited as `markets.go-live.decision-refused` (caller, request,
-        problem type) in a transaction of its own, since this one rolls back. Idempotency-Key
-        required.
+        problem type) in a transaction of its own, since this one rolls back. It takes the market
+        row FOR UPDATE before evaluating anything, so no set-up write can commit between the
+        evaluation and LIVE (file header, LOCK ORDER). Idempotency-Key required.
       security:
         - bearerAuth: []
       parameters:
@@ -3351,8 +3415,9 @@ components:
           description: >-
             The entry's name in the secrets manager, under the market's namespace
             `markets/<market code in lower case>/` (422 `secret_outside_market` otherwise; the pattern
-            checks the shape, the backend checks that the code is this market's). No empty, `.` or
-            `..` segment.
+            checks the shape, the backend checks that the code is this market's). At least 2
+            characters after the prefix, starting and ending with a letter or digit; at most 127
+            characters in all. No empty, `.` or `..` segment.
           pattern: '^markets/[a-z]{2}/(?!.*(^|/)\.{1,2}(/|$))(?!.*//)[a-z0-9][a-z0-9/_.-]{0,114}[a-z0-9]$'
           example: markets/xa/payments/fake/api-key
         keyId:
@@ -4902,7 +4967,7 @@ components:
         as `subject`, with `count`), `no_holiday_this_year`, `holiday_dates_missing` (the holiday
         code as `subject`), `document_missing` (the section as `section`, with `language`),
         `check_unavailable` (its source could not answer); placeholders failing closed:
-        `tax_illustrative`, `numbering_illustrative`, `holiday_illustrative` (the holiday code as
+        `zone_illustrative` (the zone's ID as `subject`), `tax_illustrative`, `numbering_illustrative`, `holiday_illustrative` (the holiday code as
         `subject`), `business_hours_illustrative`, `section_illustrative` (a module section, with
         `section`); `scheduled_version` (a PUBLISHED version not yet in effect, with `section` and
         the version ref as `subject`). Never personal data.
