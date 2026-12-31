@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 
 import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.markets.MarketView;
+import com.homeservice.api.shared.money.CurrencyDefinition;
 
 /** The current market's assignment settings ({@link AssignmentProperties}) and time zone. */
 @Component
@@ -24,7 +25,8 @@ class MarketSettings {
 	/** The current market's settings, with its time zone (the zone of work-limit days and weeks, Q5). */
 	Current current() {
 		MarketView market = this.markets.currentMarket();
-		return new Current(market.code(), market.timeZone(), this.properties.market(market.code()));
+		return new Current(market.code(), market.timeZone(), market.defaultCurrency().toDefinition(),
+				this.properties.market(market.code()));
 	}
 
 	/**
@@ -37,7 +39,8 @@ class MarketSettings {
 		return !exempt.contains(recordedTierCode) || !exempt.contains(currentTierCode);
 	}
 
-	record Current(String code, ZoneId timeZone, AssignmentProperties.Market settings) {
+	/** @param currency the market's currency, which providers' pay is in */
+	record Current(String code, ZoneId timeZone, CurrencyDefinition currency, AssignmentProperties.Market settings) {
 
 	}
 

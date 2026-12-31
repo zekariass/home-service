@@ -13,9 +13,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+
 import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.homeservice.api.administration.StatusChange;
@@ -102,11 +106,13 @@ public class AgreementService {
 
 	private final Clock clock;
 
+	private final EntityManager entityManager;
+
 	AgreementService(AgreementRepository agreements, ScheduleRepository schedules, OccurrenceRepository occurrences,
 			OccurrenceGenerator generator, OccurrenceTransitions occurrenceTransitions, PolicyService policies,
 			CurrencyDefinitions currencies, ReferenceCodeGenerator references, StatusHistory history,
 			ApplicationEventPublisher events, SchedulingProperties properties, ServiceLocations serviceLocations,
-			JobDetails jobDetails, Clock clock) {
+			JobDetails jobDetails, Clock clock, EntityManager entityManager) {
 		this.agreements = agreements;
 		this.schedules = schedules;
 		this.occurrences = occurrences;
@@ -121,6 +127,7 @@ public class AgreementService {
 		this.serviceLocations = serviceLocations;
 		this.jobDetails = jobDetails;
 		this.clock = clock;
+		this.entityManager = entityManager;
 	}
 
 	/**
@@ -485,6 +492,44 @@ public class AgreementService {
 	public OccurrenceView unlock(UUID occurrenceId, LockReason reason) {
 		OccurrenceEntity occurrence = occurrenceEntity(occurrenceId);
 		occurrence.unlock(reason);
+		return SchedulingViews.occurrence(occurrence, this.clock.instant(), this.properties.lockWindow());
+	}
+
+	/**
+	 * Locks an occurrence's row for a staffing decision in the caller's transaction (assignment's
+	 * lock-order step 5) and reads it again under that lock: its status, times and locks as they
+	 * are now, not as the persistence context last saw them. A change of the occurrence by another
+	 * transaction (a cancellation, a start, a reschedule) then waits for the caller's commit, and
+	 * the caller's decision on the status it returns stands until then.
+	 * @throws OccurrenceNotFoundException if the current market has none with this ID
+	 * @throws org.springframework.transaction.IllegalTransactionStateException without a
+	 * transaction: the lock would end at once
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public OccurrenceView lockForStaffing(UUID occurrenceId) {
+		OccurrenceEntity occurrence = occurrenceEntity(occurrenceId);
+		this.entityManager.refresh(occurrence, LockModeType.PESSIMISTIC_WRITE);
+		return SchedulingViews.occurrence(occurrence, this.clock.instant(), this.properties.lockWindow());
+	}
+
+	/**
+	 * Sets or clears the {@link LockReason#ASSIGNED} lock of an occurrence the caller locked with
+	 * {@link #lockForStaffing}, and writes it to the database at once (flushed), so the caller's
+	 * later writes in its transaction, such as an AuditLog append, never wait behind it. Setting a
+	 * lock that is there, or clearing one that is not, changes nothing.
+	 * @throws OccurrenceNotFoundException if the current market has none with this ID
+	 * @throws org.springframework.transaction.IllegalTransactionStateException without a transaction
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public OccurrenceView markAssigned(UUID occurrenceId, boolean assigned) {
+		OccurrenceEntity occurrence = occurrenceEntity(occurrenceId);
+		if (assigned) {
+			occurrence.lock(LockReason.ASSIGNED);
+		}
+		else {
+			occurrence.unlock(LockReason.ASSIGNED);
+		}
+		this.entityManager.flush();
 		return SchedulingViews.occurrence(occurrence, this.clock.instant(), this.properties.lockWindow());
 	}
 

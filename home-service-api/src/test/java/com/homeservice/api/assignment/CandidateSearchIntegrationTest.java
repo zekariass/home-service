@@ -18,6 +18,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -26,10 +31,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.administration.AuditLog;
+import com.homeservice.api.administration.AuditRecord;
 import com.homeservice.api.assignment.CandidateSearchView.Candidate;
 import com.homeservice.api.assignment.CandidateSearchView.NotAssignable;
 import com.homeservice.api.provider.EligibilityReason;
@@ -43,6 +51,7 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.persistence.PricedTestItem;
 import com.homeservice.api.shared.persistence.PricedTestItemRepository;
+import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.time.TestClock;
 
 /**
@@ -85,6 +94,9 @@ class CandidateSearchIntegrationTest {
 	@Autowired
 	PlatformTransactionManager transactionManager;
 
+	@Autowired
+	AuditLog audit;
+
 	TransactionTemplate transactions;
 
 	AssignmentTestData data;
@@ -102,6 +114,20 @@ class CandidateSearchIntegrationTest {
 	void tearDown() {
 		this.data.deleteAll();
 		this.clock.useSystemTime();
+	}
+
+	@Test
+	void aSlotAssessmentIsRefusedInsideATransaction() {
+		// The assessment takes a search turn and runs in its own transaction, before the assignment
+		// step's: inside a caller's transaction it would hold that transaction's connection while it
+		// waits for a turn and searches (review S1).
+		CandidateQuery.OccurrenceTarget target = new CandidateQuery.OccurrenceTarget(UuidV7.next(), null);
+		TransactionTemplate outer = new TransactionTemplate(this.transactionManager);
+
+		assertThatThrownBy(() -> MarketScope.run(ETHIOPIA, () -> outer.executeWithoutResult(
+				status -> this.search.assessForSlot(target, UuidV7.next(), UuidV7.next(), null))))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessage("A slot assessment runs before the assignment step's transaction");
 	}
 
 	@Test
@@ -392,6 +418,33 @@ class CandidateSearchIntegrationTest {
 		}
 		finally {
 			MarketScope.run(ETHIOPIA, () -> this.items.deleteById(itemId));
+		}
+	}
+
+	/**
+	 * A caller whose transaction has appended to the market's AuditLog holds that chain until it
+	 * commits. The checks of a vetting-details viewer append to it on other connections; their lock
+	 * wait is bounded, so the search fails instead of waiting for a commit that waits for it.
+	 */
+	@Test
+	void aSearchInsideATransactionHoldingTheMarketsAuditChainFailsInsteadOfWaitingForever() {
+		String care = this.data.enhancedService(NOW);
+		this.data.provider(cleaner("Unvetted", BOLE_PIN), NOW);
+		UUID requestId = this.data.requestTarget(care, BOLE_PIN, BOLE, "enhanced-safeguarding", UuidV7.next());
+		ExecutorService pool = Executors.newSingleThreadExecutor();
+		try {
+			Future<?> caller = pool.submit(() -> MarketScope.run(ETHIOPIA,
+					() -> this.transactions.executeWithoutResult(status -> {
+						this.audit.append(new AuditRecord(Actor.system("assignment-test"), "assignment.test-entry",
+								"assignment.test-target", UuidV7.next().toString(), ETHIOPIA, Map.of()));
+						this.search.search(query(requestId).build(), new CandidateSearch.Caller(this.staffUser, true));
+					})));
+
+			assertThatThrownBy(() -> caller.get(25, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+				.hasCauseInstanceOf(CannotAcquireLockException.class);
+		}
+		finally {
+			pool.shutdownNow();
 		}
 	}
 

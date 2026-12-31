@@ -108,6 +108,25 @@ class ProviderTime {
 	}
 
 	/**
+	 * Commits a provider's time to an ACCEPTED assignment (a COMMITMENT block, which has no status
+	 * of its own), under the provider's lock.
+	 * @throws ProviderHoldConflictException if another active block overlaps it
+	 */
+	BlockRow commit(UUID providerId, UUID assignmentId, Instant startsAt, Instant endsAt, int bufferMinutes) {
+		NewBlock commitment = new NewBlock(providerId, TimeBlockKind.COMMITMENT.name(),
+				ProviderHoldOwnerType.ASSIGNMENT.name(), assignmentId, null, startsAt, endsAt, bufferMinutes, null, null);
+		if (this.blocks.findOverlap(providerId, startsAt, commitment.blockedUntil()).isPresent()) {
+			throw new ProviderHoldConflictException(providerId, null);
+		}
+		try {
+			return this.blocks.insert(commitment, now());
+		}
+		catch (TimeBlockQueries.OverlapException ex) {
+			throw new ProviderHoldConflictException(providerId, ex);
+		}
+	}
+
+	/**
 	 * Ends an ACTIVE hold through its transition table, with its history and a
 	 * {@link ProviderHoldEnded} event. The caller holds the provider's lock.
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the table

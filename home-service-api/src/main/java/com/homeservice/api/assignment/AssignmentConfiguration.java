@@ -7,11 +7,14 @@ import org.springframework.core.env.Environment;
 
 /**
  * Registers assignment's settings, and checks at start-up that the connection pool leaves room for
- * the candidate searches ({@link AssignmentProperties#maxConcurrentSearches}): their connections
- * (two each, at most) and the {@link ProviderChecks} threads' must be at most half the pool.
+ * the candidate searches and the slot assessments of the assignment steps, which share one
+ * admission limit ({@link AssignmentProperties#maxConcurrentSearches}): their connections (two each,
+ * at most) and the {@link ProviderChecks} threads' must be at most half the pool. An assignment step
+ * holds no connection while its assessment runs (it runs before the step's transaction), so the
+ * steps themselves take one connection each, from the other half.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(AssignmentProperties.class)
+@EnableConfigurationProperties({ AssignmentProperties.class, AssignmentIdempotency.Secrets.class })
 class AssignmentConfiguration implements InitializingBean {
 
 	/** Hikari's own default, when the pool size is not configured. */
@@ -37,7 +40,8 @@ class AssignmentConfiguration implements InitializingBean {
 		int needed = 2 * maxConcurrentSearches + ProviderChecks.THREADS;
 		if (needed * 2 > poolSize) {
 			throw new IllegalStateException(("home-service.assignment.max-concurrent-searches %d needs up to %d "
-					+ "connections; spring.datasource.hikari.maximum-pool-size %d must be at least twice that")
+					+ "connections for candidate searches and slot assessments; spring.datasource.hikari.maximum-pool-size "
+					+ "%d must be at least twice that")
 				.formatted(maxConcurrentSearches, needed, poolSize));
 		}
 	}

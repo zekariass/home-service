@@ -22,6 +22,12 @@ class AssignmentCallers {
 	static final Permission VIEW_ASSIGNMENTS = Permission.of("assignment.view-assignments");
 
 	/** Booking's permission, needed as well for a search for a booking request. */
+	static final Permission MANAGE_ASSIGNMENTS = Permission.of("assignment.manage-assignments");
+
+	static final Permission OVERRIDE_RECOMMENDATIONS = Permission.of("assignment.override-recommendations");
+
+	static final Permission VIEW_PROVIDER_PAY = Permission.of("assignment.view-provider-pay");
+
 	static final Permission VIEW_REQUESTS = Permission.of("booking.view-requests");
 
 	/** The provider module's permission that shows vetting checks (provider Q25). */

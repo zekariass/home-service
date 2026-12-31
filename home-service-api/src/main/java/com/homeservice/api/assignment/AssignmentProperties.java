@@ -1,6 +1,7 @@
 package com.homeservice.api.assignment;
 
 import java.time.Duration;
+import java.time.LocalTime;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -22,19 +23,26 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * meet-and-greet (Design §3.2, §12.4; Q5). Fail-closed: every other tier code (enhanced-safeguarding,
  * any tier added later, any code the backend does not know) needs one, and a visit needs one when
  * either its recorded tier or the catalogue's current tier for the service needs one
- * @param maxConcurrentSearches candidate searches that may run at once in this instance; each uses
- * its own connection plus, briefly, a second one, and they share the {@link ProviderChecks} pool's
+ * @param maxConcurrentSearches candidate searches, and the slot assessments of assignment steps
+ * ({@link CandidateSearch#assessForSlot}), that may run at once in this instance; each uses its own
+ * connection plus, briefly, a second one, and they share the {@link ProviderChecks} pool's
  * connections, so this times two plus {@link ProviderChecks#THREADS} must leave room in the
  * connection pool ({@code spring.datasource.hikari.maximum-pool-size}), which start-up checks
- * @param searchAdmissionWait how long a search beyond {@code maxConcurrentSearches} waits for a turn
- * before it is answered with 503
+ * @param searchAdmissionWait how long a search or assessment beyond {@code maxConcurrentSearches}
+ * waits for a turn before it is answered with 503
  * @param illustrativeRankingSeed whether start-up publishes the contract's ILLUSTRATIVE ranking
  * weights as version 1 for every active market that has no ranking version yet
+ * @param idempotencyKeyRetention how long the outcome of a request with an Idempotency-Key is kept
+ * for its retries ({@code idempotencyKeyRetentionHours}, an API limit, fulfilment's)
+ * @param idempotencyInProgressLease how long a key stays IN_PROGRESS for its first request before a
+ * retry may take it over (a request that never finished, for example its instance stopped);
+ * ILLUSTRATIVE, an engineering value well above a step's lock waits
  * @param markets the settings of each market, by market code
  */
 @ConfigurationProperties("home-service.assignment")
 record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int maxConcurrentSearches,
-		Duration searchAdmissionWait, boolean illustrativeRankingSeed, Map<String, Market> markets) {
+		Duration searchAdmissionWait, boolean illustrativeRankingSeed, Duration idempotencyKeyRetention,
+		Duration idempotencyInProgressLease, Map<String, Market> markets) {
 
 	AssignmentProperties {
 		meetAndGreetExemptRiskTierCodes = Set.copyOf(Objects.requireNonNull(meetAndGreetExemptRiskTierCodes,
@@ -43,6 +51,15 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 			throw new IllegalArgumentException("home-service.assignment.max-concurrent-searches is at least 1");
 		}
 		Objects.requireNonNull(searchAdmissionWait, "home-service.assignment.search-admission-wait");
+		Objects.requireNonNull(idempotencyKeyRetention, "home-service.assignment.idempotency-key-retention");
+		if (!idempotencyKeyRetention.isPositive()) {
+			throw new IllegalArgumentException("home-service.assignment.idempotency-key-retention must be positive");
+		}
+		Objects.requireNonNull(idempotencyInProgressLease, "home-service.assignment.idempotency-in-progress-lease");
+		if (!idempotencyInProgressLease.isPositive() || idempotencyInProgressLease.compareTo(idempotencyKeyRetention) >= 0) {
+			throw new IllegalArgumentException(
+					"home-service.assignment.idempotency-in-progress-lease must be positive and below the retention");
+		}
 		markets = Map.copyOf(Objects.requireNonNull(markets, "home-service.assignment.markets"));
 	}
 
@@ -60,14 +77,16 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 	 * @param requestTargetRetention how long a request target booking did not forget is kept (Q12)
 	 * @param maxAssignedMinutesPerDay held and committed minutes per local day (Q5)
 	 * @param maxAssignedMinutesPerWeek held and committed minutes per ISO week (Q5)
+	 * @param offers how assignments are made and offered in the market
 	 */
 	record Market(Duration travelBuffer, int candidateSearchDefaultRadiusMeters, int candidateSearchMaxRadiusMeters,
 			int candidateDistanceRoundingMeters, int candidateSearchesPerStaffPerHour,
 			int providerSearchPointMinOffsetMeters, int providerSearchPointMaxOffsetMeters,
 			int providerSearchPointRedrawsPerYear, Duration requestTargetRetention, int maxAssignedMinutesPerDay,
-			int maxAssignedMinutesPerWeek) {
+			int maxAssignedMinutesPerWeek, Offers offers) {
 
 		Market {
+			Objects.requireNonNull(offers, "home-service.assignment.markets.*.offers");
 			Objects.requireNonNull(travelBuffer, "home-service.assignment.markets.*.travel-buffer");
 			if (travelBuffer.isNegative() || travelBuffer.toSecondsPart() != 0 || travelBuffer.toNanosPart() != 0) {
 				throw new IllegalArgumentException(
@@ -113,6 +132,70 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 		int roundUp(int meters) {
 			int step = this.candidateDistanceRoundingMeters;
 			return ((meters + step - 1) / step) * step;
+		}
+
+	}
+
+	/**
+	 * How a market's assignments are made and offered (assignment.yaml, CONFIGURATION, JOB OFFERS,
+	 * PAY SHOWN UP FRONT, TEAM SLOTS).
+	 * <p>
+	 * OPEN-QUESTION (P1.C0-C, Q6, Q9; https://github.com/zekariass/home-service/pull/50): the
+	 * candidate hold, the hold while an override awaits approval, the cut-off before the start, the
+	 * quiet hours and the pay book are business rules the design leaves open. Placeholder: the
+	 * contract's ILLUSTRATIVE values. The response window's launch default of 30 minutes was decided
+	 * by the owner (P1.C3-C Q1); P1.C3 moves it into the versioned assignment settings, per service.
+	 *
+	 * @param candidateHold how long a CANDIDATE_IDENTIFIED assignment holds the provider's time
+	 * ({@code candidateHoldMinutes})
+	 * @param overrideApprovalHold the same while an enhanced-tier override awaits its approval
+	 * ({@code overrideApprovalHoldMinutes})
+	 * @param responseWindow how long the provider has to answer once the window opens
+	 * ({@code offerResponseWindowMinutes})
+	 * @param responseCutoffBeforeStart how long before the start every window closes
+	 * ({@code offerResponseCutoffMinutesBeforeStart})
+	 * @param quietHoursStart the local time from which no offer is announced, and its window waits
+	 * @param quietHoursEnd the local time at which the quiet hours end; equal to the start for none
+	 * @param payBookKey the pay book whose version prices the pay shown ({@code payBookKey})
+	 * @param maxTeamSize the most slots of an occurrence, the LEAD included (an API limit)
+	 */
+	record Offers(Duration candidateHold, Duration overrideApprovalHold, Duration responseWindow,
+			Duration responseCutoffBeforeStart, LocalTime quietHoursStart, LocalTime quietHoursEnd, String payBookKey,
+			int maxTeamSize) {
+
+		Offers {
+			positive(candidateHold, "candidate-hold");
+			positive(overrideApprovalHold, "override-approval-hold");
+			positive(responseWindow, "response-window");
+			Objects.requireNonNull(responseCutoffBeforeStart, "home-service.assignment.markets.*.offers.response-cutoff-before-start");
+			if (responseCutoffBeforeStart.isNegative()) {
+				throw new IllegalArgumentException(
+						"home-service.assignment.markets.*.offers.response-cutoff-before-start must not be negative");
+			}
+			Objects.requireNonNull(quietHoursStart, "home-service.assignment.markets.*.offers.quiet-hours-start");
+			Objects.requireNonNull(quietHoursEnd, "home-service.assignment.markets.*.offers.quiet-hours-end");
+			Objects.requireNonNull(payBookKey, "home-service.assignment.markets.*.offers.pay-book-key");
+			if (maxTeamSize < 1) {
+				throw new IllegalArgumentException("home-service.assignment.markets.*.offers.max-team-size is at least 1");
+			}
+		}
+
+		private static void positive(Duration value, String name) {
+			Objects.requireNonNull(value, "home-service.assignment.markets.*.offers." + name);
+			if (!value.isPositive()) {
+				throw new IllegalArgumentException("home-service.assignment.markets.*.offers." + name + " must be positive");
+			}
+		}
+
+		/** Whether a local time is inside the quiet hours, which may run over midnight. */
+		boolean quiet(LocalTime time) {
+			if (this.quietHoursStart.equals(this.quietHoursEnd)) {
+				return false;
+			}
+			if (this.quietHoursStart.isBefore(this.quietHoursEnd)) {
+				return !time.isBefore(this.quietHoursStart) && time.isBefore(this.quietHoursEnd);
+			}
+			return !time.isBefore(this.quietHoursStart) || time.isBefore(this.quietHoursEnd);
 		}
 
 	}
