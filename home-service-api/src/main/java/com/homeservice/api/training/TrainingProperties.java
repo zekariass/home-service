@@ -14,6 +14,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * ({@code TRAINING_FINGERPRINT_KEY}): the server secret of the HMAC fingerprints of quiz
  * submissions and Idempotency-Key requests (training.yaml "QUIZZES", "Retries"). Required in
  * staging and production; the local and test profiles generate a throwaway one when it is absent.
+ * @param previousFingerprintKeyId during a rotation, the ID of the previous key
+ * @param previousFingerprintKey during a rotation, the previous key
+ * ({@code TRAINING_PREVIOUS_FINGERPRINT_KEY}): fingerprints made with it still match, so retries
+ * and resends made before the rotation are still recognised
  * @param idempotencyKeyRetention how long a request's Idempotency-Key replays its first answer.
  * OPEN-QUESTION (P1.T0-C, Q13; https://github.com/zekariass/home-service/pull/94): no shared
  * Idempotency-Key convention is merged. ILLUSTRATIVE placeholder: 24 hours, fulfilment's
@@ -21,12 +25,13 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  */
 @ConfigurationProperties("home-service.training")
 public record TrainingProperties(@Nullable String fingerprintKeyId, @Nullable String fingerprintKey,
+		@Nullable String previousFingerprintKeyId, @Nullable String previousFingerprintKey,
 		@DefaultValue("24h") Duration idempotencyKeyRetention) {
 
 	@Override
 	public String toString() {
-		return "TrainingProperties[fingerprintKeyId=" + this.fingerprintKeyId + ", idempotencyKeyRetention="
-				+ this.idempotencyKeyRetention + "]";
+		return "TrainingProperties[fingerprintKeyId=" + this.fingerprintKeyId + ", previousFingerprintKeyId="
+				+ this.previousFingerprintKeyId + ", idempotencyKeyRetention=" + this.idempotencyKeyRetention + "]";
 	}
 
 }

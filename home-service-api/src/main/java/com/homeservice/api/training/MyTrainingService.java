@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.timers.Timers;
@@ -24,7 +25,6 @@ import com.homeservice.api.training.QuizAttemptLifecycle.Event;
 import com.homeservice.api.training.TrainingInvalidInputException.InputError;
 import com.homeservice.api.training.TrainingProviders.OpenRecord;
 import com.homeservice.api.training.TrainingSecrets.Purpose;
-import com.homeservice.api.training.persistence.IdempotencyKeys;
 import com.homeservice.api.training.persistence.LessonViewEntity;
 import com.homeservice.api.training.persistence.LessonViewRepository;
 import com.homeservice.api.training.persistence.ProviderTrainingLocks;
@@ -68,11 +68,9 @@ public class MyTrainingService {
 
 	private final ProviderTrainingLocks locks;
 
-	private final IdempotencyKeys idempotencyKeys;
+	private final TrainingIdempotency idempotency;
 
 	private final TrainingSecrets secrets;
-
-	private final TrainingProperties properties;
 
 	private final TrainingRecords records;
 
@@ -82,8 +80,8 @@ public class MyTrainingService {
 
 	MyTrainingService(TrainingModuleRepository modules, TrainingModuleVersionRepository versions,
 			LessonViewRepository views, QuizAttemptRepository attempts, TrainingCompletionRepository completions,
-			TrainingProviders providers, ProviderTrainingLocks locks, IdempotencyKeys idempotencyKeys,
-			TrainingSecrets secrets, TrainingProperties properties, TrainingRecords records,
+			TrainingProviders providers, ProviderTrainingLocks locks, TrainingIdempotency idempotency,
+			TrainingSecrets secrets, TrainingRecords records,
 			TrainingTransitions transitions, Timers timers) {
 		this.modules = modules;
 		this.versions = versions;
@@ -92,9 +90,8 @@ public class MyTrainingService {
 		this.completions = completions;
 		this.providers = providers;
 		this.locks = locks;
-		this.idempotencyKeys = idempotencyKeys;
+		this.idempotency = idempotency;
 		this.secrets = secrets;
-		this.properties = properties;
 		this.records = records;
 		this.transitions = transitions;
 		this.timers = timers;
@@ -246,30 +243,50 @@ public class MyTrainingService {
 	/**
 	 * Issues an attempt of the module's quiz, bound to its current version, open until the market's
 	 * {@code quizAttemptExpiryHours} have passed (Q4), with its expiry timer. A retry with the same
-	 * Idempotency-Key returns the attempt it issued, as it is now.
+	 * Idempotency-Key gets the first request's answer again ({@link TrainingIdempotency}): the
+	 * attempt it issued, as it is now, or the refusal it got.
 	 * @throws TrainingStateConflictException for a RETIRED module, one without a quiz, a version
 	 * that is not current, or a provider who already has a counted PASSED attempt
 	 * @throws QuizConflictException {@code quiz-attempt-open}, {@code quiz-retake-not-allowed}
+	 * @throws TrainingRefusalReplayException for a retry of a refused request
 	 * @throws TrainingIdempotencyKeyReusedException for the key of another request
 	 */
-	@Transactional
+	// A final refusal commits: its key keeps it, with what the request did before it (an attempt
+	// past its expiry, expired by the server's clock).
+	@Transactional(noRollbackFor = { TrainingModuleNotFoundException.class, TrainingStateConflictException.class,
+			QuizConflictException.class })
 	public MyQuizAttemptView issueAttempt(UUID accountId, UUID moduleId, int version, String idempotencyKey) {
 		OpenRecord provider = this.providers.openRecordOf(accountId);
 		this.locks.lock(provider.providerId());
 		Instant now = this.records.now();
-		String caller = "PROVIDER:" + accountId;
-		String request = ISSUE_OPERATION + "\n" + moduleId + "\n" + version;
-		Optional<IdempotencyKeys.StoredKey> stored = this.idempotencyKeys.find(ISSUE_OPERATION, caller,
-				idempotencyKey, now);
-		if (stored.isPresent()) {
-			if (!this.secrets.matches(Purpose.IDEMPOTENCY_REQUEST, request, stored.get().fingerprint(),
-					stored.get().fingerprintKeyId())) {
-				throw new TrainingIdempotencyKeyReusedException();
+		TrainingIdempotency.Request request = new TrainingIdempotency.Request(ISSUE_OPERATION, "PROVIDER:" + accountId,
+				idempotencyKey, ISSUE_OPERATION + "\n" + moduleId + "\n" + version);
+		Optional<TrainingIdempotency.Answer> first = this.idempotency.find(request, now);
+		if (first.isPresent()) {
+			TrainingRefusalReplayException refusal = first.get().refusal();
+			if (refusal != null) {
+				throw refusal;
 			}
-			QuizAttemptEntity attempt = this.attempts.findById(stored.get().resultId())
-				.orElseThrow(() -> new IllegalStateException("Stored idempotency result is missing"));
-			return view(attempt);
+			UUID issuedId = Objects.requireNonNull(first.get().resultId());
+			return view(this.attempts.findById(issuedId)
+				.orElseThrow(() -> new IllegalStateException("Stored idempotency result is missing")));
 		}
+		QuizAttemptEntity attempt;
+		try {
+			attempt = issue(provider.providerId(), accountId, moduleId, version, now);
+		}
+		catch (TrainingModuleNotFoundException | TrainingStateConflictException | QuizConflictException refusal) {
+			if (TransactionAspectSupport.currentTransactionStatus().isRollbackOnly()
+					|| !this.idempotency.refused(request, refusal, now)) {
+				TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+			}
+			throw refusal;
+		}
+		this.idempotency.succeeded(request, attempt.id(), now);
+		return view(attempt);
+	}
+
+	private QuizAttemptEntity issue(UUID providerId, UUID accountId, UUID moduleId, int version, Instant now) {
 		TrainingModuleEntity module = findNeverPublishedAsMissing(moduleId);
 		if (module.getStatus() == TrainingModuleStatus.RETIRED) {
 			throw new TrainingStateConflictException("The module is retired.");
@@ -283,7 +300,7 @@ public class MyTrainingService {
 		if (current.getVersionNumber() != version) {
 			throw new TrainingStateConflictException("The version is not the module's current one.");
 		}
-		Optional<QuizAttemptEntity> issued = this.attempts.findByProviderIdAndModuleIdAndStatus(provider.providerId(),
+		Optional<QuizAttemptEntity> issued = this.attempts.findByProviderIdAndModuleIdAndStatus(providerId,
 				moduleId, QuizAttemptStatus.ISSUED);
 		if (issued.isPresent()) {
 			if (now.isBefore(issued.get().getExpiresAt())) {
@@ -295,7 +312,7 @@ public class MyTrainingService {
 			QuizAttemptExpiry.cancel(this.timers, issued.get().id());
 		}
 		TrainingSettingsEntity settings = this.records.settings();
-		ProviderTrainingState state = state(provider.providerId(), settings, now);
+		ProviderTrainingState state = state(providerId, settings, now);
 		if (state.passed(moduleId)) {
 			throw new TrainingStateConflictException("The quiz is passed already.");
 		}
@@ -308,16 +325,13 @@ public class MyTrainingService {
 			throw QuizConflictException.retakeNotAllowed(waitUntil);
 		}
 		int passMark = Objects.requireNonNull(current.getPassMarkPercent(), "A version with a quiz has a pass mark");
-		QuizAttemptEntity attempt = this.attempts.saveAndFlush(new QuizAttemptEntity(provider.providerId(), moduleId,
+		QuizAttemptEntity attempt = this.attempts.saveAndFlush(new QuizAttemptEntity(providerId, moduleId,
 				version, now, now.plus(Duration.ofHours(settings.getQuizAttemptExpiryHours())), quiz.questions().size(),
 				passMark));
 		this.records.recordCreated(QuizAttemptLifecycle.RECORD_TYPE, attempt.id(), QuizAttemptStatus.ISSUED,
 				QuizAttemptLifecycle.ISSUED_EVENT, Actor.provider(accountId.toString()));
 		this.timers.schedule(QuizAttemptExpiry.timer(attempt));
-		this.idempotencyKeys.store(ISSUE_OPERATION, caller, idempotencyKey,
-				this.secrets.fingerprint(Purpose.IDEMPOTENCY_REQUEST, request), this.secrets.keyId(), attempt.id(), now,
-				now.plus(this.properties.idempotencyKeyRetention()));
-		return view(attempt);
+		return attempt;
 	}
 
 	/**

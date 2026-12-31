@@ -28,7 +28,12 @@ import com.homeservice.api.training.TrainingInvalidInputException.InputError;
 final class DraftChecks {
 
 	/** Option ID words that would tell the provider app which option is correct (training.yaml TrainingItemId). */
-	private static final Set<String> REVEALING_WORDS = Set.of("correct", "incorrect", "right", "wrong");
+	/** Words of an option ID that would say whether it is correct. */
+	private static final Set<String> REVEALING_WORDS = Set.of("correct", "incorrect", "right", "wrong", "true", "false",
+			"yes", "no", "ok");
+
+	/** Beginnings of a word that would say so too ({@code correcta}, {@code correctly}). */
+	private static final List<String> REVEALING_STEMS = List.of("correct", "incorrect");
 
 	private DraftChecks() {
 	}
@@ -234,8 +239,8 @@ final class DraftChecks {
 
 	/** Option IDs reach the provider app, so they must never say which option is correct. */
 	private static void requireNeutral(String optionId) {
-		for (String word : optionId.toLowerCase(Locale.ROOT).split("-")) {
-			if (REVEALING_WORDS.contains(word)) {
+		for (String word : optionId.toLowerCase(Locale.ROOT).split("[^a-z]+")) {
+			if (REVEALING_WORDS.contains(word) || REVEALING_STEMS.stream().anyMatch(word::startsWith)) {
 				throw new InvalidTrainingRequestException("an option ID must not reveal whether it is correct");
 			}
 		}

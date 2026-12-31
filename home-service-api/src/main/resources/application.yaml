@@ -487,10 +487,15 @@ home-service:
   # Training (P1.T1): the server key of the HMAC fingerprints of quiz submissions and Idempotency-Key
   # requests (training.yaml "QUIZZES", "Retries"), at least 32 random bytes, Base64, with its ID. From
   # the secrets manager in staging and prod, where the API refuses to start without it; the local and
-  # test profiles generate a throwaway one when it is absent.
+  # test profiles generate a throwaway one when it is absent. To rotate it, set the new key and ID and
+  # move the old ones to TRAINING_PREVIOUS_FINGERPRINT_KEY(_ID): fingerprints made with the previous
+  # key still match while it is configured. Keep it for at least idempotency-key-retention and the
+  # longest quiz attempt expiry, after which no retry can still need it.
   training:
     fingerprint-key-id: ${TRAINING_FINGERPRINT_KEY_ID:}
     fingerprint-key: ${TRAINING_FINGERPRINT_KEY:}
+    previous-fingerprint-key-id: ${TRAINING_PREVIOUS_FINGERPRINT_KEY_ID:}
+    previous-fingerprint-key: ${TRAINING_PREVIOUS_FINGERPRINT_KEY:}
 
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by

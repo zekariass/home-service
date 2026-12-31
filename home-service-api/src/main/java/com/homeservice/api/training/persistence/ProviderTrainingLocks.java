@@ -37,4 +37,20 @@ public class ProviderTrainingLocks {
 			.list();
 	}
 
+	/**
+	 * Takes the provider's lock for the current transaction if no other transaction holds it,
+	 * without waiting ({@code pg_try_advisory_xact_lock}). For the quiz attempt expiry timer, whose
+	 * transaction holds the timer's row while a request of the provider, holding this lock, waits to
+	 * cancel that timer: waiting here would deadlock, so the timer gives way and retries.
+	 * @return whether the lock is now held
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public boolean tryLock(UUID providerId) {
+		return this.jdbc.sql("select pg_try_advisory_xact_lock(:lockClass, hashtext(:providerId))")
+			.param("lockClass", LOCK_CLASS)
+			.param("providerId", providerId.toString())
+			.query(Boolean.class)
+			.single();
+	}
+
 }

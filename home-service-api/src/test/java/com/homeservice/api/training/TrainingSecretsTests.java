@@ -17,6 +17,9 @@ class TrainingSecretsTests {
 	/** A fake key for tests only: 32 bytes of a repeated letter, never a real secret. */
 	static final String FAKE_KEY = Base64.getEncoder().encodeToString("k".repeat(32).getBytes());
 
+	/** Another fake key for tests only. */
+	static final String OTHER_FAKE_KEY = Base64.getEncoder().encodeToString("j".repeat(32).getBytes());
+
 	@Test
 	void outsideDevelopmentAMissingKeyStopsTheStart() {
 		assertThatThrownBy(() -> TrainingSecrets.load(properties(null, null), false))
@@ -60,8 +63,36 @@ class TrainingSecretsTests {
 		assertThat(secrets.toString()).doesNotContain(FAKE_KEY);
 	}
 
+	@Test
+	void afterARotationFingerprintsOfThePreviousKeyStillMatchWhileItIsConfigured() {
+		TrainingSecrets before = TrainingSecrets.load(properties("test-key-1", FAKE_KEY), false);
+		byte[] made = before.fingerprint(Purpose.IDEMPOTENCY_REQUEST, "issueMyQuizAttempt\nm\n1");
+		TrainingSecrets rotated = TrainingSecrets.load(
+				new TrainingProperties("test-key-2", OTHER_FAKE_KEY, "test-key-1", FAKE_KEY, Duration.ofHours(24)), false);
+		TrainingSecrets withoutPrevious = TrainingSecrets.load(properties("test-key-2", OTHER_FAKE_KEY), false);
+
+		assertThat(rotated.keyId()).isEqualTo("test-key-2");
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, "issueMyQuizAttempt\nm\n1", made, "test-key-1"))
+			.isTrue();
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, "issueMyQuizAttempt\nm\n2", made, "test-key-1"))
+			.isFalse();
+		// The previous key's fingerprint never passes as the current key's.
+		assertThat(rotated.matches(Purpose.IDEMPOTENCY_REQUEST, "issueMyQuizAttempt\nm\n1", made, "test-key-2"))
+			.isFalse();
+		assertThat(withoutPrevious.matches(Purpose.IDEMPOTENCY_REQUEST, "issueMyQuizAttempt\nm\n1", made,
+				"test-key-1")).isFalse();
+		assertThat(rotated.toString()).doesNotContain(FAKE_KEY, OTHER_FAKE_KEY);
+	}
+
+	@Test
+	void thePreviousKeyNeedsItsOwnId() {
+		assertThatThrownBy(() -> TrainingSecrets.load(
+				new TrainingProperties("test-key-1", OTHER_FAKE_KEY, "test-key-1", FAKE_KEY, Duration.ofHours(24)), false))
+			.isInstanceOf(IllegalStateException.class);
+	}
+
 	private static TrainingProperties properties(@Nullable String keyId, @Nullable String key) {
-		return new TrainingProperties(keyId, key, Duration.ofHours(24));
+		return new TrainingProperties(keyId, key, null, null, Duration.ofHours(24));
 	}
 
 }

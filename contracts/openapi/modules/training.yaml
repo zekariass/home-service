@@ -374,9 +374,13 @@
 #
 # Retries. Operations that create something without a natural key carry fulfilment's
 # `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules: an HMAC fingerprint, the
-# first final answer replayed for `idempotencyKeyRetentionHours`, 409
-# `idempotency-request-in-progress`, 422 `idempotency-key-reused`): `issueMyQuizAttempt` and
-# `recordAdminPracticalSignOff`. `submitMyQuizAttempt` uses the attempt ID instead, as above.
+# first final answer replayed for `idempotencyKeyRetentionHours`, a success or a 4xx refusal other
+# than 429 and 409 `concurrent-change`, 409 `idempotency-request-in-progress`, 422
+# `idempotency-key-reused`): `issueMyQuizAttempt` and `recordAdminPracticalSignOff`.
+# `submitMyQuizAttempt` uses the attempt ID instead, as above. `issueMyQuizAttempt` handles a
+# provider's requests one after the other, so a retry that arrives while the first request with
+# its key runs waits for it and gets its answer: it never answers 409
+# `idempotency-request-in-progress`.
 # `recordMyLessonViews` is idempotent by itself (it adds to a set). `createAdminTrainingModule` is
 # idempotent by its `code` (409 `training-module-code-taken` with the existing ID).
 #   OPEN-QUESTION (P1.T0-C, Q13): fulfilment's Q16, no shared Idempotency-Key convention is merged.
@@ -3545,7 +3549,8 @@ components:
         the version is not current, or the provider already has a counted, not VOIDED, PASSED
         attempt of the module.
         `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is
-        still being handled; retry shortly.
+        still being handled; retry shortly. Not answered by `issueMyQuizAttempt`, whose retries
+        wait for the first request (file header, "Retries").
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'

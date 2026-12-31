@@ -27,8 +27,10 @@ import org.springframework.test.context.event.RecordApplicationEvents;
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.market.MarketScopeRequiredException;
 import com.homeservice.api.shared.time.TestClock;
 import com.homeservice.api.shared.timers.Timer;
+import com.homeservice.api.shared.timers.TimerTarget;
 import com.homeservice.api.shared.timers.TimerStatus;
 import com.homeservice.api.training.TrainingFixtures.Provider;
 import com.homeservice.api.training.TrainingInvalidInputException.InputError;
@@ -160,6 +162,85 @@ class MyTrainingIntegrationTest {
 		assertThat(inEthiopia(() -> this.fixtures.my.issueAttempt(second.account(), module.id(), 1, key)).attemptId())
 			.isNotEqualTo(first.attemptId());
 	}
+
+	@Test
+	void aRefusedRequestsKeyGetsTheRefusalAgainAndCannotBeUsedForAnotherRequest() {
+		TrainingModuleView module = this.fixtures.published(true, false);
+		TrainingModuleView other = this.fixtures.published(true, false);
+		MyQuizAttemptView open = this.fixtures.issue(this.provider, module.id(), 1);
+		String key = TrainingFixtures.idempotencyKey();
+		QuizConflictException refused = catchThrowableOfType(QuizConflictException.class,
+				() -> my(() -> this.fixtures.my.issueAttempt(account(), module.id(), 1, key)));
+		assertThat(refused.kind()).isEqualTo(QuizConflictException.Kind.ATTEMPT_OPEN);
+
+		// The key keeps the refusal: another request with it is refused, and issues nothing.
+		assertThatThrownBy(() -> my(() -> this.fixtures.my.issueAttempt(account(), other.id(), 1, key)))
+			.isInstanceOf(TrainingIdempotencyKeyReusedException.class);
+		// Once the open attempt is submitted a new one could be issued, but the retry gets the first answer.
+		this.fixtures.submit(this.provider, open.attemptId(), FAILING);
+		TrainingRefusalReplayException replayed = catchThrowableOfType(TrainingRefusalReplayException.class,
+				() -> my(() -> this.fixtures.my.issueAttempt(account(), module.id(), 1, key)));
+
+		assertThat(replayed.getStatusCode().value()).isEqualTo(409);
+		assertThat(replayed.getBody().getType()).isEqualTo(refused.getBody().getType());
+		assertThat(replayed.getBody().getTitle()).isEqualTo(refused.getBody().getTitle());
+		assertThat(replayed.getBody().getDetail()).isEqualTo(refused.getBody().getDetail());
+		assertThat(replayed.getBody().getProperties()).containsEntry("openAttemptId", open.attemptId().toString());
+		assertThat(this.fixtures.count("training_quiz_attempts", Map.of("provider_id", this.provider.id())))
+			.isEqualTo(1);
+		// A new key is decided afresh.
+		assertThat(this.fixtures.issue(this.provider, module.id(), 1).status()).isEqualTo(QuizAttemptStatus.ISSUED);
+	}
+
+	@Test
+	void expiredKeysAreDeletedByTheMarketsHourlyPurge() {
+		TrainingModuleView module = this.fixtures.published(true, false);
+		TrainingModuleView other = this.fixtures.published(true, false);
+		this.fixtures.issue(this.provider, module.id(), 1);
+		this.clock.fixAt(NOW.plus(Duration.ofHours(2)));
+		this.fixtures.issue(this.provider, other.id(), 1);
+		// NOW is on the hour: the first key expires at NOW + 24 h, so its hour's purge is due an hour later.
+		Instant due = NOW.plus(Duration.ofHours(25));
+		Timer purge = inEthiopia(() -> this.fixtures.timers
+			.findByTarget(TimerTarget.of(TrainingIdempotency.PURGE_TARGET_TYPE, TrainingFixtures.ETHIOPIA)))
+			.stream()
+			.filter(timer -> timer.dueAt().equals(due))
+			.findFirst()
+			.orElseThrow();
+		assertThat(purge.action()).isEqualTo(TrainingIdempotency.PURGE_ACTION);
+
+		this.clock.fixAt(due);
+		this.fixtures.fire(purge);
+
+		// The first key expired and is gone; the second expires at NOW + 26 h and stays.
+		assertThat(this.fixtures.count("training_idempotency_keys", Map.of())).isEqualTo(1);
+	}
+
+	@Test
+	void anAttemptIsGradedWithThePassMarkItWasIssuedWith() {
+		this.fixtures.passMark(50);
+		TrainingModuleView module = this.fixtures.published(true, false);
+		MyQuizAttemptView attempt = this.fixtures.issue(this.provider, module.id(), 1);
+		// The market's pass mark changes, and a new version is published with it.
+		this.fixtures.passMark(80);
+		this.fixtures.republish(module.id());
+
+		// One of two (50%) meets the attempt's pass mark of 50.
+		MyQuizAttemptView graded = this.fixtures.submit(this.provider, attempt.attemptId(),
+				submission("en", answer("q-1", "a"), answer("q-2", "a")));
+
+		assertThat(graded.result().passMarkPercent()).isEqualTo(50);
+		assertThat(graded.result().outcome()).isEqualTo(QuizOutcome.PASSED);
+	}
+
+	@Test
+	void completionsAreReadOnlyInAMarket() {
+		assertThatThrownBy(() -> this.completions.findCompleted(this.provider.id(), "test-module"))
+			.isInstanceOf(MarketScopeRequiredException.class);
+		assertThatThrownBy(() -> this.completions.moduleCode(UuidV7.next()))
+			.isInstanceOf(MarketScopeRequiredException.class);
+	}
+
 
 	@Test
 	void anIdempotencyKeyIsForgottenAfterItsRetention() {

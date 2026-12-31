@@ -186,6 +186,14 @@ final class TrainingFixtures {
 		return UuidV7.next().toString();
 	}
 
+	/** Changes the market's pass mark; {@link #deleteCreated()} restores the seeded one. */
+	void passMark(int percent) {
+		this.jdbc.sql("update training_settings set quiz_pass_mark_percent = :percent where market_id = :market")
+			.param("percent", percent)
+			.param("market", ETHIOPIA)
+			.update();
+	}
+
 	/** Changes the market's quiz settings; {@link #deleteCreated()} restores the seeded ones. */
 	void settings(@Nullable Integer retakeLimit, int retakeWaitHours, boolean offlineAttemptsCount) {
 		this.jdbc.sql("""
@@ -247,8 +255,8 @@ final class TrainingFixtures {
 	}
 
 	void deleteCreated() {
-		this.jdbc.sql("delete from shared_timer where target_type = :type")
-			.param("type", QuizAttemptExpiry.TARGET_TYPE)
+		this.jdbc.sql("delete from shared_timer where target_type in (:types)")
+			.param("types", List.of(QuizAttemptExpiry.TARGET_TYPE, TrainingIdempotency.PURGE_TARGET_TYPE))
 			.update();
 		for (String table : List.of("training_completions", "training_quiz_attempts", "training_lesson_views",
 				"training_idempotency_keys", "training_module_versions", "training_modules")) {
@@ -256,7 +264,7 @@ final class TrainingFixtures {
 		}
 		this.jdbc.sql("""
 				update training_settings set quiz_retake_limit = null, quiz_retake_wait_hours = 0,
-				    offline_attempts_count = true
+				    offline_attempts_count = true, quiz_pass_mark_percent = 80
 				""").update();
 		for (String table : List.of("provider_exception_slots", "provider_availability_exceptions",
 				"provider_weekly_slots", "provider_availabilities", "provider_leave_requests", "provider_document_files",

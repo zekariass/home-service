@@ -202,8 +202,10 @@ CREATE UNIQUE INDEX training_completions_one_completed
 
 -- Idempotency-Key records (fulfilment.yaml IdempotencyKey, training.yaml "Retries"): per caller,
 -- operation and key, an HMAC fingerprint of the request (method, path and canonical body, never
--- the body itself) with the ID of the server key it was computed with, and the record the first
--- request created, which a retry with the same key and fingerprint gets again until expires_at.
+-- the body itself) with the ID of the server key it was computed with, and the first request's
+-- final answer, which a retry with the same key and fingerprint gets again until expires_at: the
+-- record it created, or the refusal it got (its status, problem type, title, detail and
+-- properties, which hold IDs and times only). Expired keys are deleted by an hourly timer per market.
 CREATE TABLE training_idempotency_keys (
     id                 uuid        PRIMARY KEY,
     market_id          uuid        NOT NULL REFERENCES markets (id),
@@ -213,8 +215,12 @@ CREATE TABLE training_idempotency_keys (
     idempotency_key    varchar(64) NOT NULL CHECK (idempotency_key ~ '^[A-Za-z0-9-]{16,64}$'),
     fingerprint        bytea       NOT NULL,
     fingerprint_key_id varchar(40) NOT NULL,
-    result_id          uuid        NOT NULL,
+    result_id          uuid,
+    refusal            jsonb,
     created_at         timestamptz NOT NULL,
     expires_at         timestamptz NOT NULL,
-    CONSTRAINT training_idempotency_keys_key UNIQUE (market_id, operation, caller, idempotency_key)
+    CONSTRAINT training_idempotency_keys_key UNIQUE (market_id, operation, caller, idempotency_key),
+    CONSTRAINT training_idempotency_keys_one_answer CHECK ((result_id IS NULL) <> (refusal IS NULL))
 );
+
+CREATE INDEX training_idempotency_keys_expiry ON training_idempotency_keys (market_id, expires_at);

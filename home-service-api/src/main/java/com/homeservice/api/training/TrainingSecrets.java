@@ -21,7 +21,8 @@ import org.slf4j.LoggerFactory;
  * not do: the answers to a short quiz are few enough to try them all.
  * <p>
  * Each purpose has its own key, derived from the configured one, so a fingerprint made for one
- * purpose never matches another. Every fingerprint is stored with the key's ID. <b>Fail
+ * purpose never matches another. Every fingerprint is stored with the key's ID, so the key can be
+ * rotated: fingerprints made with the previous key still match while it is configured. <b>Fail
  * closed:</b> outside the local and test profiles the API refuses to start without a key. Nothing
  * here is ever logged.
  */
@@ -53,9 +54,15 @@ final class TrainingSecrets {
 
 	private final byte[] key;
 
-	private TrainingSecrets(String keyId, byte[] key) {
+	private final @Nullable String previousKeyId;
+
+	private final byte @Nullable [] previousKey;
+
+	private TrainingSecrets(String keyId, byte[] key, @Nullable String previousKeyId, byte @Nullable [] previousKey) {
 		this.keyId = keyId;
 		this.key = key.clone();
+		this.previousKeyId = previousKeyId;
+		this.previousKey = (previousKey != null) ? previousKey.clone() : null;
 	}
 
 	/**
@@ -75,12 +82,30 @@ final class TrainingSecrets {
 			new SecureRandom().nextBytes(generated);
 			log.warn("No training fingerprint key configured: generated a throwaway one. Quiz resends and "
 					+ "Idempotency-Key retries will not be recognised after a restart.");
-			return new TrainingSecrets("generated-" + UUID.randomUUID().toString().substring(0, 8), generated);
+			return new TrainingSecrets("generated-" + UUID.randomUUID().toString().substring(0, 8), generated, null,
+					null);
 		}
-		String id = properties.fingerprintKeyId();
+		String id = keyId(properties.fingerprintKeyId());
+		byte[] secret = secret(id, configured);
+		String previous = properties.previousFingerprintKey();
+		if (previous == null || previous.isBlank()) {
+			return new TrainingSecrets(id, secret, null, null);
+		}
+		String previousId = keyId(properties.previousFingerprintKeyId());
+		if (previousId.equals(id)) {
+			throw new IllegalStateException("The previous training fingerprint key needs its own key ID");
+		}
+		return new TrainingSecrets(id, secret, previousId, secret(previousId, previous));
+	}
+
+	private static String keyId(@Nullable String id) {
 		if (id == null || !KEY_ID.matcher(id).matches()) {
 			throw new IllegalStateException("The training fingerprint key ID is 1 to 40 letters, digits and hyphens");
 		}
+		return id;
+	}
+
+	private static byte[] secret(String id, String configured) {
 		byte[] secret;
 		try {
 			secret = Base64.getDecoder().decode(configured.strip());
@@ -93,7 +118,7 @@ final class TrainingSecrets {
 			throw new IllegalStateException(
 					"Training fingerprint key " + id + " must be at least " + MIN_KEY_BYTES + " bytes");
 		}
-		return new TrainingSecrets(id, secret);
+		return secret;
 	}
 
 	/** The ID of the key fingerprints are computed with. */
@@ -103,21 +128,30 @@ final class TrainingSecrets {
 
 	/** HMAC-SHA256 of {@code value} under this purpose's key. */
 	byte[] fingerprint(Purpose purpose, String value) {
-		return hmac(hmac(this.key, "home-service/training/" + purpose.label), value);
+		return fingerprint(this.key, purpose, value);
+	}
+
+	private static byte[] fingerprint(byte[] key, Purpose purpose, String value) {
+		return hmac(hmac(key, "home-service/training/" + purpose.label), value);
 	}
 
 	/**
 	 * Whether {@code stored} is the fingerprint of {@code value}, computed with the key
-	 * {@code storedKeyId}; in constant time. A fingerprint made with another key never matches.
+	 * {@code storedKeyId}, the current key or the previous one; in constant time. A fingerprint made
+	 * with any other key never matches.
 	 */
 	boolean matches(Purpose purpose, String value, byte @Nullable [] stored, @Nullable String storedKeyId) {
-		return stored != null && this.keyId.equals(storedKeyId)
-				&& MessageDigest.isEqual(stored, fingerprint(purpose, value));
+		if (stored == null || storedKeyId == null) {
+			return false;
+		}
+		byte[] key = this.keyId.equals(storedKeyId) ? this.key
+				: storedKeyId.equals(this.previousKeyId) ? this.previousKey : null;
+		return key != null && MessageDigest.isEqual(stored, fingerprint(key, purpose, value));
 	}
 
 	@Override
 	public String toString() {
-		return "TrainingSecrets[keyId=" + this.keyId + "]";
+		return "TrainingSecrets[keyId=" + this.keyId + ", previousKeyId=" + this.previousKeyId + "]";
 	}
 
 	private static byte[] hmac(byte[] key, String value) {

@@ -30,7 +30,8 @@ class DraftChecksTests {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "correct", "correct-a", "a-wrong", "right", "incorrect-2", "Wrong" })
+	@ValueSource(strings = { "correct", "correct-a", "a-wrong", "right", "incorrect-2", "Wrong", "correcta", "a-true",
+			"yes", "ok", "b-false", "no", "Correct2", "a_right" })
 	void anOptionIdMustNotRevealWhetherItIsCorrect(String id) {
 		TrainingModuleContent revealing = withQuestion(new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE,
 				texts("Test question"), null, List.of(option(id, true), option("b", false))));
@@ -41,7 +42,8 @@ class DraftChecksTests {
 	@Test
 	void neutralOptionIdsAreAccepted() {
 		TrainingModuleContent neutral = withQuestion(new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE,
-				texts("Test question"), null, List.of(option("a", true), option("bright", false))));
+				texts("Test question"), null, List.of(option("a", true), option("bright", false), option("okra", false),
+						option("note-2", false))));
 
 		assertThat(draft(neutral)).isEmpty();
 	}
