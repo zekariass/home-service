@@ -218,6 +218,7 @@ class AssignmentReactionsIntegrationTest {
 		assertThat(get(offered.id()).status()).isEqualTo(AssignmentStatus.AWAITING_RESPONSE);
 
 		MarketScope.run(ETHIOPIA, () -> this.reactions.occurrencesChanged(List.of(offeredOn), List.of()));
+		assertThat(get(offered.id()).status()).isEqualTo(AssignmentStatus.CANCELLED);
 		assertThat(get(offered.id()).ended().reason()).isEqualTo(AssignmentEndReason.OCCURRENCE_ENDED);
 	}
 
@@ -402,6 +403,7 @@ class AssignmentReactionsIntegrationTest {
 		publish(generated(occurrence, List.of(occurrence), List.of(occurrence)));
 		awaitListeners();
 
+		assertThat(get(offered.id()).status()).isEqualTo(AssignmentStatus.CANCELLED);
 		assertThat(get(offered.id()).ended().reason()).isEqualTo(AssignmentEndReason.OCCURRENCE_RETIMED);
 	}
 
