@@ -22,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.AuditRecord;
+import com.homeservice.api.assignment.ProviderStandings.Standing;
 import com.homeservice.api.assignment.persistence.AssignmentQueries;
 import com.homeservice.api.assignment.persistence.AssignmentQueries.AssignmentRow;
 import com.homeservice.api.assignment.persistence.StaffingQueries;
@@ -47,10 +48,13 @@ import com.homeservice.api.shared.statemachine.Actor;
  * <p>
  * A slot's status is derived and never stored: ENDED when the occurrence was skipped, rescheduled
  * or cancelled, FILLED with an ACCEPTED assignment, PENDING with a pending one, otherwise OPEN.
- * This part (P1.C1b-1) derives the attention codes of the slot's own assignments and of the
- * agreement (LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, AGREEMENT_NOT_ACTIVE,
- * AGREEMENT_ENDED); the codes that follow provider and scheduling events, booking holds, overrides
- * awaiting approval and automatic runs come with those parts (P1.C1b-2, P1.C3).
+ * The attention codes are derived from the current records, never stored: the slot's last
+ * assignment (LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED, PROVIDER_WITHDREW, and the cancellations
+ * that follow provider and scheduling events: PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED,
+ * OCCURRENCE_RETIMED), the ACCEPTED provider's standing for the service now, for an occurrence that
+ * has not begun (PROVIDER_SUSPENDED, PROVIDER_NOT_ELIGIBLE), and the agreement (AGREEMENT_NOT_ACTIVE,
+ * AGREEMENT_ENDED). The codes of booking holds, overrides awaiting approval, leave and availability,
+ * extensions and automatic runs come with those parts (P1.C1b-2c, P1.C3).
  */
 @Service
 public class StaffingService {
@@ -63,6 +67,10 @@ public class StaffingService {
 
 	private static final Set<OccurrenceStatus> HELPER_CHANGES = Set.of(OccurrenceStatus.ARRIVED,
 			OccurrenceStatus.IN_PROGRESS);
+
+	/** The statuses of an occurrence that has not begun, whose ACCEPTED provider's standing is shown. */
+	private static final Set<OccurrenceStatus> NOT_BEGUN = Set.of(OccurrenceStatus.SCHEDULED,
+			OccurrenceStatus.PROVIDER_CONFIRMED);
 
 	private static final Set<AgreementStatus> ASSIGNABLE = Set.of(AgreementStatus.ACTIVE, AgreementStatus.TRIAL,
 			AgreementStatus.NOTICE_PERIOD);
@@ -87,6 +95,8 @@ public class StaffingService {
 
 	private final ProviderTime time;
 
+	private final ProviderStandings standings;
+
 	private final TransactionTemplate transaction;
 
 	private final TransactionTemplate readOnly;
@@ -94,7 +104,8 @@ public class StaffingService {
 	StaffingService(StaffingQueries staffing, AssignmentQueries assignments, AgreementService agreements,
 			ProviderDirectory providers, CandidateSearch search, MarketSettings markets,
 			AutomaticRunCoverage automaticRuns, AuditLog audit, ApplicationEventPublisher events, ProviderTime time,
-			PlatformTransactionManager transactionManager) {
+			ProviderStandings standings, PlatformTransactionManager transactionManager) {
+		this.standings = standings;
 		this.staffing = staffing;
 		this.assignments = assignments;
 		this.agreements = agreements;
@@ -267,9 +278,15 @@ public class StaffingService {
 		AgreedServiceView agreed = this.agreements.agreedService(occurrence.agreementId()).orElseThrow();
 		Optional<ServiceLocationView> location = this.agreements.serviceLocation(occurrence.agreementId());
 		List<StaffingView.Slot> slotViews = new ArrayList<>();
+		Map<UUID, Standing> standings = new HashMap<>();
+		if (NOT_BEGUN.contains(occurrence.status())) {
+			rows.stream()
+				.filter(row -> row.status().equals(AssignmentStatus.ACCEPTED.name()))
+				.forEach(row -> standings.put(row.providerId(), standing(named.get(row.providerId()), agreed)));
+		}
 		for (SlotRow slot : slots) {
 			List<AssignmentRow> theirs = rows.stream().filter(row -> row.slotId().equals(slot.id())).toList();
-			slotViews.add(slot(slot, theirs, named, occurrence, agreement));
+			slotViews.add(slot(slot, theirs, named, occurrence, agreement, standings));
 		}
 		return new StaffingView(occurrenceId, occurrence.agreementId(), agreement.reference(), agreement.kind(),
 				agreement.status(), agreed.serviceCode(), agreed.variantCode(), agreed.riskTierCode(),
@@ -278,8 +295,14 @@ public class StaffingService {
 				location.map(ServiceLocationView::pin).orElse(null), slotViews, record.map(RecordRow::version).orElse(0L));
 	}
 
+	/** The ACCEPTED provider's standing for the service now, fail-closed. */
+	private Standing standing(@Nullable ProviderCandidateView provider, AgreedServiceView agreed) {
+		return (provider == null) ? Standing.NOT_ELIGIBLE : this.standings.forDisplay(provider, agreed.serviceCode());
+	}
+
 	private static StaffingView.Slot slot(SlotRow slot, List<AssignmentRow> theirs,
-			Map<UUID, ProviderCandidateView> named, OccurrenceView occurrence, AgreementView agreement) {
+			Map<UUID, ProviderCandidateView> named, OccurrenceView occurrence, AgreementView agreement,
+			Map<UUID, Standing> standings) {
 		StaffingView.Summary current = null;
 		StaffingView.Summary pending = null;
 		List<StaffingView.Summary> past = new ArrayList<>();
@@ -315,14 +338,29 @@ public class StaffingService {
 				switch (AssignmentStatus.valueOf(past.get(0).status().name())) {
 					case DECLINED -> attention.add(StaffingAttention.LAST_OFFER_DECLINED);
 					case EXPIRED -> attention.add(StaffingAttention.LAST_OFFER_EXPIRED);
-					case RELEASED -> {
+					case RELEASED, CANCELLED -> {
 						AssignmentEndReason reason = past.get(0).endReason();
-						if (reason == AssignmentEndReason.PROVIDER_WITHDREW
-								|| reason == AssignmentEndReason.PROVIDER_OFFBOARDED) {
-							attention.add(StaffingAttention.PROVIDER_WITHDREW);
+						if (reason != null) {
+							switch (reason) {
+								case PROVIDER_WITHDREW, PROVIDER_OFFBOARDED ->
+									attention.add(StaffingAttention.PROVIDER_WITHDREW);
+								case PROVIDER_NOT_ELIGIBLE -> attention.add(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
+								case PROVIDER_SUSPENDED -> attention.add(StaffingAttention.PROVIDER_SUSPENDED);
+								case OCCURRENCE_RETIMED -> attention.add(StaffingAttention.OCCURRENCE_RETIMED);
+								default -> {
+								}
+							}
 						}
 					}
 					default -> {
+					}
+				}
+			}
+			if (status == StaffingSlotStatus.FILLED && current != null) {
+				switch (standings.getOrDefault(current.providerId(), Standing.ASSIGNABLE)) {
+					case SUSPENDED -> attention.add(StaffingAttention.PROVIDER_SUSPENDED);
+					case NOT_ELIGIBLE, OFFBOARDED -> attention.add(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
+					case ASSIGNABLE -> {
 					}
 				}
 			}
