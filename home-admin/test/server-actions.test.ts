@@ -27,6 +27,7 @@ describe("server actions", () => {
   it("are found", () => {
     expect(actionFiles.map((path) => relative(ROOT, path).replace(/\\/g, "/")).sort()).toEqual([
       "app/(console)/catalogue/actions.ts",
+      "app/(console)/market-setup/actions.ts",
       "app/(console)/requests/actions.ts",
       "app/actions.ts",
     ]);

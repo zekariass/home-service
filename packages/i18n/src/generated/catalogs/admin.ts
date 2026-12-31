@@ -4,13 +4,14 @@
 // The admin app's namespaces and the shared ones. Only these are bundled.
 import { translatorFor, type Translator as TranslatorOf } from '../../translator';
 import adminCatalogue from '../messages/adminCatalogue';
+import adminMarketSetup from '../messages/adminMarketSetup';
 import adminMarkets from '../messages/adminMarkets';
 import adminRequests from '../messages/adminRequests';
 import adminShell from '../messages/adminShell';
 import calendar from '../messages/calendar';
 import common from '../messages/common';
 
-const namespaces = { adminCatalogue, adminMarkets, adminRequests, adminShell, calendar, common };
+const namespaces = { adminCatalogue, adminMarketSetup, adminMarkets, adminRequests, adminShell, calendar, common };
 
 /** A feature namespace: one message file per language, for example `en/common.json`. */
 export type Namespace = keyof typeof namespaces;
