@@ -271,6 +271,57 @@ class OtpSignInIntegrationTest {
 	}
 
 	@Test
+	void twoVisitorsBehindTheWebsiteServerHaveTheirOwnCodeBudgets() {
+		for (int i = 0; i < otp.maxSendsPerClient(); i++) {
+			assertThat(requestCode(String.format("+2519%08d", 3000 + i),
+					IdentityApi.website(IdentityApi.WEBSITE_KEY, "192.0.2.10")).status()).isEqualTo(202);
+		}
+
+		Answer refused = requestCode("+251900009998", IdentityApi.website(IdentityApi.WEBSITE_KEY, "192.0.2.10"));
+		assertThat(refused.status()).isEqualTo(429);
+		assertThat(refused.headers().getFirst("Retry-After")).isNotNull();
+		// Another visitor, and the connection itself, are counted apart.
+		assertThat(requestCode("+251900009997", IdentityApi.website(IdentityApi.WEBSITE_KEY, "192.0.2.11")).status())
+			.isEqualTo(202);
+		assertThat(api.requestCode("+251900009996", "CUSTOMER").status()).isEqualTo(202);
+	}
+
+	@Test
+	void aForwardedClientAddressWithoutAValidServiceKeyIsIgnored() {
+		// Half the budget with no key, half with a forged one, each from a different claimed address:
+		// all of it is the connection's.
+		int half = otp.maxSendsPerClient() / 2;
+		for (int i = 0; i < otp.maxSendsPerClient(); i++) {
+			Map<String, String> headers = (i < half) ? Map.of("X-Client-IP", "198.51.100." + i)
+					: IdentityApi.website("test-website-service-key-forged-0001", "198.51.100." + i);
+			// A wrong key is not an error: the request is served as one without it.
+			assertThat(requestCode(String.format("+2519%08d", 4000 + i), headers).status()).isEqualTo(202);
+		}
+
+		assertThat(requestCode("+251900009999", IdentityApi.website("test-website-service-key-forged-0001",
+				"203.0.113.88")).status()).isEqualTo(429);
+		assertThat(api.requestCode("+251900009998", "CUSTOMER").status()).isEqualTo(429);
+		// The real key still counts its visitors apart.
+		assertThat(requestCode("+251900009997", IdentityApi.website(IdentityApi.WEBSITE_KEY, "203.0.113.88")).status())
+			.isEqualTo(202);
+	}
+
+	@Test
+	void twoVisitorsBehindTheWebsiteServerHaveTheirOwnVerificationBudgets() {
+		Map<String, String> first = IdentityApi.website(IdentityApi.WEBSITE_KEY, "2001:db8:1::10");
+		for (int i = 0; i < otp.maxVerificationsPerClient(); i++) {
+			assertThat(verifyCode(UUID.randomUUID(), first).status()).isEqualTo(401);
+		}
+
+		assertThat(verifyCode(UUID.randomUUID(), first).status()).isEqualTo(429);
+		assertThat(verifyCode(UUID.randomUUID(), IdentityApi.website(IdentityApi.WEBSITE_KEY, "2001:db8:2::10"))
+			.status()).isEqualTo(401);
+		assertThat(api.verifyCode(UUID.randomUUID(), "000000", IdentityApi.DEVICE).status()).isEqualTo(401);
+		// Without the key the claimed address is ignored, so the connection's budget is not the first visitor's.
+		assertThat(verifyCode(UUID.randomUUID(), Map.of("X-Client-IP", "2001:db8:1::10")).status()).isEqualTo(401);
+	}
+
+	@Test
 	void aClientMayTryOnlyTheConfiguredNumberOfCodesPerWindowAcrossPhones() {
 		for (int i = 0; i < otp.maxVerificationsPerClient(); i++) {
 			assertThat(api.verifyCode(UUID.randomUUID(), "000000", IdentityApi.DEVICE).status()).isEqualTo(401);
@@ -380,6 +431,16 @@ class OtpSignInIntegrationTest {
 	}
 
 	/** A code of the same length that is certainly wrong. */
+	private Answer requestCode(String phone, Map<String, String> headers) {
+		return api.exchange(HttpMethod.POST, "/api/v1/auth/otp/challenges",
+				Map.of("phoneNumber", phone, "accountType", "CUSTOMER"), "ET", null, headers);
+	}
+
+	private Answer verifyCode(UUID challengeId, Map<String, String> headers) {
+		return api.exchange(HttpMethod.POST, "/api/v1/auth/otp/verifications",
+				Map.of("challengeId", challengeId, "code", "000000", "deviceId", IdentityApi.DEVICE), "ET", null, headers);
+	}
+
 	private Answer requestCodeForwardedFor(String phone, String forwardedFor) {
 		return api.exchange(HttpMethod.POST, "/api/v1/auth/otp/challenges",
 				Map.of("phoneNumber", phone, "accountType", "CUSTOMER"), "ET", null,

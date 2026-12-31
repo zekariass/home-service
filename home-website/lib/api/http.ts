@@ -85,8 +85,8 @@ export interface ApiRequest {
   readonly body?: unknown;
   readonly idempotencyKey?: string;
   /**
-   * The website server's own credential (billing.yaml `websiteServer`, X-Service-Key) and the
-   * customer's IP address it received (X-Client-IP), for the API's per-client rate limits. Sent
+   * The website server's own credential (shared.yaml `websiteServer`, X-Service-Key) and the
+   * visitor's IP address it received (X-Client-IP), for the API's per-client rate limits. Sent
    * only from this server, never logged; lib/api/website-server.ts decides when they are sent.
    */
   readonly websiteServer?: { readonly serviceKey: string; readonly clientIp: string | null };

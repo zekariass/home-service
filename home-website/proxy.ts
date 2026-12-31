@@ -36,8 +36,8 @@ import { needsRefresh, refreshSession } from "@/lib/session/refresh";
  * 5. Sign-in's redirects, for the same reason (its pages render without <Suspense> too,
  *    app/[locale]/sign-in/layout.tsx): with a session, the phone step goes where the visitor was
  *    going (returnPath, the same check of `next` the page makes) and the code step to the account;
- *    the code step without a sign-in in progress goes back to the phone step (?expired=1). The
- *    pages keep their own checks.
+ *    the code step without a sign-in in progress goes back to the phone step (?expired=1), deleting
+ *    a sign-in cookie that does not open. The pages keep their own checks.
  */
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -127,8 +127,11 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
   const signInRedirect = request.method === "GET" || request.method === "HEAD" ? await signInRedirectOf(request, first, signedIn, now) : null;
   if (signInRedirect !== null) {
-    const redirect = NextResponse.redirect(signInRedirect, 307);
+    const redirect = NextResponse.redirect(signInRedirect.url, 307);
     for (const set of setCookies) set(redirect);
+    // A sign-in cookie that no longer opens (expired, forged, or sealed with a retired key) is
+    // deleted, as a session cookie that does not open is.
+    if (signInRedirect.dropSignIn) redirect.cookies.set(SIGN_IN_COOKIE, "", expiredCookieOptions);
     return redirect;
   }
 
@@ -142,10 +145,13 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   return response;
 }
 
-/** Where sign-in's page at this path would redirect to, as the sign-in pages do (app/[locale]/sign-in); null if nowhere. */
-async function signInRedirectOf(request: NextRequest, locale: Locale, signedIn: boolean, now: number): Promise<URL | null> {
+/**
+ * Where sign-in's page at this path would redirect to, as the sign-in pages do (app/[locale]/sign-in),
+ * and whether the sign-in cookie is to be deleted with it; null if nowhere.
+ */
+async function signInRedirectOf(request: NextRequest, locale: Locale, signedIn: boolean, now: number): Promise<{ url: URL; dropSignIn: boolean } | null> {
   const { pathname, searchParams } = request.nextUrl;
-  const at = (path: string) => new URL(path, request.url);
+  const at = (path: string, dropSignIn = false) => ({ url: new URL(path, request.url), dropSignIn });
   if (pathname === `/${locale}/sign-in`) {
     if (!signedIn) return null;
     // As the page reads `next` from its query: a string once, an array if repeated (returnPath refuses it).
@@ -155,8 +161,10 @@ async function signInRedirectOf(request: NextRequest, locale: Locale, signedIn: 
   if (pathname !== `/${locale}/sign-in/code`) return null;
   if (signedIn) return at(`/${locale}/account`);
   const keys = await sessionKeys();
-  const state = keys === null ? null : await openSignInState(keys, request.cookies.get(SIGN_IN_COOKIE)?.value, now);
-  return state === null ? at(`/${locale}/sign-in?expired=1`) : null;
+  const cookie = request.cookies.get(SIGN_IN_COOKIE)?.value;
+  const state = keys === null ? null : await openSignInState(keys, cookie, now);
+  // Not configured: cookies are not read anywhere, so the cookie is left alone (as the session's).
+  return state === null ? at(`/${locale}/sign-in?expired=1`, keys !== null && cookie !== undefined) : null;
 }
 
 export const config = {

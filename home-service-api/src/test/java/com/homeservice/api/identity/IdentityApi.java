@@ -25,6 +25,17 @@ public final class IdentityApi {
 
 	public static final String DEVICE = "test-device-0001";
 
+	/**
+	 * The test profile's website-server key (application.yaml, {@code home-service.website-server}):
+	 * a well-known test value, not a secret.
+	 */
+	public static final String WEBSITE_KEY = "test-website-service-key-not-a-secret-00001";
+
+	/** The headers the website's server sends: its key and the visitor's address. */
+	public static Map<String, String> website(String serviceKey, String clientIp) {
+		return Map.of("X-Service-Key", serviceKey, "X-Client-IP", clientIp);
+	}
+
 	private final RestClient client;
 
 	/**

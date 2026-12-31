@@ -24,6 +24,7 @@ import com.homeservice.api.identity.AccessNotPermittedException;
 import com.homeservice.api.identity.AuthenticatedUser;
 import com.homeservice.api.identity.CurrentUser;
 import com.homeservice.api.identity.PrincipalType;
+import com.homeservice.api.shared.client.ClientAddresses;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 

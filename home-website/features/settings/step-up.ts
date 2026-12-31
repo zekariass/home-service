@@ -2,7 +2,7 @@ import "server-only";
 
 import type { CustomerCaller } from "@/lib/api/customer";
 import type { ApiResult } from "@/lib/api/http";
-import { requestStepUpChallenge, verifyStepUpChallenge } from "@/lib/api/identity";
+import { requestStepUpChallenge, verifyStepUpChallenge } from "@/lib/api/sign-in";
 import type { CustomerSession } from "@/lib/session/cookies";
 import { saveSession } from "@/lib/session/server";
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMyAddress } from "@/lib/api/customer";
 import { API_REQUEST_TIMEOUT_MS, callApi } from "@/lib/api/http";
-import { requestSignInChallenge } from "@/lib/api/identity";
+import { requestSignInChallenge } from "@/lib/api/sign-in";
 
 import { connectionRefused, connectionReset, fakeFetch, json } from "./fixtures";
 

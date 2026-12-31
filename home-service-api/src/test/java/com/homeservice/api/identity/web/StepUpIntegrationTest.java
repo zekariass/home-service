@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.homeservice.api.IntegrationTest;
@@ -119,6 +120,37 @@ class StepUpIntegrationTest {
 				Map.of("challengeId", signInChallenge.string("challengeId"), "code", code(signInChallenge)), null, token);
 
 		assertThat(answer.status()).isEqualTo(401);
+	}
+
+	@Test
+	void stepUpCountsTheWebsiteServersVisitorsApart() {
+		String token = signIn().string("accessToken");
+		Map<String, String> first = IdentityApi.website(IdentityApi.WEBSITE_KEY, "192.0.2.20");
+		Map<String, String> second = IdentityApi.website(IdentityApi.WEBSITE_KEY, "192.0.2.21");
+		IdentityProperties.Otp otp = properties.otp();
+		clock.advance(otp.resendInterval());
+		// The first visitor uses up its budgets on sign-in, which step-up shares.
+		for (int i = 0; i < otp.maxSendsPerClient(); i++) {
+			assertThat(api.exchange(HttpMethod.POST, "/api/v1/auth/otp/challenges",
+					Map.of("phoneNumber", String.format("+2519%08d", 5000 + i), "accountType", "CUSTOMER"), "ET", null,
+					first).status()).isEqualTo(202);
+		}
+		for (int i = 0; i < otp.maxVerificationsPerClient(); i++) {
+			assertThat(api.exchange(HttpMethod.POST, "/api/v1/auth/otp/verifications", Map.of("challengeId",
+					UUID.randomUUID(), "code", "000000", "deviceId", IdentityApi.DEVICE), "ET", null, first).status())
+				.isEqualTo(401);
+		}
+
+		assertThat(api.exchange(HttpMethod.POST, "/api/v1/auth/step-up/challenges", null, null, token, first).status())
+			.isEqualTo(429);
+		assertThat(api.exchange(HttpMethod.POST, "/api/v1/auth/step-up/verifications",
+				Map.of("challengeId", UUID.randomUUID(), "code", "000000"), null, token, first).status())
+			.isEqualTo(429);
+		Answer challenge = api.exchange(HttpMethod.POST, "/api/v1/auth/step-up/challenges", null, null, token, second);
+		assertThat(challenge.status()).isEqualTo(202);
+		assertThat(api.exchange(HttpMethod.POST, "/api/v1/auth/step-up/verifications",
+				Map.of("challengeId", challenge.string("challengeId"), "code", code(challenge)), null, token, second)
+			.status()).isEqualTo(200);
 	}
 
 	@Test

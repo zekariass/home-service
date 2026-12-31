@@ -65,6 +65,9 @@ const FAKE_NAME = "Fakename";
 const FAKE_PHONE = "+251900000001";
 // A sign-in without JavaScript: the code identity accepts, and the tokens it answers with (fake).
 const FAKE_OTP = "246810";
+// The fake identity's wait before a code may be sent again to the same phone (identity.yaml
+// resendAvailableAt): short, so the smoke can press resend before and after it.
+const FAKE_RESEND_MS = 2_000;
 const FAKE_CHALLENGE_ID = "01942a10-0000-7a00-8000-000000000901";
 const FAKE_SIGN_IN_ACCESS = "eyJ.smoke-sign-in-access";
 const FAKE_SIGN_IN_REFRESH = "hsrt_smoke-sign-in";
@@ -161,6 +164,7 @@ async function startFakeApi() {
     attempts: [],
     methods: [wallet, card],
   };
+  const lastCodeSent = new Map();
   const server = createHttpServer((request, response) => {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
@@ -218,7 +222,21 @@ async function startFakeApi() {
       if (path === "/api/v1/auth/sessions/current" && request.method === "DELETE") return (response.writeHead(204), response.end());
       if (path === "/api/v1/auth/otp/challenges" && request.method === "POST") {
         const now = Date.now();
-        return send(201, { challengeId: FAKE_CHALLENGE_ID, codeLength: 6, expiresAt: new Date(now + 600_000).toISOString(), resendAvailableAt: new Date(now + 60_000).toISOString() });
+        const phoneNumber = (() => {
+          try {
+            return String(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}").phoneNumber);
+          } catch {
+            return "";
+          }
+        })();
+        // As identity: a new code for the same phone before resendAvailableAt is answered 429.
+        const resendAt = (lastCodeSent.get(phoneNumber) ?? 0) + FAKE_RESEND_MS;
+        if (now < resendAt) {
+          response.writeHead(429, { "content-type": "application/problem+json", "x-correlation-id": "fake-correlation", "retry-after": String(Math.ceil((resendAt - now) / 1000)) });
+          return response.end(JSON.stringify({ status: 429 }));
+        }
+        lastCodeSent.set(phoneNumber, now);
+        return send(201, { challengeId: FAKE_CHALLENGE_ID, codeLength: 6, expiresAt: new Date(now + 600_000).toISOString(), resendAvailableAt: new Date(now + FAKE_RESEND_MS).toISOString() });
       }
       if (path === "/api/v1/auth/otp/verifications" && request.method === "POST") {
         const verification = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
@@ -623,15 +641,36 @@ try {
     const phonePosted = await rawRequest(origin, {
       method: "POST",
       path: `/en/sign-in?next=${encodeURIComponent(signInNext)}`,
-      headers: { Origin: origin, "Content-Type": phoneBody.headers.get("content-type"), "Content-Length": phoneBytes.length },
+      headers: { Origin: origin, "x-real-ip": FAKE_CLIENT_IP, "Content-Type": phoneBody.headers.get("content-type"), "Content-Length": phoneBytes.length },
       body: phoneBytes,
     });
     const challengeCall = api.calls.filter((call) => call.path === "/api/v1/auth/otp/challenges").at(challengesBefore);
-    const signInCookie = [phonePosted.headers["set-cookie"] ?? []].flat().find((line) => line.startsWith(`${SIGN_IN_COOKIE}=`) && !line.startsWith(`${SIGN_IN_COOKIE}=;`))?.split(";")[0];
+    let signInCookie = [phonePosted.headers["set-cookie"] ?? []].flat().find((line) => line.startsWith(`${SIGN_IN_COOKIE}=`) && !line.startsWith(`${SIGN_IN_COOKIE}=;`))?.split(";")[0];
     check(phonePosted.status === 303 && phonePosted.headers.location === "/en/sign-in/code" && signInCookie !== undefined, `the phone form posted without JavaScript asks for a code and shows the code step (${phonePosted.status} ${phonePosted.headers.location})`);
     check(JSON.parse(challengeCall?.body || "{}").phoneNumber === "+251900000019", "it sends the number to identity in E.164");
+    // H-6: identity limits codes per client, so the website sends its key and the visitor's address.
+    check(challengeCall?.serviceKey === FAKE_SERVICE_KEY && challengeCall?.clientIp === FAKE_CLIENT_IP, "with the website server's key and the visitor's address (X-Service-Key, X-Client-IP)");
     const codePage = await rawRequest(origin, { path: "/en/sign-in/code", headers: { Cookie: signInCookie ?? "" } });
     check(codePage.status === 200 && !streamed(codePage.body) && shownWithoutScript(codePage.body, 'name="code"'), `the code step arrives complete: its form is in the page as sent (${codePage.status})`);
+    // Resend without JavaScript: the button is enabled in the page as sent (the countdown that
+    // disables it needs JavaScript). A press before the wait is over gets identity's 429, shown as
+    // the usual message; a press after it sends a new code.
+    const resendButton = codePage.body.match(/<button[^>]*>Send a new code<\/button>/)?.[0] ?? "";
+    check(resendButton !== "" && !/\sdisabled(=|\s|>)/.test(resendButton), `the resend button is enabled without JavaScript (${resendButton})`);
+    const resendFields = hiddenFieldsOf(codePage.body, "Send a new code") ?? [];
+    const challengesBeforeResend = api.calls.filter((call) => call.path === "/api/v1/auth/otp/challenges").length;
+    const earlyResend = await postSignIn("/en/sign-in/code", resendFields, {}, signInCookie ?? "");
+    check(
+      earlyResend.status === 200 && shownWithoutScript(earlyResend.body, "Too many codes were asked for.") && !streamed(earlyResend.body) && api.calls.filter((call) => call.path === "/api/v1/auth/otp/challenges").length === challengesBeforeResend + 1,
+      `a resend pressed before the wait asks identity, and its 429 answers 200 with the message in the page as sent (${earlyResend.status})`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, FAKE_RESEND_MS + 250));
+    const resend = await postSignIn("/en/sign-in/code", resendFields, {}, signInCookie ?? "");
+    const resentCookie = [resend.headers["set-cookie"] ?? []].flat().find((line) => line.startsWith(`${SIGN_IN_COOKIE}=`) && !line.startsWith(`${SIGN_IN_COOKIE}=;`))?.split(";")[0];
+    check(resend.status === 303 && resend.headers.location === "/en/sign-in/code?resent=1" && resentCookie !== undefined, `a resend pressed after the wait without JavaScript sends a new code and shows the code step again (${resend.status} ${resend.headers.location})`);
+    signInCookie = resentCookie ?? signInCookie;
+    const resentPage = await rawRequest(origin, { path: "/en/sign-in/code?resent=1", headers: { Cookie: signInCookie ?? "" } });
+    check(resentPage.status === 200 && shownWithoutScript(resentPage.body, "We sent a new code."), `and says a new code was sent (${resentPage.status})`);
     const codeFields = hiddenFieldsOf(codePage.body, 'name="code"') ?? [];
     const wrongCode = await postSignIn("/en/sign-in/code", codeFields, { code: "135799" }, signInCookie ?? "");
     check(

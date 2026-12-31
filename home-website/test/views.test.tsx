@@ -55,7 +55,10 @@ describe("sign-in", () => {
     expect(html).toContain('autoComplete="one-time-code"');
     expect(html).toContain('inputMode="numeric"');
     expect(html).toContain("You can ask for a new code in 42 seconds.");
-    expect(html).toMatch(/<button type="submit"[^>]*disabled=""[^>]*>Send a new code/);
+    // Enabled in the server's HTML, so a visitor without JavaScript can still ask for a new code;
+    // test/code-form.test.tsx checks that a hydrated page waits for the countdown.
+    expect(html).toMatch(/<button type="submit"[^>]*>Send a new code/);
+    expect(html).not.toMatch(/<button type="submit"[^>]*disabled=""[^>]*>Send a new code/);
   });
 
   it("says how long sign-in is paused", () => {

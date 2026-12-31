@@ -3,7 +3,7 @@
 import { isLocale, type Locale } from "@home-service/i18n";
 import { redirect } from "next/navigation";
 
-import { requestSignInChallenge, verifySignInChallenge } from "@/lib/api/identity";
+import { requestSignInChallenge, verifySignInChallenge } from "@/lib/api/sign-in";
 import { DEFAULT_LOCALE } from "@/lib/i18n/locale";
 import { toE164 } from "@/lib/market/market";
 import { getMarketContext } from "@/lib/market/server";

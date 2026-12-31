@@ -6,11 +6,12 @@ import { runtimeVariable } from "@/lib/runtime/environment";
  * No `import "server-only"`: instrumentation.ts reads websiteServerConfigurationProblem at start-up. Nothing here
  * is sent anywhere; lib/api/website-server.ts sends the headers.
  *
- * The website server's own credential for the billing operations it calls for a customer
- * (billing.yaml `websiteServer` and `ClientIp`, file header "PAYMENT-LINK TOKEN"). The API
- * rate-limits payments per client address; the website's server calls it for every customer, so
- * it forwards each customer's address in X-Client-IP, which the API trusts only together with a
- * valid X-Service-Key.
+ * The website server's own credential for the operations it calls for a visitor (shared.yaml
+ * `websiteServer` and `ClientIp`): billing's payment links and checkout (billing.yaml, file header
+ * "PAYMENT-LINK TOKEN") and identity's sign-in, resend and step-up codes (identity.yaml, file header
+ * "PER-CLIENT LIMITS"). The API rate-limits these per client address; the website's server calls
+ * it for every visitor, so it forwards each visitor's address in X-Client-IP, which the API trusts
+ * only together with a valid X-Service-Key.
  *
  * - HOME_WEBSITE_SERVICE_KEY: the key, a secret per environment from the secret store. Read on the
  *   server when a call is made, never at build time, never logged, never sent to a browser (only
@@ -55,7 +56,7 @@ export function websiteServerConfigurationProblem(env: Readonly<Record<string, s
   if (serviceKey(env) === null) {
     return runtimeVariable(SERVICE_KEY_VARIABLE, env)?.trim()
       ? `${SERVICE_KEY_VARIABLE} is not a usable key (16 to 256 visible ASCII characters)`
-      : `${SERVICE_KEY_VARIABLE} is required in a production build (the website server's key for the payment calls, from the secret store)`;
+      : `${SERVICE_KEY_VARIABLE} is required in a production build (the website server's key for the payment and sign-in calls, from the secret store)`;
   }
   const header = runtimeVariable(CLIENT_IP_HEADER_VARIABLE, env)?.trim().toLowerCase();
   if (!header) return `${CLIENT_IP_HEADER_VARIABLE} is required in a production build (the request header in which the deployment's proxy puts the visitor's address, for example x-real-ip)`;

@@ -11,6 +11,17 @@
 # header (required there). A signed-in customer or provider always acts in the market of their
 # token: an X-Market header naming another market is answered with 403. Staff name the market with
 # X-Market, and their permissions are checked in that market.
+#
+# PER-CLIENT LIMITS. Sending and verifying codes (sign-in and step-up) are also limited per client,
+# so one client cannot ask for codes to many phones or try codes across many phones. The app calls
+# identity itself, and its client is the connection's address. The website's server calls these
+# operations for many visitors, so it authenticates with its own credential, the `websiteServer`
+# scheme (`X-Service-Key`, shared.yaml), and forwards the visitor's address in `X-Client-IP`
+# (`ClientIp`), as it does for billing (billing.yaml, "PAYMENT-LINK TOKEN"). The API trusts
+# `X-Client-IP` only on a request whose `X-Service-Key` is valid; otherwise, a missing, wrong or
+# forged key included, it ignores the header and counts the connection's address. The key grants no
+# access by itself and is never an error: a request with a wrong key is served as one without it.
+# X-Forwarded-For and Forwarded are never trusted from a caller.
 openapi: 3.1.1
 info:
   title: home-service identity module
@@ -26,13 +37,18 @@ paths:
         against. The answer is the same whether or not an account exists for the number; the account
         is created when the code is verified. Requesting a new code makes earlier codes for the same
         phone invalid. Sending is rate-limited per phone and per client, and a phone locked after too
-        many wrong codes gets no new code until the lock ends (429 with `Retry-After`). Requires the
+        many wrong codes gets no new code until the lock ends (429 with `Retry-After`). The client
+        is the connection's address, or the website server's `X-Client-IP` with a valid
+        `X-Service-Key` (file header, "PER-CLIENT LIMITS"). Requires the
         `X-Market` header. The number must be valid by the market's numbering plan and of a kind
         that can receive the code (400 otherwise).
-      security: []
+      security:
+        - {}
+        - websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
         - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
       requestBody:
         required: true
         content:
@@ -75,12 +91,16 @@ paths:
         token. A wrong, expired or already used code is answered with 401, without saying which.
         Each challenge accepts a limited number of attempts, after which even the right code fails.
         Repeated failures lock the phone for a while, and each client may try only a limited number
-        of codes per window, across all phones (429 with `Retry-After`). Requires the `X-Market`
-        header naming the market the challenge was requested in.
-      security: []
+        of codes per window, across all phones (429 with `Retry-After`); the client is counted as
+        for `requestSignInChallenge`. Requires the `X-Market` header naming the market the
+        challenge was requested in.
+      security:
+        - {}
+        - websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
         - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
       requestBody:
         required: true
         content:
@@ -243,13 +263,17 @@ paths:
         Sends a one-time code to the signed-in customer's or provider's own phone. Sensitive
         actions (for example changing the payout account or the phone number) answer 401 with the
         problem type `urn:home-service:problem:step-up-required` until the user has verified a code
-        recently. The same rate limits and lockout as sign-in apply. Staff re-verify through their
+        recently. The same rate limits and lockout as sign-in apply, the client counted as for
+        `requestSignInChallenge`. Staff re-verify through their
         identity provider and are answered with 403.
       security:
         - bearerAuth: []
+        - bearerAuth: []
+          websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
         - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
       responses:
         '202':
           description: The code is being sent.
@@ -285,9 +309,12 @@ paths:
         per-client limit as sign-in.
       security:
         - bearerAuth: []
+        - bearerAuth: []
+          websiteServer: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
         - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './shared.yaml#/components/parameters/ClientIp'
       requestBody:
         required: true
         content:

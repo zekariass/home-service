@@ -2,7 +2,7 @@
 
 import { createTranslator, type Locale } from "@home-service/i18n";
 import Link from "next/link";
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useState, useSyncExternalStore } from "react";
 
 import { FieldError, Notice, buttonClass, ui } from "@/components/ui/ui";
 
@@ -22,6 +22,20 @@ function useCountdown(initialSeconds: number): number {
   return seconds;
 }
 
+const subscribeToNothing = () => () => {};
+
+/**
+ * Whether this render runs in a hydrated page: false in the server's HTML (and so for a visitor
+ * without JavaScript), true once React has hydrated it.
+ */
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    subscribeToNothing,
+    () => true,
+    () => false,
+  );
+}
+
 /** Figma "01 Sign-in / OTP" (23:150) and "/ Wrong code" (23:209), in the website's layout. */
 export function CodeForm({
   locale,
@@ -38,6 +52,10 @@ export function CodeForm({
   const [state, verify, verifying] = useActionState(verifyCode, IDLE);
   const [resendState, resend, resending] = useActionState(resendCode, IDLE);
   const seconds = useCountdown(resendInSeconds);
+  // The countdown only runs with JavaScript, so only then does the resend button wait for it.
+  // Without JavaScript it is always enabled: the hint says how long to wait, and a press before then
+  // gets identity's 429, shown as the usual "too many codes" message.
+  const waiting = useHydrated() && seconds > 0;
   const fieldError = state.error === "codeFormat" || state.error === "codeWrong" ? state.error : null;
   return (
     <div className={styles.form}>
@@ -80,7 +98,7 @@ export function CodeForm({
         {seconds > 0 ? (
           <p className={`text-body-s ${ui.hint}`}>{t("code.resendIn", { seconds })}</p>
         ) : null}
-        <button type="submit" className={buttonClass("tertiary")} disabled={seconds > 0 || resending} aria-disabled={seconds > 0 || resending}>
+        <button type="submit" className={buttonClass("tertiary")} disabled={waiting || resending} aria-disabled={waiting || resending}>
           {t("code.resend")}
         </button>
       </form>
