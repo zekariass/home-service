@@ -869,7 +869,9 @@ paths:
         refusal). Allowed while the request is DRAFT,
         SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED (409 otherwise). Once the request is
         submitted, `reason` is required (400 without it; 422 `invalid` at `/reason` if it is only
-        blanks (whitespace, any Unicode space separator such as a no-break space, or control and format characters such as a zero-width space) or has a NUL character). A sent `reason` is kept as a staff note of the request,
+        blanks (whitespace, any Unicode space separator such as a no-break space, or control and
+        format characters such as a zero-width space) or has a NUL character). A sent `reason` is
+        kept as a staff note of the request,
         which can be erased, never in the AuditLog or the request's history, because what a caller
         says can be personal data. A change is not a status transition, so its history is the
         AuditLog: every change records an entry `booking.request.changed-on-behalf` with the staff
@@ -1167,7 +1169,8 @@ paths:
         (`booking.request.withdrawn-on-behalf`). The reason is kept as a staff note of the request,
         which can be erased (Q-A1b-4, see `updateAdminRequest`); the history and the AuditLog carry
         only a reference to the note, never its text. A reason that is only blanks (as for
-        `updateAdminRequest`) or has a NUL character (U+0000) is refused with 400. Safeguarding answers in the response follow AdminAnsweredForm. Staff:
+        `updateAdminRequest`) or has a NUL character (U+0000) is refused with 400. Safeguarding
+        answers in the response follow AdminAnsweredForm. Staff:
         `booking.manage-requests` in the market named by `X-Market` (400 without the header).
         OPEN-QUESTION (P1.A1b, Q-A1b-1, https://github.com/zekariass/home-service/issues/72): how staff confirm that the caller is the customer is not
         designed; see `updateAdminRequest`.
@@ -1552,9 +1555,10 @@ paths:
         otherwise. Withdrawing the SENT version returns the request to UNDER_REVIEW and releases a
         provider hold; an open draft stays and can still be sent. `reason` is internal: it is kept
         as an erasable staff note of the request and shown to staff as the version's
-        `withdrawalReason`; the history and the AuditLog entry (`booking.offer.withdrawn`, with
-        `reasonRecorded` and the note's ID) carry only a reference to it, never its text
-        (Q-A1b-4, see `updateAdminRequest`). A reason that is only blanks (as for
+        `withdrawalReason`; the history carries only a reference to it, never its text, and so
+        does the AuditLog entry (`booking.offer.withdrawn`, with `reasonRecorded` and the note's
+        ID), which is written only when the withdrawn version was SENT: discarding an open draft
+        is not audited (Q-A1b-4, see `updateAdminRequest`). A reason that is only blanks (as for
         `updateAdminRequest`) or has a NUL character (U+0000) is refused with 400.
         `messageToCustomer` is what the customer sees with a withdrawn SENT version.
         Safeguarding answers follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market
