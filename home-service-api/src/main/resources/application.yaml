@@ -450,6 +450,21 @@ home-service:
         gps-fix-max-clock-skew: 2m
         gps-location-retention: 14d
         gps-location-max-retention: 30d
+        # OPEN-QUESTION (P1.E0-C, Q8, Q9, Q11, Q12, https://github.com/zekariass/home-service/pull/46):
+        # ILLUSTRATIVE as well (P1.E1b): when no access may be reported, which services may have
+        # completion photos (none until someone decides), the rating window, scale aspects and the
+        # privacy values of the provider's rating summary (minimum, batch, slot, period, bands).
+        no-access-report-after: 15m
+        completion-photo-services: []
+        completion-photo-max-count: 6
+        rating-window: 14d
+        rating-aspects: [punctuality, quality, conduct]
+        rating-summary-minimum-count: 5
+        rating-summary-batch-size: 5
+        rating-summary-publication-day: MONDAY
+        rating-summary-publication-time: "00:00"
+        rating-summary-period: 90d
+        rating-count-bands: [5, 10, 25, 50]
       UG:
         # OPEN-QUESTION (P1.E0-C, Q2, Q4, Q5, Q7, https://github.com/zekariass/home-service/pull/46):
         # every value below is ILLUSTRATIVE. The design asks for a late check-in alert, a check-in
@@ -467,6 +482,21 @@ home-service:
         gps-fix-max-clock-skew: 2m
         gps-location-retention: 14d
         gps-location-max-retention: 30d
+        # OPEN-QUESTION (P1.E0-C, Q8, Q9, Q11, Q12, https://github.com/zekariass/home-service/pull/46):
+        # ILLUSTRATIVE as well (P1.E1b): when no access may be reported, which services may have
+        # completion photos (none until someone decides), the rating window, scale aspects and the
+        # privacy values of the provider's rating summary (minimum, batch, slot, period, bands).
+        no-access-report-after: 15m
+        completion-photo-services: []
+        completion-photo-max-count: 6
+        rating-window: 14d
+        rating-aspects: [punctuality, quality, conduct]
+        rating-summary-minimum-count: 5
+        rating-summary-batch-size: 5
+        rating-summary-publication-day: MONDAY
+        rating-summary-publication-time: "00:00"
+        rating-summary-period: 90d
+        rating-count-bands: [5, 10, 25, 50]
   # Payments (billing module, Design §10.1, §10.2, §10.5). Every value here is required.
   # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): intent-lifetime and
   # max-attempts-per-intent are ILLUSTRATIVE; the design gives an intent an expiry (§10.1) and lets a

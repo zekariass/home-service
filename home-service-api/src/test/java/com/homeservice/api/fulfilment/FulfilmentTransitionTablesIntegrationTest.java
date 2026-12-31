@@ -21,6 +21,8 @@ import com.homeservice.api.administration.StatusChange;
 import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.fulfilment.persistence.CheckInEntity;
 import com.homeservice.api.fulfilment.persistence.CheckInRepository;
+import com.homeservice.api.fulfilment.persistence.NoAccessReportEntity;
+import com.homeservice.api.fulfilment.persistence.NoAccessReportRepository;
 import com.homeservice.api.fulfilment.persistence.VisitAlertEntity;
 import com.homeservice.api.fulfilment.persistence.VisitAlertRepository;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
@@ -37,7 +39,8 @@ import com.homeservice.api.shared.time.TestClock;
 import jakarta.persistence.EntityManager;
 
 /**
- * Fulfilment's own transition tables (fulfilment.yaml, the check-in verification and the visit alert),
+ * Fulfilment's own transition tables (fulfilment.yaml, the check-in verification, the visit alert and
+ * the no-access report),
  * each row, disallowed actor and missing (state, event) pair run through the module's transition path
  * ({@link VisitSteps#decide}, {@link VisitAlerts}) on a fresh record, in a transaction that rolls back.
  * The occurrence's visit-day rows are scheduling's table, tested in
@@ -61,6 +64,12 @@ class FulfilmentTransitionTablesIntegrationTest {
 
 	@Autowired
 	VisitSteps steps;
+
+	@Autowired
+	NoAccessReportRepository reportRows;
+
+	@Autowired
+	NoAccessReports noAccessReports;
 
 	@Autowired
 	VisitAlerts alerts;
@@ -101,6 +110,45 @@ class FulfilmentTransitionTablesIntegrationTest {
 						VisitAlertLifecycle.Context.NONE))
 			.executor(this::alert)
 			.tests();
+	}
+
+	@TestFactory
+	Stream<DynamicNode> theNoAccessReportTable() {
+		return TransitionTableTestFactory.forTable(NoAccessReportLifecycle.TABLE,
+				new Unguarded<NoAccessReportStatus, NoAccessReportLifecycle.Event, NoAccessReportLifecycle.Context>(
+						NoAccessReportLifecycle.Context.NONE))
+			.executor(this::noAccess)
+			.tests();
+	}
+
+	/** A no-access report stored in {@code from} (its history starting there), changed through {@link NoAccessReports}. */
+	private TransitionResult<NoAccessReportStatus, NoAccessReportLifecycle.Event> noAccess(NoAccessReportStatus from,
+			NoAccessReportLifecycle.Event event, Actor actor, NoAccessReportLifecycle.Context context) {
+		this.clock.fixAt(NOW);
+		return MarketScope.call(ETHIOPIA, () -> Objects.requireNonNull(this.transactions.execute(status -> {
+			status.setRollbackOnly();
+			VisitEntity visit = freshVisit();
+			NoAccessReportEntity report = this.reportRows.saveAndFlush(new NoAccessReportEntity(visit.id(), UuidV7.next(),
+					NoAccessReason.NO_ONE_HOME, NOW, null, null, null));
+			boolean decided = from == NoAccessReportStatus.CONFIRMED || from == NoAccessReportStatus.REJECTED;
+			this.jdbc.sql("UPDATE fulfilment_no_access_reports SET status = :status, decided_by_staff_id = :staff, "
+					+ "decided_at = :at WHERE id = :id")
+				.param("status", from.name())
+				.param("staff", decided ? STAFF_USER : null)
+				.param("at", decided ? Timestamp.from(NOW) : null)
+				.param("id", report.id())
+				.update();
+			this.entityManager.refresh(report);
+			this.history.recordTransition(StatusChange.created(FulfilmentRecords.NO_ACCESS_REPORT, report.id(),
+					ETHIOPIA, from, "TEST_SET_UP", Actor.system("test"), "test", null, NOW));
+			NoAccessReports.Later later = (event == NoAccessReportLifecycle.Event.WITHDRAW)
+					? this.noAccessReports.withdrawLater(visit, report, actor, "test", NOW)
+					: this.noAccessReports.decideLater(visit, report, event, actor, STAFF_USER, "test", NOW);
+			later.runnable().run();
+			this.entityManager.clear();
+			assertThat(this.reportRows.findById(report.id()).orElseThrow().getStatus()).isEqualTo(later.result().to());
+			return later.result();
+		})));
 	}
 
 	/** A check-in stored in {@code from} (its history starting there), decided through {@link VisitSteps#decide}. */

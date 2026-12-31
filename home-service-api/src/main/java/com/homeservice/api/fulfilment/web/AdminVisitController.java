@@ -48,6 +48,13 @@ class AdminVisitController {
 				body.confirmedThrough(), body.helpers(), body.note(), staff));
 	}
 
+	@PostMapping("/api/v1/admin/visits/{occurrenceId}/no-access-decision")
+	FulfilmentResponses.AdminVisitResponse decideAdminNoAccessReport(@PathVariable UUID occurrenceId,
+			@Valid @RequestBody FulfilmentRequests.AdminNoAccessDecisionInput body) {
+		UUID staff = this.callers.staff(FulfilmentCallers.VIEW_VISITS, FulfilmentCallers.DECIDE_NO_ACCESS);
+		return answer(this.visits.decideNoAccess(occurrenceId, body.lockVersion(), body.decision(), body.note(), staff));
+	}
+
 	@PostMapping("/api/v1/admin/visits/{occurrenceId}/check-in-verification")
 	FulfilmentResponses.AdminVisitResponse decideAdminCheckInVerification(@PathVariable UUID occurrenceId,
 			@Valid @RequestBody FulfilmentRequests.AdminCheckInVerificationInput body) {

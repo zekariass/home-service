@@ -1816,7 +1816,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: reportMyVisitNoAccess
-      x-implementation: planned
       tags: [fulfilment]
       summary: Report that the provider cannot get in
       description: >-
@@ -2313,7 +2312,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: decideAdminNoAccessReport
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Confirm or reject a provider's no-access report (staff)"
       description: >-

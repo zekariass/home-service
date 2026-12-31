@@ -97,6 +97,22 @@ public class FulfilmentQueries {
 			.optional();
 	}
 
+	/**
+	 * The GPS fix of the occurrence's PENDING no-access report, if it has one, read by ID without
+	 * loading the rows (step (0) of a decision, before the visit's lock).
+	 */
+	public Optional<UUID> pendingNoAccessGpsFixOf(UUID occurrenceId) {
+		return this.jdbc.sql("""
+				select r.gps_fix_id from fulfilment_no_access_reports r
+				join fulfilment_visits v on v.id = r.visit_id and v.market_id = :marketId
+				where r.market_id = :marketId and v.occurrence_id = :occurrenceId and r.status = 'PENDING'
+				    and r.gps_fix_id is not null""")
+			.param("marketId", MarketScope.require())
+			.param("occurrenceId", occurrenceId)
+			.query(UUID.class)
+			.optional();
+	}
+
 	// Attendance
 
 	/** Records the assignments present at check-in. */

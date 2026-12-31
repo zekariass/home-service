@@ -11,6 +11,10 @@ final class FulfilmentRecords {
 
 	static final String GPS_FIX = "fulfilment.gps-fix";
 
+	static final String NO_ACCESS_REPORT = "fulfilment.no-access-report";
+
+	static final String RATING = "fulfilment.rating";
+
 	private FulfilmentRecords() {
 	}
 

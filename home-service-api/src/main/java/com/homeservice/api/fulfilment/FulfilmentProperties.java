@@ -1,8 +1,12 @@
 package com.homeservice.api.fulfilment;
 
+import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.LocalTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -71,12 +75,35 @@ record FulfilmentProperties(Duration idempotencyKeyRetention, Duration idempoten
 	 * ({@code gpsLocationRetentionDays}, Q5)
 	 * @param gpsLocationMaxRetention and at the latest this long after they were stored
 	 * ({@code gpsLocationMaxRetentionDays}, Q5)
+	 * @param noAccessReportAfter the lead may report no access from this long after the start
+	 * ({@code noAccessReportAfterMinutes}, Q8)
+	 * @param completionPhotoServices the service codes configured for completion photos
+	 * ({@code completionPhotoServices}, Q9; empty: no photos until someone decides)
+	 * @param completionPhotoMaxCount at most this many completion photos per visit (Q9)
+	 * @param ratingWindow the recipient may rate a completed visit for this long after its completion
+	 * ({@code ratingWindowDays}, Q11)
+	 * @param ratingAspects the market's rating aspect codes ({@code ratingAspects}, Q11)
+	 * @param ratingSummaryMinimumCount an average of the provider's summary is shown only when at least
+	 * this many ratings contribute to it (Q12)
+	 * @param ratingSummaryBatchSize an average is republished only after this many net changes to its
+	 * contributors (Q12)
+	 * @param ratingSummaryPublicationDay the day of the week of the publication slot, in the market's
+	 * time zone (Q12)
+	 * @param ratingSummaryPublicationTime the local time of the publication slot (Q12)
+	 * @param ratingSummaryPeriod the summary covers the ratings of visits completed this long before
+	 * the publication ({@code providerRatingSummaryPeriodDays}, Q12)
+	 * @param ratingCountBands the lower bounds of the bands the number of ratings is shown in, rising;
+	 * the last band has no upper bound (Q12)
 	 */
 	record Market(Duration lateCheckInAlert, Duration checkInOpensBefore, Duration enRouteOpensBefore,
 			int checkInCodeMaxWrongAttempts, Duration checkInCodeLock, int checkInCodeMaxWrongAttemptsPerVisit,
 			int checkInCodeReviewAfterWrongAttempts, int providerWrongCodeAttemptsPerHour,
 			int gpsCoordinateDecimalPlaces, Duration gpsFixDelayedAfter, Duration gpsFixMaxClockSkew,
-			Duration gpsLocationRetention, Duration gpsLocationMaxRetention) {
+			Duration gpsLocationRetention, Duration gpsLocationMaxRetention, Duration noAccessReportAfter,
+			List<String> completionPhotoServices, int completionPhotoMaxCount, Duration ratingWindow,
+			List<String> ratingAspects, int ratingSummaryMinimumCount, int ratingSummaryBatchSize,
+			DayOfWeek ratingSummaryPublicationDay, LocalTime ratingSummaryPublicationTime,
+			Duration ratingSummaryPeriod, List<Integer> ratingCountBands) {
 
 		Market {
 			notNegative(lateCheckInAlert, "late-check-in-alert");
@@ -98,7 +125,39 @@ record FulfilmentProperties(Duration idempotencyKeyRetention, Duration idempoten
 			notNegative(gpsFixMaxClockSkew, "gps-fix-max-clock-skew");
 			positive(gpsLocationRetention, "gps-location-retention");
 			positive(gpsLocationMaxRetention, "gps-location-max-retention");
+			notNegative(noAccessReportAfter, "no-access-report-after");
+			completionPhotoServices = List.copyOf(Objects.requireNonNull(completionPhotoServices,
+					"home-service.fulfilment.markets.*.completion-photo-services"));
+			positive(completionPhotoMaxCount, "completion-photo-max-count");
+			positive(ratingWindow, "rating-window");
+			ratingAspects = List.copyOf(Objects.requireNonNull(ratingAspects, "home-service.fulfilment.markets.*.rating-aspects"));
+			if (ratingAspects.stream().anyMatch(code -> !ASPECT.matcher(code).matches())
+					|| ratingAspects.stream().distinct().count() != ratingAspects.size()) {
+				throw new IllegalArgumentException(
+						"home-service.fulfilment.markets.*.rating-aspects are distinct codes of the contract's form");
+			}
+			positive(ratingSummaryMinimumCount, "rating-summary-minimum-count");
+			positive(ratingSummaryBatchSize, "rating-summary-batch-size");
+			Objects.requireNonNull(ratingSummaryPublicationDay, "home-service.fulfilment.markets.*.rating-summary-publication-day");
+			Objects.requireNonNull(ratingSummaryPublicationTime,
+					"home-service.fulfilment.markets.*.rating-summary-publication-time");
+			positive(ratingSummaryPeriod, "rating-summary-period");
+			ratingCountBands = List
+				.copyOf(Objects.requireNonNull(ratingCountBands, "home-service.fulfilment.markets.*.rating-count-bands"));
+			for (int i = 0; i < ratingCountBands.size(); i++) {
+				if (ratingCountBands.get(i) < 0 || (i > 0 && ratingCountBands.get(i) <= ratingCountBands.get(i - 1))) {
+					throw new IllegalArgumentException(
+							"home-service.fulfilment.markets.*.rating-count-bands rise from zero or more");
+				}
+			}
+			if (ratingCountBands.isEmpty() || ratingCountBands.getFirst() > ratingSummaryMinimumCount) {
+				throw new IllegalArgumentException("home-service.fulfilment.markets.*.rating-count-bands start at or below "
+						+ "rating-summary-minimum-count");
+			}
 		}
+
+		/** The contract's RatingAspectCode. */
+		private static final Pattern ASPECT = Pattern.compile("[a-z][a-z0-9_-]{0,39}");
 
 		private static void notNegative(@Nullable Duration value, String name) {
 			if (value == null || value.isNegative()) {

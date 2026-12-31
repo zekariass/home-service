@@ -347,7 +347,8 @@ public final class FulfilmentTestData {
 			this.jdbc.sql("DELETE FROM fulfilment_late_cancellation_shares WHERE late_cancellation_id IN "
 					+ "(SELECT id FROM fulfilment_late_cancellations WHERE occurrence_id IN (:ids))").params(ids).update();
 			this.jdbc.sql("DELETE FROM fulfilment_late_cancellations WHERE occurrence_id IN (:ids)").params(ids).update();
-			for (String table : List.of("fulfilment_attendance", "fulfilment_check_in_attempts", "fulfilment_check_ins",
+			for (String table : List.of("fulfilment_no_access_reports", "fulfilment_attendance",
+					"fulfilment_check_in_attempts", "fulfilment_check_ins",
 					"fulfilment_gps_fixes", "fulfilment_visit_alerts", "fulfilment_visit_notes")) {
 				this.jdbc.sql("DELETE FROM " + table + " WHERE visit_id IN " + visits).params(ids).update();
 			}

@@ -82,6 +82,17 @@ class ProviderVisitController {
 				body.photos(), body.noteForCustomer(), body.recordedAt(), key, request.getRequestURI()));
 	}
 
+	@PostMapping("/api/v1/provider/visits/{occurrenceId}/no-access-report")
+	FulfilmentResponses.MyProviderVisitResponse reportMyVisitNoAccess(@PathVariable UUID occurrenceId,
+			@RequestHeader(name = "Idempotency-Key", required = false) @Nullable String idempotencyKey,
+			@RequestBody FulfilmentRequests.NoAccessReportInput body, HttpServletRequest request) {
+		UUID account = lead(occurrenceId);
+		String key = FulfilmentCallers.idempotencyKey(idempotencyKey);
+		this.callers.valid(body);
+		return FulfilmentResponses.MyProviderVisitResponse.from(this.visits.reportNoAccess(account, occurrenceId,
+				body.reason(), body.fix(), body.note(), body.recordedAt(), key, request.getRequestURI()));
+	}
+
 	/** The provider's account, once they are known to be the visit's lead. */
 	private UUID lead(UUID occurrenceId) {
 		UUID account = this.callers.provider();

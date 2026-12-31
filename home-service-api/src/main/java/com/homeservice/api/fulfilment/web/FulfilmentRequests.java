@@ -13,6 +13,8 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.homeservice.api.fulfilment.CheckInMethod;
 import com.homeservice.api.fulfilment.GpsFallbackReason;
+import com.homeservice.api.fulfilment.NoAccessDecision;
+import com.homeservice.api.fulfilment.NoAccessReason;
 import com.homeservice.api.fulfilment.ProviderCheckIn;
 import com.homeservice.api.fulfilment.StaffConfirmationChannel;
 import com.homeservice.api.fulfilment.StaffProgressEvent;
@@ -236,6 +238,42 @@ final class FulfilmentRequests {
 		@JsonAnySetter
 		void unknown(String name, @Nullable Object value) {
 			refuseUnknown();
+		}
+
+	}
+
+	/** Contract schema {@code MyNoAccessReportInput}. The fix and the note are never shown. */
+	record NoAccessReportInput(@NotNull NoAccessReason reason, @Nullable @Valid GpsFixInput location,
+			@Nullable @Size(max = 500) String note, @Nullable Instant recordedAt) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+		ProviderCheckIn.@Nullable GpsFix fix() {
+			return (this.location != null) ? this.location.toFix() : null;
+		}
+
+		@Override
+		public String toString() {
+			return "NoAccessReportInput[reason=" + this.reason + ", <hidden>]";
+		}
+
+	}
+
+	/** Contract schema {@code AdminNoAccessDecisionInput}. The note is never shown. */
+	record AdminNoAccessDecisionInput(@NotNull @Min(0) Long lockVersion, @NotNull NoAccessDecision decision,
+			@NotNull @Size(min = 1, max = 500) String note) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+		@Override
+		public String toString() {
+			return "AdminNoAccessDecisionInput[decision=" + this.decision + ", <hidden>]";
 		}
 
 	}

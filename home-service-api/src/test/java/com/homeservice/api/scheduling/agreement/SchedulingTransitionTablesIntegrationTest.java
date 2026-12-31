@@ -189,7 +189,8 @@ class SchedulingTransitionTablesIntegrationTest {
 								Transition<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context> row) {
 							return Optional.of(new OccurrenceLifecycle.Context(switch (row.guard().name()) {
 								case "en-route-window-open", "missed-window-open" -> new VisitDayFacts(false, true);
-								case "completion-evidence-accepted" -> new VisitDayFacts(true, false);
+								case "completion-evidence-accepted", "no-access-report-pending" ->
+									new VisitDayFacts(true, false);
 								case "check-in-accepted-in-window" -> (row.from() == OccurrenceStatus.EN_ROUTE)
 										? new VisitDayFacts(false, true) : new VisitDayFacts(true, false);
 								default -> throw new IllegalArgumentException("Unknown guard " + row.guard().name());

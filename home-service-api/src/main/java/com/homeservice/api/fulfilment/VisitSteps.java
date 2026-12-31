@@ -56,6 +56,8 @@ class VisitSteps {
 
 	private final VisitAlerts alerts;
 
+	private final NoAccessReports noAccess;
+
 	private final StatusHistory history;
 
 	private final EntityManager entityManager;
@@ -63,14 +65,15 @@ class VisitSteps {
 	private final Clock clock;
 
 	VisitSteps(VisitRepository visits, CheckInRepository checkIns, FulfilmentQueries queries,
-			AgreementService agreements, OccurrenceVisitDay visitDay, VisitAlerts alerts, StatusHistory history,
-			EntityManager entityManager, Clock clock) {
+			AgreementService agreements, OccurrenceVisitDay visitDay, VisitAlerts alerts, NoAccessReports noAccess,
+			StatusHistory history, EntityManager entityManager, Clock clock) {
 		this.visits = visits;
 		this.checkIns = checkIns;
 		this.queries = queries;
 		this.agreements = agreements;
 		this.visitDay = visitDay;
 		this.alerts = alerts;
+		this.noAccess = noAccess;
 		this.history = history;
 		this.entityManager = entityManager;
 		this.clock = clock;
@@ -139,7 +142,8 @@ class VisitSteps {
 	/**
 	 * Accepts a check-in: stores it, records the lead and the helpers present, resolves a
 	 * LATE_CHECK_IN alert (CHECKED_IN_LATE) and raises {@code raise} if given, moves the occurrence to
-	 * ARRIVED, and only then writes the histories (the alerts', then the check-in's first entry). The
+	 * ARRIVED, and only then writes the histories (the alerts', then the check-in's first entry). A
+	 * PENDING no-access report is withdrawn (the lead got in after all). The
 	 * caller holds the visit's and the occurrence's locks and checked that there is no check-in yet.
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
@@ -154,11 +158,14 @@ class VisitSteps {
 				VisitAlertOutcome.CHECKED_IN_LATE, source, now);
 		Runnable raised = (raise != null) ? this.alerts.raiseLater(visit, raise, source, now) : () -> {
 		};
+		// The lead got in after all: a PENDING no-access report is withdrawn (P1.E1b).
+		Runnable withdrawn = this.noAccess.withdrawLater(visit, source, now);
 		// The occurrence's row (locked at step 5) and its history, written by scheduling.
 		apply(visit.getOccurrenceId(), VisitDayEvent.CHECK_IN, actor, new VisitDayFacts(true, true), source,
 				saved.getMethod().name());
 		late.run();
 		raised.run();
+		withdrawn.run();
 		this.history.recordTransition(StatusChange.created(FulfilmentRecords.CHECK_IN, saved.id(),
 				MarketScope.require(), saved.getVerification(), "CHECK_IN", actor, source, saved.getMethod().name(),
 				now));

@@ -30,7 +30,8 @@ class VisitSettings {
 		FulfilmentProperties.Market market = current();
 		return new Windows(occurrence.startsAt().minus(market.checkInOpensBefore()), occurrence.endsAt(),
 				occurrence.startsAt().minus(market.enRouteOpensBefore()),
-				occurrence.startsAt().plus(market.lateCheckInAlert()));
+				occurrence.startsAt().plus(market.lateCheckInAlert()),
+				occurrence.startsAt().plus(market.noAccessReportAfter()));
 	}
 
 	/**
@@ -39,8 +40,15 @@ class VisitSettings {
 	 * @param checkInClosesAt and closes, at the end
 	 * @param enRouteOpensAt the lead may set off from then
 	 * @param lateAt the LATE_CHECK_IN alert time, from which staff may also mark the visit missed
+	 * @param noAccessOpensAt the lead may report no access from then until the check-in window closes
+	 * ({@code noAccessReportAfterMinutes}, Q8)
 	 */
-	record Windows(Instant checkInOpensAt, Instant checkInClosesAt, Instant enRouteOpensAt, Instant lateAt) {
+	record Windows(Instant checkInOpensAt, Instant checkInClosesAt, Instant enRouteOpensAt, Instant lateAt,
+			Instant noAccessOpensAt) {
+
+		boolean noAccessOpen(Instant now) {
+			return !now.isBefore(this.noAccessOpensAt) && !now.isAfter(this.checkInClosesAt);
+		}
 
 		boolean checkInOpen(Instant now) {
 			return !now.isBefore(this.checkInOpensAt) && !now.isAfter(this.checkInClosesAt);

@@ -17,7 +17,10 @@ import com.homeservice.api.fulfilment.CheckInVerification;
 import com.homeservice.api.fulfilment.GpsFallbackReason;
 import com.homeservice.api.fulfilment.GpsFixSource;
 import com.homeservice.api.fulfilment.GpsFixView;
+import com.homeservice.api.fulfilment.NoAccessReason;
+import com.homeservice.api.fulfilment.NoAccessReportStatus;
 import com.homeservice.api.fulfilment.ProviderVisitView;
+import com.homeservice.api.fulfilment.RatingVisibility;
 import com.homeservice.api.fulfilment.StaffConfirmationChannel;
 import com.homeservice.api.fulfilment.StaffVisitView;
 import com.homeservice.api.fulfilment.VisitAction;
@@ -28,33 +31,12 @@ import com.homeservice.api.fulfilment.VisitAlertView;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 
 /**
- * The response bodies of the fulfilment operations of P1.E1a, mapped by hand from the module's
+ * The response bodies of the fulfilment operations of P1.E1a and P1.E1b, mapped by hand from the module's
  * views. An optional property without a value is left out.
  */
 final class FulfilmentResponses {
 
 	private FulfilmentResponses() {
-	}
-
-	/** Contract schema {@code NoAccessReason}. */
-	enum NoAccessReason {
-
-		NO_ONE_HOME, ENTRY_REFUSED, ADDRESS_NOT_FOUND, OTHER
-
-	}
-
-	/** Contract schema {@code NoAccessDecisionStatus}. */
-	enum NoAccessDecisionStatus {
-
-		PENDING, CONFIRMED, REJECTED, WITHDRAWN
-
-	}
-
-	/** Contract schema {@code RatingVisibility}. */
-	enum RatingVisibility {
-
-		VISIBLE, HIDDEN
-
 	}
 
 	/** Contract schema {@code VisitWithheldSection}. */
@@ -85,16 +67,17 @@ final class FulfilmentResponses {
 
 	}
 
-	/** Contract schema {@code MyNoAccessReport}: none before P1.E1b. */
-	record MyNoAccessReportResponse(NoAccessReason reason, Instant reportedAt, NoAccessDecisionStatus decision) {
+	/** Contract schema {@code MyNoAccessReport}. */
+	record MyNoAccessReportResponse(NoAccessReason reason, Instant reportedAt, NoAccessReportStatus decision) {
+
+		static @Nullable MyNoAccessReportResponse from(ProviderVisitView.@Nullable NoAccess report) {
+			return (report != null) ? new MyNoAccessReportResponse(report.reason(), report.reportedAt(), report.decision())
+					: null;
+		}
 
 	}
 
-	/**
-	 * Contract schema {@code MyProviderVisit}. P1.E1a has no completion photos (Q9: no service is
-	 * configured for them), so {@code completionPhotoCount} is 0 and {@code completionPhotosAllowed}
-	 * false; no-access reports come with P1.E1b.
-	 */
+	/** Contract schema {@code MyProviderVisit}. */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record MyProviderVisitResponse(UUID occurrenceId, OccurrenceStatus occurrenceStatus, Instant startsAt,
 			Instant endsAt, String timeZone, AssignmentRole role, Instant checkInOpensAt, Instant checkInClosesAt,
@@ -108,8 +91,8 @@ final class FulfilmentResponses {
 			return new MyProviderVisitResponse(view.occurrenceId(), view.occurrenceStatus(), view.startsAt(),
 					view.endsAt(), view.timeZone().getId(), view.role(), view.checkInOpensAt(), view.checkInClosesAt(),
 					view.departedAt(), (checkIn != null) ? MyCheckInResponse.from(checkIn) : null, view.startedAt(),
-					view.completedAt(), view.completionPhotoCount(), view.completionPhotosAllowed(), null,
-					view.allowedActions());
+					view.completedAt(), view.completionPhotoCount(), view.completionPhotosAllowed(),
+					MyNoAccessReportResponse.from(view.noAccessReport()), view.allowedActions());
 		}
 
 	}
@@ -205,11 +188,23 @@ final class FulfilmentResponses {
 
 	}
 
-	/** Contract schema {@code AdminNoAccessReport}: none before P1.E1b. */
+	/** Contract schema {@code AdminNoAccessReport}. The note is free text: never logged ({@link #toString}). */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record AdminNoAccessReportResponse(UUID id, NoAccessReason reason, Instant reportedAt, @Nullable String note,
-			@Nullable GpsEvidenceResponse gps, NoAccessDecisionStatus decision, @Nullable UUID decidedByStaffId,
+			@Nullable GpsEvidenceResponse gps, NoAccessReportStatus decision, @Nullable UUID decidedByStaffId,
 			@Nullable Instant decidedAt) {
+
+		static AdminNoAccessReportResponse from(StaffVisitView.NoAccess report) {
+			StaffVisitView.GpsEvidence gps = report.gps();
+			return new AdminNoAccessReportResponse(report.id(), report.reason(), report.reportedAt(), report.note(),
+					(gps != null) ? GpsEvidenceResponse.from(gps) : null, report.decision(), report.decidedByStaffId(),
+					report.decidedAt());
+		}
+
+		@Override
+		public String toString() {
+			return "AdminNoAccessReportResponse[id=" + this.id + ", decision=" + this.decision + "]";
+		}
 
 	}
 
@@ -221,27 +216,35 @@ final class FulfilmentResponses {
 
 		static AdminVisitCompletionResponse from(StaffVisitView.Completion completion) {
 			return new AdminVisitCompletionResponse(completion.completedAt(), completion.recordedAt(),
-					completion.recordedByStaffId(), completion.noteForCustomer(), completion.photoCount(), null);
+					completion.recordedByStaffId(), completion.noteForCustomer(), completion.photoCount(),
+					completion.customerConfirmedAt());
 		}
 
 	}
 
-	/** Contract schema {@code CompletionPhotoConsent}: nobody decides before P1.E1b, so no consent. */
+	/** Contract schema {@code CompletionPhotoConsent}. */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record CompletionPhotoConsentResponse(boolean granted, @Nullable Instant decidedAt) {
 
-		static final CompletionPhotoConsentResponse NONE = new CompletionPhotoConsentResponse(false, null);
+		static CompletionPhotoConsentResponse from(StaffVisitView.PhotoConsent consent) {
+			return new CompletionPhotoConsentResponse(consent.granted(), consent.decidedAt());
+		}
 
 	}
 
-	/** Contract schema {@code AdminVisitRating}: ratings come with P1.E1b. */
+	/** Contract schema {@code AdminVisitRating}. */
 	record AdminVisitRatingResponse(UUID ratingId, int overall, RatingVisibility visibility) {
+
+		static @Nullable AdminVisitRatingResponse from(StaffVisitView.@Nullable Rating rating) {
+			return (rating != null) ? new AdminVisitRatingResponse(rating.ratingId(), rating.overall(), rating.visibility())
+					: null;
+		}
 
 	}
 
 	/**
 	 * Contract schema {@code AdminVisit}. Without {@code fulfilment.view-ratings} the rating is
-	 * withheld, whether or not there is one (there is none before P1.E1b).
+	 * withheld, whether or not there is one.
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record AdminVisitResponse(UUID occurrenceId, UUID agreementId, UUID payerCustomerId, UUID recipientCustomerId,
@@ -263,8 +266,10 @@ final class FulfilmentResponses {
 					(checkIn != null) ? AdminCheckInResponse.from(checkIn) : null,
 					AdminCheckInAttemptsResponse.from(view.checkInAttempts()), view.startedAt(),
 					(completion != null) ? AdminVisitCompletionResponse.from(completion) : null,
-					CompletionPhotoConsentResponse.NONE, List.of(),
-					view.alerts().stream().map(AdminVisitAlertResponse::from).toList(), null,
+					CompletionPhotoConsentResponse.from(view.photoConsent()),
+					view.noAccessReports().stream().map(AdminNoAccessReportResponse::from).toList(),
+					view.alerts().stream().map(AdminVisitAlertResponse::from).toList(),
+					viewRatings ? AdminVisitRatingResponse.from(view.rating()) : null,
 					viewRatings ? null : Set.of(VisitWithheldSection.RATING), view.lockVersion());
 		}
 
