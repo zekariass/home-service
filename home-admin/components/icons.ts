@@ -27,6 +27,7 @@ export const icons = {
   "clock-success": { src: "/icons/clock-success-sm.svg", inset: "8.33%", outset: "-8.57%" },
   "alert-circle-on-brand": { src: "/icons/alert-circle-on-brand-sm.svg", inset: "8.33%", outset: "-8.57%" },
   "check-brand-small": { src: "/icons/check-brand-sm.svg", inset: "25% 16.67% 29.17% 16.67%", outset: "-15.58% -10.71%" },
+  "plus-on-brand": { src: "/icons/plus-on-brand.svg", inset: "20.83%", outset: "-10.71%" },
 } as const satisfies Record<string, { src: string; inset: string; outset: string }>;
 
 export type IconName = keyof typeof icons;
