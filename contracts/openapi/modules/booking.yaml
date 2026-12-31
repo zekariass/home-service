@@ -266,7 +266,11 @@ paths:
         `lockVersion` must be the request's current one (409 `concurrent-change` otherwise). The
         answers are kept with the form version they were given to (Design §5.6). A NUL character
         (U+0000) in an answer, an address value or the recipient's name or phone number is refused
-        with 422 `invalid` at its pointer (for example `/form/set/access_notes`). Customers only.
+        with 422 `invalid` at its pointer (for example `/form/set/access_notes`). A request awaiting
+        clarification was submitted, so it stays complete: the parts a change touches (answers,
+        address, preferred schedule, and the schedule's fit to a new model) are checked again as at
+        submission (422, and nothing is changed), and a new address has its coverage zone resolved
+        again. A draft is checked only at submission. Customers only.
       security:
         - bearerAuth: []
       parameters:
@@ -865,7 +869,7 @@ paths:
         refusal). Allowed while the request is DRAFT,
         SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED (409 otherwise). Once the request is
         submitted, `reason` is required (400 without it; 422 `invalid` at `/reason` if it is only
-        spaces or has a NUL character). A sent `reason` is kept as a staff note of the request,
+        blanks (whitespace, any Unicode space separator such as a no-break space, or control and format characters such as a zero-width space) or has a NUL character). A sent `reason` is kept as a staff note of the request,
         which can be erased, never in the AuditLog or the request's history, because what a caller
         says can be personal data. A change is not a status transition, so its history is the
         AuditLog: every change records an entry `booking.request.changed-on-behalf` with the staff
@@ -1106,8 +1110,11 @@ paths:
       description: >-
         SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED to DECLINED: home-service cannot take the
         job, for example no capacity or outside what the service covers. An open draft offer
-        version is withdrawn with it. `reason` is internal, required and kept in the history; the
-        customer is told the request was declined (communications module) without it. Safeguarding
+        version is withdrawn with it. `reason` is internal and required; it is kept as an erasable
+        staff note of the request, and the history carries only a reference to the note, never its
+        text (Q-A1b-4, see `updateAdminRequest`). A reason that is only blanks (as for
+        `updateAdminRequest`) or has a NUL character (U+0000) is refused with 400. The customer is
+        told the request was declined (communications module) without it. Safeguarding
         answers in the response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the
         market named by `X-Market` (400 without the header).
       security:
@@ -1159,8 +1166,8 @@ paths:
         recorded with the staff user as actor, and in the AuditLog
         (`booking.request.withdrawn-on-behalf`). The reason is kept as a staff note of the request,
         which can be erased (Q-A1b-4, see `updateAdminRequest`); the history and the AuditLog carry
-        only a reference to the note, never its text. A reason that is only spaces or has a NUL
-        character (U+0000) is refused with 400. Safeguarding answers in the response follow AdminAnsweredForm. Staff:
+        only a reference to the note, never its text. A reason that is only blanks (as for
+        `updateAdminRequest`) or has a NUL character (U+0000) is refused with 400. Safeguarding answers in the response follow AdminAnsweredForm. Staff:
         `booking.manage-requests` in the market named by `X-Market` (400 without the header).
         OPEN-QUESTION (P1.A1b, Q-A1b-1, https://github.com/zekariass/home-service/issues/72): how staff confirm that the caller is the customer is not
         designed; see `updateAdminRequest`.
@@ -1543,8 +1550,13 @@ paths:
         To WITHDRAWN for `offerVersion`, which must be the offer's SENT version (for example when a
         price or schedule must not be accepted any more) or its open draft (discarding it); 409
         otherwise. Withdrawing the SENT version returns the request to UNDER_REVIEW and releases a
-        provider hold; an open draft stays and can still be sent. `reason` is internal and kept in
-        the history; `messageToCustomer` is what the customer sees with a withdrawn SENT version.
+        provider hold; an open draft stays and can still be sent. `reason` is internal: it is kept
+        as an erasable staff note of the request and shown to staff as the version's
+        `withdrawalReason`; the history and the AuditLog entry (`booking.offer.withdrawn`, with
+        `reasonRecorded` and the note's ID) carry only a reference to it, never its text
+        (Q-A1b-4, see `updateAdminRequest`). A reason that is only blanks (as for
+        `updateAdminRequest`) or has a NUL character (U+0000) is refused with 400.
+        `messageToCustomer` is what the customer sees with a withdrawn SENT version.
         Safeguarding answers follow AdminAnsweredForm. Staff: `booking.manage-offers` in the market
         named by `X-Market` (400 without the header).
       security:
@@ -1721,7 +1733,8 @@ components:
         question ID, `remove` takes answers away; a question in both is a 400. `formVersion` is the
         form version the change was made against: the request's own, or a newer published version,
         to which the kept answers then move (answers to questions the newer version no longer has
-        are dropped, and submission validates against it). For staff without
+        are dropped, and the kept ones are validated against it: at submission for a draft, with
+        the change for a request already submitted). For staff without
         `booking.view-safeguarding-details`, a change is refused with 403 if it names any
         `child_or_elderly` question of the form version in `set` or `remove` (answered or not), if
         it moves the answers to another form version while either version has such a question, or
@@ -2142,10 +2155,9 @@ components:
           minLength: 1
           maxLength: 500
           description: >-
-            Why. Internal, never shown to the customer. `withdrawRequestOnBehalf` keeps it as an
-            erasable staff note of the request (the history and the AuditLog carry only a
-            reference to it); the other operations keep it in the history, so for them never
-            include personal data.
+            Why. Internal, never shown to the customer. Kept as an erasable staff note of the
+            request; the history and the AuditLog carry only a reference to it. Keep it to what
+            the action needs.
     ClarificationRequestInput:
       type: object
       required: [lockVersion, message]
@@ -2878,7 +2890,9 @@ components:
           description: The customer's reason, when they rejected it.
         withdrawalReason:
           type: string
-          description: The internal reason staff gave when they withdrew it. Never shown to the customer.
+          description: >-
+            The internal reason staff gave when they withdrew it, from the request's staff note.
+            Never shown to the customer; absent once the note is erased.
         withdrawalMessage:
           type: string
           description: What the customer was told when it was withdrawn.
@@ -3026,7 +3040,9 @@ components:
           type: string
           minLength: 1
           maxLength: 500
-          description: Why, kept in the history. Internal, never shown to the customer; never include personal data.
+          description: >-
+            Why. Internal, never shown to the customer. Kept as an erasable staff note of the
+            request; the history and the AuditLog carry only a reference to it.
         messageToCustomer:
           type: string
           maxLength: 500
