@@ -64,7 +64,18 @@
 # AUDIENCES AND PATHS.
 # - PUBLIC (no token): the reference data above, and `listMarketDirectoryEntries` and
 #   `getMarketLocale` for clients that carry no market (P1.Y3). They serve LIVE markets only; a
-#   DRAFT market is answered with 404, as an unknown code is.
+#   DRAFT market is answered with 404, as an unknown code is, EXCEPT to a signed-in caller of that
+#   market: providers onboard in a DRAFT market (Q17) and must read its cities, coverage, address
+#   schema, ID types, legal documents and locale. Placeholder (Q17): the public reference-data
+#   operations and `getMarketLocale` also serve a DRAFT market when the request carries a provider
+#   token whose market it is, or a staff token holding `markets.view-setup` in it (or the owner
+#   account); anonymous callers and tokens of other markets still get 404, so a DRAFT market is never
+#   revealed. `listMarkets` and `listMarketDirectoryEntries` never list a DRAFT market; a provider
+#   app learns its DRAFT market from its account (identity's `Principal.marketId`), not from the
+#   directory. Staff read a DRAFT market's set-up through the Admin operations. `getMarketLocale`
+#   takes the optional token here already; for the implemented reference-data operations above,
+#   P1.Y1 adds the same optional bearer token to their contract together with the code, since that
+#   changes their behaviour (Follow-ups). A DRAFT market's answers are never cached publicly.
 # - STAFF in Admin: `/api/v1/admin/markets/...` and `/api/v1/admin/go-live-requests`,
 #   `/api/v1/admin/reference/...`, Admin* schemas. Per-market set-up is addressed by the market's
 #   code in the path, and permissions are checked in that market; an `X-Market` header, if sent,
@@ -83,7 +94,9 @@
 #     markets.approve-settings    approve or reject a submitted settings version (maker-checker),
 #                                 never one the checker made
 #     markets.record-pack-evidence  record or withdraw Market Pack evidence
-#     markets.request-go-live     request go-live or withdraw a request (the super admin, §13.5)
+#     markets.request-go-live     request go-live or withdraw a request. Held ONLY through the super
+#                                 admin role (§13.5, Plan D16: a super admin requests); no other role
+#                                 may include it, and it is never granted to a person directly.
 #   There is NO permission to approve go-live (GO-LIVE). A manage permission never implies a view
 #   permission. Placeholder (Q1): the creator of a market, and every holder of a role that covers the
 #   whole cell, hold the set-up permissions in a new DRAFT market from its creation, so it can be set
@@ -108,8 +121,9 @@
 #                                  another super admin); final]
 #   PENDING -approve-> APPROVED   [the OWNER ACCOUNT only; guards: approver-is-owner,
 #                                  approver-is-not-requester, fresh-owner-authentication (Q2),
-#                                  reviewed-fingerprint-is-current, market-pack-complete (re-evaluated
-#                                  in the approving transaction); side effect: the market's
+#                                  reviewed-fingerprint-is-requested-and-current (reviewedFingerprint
+#                                  = packFingerprint = the current one), market-pack-complete
+#                                  (re-evaluated in the approving transaction); side effect: the market's
 #                                  DRAFT -go-live-> LIVE; final]
 #   PENDING -reject-> REJECTED    [the OWNER ACCOUNT only, with a reason; guards: approver-is-owner,
 #                                  approver-is-not-requester; final]
@@ -127,18 +141,61 @@
 #     `market-pack-incomplete`, listing every item not done, while any AUTOMATIC item is FAILED or
 #     any EVIDENCE item is MISSING. Both re-evaluate the whole Market Pack in their own transaction;
 #     a stored result is never trusted.
-#   - THE OWNER APPROVES WHAT THEY REVIEWED. A request records the Market Pack's `fingerprint` (a
-#     SHA-256 over the versions in effect of every settings section, the cities, sub-cities and
-#     zones with their lockVersions, and the evidence records). The owner's decision sends the
-#     fingerprint they reviewed (`getAdminMarketPack` while the request is pending); if it differs
-#     from the one at approval time, it is refused with 409 `go-live-request-stale` (review again).
-#     Set-up can continue while a request is pending; anything that changes the fingerprint makes the
-#     owner review again.
+#   - NOTHING SCHEDULED GOES LIVE UNSEEN. In a DRAFT market a version may be published with a future
+#     `effectiveFrom` without approval (SETTINGS SECTIONS), so a `payments`, `tax` or
+#     `invoice-numbering` version could otherwise take effect just after go-live without the owner
+#     having seen it. Two rules close this, and both apply: (1) the Market Pack item
+#     NO_SCHEDULED_SETTINGS_VERSIONS (automatic, a guard of this contract rather than a §13.4 entry)
+#     FAILS while any settings section, module sections included, has a PUBLISHED version not yet in
+#     effect, so the request and the approval are refused with 409 `market-pack-incomplete` until
+#     staff cancel it (`cancelAdminMarketSettingsVersion`) or it takes effect; (2) the fingerprint
+#     covers every such scheduled version too. Rule 1 makes the configuration that goes live exactly
+#     the configuration in effect, which the owner reviewed. Rule 2 means a version scheduled after
+#     the request was made still changes the fingerprint, so the approval is refused even in the
+#     moment before the next evaluation of rule 1.
+#   - THE OWNER APPROVES WHAT THEY REVIEWED, AND WHAT WAS REQUESTED. A request records the Market
+#     Pack's `fingerprint` as `packFingerprint`: a SHA-256 over, for every settings section (module
+#     sections included), the ref and `effectiveFrom` of the version in effect and of every PUBLISHED
+#     version not yet in effect; the cities, sub-cities and zones with their lockVersions; and the
+#     evidence records. The owner's APPROVE sends the fingerprint they reviewed
+#     (`getAdminMarketPack` while the request is pending). The approval needs
+#     `reviewedFingerprint` = the request's `packFingerprint` = the fingerprint evaluated in the
+#     approving transaction; otherwise 409 `go-live-request-stale`. The owner then rejects the request
+#     or leaves it, and the super admin withdraws it and requests again, so a new request records the
+#     new state; the owner never approves a state no super admin requested. Set-up can continue while
+#     a request is pending, but any change to the fingerprint makes that request unapprovable.
+#   - WHAT THE FINGERPRINT COVERS. Only the markets module's configuration: its settings sections and
+#     the module sections kept in them, cities, sub-cities, zones and evidence. Configuration other
+#     modules keep in their own versioned configuration (catalogue, price books, communications
+#     templates, translations, assignment's settings and ranking, scheduling's policies and placement
+#     terms, MODULE SECTIONS) counts only as the pass or fail of its Market Pack check, evaluated in
+#     the approving transaction; a change there that keeps its check passing does not change the
+#     fingerprint. OPEN-QUESTION (P1.Y0-C, Q18): whether the owner's approval must also pin those
+#     modules' version refs (each check SPI would then return the refs it evaluated, and they would
+#     enter the fingerprint).
+#   - THE OWNER READS THE WHOLE SET-UP UNDER REVIEW. While a market has a PENDING go-live request, the
+#     owner account may call every read operation of that market's set-up without any permission:
+#     `getAdminMarket`, `getAdminMarketSettings`, `listAdminMarketSettingsVersions`,
+#     `getAdminMarketSettingsVersion`, `listAdminCities`, `listAdminSubCities`,
+#     `listAdminCoverageZones`, `listAdminIntegrationAdapters`, `getAdminMarketTranslationStatus`,
+#     `getAdminMarketPack` (evidence detail included) and the go-live request operations. Read only:
+#     the owner account changes nothing of the set-up through this. `getAdminMarketPack` and the
+#     go-live request reads are open to the owner account at any time.
 #   - Approval takes the market live at once; a scheduled go-live time is not offered (Q15). A
 #     pending request does not expire (Q15).
 #   - AUDIT: `markets.go-live.requested`, `.withdrawn`, `.approved`, `.rejected` (request ID, market,
 #     requester, decider, fingerprint, reason code; never the free text, which stays on the request)
 #     and `markets.market.went-live`, each in the transaction of the change (AuditLog, market chain).
+#     Refused attempts are SECURITY EVENTS and are audited too: a decision refused with 403
+#     `go-live-owner-only` (someone other than the owner account tried to approve or reject) and a
+#     request or decision refused with 403 `go-live-own-request` append
+#     `markets.go-live.decision-refused` or `markets.go-live.request-refused` (caller, request or
+#     market, problem type) to the market's chain in a transaction of their own, because the refused
+#     call's transaction rolls back. The owner account's identity is audited as well: identity appends
+#     `identity.owner-account.configured` (the configured subject, the previous one, the deployment
+#     configuration's source) to the PLATFORM chain at start-up whenever the configured owner subject
+#     differs from the last one recorded, so a change of who can approve go-live is never silent
+#     (Follow-ups: identity).
 #
 # MARKET PACK (Design §13.4, §13.5). `getAdminMarketPack` evaluates every item on each read, and the
 # go-live request and approval evaluate it again; `evaluatedAt` says when. Items (`MarketPackItemCode`,
@@ -163,16 +220,30 @@
 #      CATALOGUE_REVIEWED E        "localised and reviewed"
 #   10 ID_TYPES A                  `id-types` in effect with at least one active type;
 #      PROVIDER_CHECKS_AND_TRAINING_REVIEWED E
-#   11 TAXES_AND_NUMBERING_SET A   `tax` and `invoice-numbering` in effect (§13.5);
+#   11 TAXES_AND_NUMBERING_SET A   `tax` and `invoice-numbering` in effect (§13.5), neither with
+#                                  `illustrative: true` (failures `tax_illustrative`,
+#                                  `numbering_illustrative`);
 #      TAX_ADVISOR_APPROVED E
 #   12 LEGAL_DOCUMENTS_PUBLISHED A the terms, the privacy notice and the provider agreement each in
 #                                  effect in every enabled language (§13.5); LEGAL_REVIEW E;
 #                                  DATA_PROTECTION_REGISTRATION E (may be NOT_APPLICABLE: "where
 #                                  required")
-#   13 HOLIDAYS_CURRENT_YEAR A     holidays for the current year (§13.5); BUSINESS_HOURS_SET A;
-#      MODULE_SETTINGS_PUBLISHED A every module section required for go-live in effect (the SLAs of
-#                                  §13.4 item 13 are booking's)
+#   13 HOLIDAYS_CURRENT_YEAR A     holidays for the current year (§13.5), counting only holidays
+#                                  that are active and not `illustrative`, and failing
+#                                  (`holiday_illustrative`) while any active holiday is illustrative;
+#      BUSINESS_HOURS_SET A        `calendar` in effect with business hours and
+#                                  `businessHoursIllustrative` false (`business_hours_illustrative`);
+#      MODULE_SETTINGS_PUBLISHED A every module section required for go-live in effect, and every
+#                                  module configuration check registered through the SPI passing
+#                                  (MODULE SECTIONS; the SLAs of §13.4 item 13 are booking's)
 #   14 SUPPORT_READY E             "support phone line and ops team ready"
+#   -  NO_SCHEDULED_SETTINGS_VERSIONS A  no settings section has a PUBLISHED version not yet in
+#                                  effect (`scheduled_version`, one failure per version, with its
+#                                  section; GO-LIVE). A guard of this contract, not a §13.4 entry.
+# FAIL CLOSED ON PLACEHOLDERS. A value marked as a placeholder never passes a check: an
+# `illustrative` coverage zone, tax section, numbering section or holiday, and
+# `businessHoursIllustrative`, each fail their item as above, so a market cannot go live on invented
+# tax rates, numbering, holidays or hours. Further checks remain Q8.
 # The automatic checks that §13.5 names are marked (§13.5); the other automatic items are
 # placeholders of this contract, because the system can verify them (Q8). An automatic item is PASSED
 # or FAILED (with its `failures`); an evidence item is MISSING, RECORDED or NOT_APPLICABLE. The pack
@@ -189,6 +260,9 @@
 #                                       [staff with markets.record-pack-evidence; guard:
 #                                        not-applicable-allowed (Q10)]
 #   RECORDED or NOT_APPLICABLE -withdraw-> MISSING              [staff with markets.record-pack-evidence]
+#   Recording on an item that is MISSING needs no lockVersion. On an item that is RECORDED or
+#   NOT_APPLICABLE, recording and withdrawing need the item's current `lockVersion`: without it, or
+#   with a stale one, 409 `concurrent-change`, so nobody overwrites evidence they have not seen.
 #   Each change keeps the previous evidence readable in the item's history and is audited
 #   (`markets.pack-evidence.recorded`, `.withdrawn`). Evidence is a reference to where the proof is
 #   kept (for example the advisor letter's reference) and a note; it never holds personal data.
@@ -222,7 +296,9 @@
 #   version number, contentHash and effectiveFrom (`config.version.published` and the other P0.20
 #   actions).
 #   - IN A DRAFT MARKET, no section requires approval: nothing is customer-facing yet, and the
-#     owner's go-live approval covers the whole configuration.
+#     owner's go-live approval covers the whole configuration. That is why a version published with
+#     a future `effectiveFrom` blocks go-live until it takes effect or is cancelled (GO-LIVE,
+#     NO_SCHEDULED_SETTINGS_VERSIONS).
 #   - IN A LIVE MARKET, `approvalRequired` says, per section, whether publication goes through
 #     maker-checker (submit, then a checker's decision). Placeholder (Q4): required for `general`,
 #     `tax`, `invoice-numbering`, `payments` and `payouts`; not for the others; a module section
@@ -256,16 +332,74 @@
 # in the owning module (booking -> markets, as today: markets never imports them). Its content is
 # `values`, validated by the owning module against its JSON Schema (422 with pointers), and the
 # schema is returned by `getAdminMarketSettings` so Admin renders the form. The owning module reads
-# the version in effect through the markets module's published API. The sections, from the
-# per-market configuration on main (Follow-ups for each module):
-#   booking      `home-service.booking.markets.*`: payment window, first-response and quote SLAs,
-#                minimum lead time
-#   assignment   `home-service.assignment.markets.*` (assignment.yaml CONFIGURATION): travel buffer,
-#                search radii and limits, offers, jobs. The assignment SETTINGS (mode and hand-over
-#                limits) stay assignment's own versioned configuration and Admin (assignment.yaml).
-#   fulfilment   `home-service.fulfilment.markets.*` (fulfilment.yaml CONFIGURATION)
-#   provider     the `provider_settings` row (document expiry warning)
-#   training     the `training_settings` row (pass mark, retakes, offline attempts)
+# the version in effect through the markets module's published API.
+# - THE SECTION CODE IS OPEN. `SettingsSectionCode` is a pattern, not a closed list: the sections
+#   that exist are the markets module's thirteen plus whatever modules register, and
+#   `getAdminMarketSettings` lists them. A code no section has is 404. A module adds a section by
+#   registering it, without a change to this contract; its `values` schema is documented in the
+#   module's own contract file. A registered code must not be one of the markets module's codes, and
+#   the SPI refuses a duplicate at start-up.
+# - EVERY MODULE JSON SCHEMA CLOSES ITS OBJECTS: each object in it sets `additionalProperties: false`
+#   (the SPI refuses a schema that does not, at start-up), so `values` can never carry a property the
+#   module did not declare, a secret value included (SECRETS). A module that needs a credential names
+#   it with a SecretReference, as the markets sections do.
+# - A module section whose values are placeholders says so in `values.illustrative` (true until the
+#   owner sets them); MODULE_SETTINGS_PUBLISHED fails while a section required for go-live is
+#   illustrative (fail closed, as MARKET PACK).
+# The sections, from the per-market configuration on main and in the merged contracts (each a
+# Follow-up for its module, which registers the section, documents its schema and moves the values
+# out of application.yaml or seed migrations; every value stays ILLUSTRATIVE where it is today):
+#   booking        `home-service.booking.markets.*`: payment window, first-response and quote SLAs,
+#                  minimum lead time
+#   assignment     `home-service.assignment.markets.*` (assignment.yaml CONFIGURATION): travel buffer,
+#                  search radii and limits, offers, jobs
+#   fulfilment     `home-service.fulfilment.markets.*` (fulfilment.yaml CONFIGURATION, both tables)
+#   provider       the `provider_settings` row (document expiry warning) and the vetting
+#                  requirements per risk tier (provider.yaml Q4, seeded today)
+#   training       the `training_settings` row (pass mark, retakes, offline attempts)
+#   ledger         `homeservice.ledger.markets.<id>.earningsHoldPeriod` (LedgerProperties). The same
+#                  properties' `withholdingRate` and `withholdingRounding` move to the `tax` section
+#                  instead: a tax of kind WITHHOLDING that `appliesTo` PROVIDER_PAYOUTS, with its
+#                  `ratePercent` and `roundingMode` (Design §10.8; Q6). The ledger reads them there.
+#   promotions     promotions.yaml CONFIGURATION: discountHoldMinutes, codesPerInvoice,
+#                  creditWithCode, minimumAmountToPay, discountRounding, goodwillCreditExpiryDays,
+#                  guaranteeCreditExpiryDays, restoredCreditExpiry, goodwillApprovalThreshold,
+#                  creditExpiryReminderDays, listedGrantDays, qualificationWindowDays (D13)
+#   billing        billing.yaml CONFIGURATION (CHECKOUT): paymentLinkLifetimeHours, intent-lifetime,
+#                  max-attempts-per-intent, attemptsPerPaymentLink, linkAttemptsPerIntent,
+#                  attemptNotFoundGraceMinutes, distinctPhoneNumbersPerPaymentLink,
+#                  promptsPerPhoneNumberPerHour, paymentLinkAttemptReadableHours; and (BUSINESS
+#                  BILLING) consolidationRunDelayHours and manualBankTransfer. The payment methods
+#                  themselves, with customerActionTimeoutSeconds and their amounts, are the `payments`
+#                  section's.
+#   customer       customer.yaml CONFIGURATION: dataRequestCoolOffHours, businessAccounts.enabled,
+#                  businessAccounts.taxRegistration, businessInvitationLifetimeHours. Its
+#                  defaultCalendarDisplay and defaultShowLocalTime come from `general.calendarDisplay`
+#                  and `general.timeOfDay` instead.
+#   scheduling     scheduling.yaml CONFIGURATION: changeQuoteValidityMinutes, maximumPauseDays,
+#                  lockWindow
+#   support        support.yaml CONFIGURATION: the safeguarding requirement sets per risk tier and
+#                  service override, reverifyAfterMonths, reviewedVisitCount, reviewDueHoursAfterVisit,
+#                  accessLogRetentionMonths. Today "seeded per market by migration", which a new
+#                  market cannot rely on (Design §13.5); support moves them here.
+#   communications communications.yaml configuration: notificationPolicy, notificationDefaults
+#   Values each module marks as an "API limit" (technical, per client or per record, for example
+#   promotions' codeAttemptsPerHour or customer's maxSavedAddresses) are not business settings; they
+#   stay the module's application configuration unless the module registers them.
+# MODULES' OWN VERSIONED CONFIGURATION. Some configuration is already P0.20 versioned configuration
+# with its own Admin operations in its own module, and stays there; the markets module neither
+# stores it nor includes it in the fingerprint (GO-LIVE), and the Market Pack sees only its check:
+#   assignment     the assignment SETTINGS (mode and hand-over limits, assignment.yaml) and the
+#                  ranking weights (`assignment.ranking`)
+#   scheduling     the agreement policy versions (P0.22: cancellation, reschedule and refund policies,
+#                  REPLACEMENT) and the PLACEMENT TERMS policy kind (scheduling.yaml), per market and
+#                  service
+#   pricing        the price books and their test cases (P0.23)
+#   communications the templates (P0.14)
+#   catalogue      the categories, services, variants and forms
+# Each must be creatable for a NEW market through its module's Admin API, with no migration and no
+# seeded default (Follow-ups), and registers a check through the SPI that MODULE_SETTINGS_PUBLISHED
+# (or its named item: PRICE_TEST_CASES_PASSING, CRITICAL_TEMPLATES) evaluates.
 # WHERE THE REST OF TODAY'S PER-MARKET CONFIGURATION GOES (so P1.Y1 leaves no market literal):
 #   markets tables (currency, languages, time zone, cities, sub-cities, zones, address fields, ID
 #     types, holidays, business hours, legal documents)  -> `general`, cities and zones (records,
@@ -277,11 +411,12 @@
 #   `home-service.payments.markets.*.methods`             -> `payments`
 #   `billing_number_series` prefixes and widths           -> `invoice-numbering` (billing keeps the
 #     counters, which never move back)
-#   provider_settings, training_settings rows, booking, assignment and fulfilment market keys
-#                                                         -> module sections
+#   provider_settings, training_settings rows, booking, assignment and fulfilment market keys, the
+#   ledger's, promotions', billing's, customer's, scheduling's, support's and communications' market
+#   configuration                                         -> module sections (above)
+#   `homeservice.ledger.markets.*.withholdingRate` and `.withholdingRounding` -> `tax` (WITHHOLDING)
 #   Settings that are not per market today (identity's sign-in phone rules, billing's cycle and
-#   payment terms, the payment intent lifetime) stay where they are; making them per market is not
-#   this task's.
+#   payment terms) stay where they are; making them per market is not this task's.
 #
 # CITIES, SUB-CITIES AND COVERAGE ZONES are records, not settings versions: PostGIS queries need them
 # as rows (§15.4). Each change is made with the record's `lockVersion` (409 `concurrent-change` when
@@ -289,7 +424,13 @@
 # `.updated`, `markets.sub-city.*`, `markets.coverage-zone.*`, the zone's boundary as a SHA-256 of its
 # canonical GeoJSON, old and new). They are never deleted: a record is deactivated. Zones are drawn on
 # the map as GeoJSON (RFC 7946, WGS 84, longitude first), edges straight in longitude and latitude
-# (as `getCoverage`). Placeholder (Q12): a change takes effect at once, on a live market too.
+# (as `getCoverage`). A boundary must be valid as an OGC simple-features geometry (PostGIS
+# `ST_IsValid`: closed rings, no self-intersection, holes inside their outer ring; 422
+# `invalid_geometry` with the reason). A ring that crosses the antimeridian (longitude 180) is
+# refused (422 `crosses_antimeridian`); such an area is drawn as a MultiPolygon split at 180. Either
+# winding order is accepted (RFC 7946 §3.1.6: parsers should not reject a polygon that does not
+# follow the right-hand rule); the backend stores the rings in the right-hand order and returns
+# them so. Placeholder (Q12): a change takes effect at once, on a live market too.
 #
 # SECRETS (Design §10.2, §15.9). A gateway's, payout channel's or messaging provider's credentials
 # are NEVER sent to or returned by this API. The content names them by `SecretReference`: the name
@@ -298,6 +439,14 @@
 # present (`references`), never its value, length or a hash of it. A secret name must not contain a
 # credential; every object in the content has `additionalProperties: false`, so a property that
 # could carry a value is refused (400). Webhook signing secrets are referenced the same way.
+# - EACH MARKET HAS ITS OWN NAMESPACE. A market's content may only name secrets under the prefix
+#   `markets/<the market's code in lower case>/` (for market XA: `markets/xa/...`). Any other name,
+#   another market's or a cell-wide secret (the database's, the signing keys'), is refused with 422
+#   `secret_outside_market`, and so is a name with an empty, `.` or `..` segment, so a path cannot
+#   climb out of the namespace. Presence is looked up, and reported in `references`, only inside the
+#   market's namespace: the API never confirms that a name outside it exists. Staff who can edit one
+#   market's set-up therefore can neither point it at, nor probe, any other market's credentials or
+#   the cell's own. Operators create the entries of a new market under its prefix.
 #
 # EVENTS (Design §15.8). `MarketCreated` (marketId, code), `MarketWentLive` (marketId, code),
 # `GoLiveRequestStatusChanged` (requestId, marketId, from, to), P0.20's `ConfigVersionPublished` for
@@ -314,8 +463,9 @@
 # example a go-live request for a LIVE market), `urn:home-service:problem:market-pack-incomplete`
 # (with `items`: the items not done), `urn:home-service:problem:go-live-request-pending` (the market
 # already has a pending request), `urn:home-service:problem:go-live-request-state-conflict` (the
-# request is not PENDING), `urn:home-service:problem:go-live-request-stale` (the Market Pack changed
-# since the fingerprint the owner reviewed), `urn:home-service:problem:idempotency-request-in-progress`
+# request is not PENDING), `urn:home-service:problem:go-live-request-stale` (the reviewed fingerprint
+# is not the request's `packFingerprint`, or the Market Pack changed since the request: the super
+# admin withdraws it and requests again), `urn:home-service:problem:idempotency-request-in-progress`
 # (fulfilment's). 403: identity's Forbidden for a missing permission, and for go-live
 # `urn:home-service:problem:go-live-owner-only` and `urn:home-service:problem:go-live-own-request`.
 # 401: identity's Unauthorized, including `urn:home-service:problem:step-up-required` (Q2). 422:
@@ -333,7 +483,8 @@
 # schema it concerns; P1.Y1 marks each in code with `OPEN-QUESTION:`.
 #   OPEN-QUESTION (P1.Y0-C, Q1): permissions and roles (AUDIENCES AND PATHS), including how
 #     `markets.create-markets` is held without a market and who holds the set-up permissions of a
-#     new draft market. Design §9.2.
+#     new draft market. Design §9.2. Settled by D16 and not open: `markets.request-go-live` is held
+#     only through the super admin role, and the go-live approval is no permission at all.
 #   OPEN-QUESTION (P1.Y0-C, Q2): how the owner account is identified, and whether the owner's
 #     approval needs fresh authentication. Placeholder: identity knows it from the cell's deployment
 #     configuration (GO-LIVE); the approval needs a staff sign-in with MFA (`mfa` in
@@ -350,8 +501,12 @@
 #   OPEN-QUESTION (P1.Y0-C, Q6): taxes (D6; Design §10.5, §10.8, §13.1, §13.2, §19 item 6): the kinds,
 #     rates, whether prices include them, what they apply to (customer charges, provider payouts),
 #     their rounding, and what a receipt shows. Placeholder: the `tax` schema; every value
-#     ILLUSTRATIVE (`illustrative: true`) until an advisor confirms it; pricing's TAX rule refers to
-#     a tax by its code (Follow-ups).
+#     ILLUSTRATIVE (`illustrative: true`) until an advisor confirms it, and an illustrative `tax`
+#     section fails TAXES_AND_NUMBERING_SET; pricing's TAX rule refers to a tax by its code
+#     (Follow-ups); the ledger's withholding is a WITHHOLDING tax with its `roundingMode` (MODULE
+#     SECTIONS). Also open: whether a zero rate (a zero-rated or exempt supply) is a tax at all;
+#     placeholder: a rate must be greater than 0 (422 `rate_out_of_range`), an untaxed supply simply
+#     has no tax.
 #   OPEN-QUESTION (P1.Y0-C, Q7): invoice numbering (D6; Design §10.11): format, gap rules, restart
 #     per fiscal year, receipt numbers and e-invoicing. Placeholder: a prefix, a minimum number of
 #     digits and a first number per series (INVOICE, CREDIT_NOTE), as billing has on main; no
@@ -387,14 +542,24 @@
 #     simply stays DRAFT.
 #   OPEN-QUESTION (P1.Y0-C, Q15): go-live mechanics D16 leaves open. Placeholders: the owner account
 #     cannot request; any super admin of the market can withdraw a pending request; a request does
-#     not expire; approval takes the market live at once; the fingerprint rule (GO-LIVE).
+#     not expire; approval takes the market live at once; the fingerprint rule: the owner approves
+#     only the state recorded at the request, and any change since then means a new request
+#     (GO-LIVE).
 #   OPEN-QUESTION (P1.Y0-C, Q16): messaging. Placeholder: at most one enabled sender per channel, no
 #     failover between providers; the SMS budget per market (Design §11) is not modelled here.
 #   OPEN-QUESTION (P1.Y0-C, Q17): what works in a DRAFT market besides set-up. Providers must be
 #     recruited, vetted and trained before launch, and test payments must be possible, yet customers
 #     cannot book or pay (§13.5). Placeholder: provider sign-in and onboarding work in a DRAFT market;
 #     customer sign-in, booking and payment are refused; staff test payments go through billing's
-#     test-payment operation (Follow-ups).
+#     test-payment operation (Follow-ups); a signed-in provider of the market, and its staff, read
+#     its reference data through the public operations, which answer them for a DRAFT market
+#     (AUDIENCES AND PATHS).
+#   OPEN-QUESTION (P1.Y0-C, Q18): whether the go-live approval must pin the versions of other modules'
+#     own configuration (catalogue, price books, templates, translations, assignment's settings,
+#     scheduling's policies), not only their checks passing. Placeholder: the fingerprint covers the
+#     markets module's configuration only (GO-LIVE, WHAT THE FINGERPRINT COVERS). Options: as
+#     placeholder; or each check SPI returns the version refs it evaluated and they enter the
+#     fingerprint.
 #
 # Examples use the user-assigned market code XA, the test currency XTS (ISO 4217's code for testing)
 # with two decimals, the zone Etc/GMT-3, made-up secret names, sender IDs and references, and fake
@@ -831,8 +996,15 @@ paths:
         their calling codes. Clients format numbers, dates and money with the BCP 47 locale
         `<language>-<code>` (for example `am-ET`) and `currencyDisplay`, never with a market list
         of their own. From the version of the `general` and `phone` sections in effect. A code that
-        is not a LIVE market's is answered with 404. It may be cached for a short time.
-      security: []
+        is not a LIVE market's is answered with 404, except that a DRAFT market is served to a
+        signed-in caller of it: a provider token whose market it is, or staff holding
+        `markets.view-setup` there, or the owner account (placeholder, Q17; file header, AUDIENCES
+        AND PATHS). The token is optional; without one only LIVE markets are served. It may be
+        cached for a short time, but never a DRAFT market's answer (`Cache-Control: private,
+        no-store`).
+      security:
+        - {}
+        - bearerAuth: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
       responses:
@@ -1060,6 +1232,8 @@ paths:
         One market of this cell, DRAFT or LIVE, with its status, its `general` settings in effect,
         a pending go-live request and the Market Pack summary of its last evaluation. A code that
         names no market of this cell is answered with 404. Staff: `markets.view-setup` in the market.
+        Owner account: also while the market has a PENDING go-live request (read only; file
+        header, GO-LIVE).
       security:
         - bearerAuth: []
       parameters:
@@ -1101,6 +1275,8 @@ paths:
         version (a draft or one awaiting approval), and published versions not yet in effect. A
         module section also carries `contentSchema`, the JSON Schema its owning module validates
         `values` against, for Admin's form. Staff: `markets.view-setup` in the market.
+        Owner account: also while the market has a PENDING go-live request (read only; file
+        header, GO-LIVE).
       security:
         - bearerAuth: []
       parameters:
@@ -1140,6 +1316,8 @@ paths:
         Every version of the section, newest first, in every status, without content (Design §5.6:
         "old versions stay readable for good"). Admin compares two versions by reading both. Staff:
         `markets.view-setup` in the market.
+        Owner account: also while the market has a PENDING go-live request (read only; file
+        header, GO-LIVE).
       security:
         - bearerAuth: []
       parameters:
@@ -1264,6 +1442,8 @@ paths:
         the content names, whether it is available in this cell now (never a secret's value). A
         version that is not one of this section's is answered with 404. Staff: `markets.view-setup`
         in the market.
+        Owner account: also while the market has a PENDING go-live request (read only; file
+        header, GO-LIVE).
       security:
         - bearerAuth: []
       parameters:
@@ -1649,6 +1829,8 @@ paths:
       description: >-
         Every city of the market, active and inactive, ordered by name, with every translation and
         its review flag. Staff: `markets.view-setup` in the market.
+        Owner account: also while the market has a PENDING go-live request (read only; file
+        header, GO-LIVE).
       security:
         - bearerAuth: []
       parameters:
@@ -1804,6 +1986,8 @@ paths:
         Every sub-city of the city (the level below the city in the address, for example a kifle
         ketema or a division), active and inactive, ordered by name. A city that is not the
         market's is answered with 404. Staff: `markets.view-setup` in the market.
+        Owner account: also while the market has a PENDING go-live request (read only; file
+        header, GO-LIVE).
       security:
         - bearerAuth: []
       parameters:
@@ -1956,6 +2140,8 @@ paths:
         Every coverage zone of the market (or of one city), active and inactive, ordered by city and
         name, each with its boundary as a GeoJSON MultiPolygon for the map. A `cityId` that is not
         the market's is answered with 404. Staff: `markets.view-setup` in the market.
+        Owner account: also while the market has a PENDING go-live request (read only; file
+        header, GO-LIVE).
       security:
         - bearerAuth: []
       parameters:
@@ -1999,9 +2185,13 @@ paths:
         a GeoJSON Polygon or MultiPolygon (RFC 7946: WGS 84, longitude then latitude, each ring
         closed, the outer ring first), stored as a MultiPolygon. Its edges are straight lines in
         longitude and latitude, as drawn, and a point on the boundary is covered (`getCoverage`).
-        422: `unknown_city`, `name_taken` (in the city), `invalid_geometry` (not closed, fewer than
-        four positions, self-intersecting, coordinates out of range: the pointer says where),
-        `too_many_positions` (more than 10000, an API limit, ILLUSTRATIVE until load-tested),
+        422: `unknown_city`, `name_taken` (in the city), `invalid_geometry` (not valid as an OGC
+        simple-features geometry, PostGIS `ST_IsValid`: not closed, fewer than four positions,
+        self-intersecting, a hole outside its outer ring, coordinates out of range; the pointer and
+        the reason say where), `crosses_antimeridian` (a ring crosses longitude 180: draw it as a
+        MultiPolygon split there), `too_many_positions` (more than 10000, an API limit,
+        ILLUSTRATIVE until load-tested). Either winding order is accepted (RFC 7946 §3.1.6); the
+        backend stores and returns the rings in right-hand order. Also
         `language_not_enabled`. Overlapping zones are allowed (`getCoverage` lists every zone that
         covers a point). `illustrative` marks a placeholder zone that is not a real operating area;
         an illustrative zone does not count for COVERAGE_ZONES. In the status history and the
@@ -2148,6 +2338,8 @@ paths:
         communications; Follow-ups). An adapter for tests and development only (the fake gateway
         and fake SMS) has `testOnly` and is not offered in production. Never lists credentials.
         Staff: `markets.view-setup` in the market.
+        Owner account: also while the market has a PENDING go-live request (read only; file
+        header, GO-LIVE).
       security:
         - bearerAuth: []
       parameters:
@@ -2204,6 +2396,8 @@ paths:
         (training content), CLIENT_MESSAGES (Q9). An area whose source cannot answer has
         `available` false and counts as not complete. The Market Pack's TRANSLATIONS_COMPLETE item
         is this, every language `complete`. Staff: `markets.view-setup` in the market.
+        Owner account: also while the market has a PENDING go-live request (read only; file
+        header, GO-LIVE).
       security:
         - bearerAuth: []
       parameters:
@@ -2482,10 +2676,14 @@ paths:
         Creates a PENDING go-live request for a DRAFT market (Design §13.5: "a super admin requests
         it"), recording the Market Pack's fingerprint, after evaluating the whole Market Pack in this
         transaction: any automatic item FAILED or evidence item MISSING is refused with 409
-        `market-pack-incomplete`, listing the items. A LIVE market is 409 `market-state-conflict`;
+        `market-pack-incomplete`, listing the items (a settings version published but not yet in
+        effect fails NO_SCHEDULED_SETTINGS_VERSIONS). A LIVE market is 409 `market-state-conflict`;
         a market with a PENDING request is 409 `go-live-request-pending`. The owner account is
         refused with 403 `go-live-own-request`, because the owner can never approve their own
-        request (D16). Nothing goes live until the owner approves. In the status history and the
+        request (D16); that refusal is audited as `markets.go-live.request-refused` in a
+        transaction of its own. The recorded `packFingerprint` is the state the owner may approve;
+        any later change makes the request stale (`decideAdminGoLiveRequest`). Nothing goes live
+        until the owner approves. In the status history and the
         AuditLog (`markets.go-live.requested`); publishes `GoLiveRequestStatusChanged`.
         Idempotency-Key required. Staff: `markets.request-go-live` and `markets.view-setup` in the
         market.
@@ -2644,12 +2842,18 @@ paths:
         `go-live-request-state-conflict`. APPROVE needs `reviewedFingerprint`, the Market Pack
         fingerprint the owner reviewed: the backend evaluates the Market Pack again in this
         transaction, refuses with 409 `market-pack-incomplete` while any automatic item fails or
-        evidence is missing (the request stays PENDING), and with 409 `go-live-request-stale` when
-        the fingerprint is not the reviewed one; otherwise the request is APPROVED and the market
-        goes LIVE at once (`liveSince`), in the same transaction. REJECT needs a `reason`; the
-        market stays DRAFT. In the status history and the AuditLog (`markets.go-live.approved` or
-        `.rejected` and `markets.market.went-live`, with the requester, the owner account and the
-        fingerprint); publishes `GoLiveRequestStatusChanged` and `MarketWentLive`. Idempotency-Key
+        evidence is missing (NO_SCHEDULED_SETTINGS_VERSIONS included; the request stays PENDING),
+        and with 409 `go-live-request-stale` unless `reviewedFingerprint` equals both the request's
+        `packFingerprint` and the fingerprint evaluated now. A stale request cannot be approved: the
+        owner rejects it or leaves it, and the super admin withdraws it and requests again, so the
+        owner only ever approves the state a super admin requested. Otherwise the request is
+        APPROVED and the market goes LIVE at once (`liveSince`), in the same transaction. REJECT
+        needs a `reason`; the market stays DRAFT. In the status history and the AuditLog
+        (`markets.go-live.approved` or `.rejected` and `markets.market.went-live`, with the
+        requester, the owner account and the fingerprint); publishes `GoLiveRequestStatusChanged`
+        and `MarketWentLive`. A call refused with 403 `go-live-owner-only` or `go-live-own-request`
+        is a security event: it is audited as `markets.go-live.decision-refused` (caller, request,
+        problem type) in a transaction of its own, since this one rolls back. Idempotency-Key
         required.
       security:
         - bearerAuth: []
@@ -3052,18 +3256,21 @@ components:
     SettingsSectionCode:
       type: string
       description: >-
-        A settings section (file header, SETTINGS SECTIONS AND VERSIONS). The markets module's:
-        `general`, `phone`, `address`, `id-types`, `calendar`, `tax`, `invoice-numbering`,
-        `legal-terms`, `legal-privacy-notice`, `legal-provider-agreement`, `payments`, `payouts`,
-        `messaging`. Module sections: `booking`, `assignment`, `fulfilment`, `provider`, `training`.
-      enum: [general, phone, address, id-types, calendar, tax, invoice-numbering, legal-terms,
-        legal-privacy-notice, legal-provider-agreement, payments, payouts, messaging, booking,
-        assignment, fulfilment, provider, training]
+        A settings section (file header, SETTINGS SECTIONS AND VERSIONS, MODULE SECTIONS). An OPEN
+        set, not a closed list: the markets module's `general`, `phone`, `address`, `id-types`,
+        `calendar`, `tax`, `invoice-numbering`, `legal-terms`, `legal-privacy-notice`,
+        `legal-provider-agreement`, `payments`, `payouts` and `messaging`, plus every module section
+        registered through the SPI (`getAdminMarketSettings` lists the sections that exist; proposed
+        today: `booking`, `assignment`, `fulfilment`, `provider`, `training`, `ledger`,
+        `promotions`, `billing`, `customer`, `scheduling`, `support`, `communications`). A code no
+        section has is 404. A module adds a section without a change to this contract.
+      pattern: '^[a-z][a-z0-9-]{1,39}$'
+      example: payments
     SettingsSectionName:
       type: string
       description: >-
-        A settings section's code in a response (one of `SettingsSectionCode`'s; a string, so that a
-        section a module adds later does not break older clients, which show it by its code).
+        A settings section's code in a response (a `SettingsSectionCode`; clients show a section
+        they do not know by its code and its `names`).
       pattern: '^[a-z][a-z0-9-]{1,39}$'
       example: payments
     MarketPackItemCode:
@@ -3074,20 +3281,25 @@ components:
         PAYMENT_METHODS_ROUTED, TEST_PAYMENT_RECONCILED, PAYOUT_CHANNELS_ROUTED,
         MESSAGING_SENDERS_CONFIGURED, CRITICAL_TEMPLATES, PRICE_TEST_CASES_PASSING, ID_TYPES,
         TAXES_AND_NUMBERING_SET, LEGAL_DOCUMENTS_PUBLISHED, HOLIDAYS_CURRENT_YEAR, BUSINESS_HOURS_SET,
-        MODULE_SETTINGS_PUBLISHED. EVIDENCE: the others.
+        MODULE_SETTINGS_PUBLISHED, NO_SCHEDULED_SETTINGS_VERSIONS (a guard of this contract, not a
+        §13.4 entry). EVIDENCE: the others. A placeholder value (`illustrative`) fails its automatic
+        item (fail closed).
       enum: [LEGAL_ENTITY, LICENCES, BANKING, CURRENCY_AND_ROUNDING, TRANSLATIONS_COMPLETE,
         ADDRESS_SCHEMA, GEOCODING_TESTED, COVERAGE_ZONES, GATEWAYS_CONTRACTED, PAYMENT_METHODS_ROUTED,
         TEST_PAYMENT_RECONCILED, PAYOUT_CHANNELS_ROUTED, PAYOUT_TESTED, MESSAGING_SENDERS_CONFIGURED,
         SENDER_ID_APPROVED, CRITICAL_TEMPLATES, PRICE_TEST_CASES_PASSING, CATALOGUE_REVIEWED, ID_TYPES,
         PROVIDER_CHECKS_AND_TRAINING_REVIEWED, TAXES_AND_NUMBERING_SET, TAX_ADVISOR_APPROVED,
         LEGAL_DOCUMENTS_PUBLISHED, LEGAL_REVIEW, DATA_PROTECTION_REGISTRATION, HOLIDAYS_CURRENT_YEAR,
-        BUSINESS_HOURS_SET, MODULE_SETTINGS_PUBLISHED, SUPPORT_READY]
+        BUSINESS_HOURS_SET, MODULE_SETTINGS_PUBLISHED, SUPPORT_READY, NO_SCHEDULED_SETTINGS_VERSIONS]
     MarketPackFingerprint:
       type: string
       description: >-
-        SHA-256 (hex) over the Market Pack's inputs: the version in effect of every settings section,
-        the cities, sub-cities and zones with their lockVersions, and the evidence records (file
-        header, GO-LIVE). The same inputs give the same fingerprint.
+        SHA-256 (hex) over the Market Pack's inputs: for every settings section (module sections
+        included), the ref and `effectiveFrom` of the version in effect and of every PUBLISHED version
+        not yet in effect; the cities, sub-cities and zones with their lockVersions; and the evidence
+        records (file header, GO-LIVE). Only the markets module's configuration: other modules' own
+        configuration counts only through its checks passing (Q18). The same inputs give the same
+        fingerprint.
       pattern: '^[0-9a-f]{64}$'
       example: 3b7f9c2a1d4e5f60718293a4b5c6d7e8f9012a3b4c5d6e7f8091a2b3c4d5e6f7
     MarketLanguageCode:
@@ -3127,13 +3339,21 @@ components:
         credential. The API never accepts or returns a secret's value, length or hash: operators put
         values into the secrets manager outside the API, and the backend only reports whether the
         named secret is present (`references`). A secret name must not contain a credential.
+        CONFINED TO THE MARKET (file header, SECRETS): the name must start with
+        `markets/<the market's code in lower case>/`; any other name, another market's or a cell-wide
+        secret, is refused with 422 `secret_outside_market`, and presence is looked up and reported
+        only inside that namespace, so the API never confirms that a name outside it exists.
       required: [secretName]
       additionalProperties: false
       properties:
         secretName:
           type: string
-          description: The entry's name in the secrets manager.
-          pattern: '^[a-z0-9][a-z0-9/_.-]{2,127}$'
+          description: >-
+            The entry's name in the secrets manager, under the market's namespace
+            `markets/<market code in lower case>/` (422 `secret_outside_market` otherwise; the pattern
+            checks the shape, the backend checks that the code is this market's). No empty, `.` or
+            `..` segment.
+          pattern: '^markets/[a-z]{2}/(?!.*(^|/)\.{1,2}(/|$))(?!.*//)[a-z0-9][a-z0-9/_.-]{0,114}[a-z0-9]$'
           example: markets/xa/payments/fake/api-key
         keyId:
           type: string
@@ -3625,9 +3845,14 @@ components:
       type: object
       description: >-
         One tax of the market (Design §13.1, §13.2; OPEN-QUESTION Q6, D6). `ratePercent` is a decimal
-        string, greater than 0 and at most 100. `appliesTo` CUSTOMER_CHARGES: charged on invoices,
+        string, greater than 0 and at most 100; 0, or a value above 100, is 422 `rate_out_of_range`
+        (whether a zero rate is a tax is Q6). `appliesTo` CUSTOMER_CHARGES: charged on invoices,
         `includedInPrice` saying whether prices already include it; PROVIDER_PAYOUTS: withheld from
-        provider earnings (Design §10.8). Pricing's TAX rule names a tax by `code` (Follow-ups).
+        provider earnings (Design §10.8), the ledger's withholding (it replaces
+        `homeservice.ledger.markets.*.withholdingRate` and `.withholdingRounding`). `roundingMode`
+        rounds the tax amount to the currency's minor unit; it is required for PROVIDER_PAYOUTS (422
+        `rounding_required`), and for CUSTOMER_CHARGES pricing's TAX rule rounds (Q6). No default
+        mode (AGENTS.md). Pricing's TAX rule names a tax by `code` (Follow-ups).
       required: [code, kind, names, ratePercent, appliesTo, includedInPrice, active]
       additionalProperties: false
       properties:
@@ -3649,6 +3874,10 @@ components:
         includedInPrice:
           type: boolean
           description: For CUSTOMER_CHARGES; false for PROVIDER_PAYOUTS.
+        roundingMode:
+          type: string
+          enum: [UP, DOWN, HALF_UP, HALF_EVEN]
+          description: Required for PROVIDER_PAYOUTS; to the currency's minor unit.
         active:
           type: boolean
     TaxSeller:
@@ -3691,7 +3920,8 @@ components:
       type: object
       description: >-
         One document number series (Design §10.11; OPEN-QUESTION Q7, D6): a number is the prefix and
-        the sequence padded to `minimumDigits`, taken only when a document is issued, with no gaps.
+        the sequence padded to `minimumDigits`, taken only when a document is issued, with no gaps (as
+        billing does on main; a placeholder, the gap rules are Q7).
         `firstNumber` is where a new series starts and is fixed once a document of the series is
         issued (422 `fixed_when_issued`); billing keeps the counters, which never move back.
       required: [series, prefix, minimumDigits, firstNumber]
@@ -3937,18 +4167,32 @@ components:
       description: >-
         A module section (file header, MODULE SECTIONS): `values`, validated by the owning module
         against the JSON Schema `getAdminMarketSettings` returns for the section (422 with
-        pointers). Its shape is the owning module's contract (Follow-ups).
+        pointers). Its shape is the owning module's contract (Follow-ups). `section` is any
+        registered module section's code, never one of the markets module's own.
       required: [section, values]
       additionalProperties: false
       properties:
         section:
-          type: string
-          enum: [booking, assignment, fulfilment, provider, training]
+          allOf:
+            - $ref: '#/components/schemas/SettingsSectionCode'
+            - not:
+                enum: [general, phone, address, id-types, calendar, tax, invoice-numbering,
+                  legal-terms, legal-privacy-notice, legal-provider-agreement, payments, payouts,
+                  messaging]
         values:
           type: object
+          description: >-
+            Open here, closed by the owning module: every object of the module's JSON Schema sets
+            `additionalProperties: false` (the SPI refuses a schema that does not, at start-up), so a
+            property the module did not declare, a secret value included, is refused (422). A
+            credential is named by a SecretReference. `illustrative: true` marks placeholder values,
+            which fail MODULE_SETTINGS_PUBLISHED for a section go-live requires.
           additionalProperties: true
     MarketSettingsContent:
-      description: The content of one settings section version; `section` says which.
+      description: >-
+        The content of one settings section version; `section` says which. The markets module's
+        sections have typed content; any other code is a module section (ModuleSettingsContent), so
+        the set stays open and there is no discriminator mapping.
       oneOf:
         - $ref: '#/components/schemas/GeneralSettingsContent'
         - $ref: '#/components/schemas/PhoneSettingsContent'
@@ -3962,27 +4206,6 @@ components:
         - $ref: '#/components/schemas/PayoutsSettingsContent'
         - $ref: '#/components/schemas/MessagingSettingsContent'
         - $ref: '#/components/schemas/ModuleSettingsContent'
-      discriminator:
-        propertyName: section
-        mapping:
-          general: '#/components/schemas/GeneralSettingsContent'
-          phone: '#/components/schemas/PhoneSettingsContent'
-          address: '#/components/schemas/AddressSettingsContent'
-          id-types: '#/components/schemas/IdTypesSettingsContent'
-          calendar: '#/components/schemas/CalendarSettingsContent'
-          tax: '#/components/schemas/TaxSettingsContent'
-          invoice-numbering: '#/components/schemas/InvoiceNumberingSettingsContent'
-          legal-terms: '#/components/schemas/LegalDocumentSettingsContent'
-          legal-privacy-notice: '#/components/schemas/LegalDocumentSettingsContent'
-          legal-provider-agreement: '#/components/schemas/LegalDocumentSettingsContent'
-          payments: '#/components/schemas/PaymentsSettingsContent'
-          payouts: '#/components/schemas/PayoutsSettingsContent'
-          messaging: '#/components/schemas/MessagingSettingsContent'
-          booking: '#/components/schemas/ModuleSettingsContent'
-          assignment: '#/components/schemas/ModuleSettingsContent'
-          fulfilment: '#/components/schemas/ModuleSettingsContent'
-          provider: '#/components/schemas/ModuleSettingsContent'
-          training: '#/components/schemas/ModuleSettingsContent'
     AdminSettingsReference:
       type: object
       description: >-
@@ -4449,7 +4672,11 @@ components:
         $ref: '#/components/schemas/GeoJsonPosition'
     GeoJsonPolygon:
       type: object
-      description: A GeoJSON Polygon (RFC 7946), the outer ring first, then any holes.
+      description: >-
+        A GeoJSON Polygon (RFC 7946), the outer ring first, then any holes. Valid as an OGC
+        simple-features polygon (PostGIS `ST_IsValid`), within one side of the antimeridian; either
+        winding order is accepted (RFC 7946 §3.1.6) and stored in right-hand order (422
+        `invalid_geometry`, `crosses_antimeridian`).
       required: [type, coordinates]
       additionalProperties: false
       properties:
@@ -4463,7 +4690,10 @@ components:
             $ref: '#/components/schemas/GeoJsonLinearRing'
     GeoJsonMultiPolygon:
       type: object
-      description: A GeoJSON MultiPolygon (RFC 7946).
+      description: >-
+        A GeoJSON MultiPolygon (RFC 7946), each polygon as GeoJsonPolygon describes; valid as a whole
+        (PostGIS `ST_IsValid`: its polygons do not overlap). An area across the antimeridian is
+        split there into two polygons.
       required: [type, coordinates]
       additionalProperties: false
       properties:
@@ -4671,7 +4901,11 @@ components:
         (the notification type as `subject`, with `language`), `test_cases_failing` (the service code
         as `subject`, with `count`), `no_holiday_this_year`, `holiday_dates_missing` (the holiday
         code as `subject`), `document_missing` (the section as `section`, with `language`),
-        `check_unavailable` (its source could not answer). Never personal data.
+        `check_unavailable` (its source could not answer); placeholders failing closed:
+        `tax_illustrative`, `numbering_illustrative`, `holiday_illustrative` (the holiday code as
+        `subject`), `business_hours_illustrative`, `section_illustrative` (a module section, with
+        `section`); `scheduled_version` (a PUBLISHED version not yet in effect, with `section` and
+        the version ref as `subject`). Never personal data.
       required: [code]
       additionalProperties: false
       properties:
@@ -4717,7 +4951,7 @@ components:
         EVIDENCE item is MISSING, RECORDED or NOT_APPLICABLE (`evidence` says by whom and when;
         `notApplicableAllowed` whether NOT_APPLICABLE may be recorded, Q10). `failures` is empty but
         for a FAILED item.
-      required: [code, packSection, kind, status, notApplicableAllowed, failures]
+      required: [code, kind, status, notApplicableAllowed, failures]
       additionalProperties: false
       properties:
         code:
@@ -4726,7 +4960,9 @@ components:
           type: integer
           minimum: 1
           maximum: 14
-          description: The number of the Design §13.4 entry it belongs to.
+          description: >-
+            The number of the Design §13.4 entry it belongs to; absent for an item of this contract
+            that belongs to none (NO_SCHEDULED_SETTINGS_VERSIONS).
         kind:
           type: string
           enum: [AUTOMATIC, EVIDENCE]
@@ -4769,8 +5005,10 @@ components:
     AdminMarketPackEvidenceInput:
       type: object
       description: >-
-        Evidence for an EVIDENCE item. `lockVersion` is the current evidence's; leave it out when the
-        item is MISSING. Neither field holds personal data.
+        Evidence for an EVIDENCE item. `lockVersion` is the current evidence's: leave it out when the
+        item is MISSING; it is required when the item is RECORDED or NOT_APPLICABLE, and a missing or
+        stale one is 409 `concurrent-change` (nobody overwrites evidence they have not seen). Neither
+        field holds personal data.
       required: [outcome, reference]
       additionalProperties: false
       properties:
@@ -4881,20 +5119,49 @@ components:
           maxLength: 500
           description: Why, for the status history. Never personal data.
     AdminGoLiveDecision:
+      description: >-
+        The owner's decision, by `decision`: an APPROVE carries `reviewedFingerprint`, a REJECT
+        carries `reason` (400 otherwise).
+      oneOf:
+        - $ref: '#/components/schemas/AdminGoLiveApproval'
+        - $ref: '#/components/schemas/AdminGoLiveRejection'
+      discriminator:
+        propertyName: decision
+        mapping:
+          APPROVE: '#/components/schemas/AdminGoLiveApproval'
+          REJECT: '#/components/schemas/AdminGoLiveRejection'
+    AdminGoLiveApproval:
       type: object
       description: >-
-        The owner's decision. APPROVE needs `reviewedFingerprint`; REJECT needs `reason` (400
-        otherwise).
-      required: [lockVersion, decision]
+        The owner approves. `reviewedFingerprint` is the Market Pack fingerprint the owner reviewed;
+        it must equal the request's `packFingerprint` and the fingerprint evaluated in the approving
+        transaction, otherwise 409 `go-live-request-stale` (file header, GO-LIVE).
+      required: [lockVersion, decision, reviewedFingerprint]
       additionalProperties: false
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
         decision:
           type: string
-          enum: [APPROVE, REJECT]
+          enum: [APPROVE]
         reviewedFingerprint:
           $ref: '#/components/schemas/MarketPackFingerprint'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Optional remark, for the request and the status history. Never personal data.
+    AdminGoLiveRejection:
+      type: object
+      description: The owner rejects, with a reason.
+      required: [lockVersion, decision, reason]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        decision:
+          type: string
+          enum: [REJECT]
         reason:
           type: string
           minLength: 1
@@ -4987,8 +5254,9 @@ components:
         missing; finish those items and try again. `urn:home-service:problem:market-state-conflict`:
         the market is not DRAFT. `urn:home-service:problem:go-live-request-pending`: the market
         already has a PENDING request. `urn:home-service:problem:go-live-request-state-conflict`: the
-        request is not PENDING. `urn:home-service:problem:go-live-request-stale`: the Market Pack
-        changed since the fingerprint the owner reviewed; review it again.
+        request is not PENDING. `urn:home-service:problem:go-live-request-stale`: the reviewed
+        fingerprint is not the request's `packFingerprint`, or the Market Pack changed since the
+        request; the request cannot be approved, and the super admin withdraws it and requests again.
         `urn:home-service:problem:concurrent-change`: a stale `lockVersion`.
         `urn:home-service:problem:idempotency-request-in-progress`: retry shortly.
       headers:
@@ -5019,8 +5287,9 @@ components:
       description: >-
         403. `urn:home-service:problem:go-live-owner-only`: only the owner account decides go-live;
         no role or permission allows it (D16). `urn:home-service:problem:go-live-own-request`: the
-        owner account cannot approve, and so cannot make, its own request. Without a `type`: the
-        caller lacks the operation's permission in the market (identity's Forbidden).
+        owner account cannot approve, and so cannot make, its own request. Both are security events,
+        audited in a transaction of their own (file header, GO-LIVE). Without a `type`: the caller
+        lacks the operation's permission in the market (identity's Forbidden).
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
@@ -5065,7 +5334,7 @@ components:
         status: 409
         detail: Some Market Pack items are not done. Finish them and try again.
         correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
-        items: [TEST_PAYMENT_RECONCILED, TAX_ADVISOR_APPROVED]
+        items: [TEST_PAYMENT_RECONCILED, TAXES_AND_NUMBERING_SET, TAX_ADVISOR_APPROVED, NO_SCHEDULED_SETTINGS_VERSIONS]
     GoLiveRequestPendingProblem:
       summary: The market already has a pending request
       value:
@@ -5088,7 +5357,7 @@ components:
         type: urn:home-service:problem:go-live-request-stale
         title: Market Pack changed
         status: 409
-        detail: The Market Pack changed since the reviewed fingerprint. Review it again.
+        detail: The Market Pack changed since this request was made. Withdraw it and request again.
         correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     GoLiveOwnerOnlyProblem:
       summary: Only the owner account decides go-live
@@ -5863,12 +6132,30 @@ components:
             failures:
               - code: no_reconciled_test_payment
               - code: no_reconciled_test_refund
+          - code: TAXES_AND_NUMBERING_SET
+            packSection: 11
+            kind: AUTOMATIC
+            status: FAILED
+            notApplicableAllowed: false
+            failures:
+              - code: tax_illustrative
+                section: tax
+              - code: numbering_illustrative
+                section: invoice-numbering
           - code: DATA_PROTECTION_REGISTRATION
             packSection: 12
             kind: EVIDENCE
             status: MISSING
             notApplicableAllowed: true
             failures: []
+          - code: NO_SCHEDULED_SETTINGS_VERSIONS
+            kind: AUTOMATIC
+            status: FAILED
+            notApplicableAllowed: false
+            failures:
+              - code: scheduled_version
+                section: payments
+                subject: markets.payments/default/3
     AdminMarketPackItemRecorded:
       summary: An evidence item, recorded
       value:
