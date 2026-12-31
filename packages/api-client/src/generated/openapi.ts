@@ -12343,6 +12343,11 @@ export interface components {
             reasonCode: components["schemas"]["MeetAndGreetRevocationReason"];
             revoked: components["schemas"]["SafeguardingStaffAction"];
         };
+        /**
+         * @description Why the system cancelled a PENDING review. OCCURRENCE_ENDED: the occurrence ended without the visit (CANCELLED, SKIPPED, RESCHEDULED, MISSED, NO_ACCESS). ASSIGNMENT_ENDED: the provider's assignment was cancelled or released before the visit started.
+         * @enum {string}
+         */
+        FirstVisitReviewCancellationReason: "OCCURRENCE_ENDED" | "ASSIGNMENT_ENDED";
         /** @description One row of the record's StatusHistory, as staff see it (codes only, never free text). */
         SafeguardingStatusChange: {
             /** @description The previous status (a MeetAndGreetStatus or FirstVisitReviewStatus); absent for the creation. */
@@ -12353,8 +12358,8 @@ export interface components {
             actorType: "STAFF" | "SYSTEM";
             /** Format: uuid */
             staffId?: string;
-            /** @description The transition's reason code, never free text: a MeetAndGreetCancellationReason or a MeetAndGreetRevocationReason. */
-            reasonCode?: components["schemas"]["MeetAndGreetCancellationReason"] | components["schemas"]["MeetAndGreetRevocationReason"];
+            /** @description The transition's reason code, never free text: a MeetAndGreetCancellationReason or a MeetAndGreetRevocationReason (meet-and-greets), or a FirstVisitReviewCancellationReason (first-visit reviews). Absent on every other transition (creation, rescheduling, outcomes, findings and decisions carry no reason code). */
+            reasonCode?: components["schemas"]["MeetAndGreetCancellationReason"] | components["schemas"]["MeetAndGreetRevocationReason"] | components["schemas"]["FirstVisitReviewCancellationReason"];
             /** @description Whether a staff note was given with it (the note itself is in `notes`). */
             noteRecorded?: boolean;
             /** Format: date-time */

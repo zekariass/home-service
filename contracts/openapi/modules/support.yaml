@@ -68,8 +68,11 @@
 #     assignment adds it; seeded [standard], ILLUSTRATIVE, Q2), never in
 #     `automaticAssignmentRiskTierCodes`. In addition, the application refuses to start when the
 #     support module's seeded requirements name any requirement (a non-empty set or any service
-#     override) and no `SafeguardingClearanceSource` bean exists (P1.S1; Follow-ups), so a
-#     deployment can never run with requirements configured but not checked.
+#     override) and no `SafeguardingClearanceSource` bean exists, so a deployment can never run
+#     with requirements configured but not checked. The SUPPORT module owns this start-up check
+#     (P1.S1): it reads its own requirements and looks up assignment's SPI type in the
+#     application context, which it may, since support depends on assignment; assignment cannot
+#     read support's requirements without a cycle.
 # - Access logging must be callable from modules support depends on (booking, assignment,
 #   scheduling, provider, customer), so the writer cannot be a support type; fulfilment calls it
 #   too.
@@ -164,12 +167,20 @@
 # RE-VERIFICATION LAPSES. When `reverifyAfterMonths` is set, an item lapses by date: the clearance
 # is computed from stored data, so every assignment step that asks it (search, offer, recorded or
 # provider acceptance) sees the lapse at once. For work already ACCEPTED, support schedules a timer
-# `support.reverification-due:<providerId>:<requirementCode>` (Timers, at the start of the day
-# after the item's `validUntil` in the market's time zone), rescheduled whenever what the item
-# rests on changes (a meet-and-greet approved, training's `TrainingModuleCompleted`, the provider
-# module's `ProviderEligibilityChanged`, after which support asks the provider's check dates
-# again). It publishes `SafeguardingClearanceChanged` and calls assignment's re-check entry point
-# (LAPSE). With the placeholder (no interval anywhere) no such timer is ever scheduled.
+# `support.reverification-due:<providerId>:<requirementCode>:<basisId>:<validUntil>` (Timers, due at
+# the start of the day after `validUntil` in the market's time zone, both taken from stored data).
+# `basisId` is the ID of what the item rests on: the provider's stage outcome record, the training
+# completion, or the approved meet-and-greet. Each key names ONE deadline (AGENTS.md: "an
+# idempotency key names one deadline"), so a renewal, which always rests on a new record or a new
+# date, gets a new key: a fired timer is never reused or rescheduled (shared.timers `reschedule`
+# refuses a fired timer, and `schedule` with a used key returns it unchanged). When the basis
+# changes (a meet-and-greet approved, training's `TrainingModuleCompleted`, the provider module's
+# `ProviderEligibilityChanged`, after which support asks the provider's check dates again), support
+# cancels the timer of the old basis if it is still SCHEDULED and schedules one under the new key;
+# `reschedule` is used only to bring back a cancelled timer of the same key and deadline (for
+# example when a withdrawal is undone), never after one has fired. The timer handler re-reads the
+# clearance before acting, publishes `SafeguardingClearanceChanged` and calls assignment's re-check
+# entry point (LAPSE). With the placeholder (no interval anywhere) no such timer is ever scheduled.
 #   OPEN-QUESTION (P1.S0-C, Q4): WHICH TRAINING MODULE is the safeguarding module is not settled,
 #   and no module exists yet. Placeholder: the code `safeguarding-basics` (ILLUSTRATIVE). Until
 #   training publishes a module with that code and a provider completes it, nobody meets the
@@ -386,9 +397,10 @@
 #             PENDING -record-no-concerns-> AWAITING_APPROVAL [staff; guards: `performedAt` not
 #               before the occurrence's start and not in the future];
 #             PENDING -record-concerns-> AWAITING_APPROVAL [staff; the same guards];
-#             PENDING -cancel-> CANCELLED [system: the occurrence ended without the visit (CANCELLED,
-#               SKIPPED, RESCHEDULED, MISSED, NO_ACCESS), or the assignment was cancelled or
-#               released before the visit started];
+#             PENDING -cancel-> CANCELLED [system, with a FirstVisitReviewCancellationReason:
+#               OCCURRENCE_ENDED when the occurrence ended without the visit (CANCELLED, SKIPPED,
+#               RESCHEDULED, MISSED, NO_ACCESS), ASSIGNMENT_ENDED when the assignment was cancelled
+#               or released before the visit started];
 #             AWAITING_APPROVAL -approve-> APPROVED [staff with `support.approve-safeguarding`,
 #               never the one who recorded the latest finding and never the one who performed it
 #               (`performedBy`)];
@@ -412,7 +424,10 @@
 #     re-check entry point (MODULE DEPENDENCIES), since assignment hears no support event; the
 #     provider checks reach assignment through the provider module's `ProviderEligibilityChanged`,
 #     which it already hears.
-#   Support's listeners record their work with `ProcessedEvents.processOnce`.
+#   Support's listeners record their work with `ProcessedEvents.processOnce`. Training's
+#   `TrainingModuleCompleted` and `TrainingCompletionWithdrawn` carry a `moduleId`, not a module
+#   code, so support resolves the module's code through training's published service
+#   (`TrainingCompletions`, Follow-ups) before matching it to a TRAINING_MODULE item.
 #
 # Retries. `scheduleAdminMeetAndGreet` creates a record without a natural key, so it carries
 # fulfilment's `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules). Every other
@@ -1986,10 +2001,13 @@ components:
         reasonCode:
           description: >-
             The transition's reason code, never free text: a MeetAndGreetCancellationReason or a
-            MeetAndGreetRevocationReason.
+            MeetAndGreetRevocationReason (meet-and-greets), or a FirstVisitReviewCancellationReason
+            (first-visit reviews). Absent on every other transition (creation, rescheduling,
+            outcomes, findings and decisions carry no reason code).
           anyOf:
             - $ref: '#/components/schemas/MeetAndGreetCancellationReason'
             - $ref: '#/components/schemas/MeetAndGreetRevocationReason'
+            - $ref: '#/components/schemas/FirstVisitReviewCancellationReason'
         noteRecorded:
           type: boolean
           description: Whether a staff note was given with it (the note itself is in `notes`).
@@ -2176,6 +2194,13 @@ components:
         recorded, waiting for the safeguarding officer. APPROVED: final. ESCALATED: the officer
         escalated it (Q8); final. CANCELLED: the visit did not happen with this provider; final.
       enum: [PENDING, AWAITING_APPROVAL, APPROVED, ESCALATED, CANCELLED]
+    FirstVisitReviewCancellationReason:
+      type: string
+      description: >-
+        Why the system cancelled a PENDING review. OCCURRENCE_ENDED: the occurrence ended without
+        the visit (CANCELLED, SKIPPED, RESCHEDULED, MISSED, NO_ACCESS). ASSIGNMENT_ENDED: the
+        provider's assignment was cancelled or released before the visit started.
+      enum: [OCCURRENCE_ENDED, ASSIGNMENT_ENDED]
     FirstVisitReviewMethod:
       type: string
       description: A supervisor's visit or a check-in call (Design §12.4).
