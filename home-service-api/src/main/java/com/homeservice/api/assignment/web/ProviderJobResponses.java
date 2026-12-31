@@ -120,7 +120,7 @@ final class ProviderJobResponses {
 	/** Contract schema {@code MyJobDetails}: personal data, never logged. */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record DetailsResponse(ServiceAddressResponse serviceAddress, AssignmentResponses.PinResponse location,
-			@Nullable String customerFirstName, @Nullable String customerNotes, List<TeamMemberResponse> team) {
+			String customerFirstName, @Nullable String customerNotes, List<TeamMemberResponse> team) {
 
 		static DetailsResponse from(MyJobView.Details details) {
 			return new DetailsResponse(new ServiceAddressResponse(details.address(), details.zoneId()),

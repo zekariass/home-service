@@ -287,6 +287,18 @@ class ProviderJobServiceIntegrationTest {
 	}
 
 	@Test
+	void aJobCardWithoutTheFirstNameHasNoDetailsToShow() {
+		AssignmentView offered = offer(this.provider);
+		accept(offered.id(), null, "test-key-" + UuidV7.next());
+		this.clock.fixAt(STARTS.minus(Duration.ofHours(1)));
+
+		MyJobView job = inMarket(() -> this.jobs.job(this.account, offered.id()));
+
+		assertThat(job.detailsStatus()).isEqualTo(MyJobDetailsStatus.WITHHELD);
+		assertThat(job.details()).isNull();
+	}
+
+	@Test
 	void aSuspendedProviderGetsNoDetails() {
 		AssignmentView offered = offer(this.provider);
 		accept(offered.id(), null, "test-key-" + UuidV7.next());

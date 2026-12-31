@@ -94,7 +94,8 @@ class JobDetailsRelease {
 	/**
 	 * The job's details status now. ENDED first (the app deletes what it kept), then WITHHELD for a
 	 * provider who may not receive them, then NOT_YET_RELEASED before the window, else RELEASED, or
-	 * WITHHELD when the agreement has no job-details snapshot to show.
+	 * WITHHELD when the agreement's job card has nothing to show (no first name of the person at home,
+	 * which the contract's MyJobDetails requires).
 	 */
 	static MyJobDetailsStatus status(OccurrenceView occurrence, Window window, boolean mayReceive,
 			boolean detailsKnown, Instant now) {

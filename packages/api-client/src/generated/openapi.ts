@@ -13183,8 +13183,8 @@ export interface components {
         MyJobDetails: {
             serviceAddress: components["schemas"]["ServiceAddress"];
             location: components["schemas"]["ServiceLocationPoint"];
-            /** @description The first name of the customer at home (the recipient), from the agreement's job-card snapshot. Absent when the booking recorded none. */
-            customerFirstName?: string;
+            /** @description The first name of the customer at home (the recipient), from the customer module. */
+            customerFirstName: string;
             /** @description The customer's notes for the visit (from the agreement's snapshot of booking's `customerNotes`), with anything that looks like a phone number masked, since the provider never gets the customer's contact details. */
             customerNotes?: string;
             /** @description The other providers ACCEPTED on this occurrence, released with the other details. Empty for a job alone. */

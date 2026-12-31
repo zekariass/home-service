@@ -48,13 +48,13 @@ public record MyJobView(UUID assignmentId, UUID occurrenceId, AssignmentRole rol
 	 * @param address one value per address-field key of the market's address schema, in display order
 	 * @param zoneId the coverage zone of the address
 	 * @param location the map pin
-	 * @param customerFirstName the first name of the person at home, or null if booking recorded none
+	 * @param customerFirstName the first name of the person at home
 	 * @param customerNotes the customer's notes, with anything that looks like a phone number masked,
 	 * or null for none
 	 * @param team the other providers ACCEPTED on the occurrence
 	 */
 	public record Details(Map<String, String> address, UUID zoneId, GeoPoint location,
-			@Nullable String customerFirstName, @Nullable String customerNotes, List<TeamMember> team) {
+			String customerFirstName, @Nullable String customerNotes, List<TeamMember> team) {
 
 		public Details {
 			address = Collections.unmodifiableMap(new LinkedHashMap<>(address));

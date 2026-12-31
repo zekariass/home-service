@@ -37,6 +37,11 @@ public final class AssignmentTestAccess {
 		return this.staffing.occurrence(date, start, length);
 	}
 
+	/** As {@link #occurrence(LocalDate, LocalTime, Duration)}, with the fake first name of the person at home. */
+	public UUID occurrence(LocalDate date, LocalTime start, Duration length, String recipientFirstName) {
+		return this.staffing.occurrence(date, start, length, true, recipientFirstName, null);
+	}
+
 	/** Publishes the illustrative pay book of the tests unless one is in force. */
 	public void ensurePayBook(Instant now) {
 		this.staffing.ensurePayBook(now);

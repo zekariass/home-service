@@ -4085,7 +4085,7 @@ components:
         the other team members: the app keeps it only in its encrypted storage and deletes it at
         `offlineRetainUntil`, never logs it, and never shows it outside the job screens. No phone
         number: the provider reaches the customer through operations.
-      required: [serviceAddress, location, team]
+      required: [serviceAddress, location, customerFirstName, team]
       additionalProperties: false
       properties:
         serviceAddress:
@@ -4095,9 +4095,7 @@ components:
         customerFirstName:
           type: string
           maxLength: 100
-          description: >-
-            The first name of the customer at home (the recipient), from the agreement's job-card
-            snapshot. Absent when the booking recorded none.
+          description: The first name of the customer at home (the recipient), from the customer module.
         customerNotes:
           type: string
           maxLength: 1000

@@ -373,17 +373,20 @@ public class ProviderJobService {
 		JobDetailsRelease.Window window = JobDetailsRelease.Window.of(occurrence, settings);
 		boolean mayReceive = receives.computeIfAbsent(service.serviceCode() + "|" + service.riskTierCode(),
 				ignored -> this.release.mayReceive(provider, service));
-		MyJobDetailsStatus detailsStatus = JobDetailsRelease.status(occurrence, window, mayReceive, true, now);
+		// The contract's MyJobDetails requires the first name of the person at home: a job card without
+		// one has no details to show (WITHHELD; the provider calls operations).
+		JobCardView card = this.agreements.jobCard(occurrence.agreementId()).orElse(null);
+		String firstName = (card != null) ? card.recipientFirstName() : null;
+		MyJobDetailsStatus detailsStatus = JobDetailsRelease.status(occurrence, window, mayReceive, firstName != null,
+				now);
 		MyJobView.Details details = null;
 		if (detailsStatus == MyJobDetailsStatus.RELEASED) {
 			// The one place a job's household details are built for a provider: P1.S1 records each
 			// read of an enhanced-tier job's details here (support.yaml access log).
 			ServiceLocationView at = location.get();
-			JobCardView card = this.agreements.jobCard(occurrence.agreementId()).orElse(null);
-			details = new MyJobView.Details(at.address(), at.coverageZoneId(), at.pin(),
-					(card != null) ? card.recipientFirstName() : null,
-					(card != null) ? JobDetailsRelease.maskPhoneNumbers(card.customerNotes(), settings.notesPhoneMinDigits())
-							: null,
+			details = new MyJobView.Details(at.address(), at.coverageZoneId(), at.pin(), Objects.requireNonNull(firstName),
+					JobDetailsRelease.maskPhoneNumbers(Objects.requireNonNull(card).customerNotes(),
+							settings.notesPhoneMinDigits()),
 					team(row));
 		}
 		Set<MyJobAction> actions = AssignmentService.withdrawable(occurrence, now) ? EnumSet.of(MyJobAction.WITHDRAW)

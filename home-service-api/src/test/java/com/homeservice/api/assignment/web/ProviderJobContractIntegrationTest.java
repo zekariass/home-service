@@ -114,6 +114,8 @@ class ProviderJobContractIntegrationTest {
 	@Test
 	@SuppressWarnings("unchecked")
 	void theOffersAndJobsAnswerAsTheContractSays() {
+		this.occurrence = this.data.occurrence(LocalDate.of(2033, 5, 3), LocalTime.of(14, 0), Duration.ofHours(2),
+				"Example");
 		String token = providerToken(this.provider, this.phone);
 		String id = (String) create(body("lockVersion", 0, "slotId", this.occurrence, "providerId", this.provider,
 				"mode", "OFFER")).get("id");
@@ -133,12 +135,13 @@ class ProviderJobContractIntegrationTest {
 		assertThat(accepted).containsEntry("status", "ACCEPTED").containsKey("decidedAt").doesNotContainKey("respondBy");
 
 		// The details are released 24 hours before the start (ILLUSTRATIVE).
-		this.clock.fixAt(STARTS.minus(Duration.ofHours(2)));
+		this.clock.fixAt(STARTS.plus(Duration.ofHours(2)));
 		String later = signIn(this.phone);
 		Map<String, Object> released = call(HttpMethod.GET, JOBS + "/" + id, JOB, null, later, 200, Map.of());
 		assertThat(released).containsEntry("detailsStatus", "RELEASED");
 		assertThat((Map<String, Object>) released.get("details")).containsKeys("serviceAddress", "location", "team")
-			.doesNotContainKey("customerFirstName");
+			.containsEntry("customerFirstName", "Example")
+			.doesNotContainKey("customerNotes");
 		Map<String, Object> jobs = call(HttpMethod.GET, JOBS + "?from=2033-05-03&to=2033-05-03", JOBS, null, later, 200,
 				Map.of());
 		assertThat((List<?>) jobs.get("items")).hasSize(1);
