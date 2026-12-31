@@ -3641,7 +3641,7 @@ export interface paths {
         put?: never;
         /**
          * Assign a provider to a team slot (staff)
-         * @description Creates an assignment of `providerId` to `slotId` (Design §8.1: "assign a provider, or override a recommendation with a recorded reason"), in one of three modes: IDENTIFY_CANDIDATE (CANDIDATE_IDENTIFIED: the provider's time is held while staff call them), OFFER (AWAITING_RESPONSE, or OFFERED inside the quiet hours: the offer is sent with its response window, Q6) or RECORD_ACCEPTANCE (ACCEPTED: the provider already agreed by phone, SMS or in person; `response` says how and when). Every mode holds or commits the provider's time under the provider lock (409 `provider-hold-conflict` if it overlaps another hold or commitment, CONCURRENCY), evaluates and stores the pay shown (422 `pay_not_available`, Q9), and re-computes the provider's blockers, flags and rank for the slot on the server: any blocker is a 422 `provider_not_assignable` with one error per blocker; a flag, or a provider who is not RECOMMENDED, needs `override` (422 `override_reason_required` without it, whoever asks), and sending `override` needs `assignment.override-recommendations` (403 without it). An override on an enhanced-safeguarding service is maker-checker: the assignment is created CANDIDATE_IDENTIFIED whatever the mode, with an approval request (`override.approval`), and the mode is carried out by `offerAdminAssignment` or `recordAdminAssignmentResponse` once it is APPROVED. The slot must be OPEN (409 `assignment-state-conflict` when it is PENDING or FILLED: replace the provider with `replaceAdminAssignment`), and the occurrence SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (for a HELPER slot also ARRIVED or IN_PROGRESS), not ended; the agreement must be ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active`, Q18). On a slot that a RUNNING or PAUSED automatic run covers, answered with 409 `automatic-run-active`: take it over first (`takeOverAdminAutomaticRun`, P1.C3-C Q9, Q13). RECORD_ACCEPTANCE of the LEAD makes the occurrence PROVIDER_CONFIRMED (from P1.C1b-2, with scheduling's entry point; until then the occurrence's status is left as it is). The body's fields depend on `mode` (`alsoSms` only with OFFER, `response` only and always with RECORD_ACCEPTANCE; 400 otherwise). `lockVersion` is the staffing record's. Recorded in the AuditLog, with the override. The pay in the answer is withheld as PAY without `assignment.view-provider-pay` (Q19); sent with `Cache-Control: no-store`. Staff: `assignment.manage-assignments`, `assignment.view-assignments` and `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
+         * @description Creates an assignment of `providerId` to `slotId` (Design §8.1: "assign a provider, or override a recommendation with a recorded reason"), in one of three modes: IDENTIFY_CANDIDATE (CANDIDATE_IDENTIFIED: the provider's time is held while staff call them), OFFER (AWAITING_RESPONSE, or OFFERED inside the quiet hours: the offer is sent with its response window, Q6) or RECORD_ACCEPTANCE (ACCEPTED: the provider already agreed by phone, SMS or in person; `response` says how and when). Every mode holds or commits the provider's time under the provider lock (409 `provider-hold-conflict` if it overlaps another hold or commitment, CONCURRENCY), evaluates and stores the pay shown (422 `pay_not_available`, Q9), and re-computes the provider's blockers, flags and rank for the slot on the server: any blocker is a 422 `provider_not_assignable` with one error per blocker; a flag, or a provider who is not RECOMMENDED, needs `override` (422 `override_reason_required` without it, whoever asks), and sending `override` needs `assignment.override-recommendations` (403 without it). An override on an enhanced-safeguarding service is maker-checker: the assignment is created CANDIDATE_IDENTIFIED whatever the mode, with an approval request (`override.approval`), and the mode is carried out by `offerAdminAssignment` or `recordAdminAssignmentResponse` once it is APPROVED. The slot must be OPEN (409 `assignment-state-conflict` when it is PENDING or FILLED: replace the provider with `replaceAdminAssignment`), and the occurrence SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE (for a HELPER slot also ARRIVED or IN_PROGRESS), not ended; the agreement must be ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active`, Q18). On a slot that a RUNNING or PAUSED automatic run covers, answered with 409 `automatic-run-active`: take it over first (`takeOverAdminAutomaticRun`, P1.C3-C Q9, Q13). RECORD_ACCEPTANCE of the LEAD makes the occurrence PROVIDER_CONFIRMED (from P1.C1b-2, with scheduling's entry point; until then the occurrence's status is left as it is). The body's fields depend on `mode` (`alsoSms` only with OFFER, `response` only and always with RECORD_ACCEPTANCE; 400 otherwise). The server-side re-check takes a turn among the candidate searches the server runs at once: without one within a short wait, the answer is a 503 `candidate-search-busy` with `Retry-After`, nothing is created, and the Idempotency-Key does not keep it, so retry with the same key. `lockVersion` is the staffing record's. Recorded in the AuditLog, with the override. The pay in the answer is withheld as PAY without `assignment.view-provider-pay` (Q19); sent with `Cache-Control: no-store`. Staff: `assignment.manage-assignments`, `assignment.view-assignments` and `assignment.search-candidates` in the market named by `X-Market` (400 without the header).
          */
         post: operations["createAdminAssignment"];
         delete?: never;
@@ -3705,7 +3705,7 @@ export interface paths {
         put?: never;
         /**
          * Send the offer of a candidate assignment (staff)
-         * @description CANDIDATE_IDENTIFIED to AWAITING_RESPONSE, or to OFFERED inside the quiet hours (Q6): the offer is sent to the provider with its response window, and the candidate hold, which must still be ACTIVE and before its `expiresAt`, is extended to `respondBy` (a hold that ended, including by lazy expiry, is a 409 `assignment-state-conflict` and the assignment lapses in the same transaction). 409 `override-approval-pending` or `override-approval-rejected` for an enhanced-tier override not APPROVED; 422 `too_late_to_offer` when the window would end at or before it opens (record the provider's answer instead), `agreement_not_active` (Q18); the blockers and flags are re-checked (422 `provider_not_assignable`, `override_not_covering`). Any other state is a 409 `assignment-state-conflict`. Recorded in the AuditLog. Pay withheld as PAY without `assignment.view-provider-pay`. Staff: `assignment.manage-assignments` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         * @description CANDIDATE_IDENTIFIED to AWAITING_RESPONSE, or to OFFERED inside the quiet hours (Q6): the offer is sent to the provider with its response window, and the candidate hold, which must still be ACTIVE and before its `expiresAt`, is extended to `respondBy` (a hold that ended, including by lazy expiry, is a 409 `assignment-state-conflict` and the assignment lapses in the same transaction). 409 `override-approval-pending` or `override-approval-rejected` for an enhanced-tier override not APPROVED; 422 `too_late_to_offer` when the window would end at or before it opens (record the provider's answer instead), `agreement_not_active` (Q18); the blockers and flags are re-checked (422 `provider_not_assignable`, `override_not_covering`); that re-check takes a turn among the candidate searches (503 `candidate-search-busy` with `Retry-After` without one, and nothing is changed). Any other state is a 409 `assignment-state-conflict`. Recorded in the AuditLog. Pay withheld as PAY without `assignment.view-provider-pay`. Staff: `assignment.manage-assignments` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
          */
         post: operations["offerAdminAssignment"];
         delete?: never;
@@ -3727,7 +3727,7 @@ export interface paths {
         put?: never;
         /**
          * Record the provider's answer given outside the app (staff)
-         * @description Records what the provider answered by phone, SMS or in person (Design §8.1: "record whether the provider accepted, declined, didn't respond or confirmed by phone, with who recorded it and when"): ACCEPTED (CANDIDATE_IDENTIFIED, OFFERED or AWAITING_RESPONSE to ACCEPTED, with the guards of the file header, including an APPROVED enhanced-tier override, and the occurrence rows for the LEAD from P1.C1b-2), DECLINED (to DECLINED), or NO_RESPONSE (OFFERED or AWAITING_RESPONSE to EXPIRED, before `respondBy` too). `respondedAt` is when the provider answered, not after now and not before the offer was sent (422). A recorded acceptance is not refused for `respondBy` having passed while the assignment is still AWAITING_RESPONSE, since staff confirmed it with the provider; once the expiry timer has made it EXPIRED, record the acceptance with a new assignment (`createAdminAssignment`, RECORD_ACCEPTANCE). The other guards apply: the assignment's hold still ACTIVE (409 `assignment-state-conflict` otherwise, and the assignment lapses), 422 `provider_not_assignable`, `override_not_covering`, `agreement_not_active`; 409 `override-approval-pending`, `override-approval-rejected`. A pending replacement whose replaced provider is no longer ACCEPTED is accepted as a plain acceptance (STATUS DOMAINS). Staff read out the pay shown when they take an acceptance by phone (Q2). Any other state is a 409 `assignment-state-conflict`. Recorded in the AuditLog, with the staff member. Staff: `assignment.manage-assignments` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
+         * @description Records what the provider answered by phone, SMS or in person (Design §8.1: "record whether the provider accepted, declined, didn't respond or confirmed by phone, with who recorded it and when"): ACCEPTED (CANDIDATE_IDENTIFIED, OFFERED or AWAITING_RESPONSE to ACCEPTED, with the guards of the file header, including an APPROVED enhanced-tier override, and the occurrence rows for the LEAD from P1.C1b-2), DECLINED (to DECLINED), or NO_RESPONSE (OFFERED or AWAITING_RESPONSE to EXPIRED, before `respondBy` too). `respondedAt` is when the provider answered, not after now and not before the offer was sent (422). A recorded acceptance is not refused for `respondBy` having passed while the assignment is still AWAITING_RESPONSE, since staff confirmed it with the provider; once the expiry timer has made it EXPIRED, record the acceptance with a new assignment (`createAdminAssignment`, RECORD_ACCEPTANCE). The other guards apply: the assignment's hold still ACTIVE (409 `assignment-state-conflict` otherwise, and the assignment lapses), 422 `provider_not_assignable`, `override_not_covering`, `agreement_not_active`; 409 `override-approval-pending`, `override-approval-rejected`. A pending replacement whose replaced provider is no longer ACCEPTED is accepted as a plain acceptance (STATUS DOMAINS). Staff read out the pay shown when they take an acceptance by phone (Q2). An ACCEPTED answer re-checks the provider for the slot, which takes a turn among the candidate searches (503 `candidate-search-busy` with `Retry-After` without one, and nothing is recorded). Any other state is a 409 `assignment-state-conflict`. Recorded in the AuditLog, with the staff member. Staff: `assignment.manage-assignments` and `assignment.view-assignments` in the market named by `X-Market` (400 without the header).
          */
         post: operations["recordAdminAssignmentResponse"];
         delete?: never;
@@ -13892,6 +13892,26 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
             };
         };
+        /** @description 503, problem type `urn:home-service:problem:candidate-search-busy`: the step re-checks the provider for the slot on the server (blockers, flags, rank and time), which takes a turn among the candidate searches the server runs at once, and it did not get one within a short wait. Nothing was changed, and nothing was counted against the search rate limit. An Idempotency-Key does not keep this answer: retry with the same key after `Retry-After` seconds. */
+        AssignmentStepBusy: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:candidate-search-busy",
+                 *       "title": "Service Unavailable",
+                 *       "status": 503,
+                 *       "detail": "Too many candidate searches are running. Try again shortly.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 429: this staff user ran more than `candidateSearchesPerStaffPerHour` candidate searches (Q12). Try again after `Retry-After` seconds. */
         CandidateSearchRateLimited: {
             headers: {
@@ -23565,6 +23585,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["StaffingWriteConflict"];
             422: components["responses"]["AssignmentInvalidInput"];
+            503: components["responses"]["AssignmentStepBusy"];
         };
     };
     searchAdminCandidates: {
@@ -23681,6 +23702,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["AssignmentConflict"];
             422: components["responses"]["AssignmentInvalidInput"];
+            503: components["responses"]["AssignmentStepBusy"];
         };
     };
     recordAdminAssignmentResponse: {
@@ -23720,6 +23742,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["AssignmentConflict"];
             422: components["responses"]["AssignmentInvalidInput"];
+            503: components["responses"]["AssignmentStepBusy"];
         };
     };
     cancelAdminAssignment: {
