@@ -1,0 +1,156 @@
+package com.homeservice.api.promotions;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.stereotype.Component;
+
+import com.homeservice.api.billing.InvoiceService;
+import com.homeservice.api.billing.InvoiceStatus;
+import com.homeservice.api.billing.InvoiceView;
+import com.homeservice.api.promotions.persistence.InvoiceDiscountEntity;
+import com.homeservice.api.promotions.persistence.PromotionCounters.LineShare;
+import com.homeservice.api.promotions.persistence.PromotionEntity;
+import com.homeservice.api.shared.money.CurrencyDefinition;
+import com.homeservice.api.shared.money.Money;
+
+/**
+ * Whether an invoice takes discounts, and which of its held discounts are valid now (promotions.yaml
+ * USAGE LIMITS, ATTEMPT START ORDER step 5). A hold is valid while it is HELD and before its
+ * {@code heldUntil}, its promotion is ACTIVE and within its validity, its invoice still takes
+ * discounts, its payer is still a first-time payer if the code requires one, and it would still be
+ * calculated at exactly its amount, after the invoice's applied discounts and its valid holds
+ * before it (in ID order). A hold that lapsed is never re-held silently: it is invalid, and
+ * released by its timer, by the next code applied on the invoice, or when the invoice closes.
+ * Plain reads: the caller decides what to lock.
+ */
+@Component
+class DiscountChecks {
+
+	/** The statuses in which an invoice takes a discount (with nothing paid on it). */
+	static final Set<InvoiceStatus> DISCOUNTABLE = EnumSet.of(InvoiceStatus.ISSUED, InvoiceStatus.DUE,
+			InvoiceStatus.OVERDUE);
+
+	private final PromotionsProperties properties;
+
+	private final PromotionRecords records;
+
+	private final InvoiceService invoices;
+
+	DiscountChecks(PromotionsProperties properties, PromotionRecords records, InvoiceService invoices) {
+		this.properties = properties;
+		this.records = records;
+		this.invoices = invoices;
+	}
+
+	/** Whether the invoice takes a discount now, by its own state: it owes, and nothing is paid. */
+	static boolean discountable(InvoiceView invoice) {
+		return DISCOUNTABLE.contains(invoice.status()) && invoice.paid().isZero() && invoice.balance().isPositive();
+	}
+
+	/** The market's settings, if it takes promotion codes. */
+	Optional<PromotionsProperties.Market> market() {
+		return this.properties.market(this.records.market().code());
+	}
+
+	/** The settings the calculation uses for an invoice, if the market takes promotion codes. */
+	Optional<DiscountRules.Settings> settings(InvoiceView invoice) {
+		return market().map(market -> {
+			CurrencyDefinition currency = this.records.currency(invoice.currency());
+			Money minimum = Money.of(new BigDecimal(market.minimumAmountToPay()), invoice.currency())
+				.requireAligned(currency);
+			return new DiscountRules.Settings(minimum, market.discountRounding(), currency);
+		});
+	}
+
+	/** The code's discount terms. */
+	static DiscountRules.Terms terms(PromotionEntity promotion) {
+		return new DiscountRules.Terms(java.util.Objects.requireNonNull(promotion.getDiscountType(), "discountType"),
+				promotion.getDiscountPercent(), promotion.getMaximumDiscount(), promotion.getFixedAmount(),
+				promotion.getMinimumSpend(), new HashSet<>(PromotionCodec.items(promotion.getEligibilityItems())));
+	}
+
+	/** Whether the promotion takes new holds and commits now: ACTIVE and within its validity. */
+	static boolean usable(PromotionEntity promotion, Instant now) {
+		Instant from = promotion.getValidFrom();
+		Instant until = promotion.getValidUntil();
+		return promotion.getStatus() == PromotionStatus.ACTIVE && promotion.getKind() == PromotionKind.CODE
+				&& (from == null || !now.isBefore(from)) && (until == null || now.isBefore(until));
+	}
+
+	/**
+	 * Whether the payer has an invoice in the market that a payment has paid or partly paid.
+	 * OPEN-QUESTION (P1.Q0-C, Q4; https://github.com/zekariass/home-service/pull/98): the meaning of
+	 * "first booking" is not decided; this placeholder is promotions.yaml's (a paid booking of any
+	 * agreement of the payer, business accounts' included).
+	 */
+	boolean hasPaidBooking(UUID payerCustomerId) {
+		return !this.invoices.agreementIdsPaidBy(payerCustomerId).isEmpty();
+	}
+
+	/**
+	 * The invoice's held discounts that are valid now, in ID order.
+	 * @param discounts the invoice's HELD and APPLIED discounts (others are ignored)
+	 * @param promotions the promotions of the discounts, by ID
+	 * @param lines the line shares of the discounts, by discount ID
+	 */
+	List<InvoiceDiscountEntity> validHolds(InvoiceView invoice, List<InvoiceDiscountEntity> discounts,
+			Function<UUID, @Nullable PromotionEntity> promotions, Map<UUID, List<LineShare>> lines, Instant now) {
+		Optional<DiscountRules.Settings> settings = settings(invoice);
+		if (!discountable(invoice) || settings.isEmpty()) {
+			return List.of();
+		}
+		List<DiscountRules.OtherDiscount> before = new ArrayList<>();
+		for (InvoiceDiscountEntity discount : discounts) {
+			if (discount.getStatus() == InvoiceDiscountStatus.APPLIED) {
+				before.add(new DiscountRules.OtherDiscount(discount.getAmount(), true,
+						lines.getOrDefault(discount.id(), List.of())));
+			}
+		}
+		Boolean paidBefore = null;
+		List<InvoiceDiscountEntity> valid = new ArrayList<>();
+		for (InvoiceDiscountEntity discount : discounts.stream()
+			.filter(discount -> discount.getStatus() == InvoiceDiscountStatus.HELD)
+			.sorted(java.util.Comparator.comparing(InvoiceDiscountEntity::id))
+			.toList()) {
+			UUID promotionId = discount.getPromotionId();
+			PromotionEntity promotion = (promotionId == null) ? null : promotions.apply(promotionId);
+			if (promotion == null || !now.isBefore(discount.getHeldUntil()) || !usable(promotion, now)
+					|| !discount.getPayerCustomerId().equals(invoice.payerCustomerId())
+					|| !discount.getAmount().currency().equals(invoice.currency())) {
+				continue;
+			}
+			if (Boolean.TRUE.equals(promotion.getEligibilityFirstBooking())) {
+				if (paidBefore == null) {
+					paidBefore = hasPaidBooking(invoice.payerCustomerId());
+				}
+				if (paidBefore) {
+					continue;
+				}
+			}
+			DiscountRules.Outcome outcome = DiscountRules.calculate(invoice, terms(promotion), before, settings.get());
+			if (outcome instanceof DiscountRules.Discount calculated && calculated.amount().equals(discount.getAmount())) {
+				valid.add(discount);
+				before.add(new DiscountRules.OtherDiscount(discount.getAmount(), false,
+						lines.getOrDefault(discount.id(), List.of())));
+			}
+		}
+		return valid;
+	}
+
+	/** The total of these discounts, in the invoice's currency. */
+	static Money total(InvoiceView invoice, List<InvoiceDiscountEntity> discounts) {
+		return discounts.stream().map(InvoiceDiscountEntity::getAmount).reduce(Money.zero(invoice.currency()), Money::plus);
+	}
+
+}

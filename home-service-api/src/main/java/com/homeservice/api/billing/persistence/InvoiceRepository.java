@@ -23,6 +23,13 @@ public interface InvoiceRepository extends JpaRepository<InvoiceEntity, UUID> {
 	@Query("select i from InvoiceEntity i where i.id in :ids order by i.id")
 	List<InvoiceEntity> lockAll(Collection<UUID> ids);
 
+	/**
+	 * The agreements of the payer's invoices that have a payment allocated (paid or partly paid). Only
+	 * the gateway and the system allocate payments, so each is a confirmed gateway payment.
+	 */
+	@Query("select distinct i.agreementId from InvoiceEntity i where i.payerCustomerId = :payer and i.paid.amount > 0")
+	List<UUID> findAgreementIdsWithPaymentsByPayer(UUID payer);
+
 	/** The invoice, locked until the transaction ends. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select i from InvoiceEntity i where i.id = :id")

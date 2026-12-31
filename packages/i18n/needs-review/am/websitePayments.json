@@ -243,5 +243,6 @@
   "chip.review",
   "chip.refunded",
   "attempt.unchecked.title",
-  "attempt.unchecked.body"
+  "attempt.unchecked.body",
+  "creditReason.PROMOTION_CODE"
 ]

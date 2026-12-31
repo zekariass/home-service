@@ -53,6 +53,7 @@
   "creditReason.GOODWILL": "የበጎ ፈቃድ ቅናሽ",
   "creditReason.PLACEMENT_GAP": "አገልግሎት ሰጪ ያልነበረባቸው ቀናት",
   "creditReason.CORRECTION": "እርማት",
+  "creditReason.PROMOTION_CODE": "የቅናሽ ኮድ",
   "item.VISIT": "ጉብኝት",
   "item.MONTHLY_FEE": "ወርሃዊ ክፍያ",
   "item.OVERTIME": "የትርፍ ሰዓት",

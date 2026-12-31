@@ -13,6 +13,12 @@ public enum CreditNoteReason {
 	PLACEMENT_GAP,
 
 	/** A correction of a mistake on the invoice. */
-	CORRECTION
+	CORRECTION,
+
+	/**
+	 * A promotion code's discount, issued when a payment attempt starts (contract promotions.yaml,
+	 * "WHERE A DISCOUNT APPEARS"). Platform-funded: it never lowers provider pay.
+	 */
+	PROMOTION_CODE
 
 }
