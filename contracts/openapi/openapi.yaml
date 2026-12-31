@@ -53,6 +53,8 @@ tags:
     description: The customer's agreements, the orders and plans they bought (scheduling and agreements module)
   - name: communications
     description: Notification preferences and push-device registration (notifications and communications module)
+  - name: training
+    description: Training academy modules, offline downloads, server-graded quizzes, practical sign-offs, certification paths and awards (training module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -454,6 +456,62 @@ paths:
     $ref: './modules/communications.yaml#/paths/~1api~1v1~1notification-preferences'
   /api/v1/push-devices/current:
     $ref: './modules/communications.yaml#/paths/~1api~1v1~1push-devices~1current'
+  /api/v1/provider/training/modules:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1provider~1training~1modules'
+  /api/v1/provider/training/modules/{moduleId}:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1provider~1training~1modules~1%7BmoduleId%7D'
+  /api/v1/provider/training/modules/{moduleId}/downloads:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1provider~1training~1modules~1%7BmoduleId%7D~1downloads'
+  /api/v1/provider/training/modules/{moduleId}/lesson-views:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1provider~1training~1modules~1%7BmoduleId%7D~1lesson-views'
+  /api/v1/provider/training/modules/{moduleId}/quiz-attempts:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1provider~1training~1modules~1%7BmoduleId%7D~1quiz-attempts'
+  /api/v1/provider/training/quiz-attempts/{attemptId}:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1provider~1training~1quiz-attempts~1%7BattemptId%7D'
+  /api/v1/provider/training/quiz-attempts/{attemptId}/submission:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1provider~1training~1quiz-attempts~1%7BattemptId%7D~1submission'
+  /api/v1/provider/training/certifications:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1provider~1training~1certifications'
+  /api/v1/admin/training/modules:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1modules'
+  /api/v1/admin/training/modules/{moduleId}:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1modules~1%7BmoduleId%7D'
+  /api/v1/admin/training/modules/{moduleId}/draft:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1modules~1%7BmoduleId%7D~1draft'
+  /api/v1/admin/training/modules/{moduleId}/content-files:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1modules~1%7BmoduleId%7D~1content-files'
+  /api/v1/admin/training/modules/{moduleId}/content-files/{fileId}/completion:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1modules~1%7BmoduleId%7D~1content-files~1%7BfileId%7D~1completion'
+  /api/v1/admin/training/modules/{moduleId}/content-files/{fileId}/download-url:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1modules~1%7BmoduleId%7D~1content-files~1%7BfileId%7D~1download-url'
+  /api/v1/admin/training/modules/{moduleId}/publication:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1modules~1%7BmoduleId%7D~1publication'
+  /api/v1/admin/training/modules/{moduleId}/retirement:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1modules~1%7BmoduleId%7D~1retirement'
+  /api/v1/admin/training/modules/{moduleId}/versions/{version}:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1modules~1%7BmoduleId%7D~1versions~1%7Bversion%7D'
+  /api/v1/admin/training/certification-paths:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-paths'
+  /api/v1/admin/training/certification-paths/{skillCode}:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-paths~1%7BskillCode%7D'
+  /api/v1/admin/training/settings:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1settings'
+  /api/v1/admin/training/sign-off-queue:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1sign-off-queue'
+  /api/v1/admin/training/providers/{providerId}:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1providers~1%7BproviderId%7D'
+  /api/v1/admin/training/providers/{providerId}/quiz-attempts:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1providers~1%7BproviderId%7D~1quiz-attempts'
+  /api/v1/admin/training/providers/{providerId}/quiz-attempts/{attemptId}/voiding:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1providers~1%7BproviderId%7D~1quiz-attempts~1%7BattemptId%7D~1voiding'
+  /api/v1/admin/training/providers/{providerId}/practical-sign-offs:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1providers~1%7BproviderId%7D~1practical-sign-offs'
+  /api/v1/admin/training/providers/{providerId}/practical-sign-offs/{signOffId}/voiding:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1providers~1%7BproviderId%7D~1practical-sign-offs~1%7BsignOffId%7D~1voiding'
+  /api/v1/admin/training/certification-awards:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-awards'
+  /api/v1/admin/training/certification-awards/{awardId}/revocation:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-awards~1%7BawardId%7D~1revocation'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:

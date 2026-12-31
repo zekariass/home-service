@@ -4697,6 +4697,624 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/provider/training/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the academy's modules with the signed-in provider's progress
+         * @description Every PUBLISHED module of the market (Q11), the ones relevant to the provider's categories first (`relevantSkillCodes` not empty), then by code. Each shows its current version, its languages and download size per language (for a Wi-Fi prompt), and the provider's progress: lessons viewed, the quiz's state, the latest sign-off and the completion. Providers only (403 for customer and staff tokens); 404 without an open provider record.
+         */
+        get: operations["listMyTrainingModules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/training/modules/{moduleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a module's lessons and quiz questions in one language (provider)
+         * @description The module's current version in one language: its lessons, with the metadata of their media files, and its quiz questions and options WITHOUT their answer keys, which never leave the server. No signed URLs: those come with `createMyTrainingModuleDownload`. With the provider's progress. A DRAFT module is answered with 404, and so is a RETIRED one unless the provider has an ISSUED attempt of it: then the attempt's version is returned, so the provider can finish it (as `createMyTrainingModuleDownload` allows). Providers only (403 for customer and staff tokens); 404 without an open provider record.
+         */
+        get: operations["getMyTrainingModule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/training/modules/{moduleId}/downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a module's offline package with signed file URLs (provider)
+         * @description The package of one version in one language for offline use (file header "DOWNLOADS AND OFFLINE USE"): the module's lessons and quiz, without answer keys, and one short-lived signed URL per media file with its size and SHA-256. `version` must be the module's current version, or the version of the provider's ISSUED attempt of the module (so an app that lost its copy can finish that attempt); 409 `training-state-conflict` otherwise, or when the module is RETIRED and the provider has no open attempt. A language the version does not offer is answered with 422 `language_not_offered`. Issuing the URLs is recorded by P0.16's file access recorder. Ask again for fresh URLs when they expire. Providers only (403 for customer and staff tokens); 404 without an open provider record, or for a module that was never published.
+         */
+        post: operations["createMyTrainingModuleDownload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/training/modules/{moduleId}/lesson-views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record lessons the provider has viewed, also offline (provider)
+         * @description Adds the lessons to the set the provider has viewed, for progress only (Q10). Idempotent by itself: a lesson already recorded keeps its first record, so the app can send the same list again after being offline, without an Idempotency-Key. `version` is the version the lessons were viewed in, any published version of the module (422 `unknown_version`); a lesson ID that version does not have is answered with 422 `unknown_lesson` at its pointer. `viewedAt` is the device's claim. Allowed for a RETIRED module too, so views made offline before it was retired are not lost. Providers only (403 for customer and staff tokens); 404 without an open provider record, or for a module that was never published.
+         */
+        post: operations["recordMyLessonViews"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/training/modules/{moduleId}/quiz-attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a new quiz attempt, to take now or offline (provider)
+         * @description Issues an attempt of the module's quiz to the provider, ISSUED and bound to `version`, which must be the module's current version (409 `training-state-conflict` otherwise, and for a module without a quiz, a RETIRED module, or a provider who already has a counted, not VOIDED, PASSED attempt of it; a PASSED attempt that does not count, Q4, blocks nothing). The app calls it while online, for example together with the download, and can then take the quiz offline and submit it later with `submitMyQuizAttempt`, until `expiresAt` (Q4). At most one ISSUED attempt per module: another is answered with 409 `quiz-attempt-open`, whose `openAttemptId` names it. The retake rules (Q3) answer 409 `quiz-retake-not-allowed`, with `availableAt` when waiting helps. A retry with the same Idempotency-Key returns the same attempt. Providers only (403 for customer and staff tokens); 404 without an open provider record, or for a module that was never published.
+         */
+        post: operations["issueMyQuizAttempt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/training/quiz-attempts/{attemptId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The attempt's ID, issued by the server (`issueMyQuizAttempt`), never by the app. */
+                attemptId: components["parameters"]["QuizAttemptId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in provider's quiz attempts
+         * @description The attempt and, once SUBMITTED, its result: the outcome only, never how many answers were correct nor which (Q9). Providers only (403 for customer and staff tokens); 404 for an attempt that is not the provider's.
+         */
+        get: operations["getMyQuizAttempt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/training/quiz-attempts/{attemptId}/submission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The attempt's ID, issued by the server (`issueMyQuizAttempt`), never by the app. */
+                attemptId: components["parameters"]["QuizAttemptId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Submit a quiz attempt's answers for the server to grade, also after being offline (provider)
+         * @description Sends the answers of an ISSUED attempt, once, whenever the app is online again. The SERVER grades them against the attempt's version (file header "QUIZZES"); the client never computes or sends a score. Idempotent by the attempt's ID: the same answers again get 200 with the attempt as it is now (SUBMITTED with its first result, or VOIDED if staff voided it since), never a second grading; different answers for a submitted attempt get 409 `quiz-attempt-already-submitted`. An attempt never submitted that has passed its `expiresAt`, or was VOIDED, is answered with 409 `quiz-attempt-closed`, and staff see it (Q4). The fingerprint that tells "the same answers" from "different answers" covers `language` and the answers as a set keyed by `questionId`, each with its `optionIds` as a set; the device's claims are left out, so a resend in another order or with a new `completedAt` is the same submission. Every question of the version is answered exactly once, with option IDs of that question: 422 otherwise (`answer_missing`, `unknown_question`, `unknown_option`, `duplicate_answer`, `language_not_offered`, and `too_many_options`, which means only more than one option chosen for a SINGLE_CHOICE question). NO 400 OR 422 DEPENDS ON THE ANSWER KEY: validation looks only at the question type and the question and option IDs, and any number of options of a MULTIPLE_CHOICE question is accepted and graded. `startedAt`, `completedAt` and `takenOffline` are the device's claims. A PASSED result may complete the module, and a completion may make a certification award, in the same transaction (file header "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"). Providers only (403 for customer and staff tokens); 404 for an attempt that is not the provider's.
+         */
+        put: operations["submitMyQuizAttempt"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/training/certifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The signed-in provider's certification levels and what the next level needs
+         * @description For each skill the provider holds or that has a certification path in a category they applied for or are activated for: the current level (from the provider record), the awards, and the next level's required modules with whether each is completed (Design §7.5 "a career ladder"). Level names come from the market's configuration. What a level unlocks (pay, work) is not shown here (Q5). Providers only (403 for customer and staff tokens); 404 without an open provider record.
+         */
+        get: operations["listMyCertifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The module library (staff)
+         * @description The market's training modules, DRAFT, PUBLISHED and RETIRED, by code. Staff, in the market named by `X-Market` (400 without the header): `training.view-modules`.
+         */
+        get: operations["listAdminTrainingModules"];
+        put?: never;
+        /**
+         * Create a training module, as an empty draft (staff)
+         * @description Creates a DRAFT module with its code, names, categories and whether it needs a practical sign-off; the content follows with `replaceAdminTrainingModuleDraft`. The code is unique in the market and never changes: a module with the same code is answered with 409 `training-module-code-taken`, whose `moduleId` names it, so a retry never makes a second module. Categories must be the market's (422 `unknown_category`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
+         */
+        post: operations["createAdminTrainingModule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/modules/{moduleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A training module with its draft, versions and files (staff)
+         * @description The module, its draft (with answer keys), its published versions, its content files, and the certification path levels that require it. Staff, in the market named by `X-Market` (400 without the header): `training.view-modules`.
+         */
+        get: operations["getAdminTrainingModule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/modules/{moduleId}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a module's draft: names, languages, lessons and quiz (staff)
+         * @description Replaces the draft (TrainingModuleDraftInput); published versions do not change. Accepted incomplete, so staff can save as they go; `publishAdminTrainingModule` checks completeness. Checked here (422 at the pointer): languages and categories are the market's (`unknown_language`, `unknown_category`), every `fileId` is one of the module's content files that is not REJECTED (`unknown_file`), and lesson, question and option IDs are unique where they must be (`duplicate_id`). Not allowed for a RETIRED module (409 `training-state-conflict`); `lockVersion` must be the module's current one (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
+         */
+        put: operations["replaceAdminTrainingModuleDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/modules/{moduleId}/content-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request an upload URL for a content file of a module (staff)
+         * @description Starts the upload of a video, illustration or audio file (P0.16, file purpose for training content: Follow-ups): returns the file, PENDING, and a presigned PUT bound to the declared size, type and SHA-256. Beyond the purpose's configured limits (illustrative) it is answered with 422 `file_too_large` or `content_type_not_allowed`. Not allowed for a RETIRED module (409). The upload URL is a secret. Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
+         */
+        post: operations["requestAdminTrainingContentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/modules/{moduleId}/content-files/{fileId}/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+                /** @description The content file's ID, from the upload (`TrainingContentUpload.file.id`). */
+                fileId: components["parameters"]["TrainingFileId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete the upload of a content file (staff)
+         * @description Checks the uploaded content (P0.16: size, SHA-256, type detected from the bytes): the file becomes AVAILABLE, or REJECTED and deleted (422 `content_check_failed`; upload a new file). Completing an AVAILABLE file again returns it unchanged. Not allowed for a RETIRED module (409 `training-state-conflict`), as for the upload request. A `fileId` that is not this module's is answered with 404. Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
+         */
+        post: operations["completeAdminTrainingContentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/modules/{moduleId}/content-files/{fileId}/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+                /** @description The content file's ID, from the upload (`TrainingContentUpload.file.id`). */
+                fileId: components["parameters"]["TrainingFileId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a short-lived URL to preview a content file (staff)
+         * @description A signed URL to an AVAILABLE content file of the module, for previewing it in Admin before publication (409 `training-state-conflict` while PENDING). Recorded by P0.16's file access recorder. Staff, in the market named by `X-Market` (400 without the header): `training.view-modules`.
+         */
+        post: operations["createAdminTrainingContentDownloadUrl"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/modules/{moduleId}/publication": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a module's draft as its next version (staff)
+         * @description Publishes the draft as version `currentVersion + 1` (1 for the first), which never changes afterwards; the module becomes PUBLISHED and the draft stays, as a copy of the new version, for the next edit. The draft must be complete (422 at the pointer otherwise): at least one language (`languages_required`); every text translated in each of its languages (`translation_missing`); at least one lesson (`lessons_required`); a quiz or `practicalSignOffRequired` (`assessment_required`); each question with options and exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE (`correct_option_required`, `too_many_correct_options`); every file AVAILABLE (`file_not_available`). Attempts already issued keep their version (file header). Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
+         */
+        post: operations["publishAdminTrainingModule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/modules/{moduleId}/retirement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire a module (staff)
+         * @description The module becomes RETIRED, which is final: no new attempt or download is issued, open attempts can still be submitted until they expire, and completions and awards stand. Refused with 409 `training-state-conflict` while a certification path level requires the module (`requiredBy`): change the path first. Recorded in the AuditLog with the reason. `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
+         */
+        post: operations["retireAdminTrainingModule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/modules/{moduleId}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+                /** @description A published version number of the module, from 1. */
+                version: components["parameters"]["TrainingModuleVersion"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A published version of a module, with its answer keys (staff)
+         * @description The version exactly as published, with its answer keys and pass mark, for reviewing attempts graded against it. A version that was never published is answered with 404. Staff, in the market named by `X-Market` (400 without the header): `training.view-modules`.
+         */
+        get: operations["getAdminTrainingModuleVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/certification-paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What each certification level of each skill requires (staff)
+         * @description One path per skill of the market (the provider module's skill definitions), with each of the skill's configured levels, lowest first, and the modules a level requires (Q5). A level without required modules is never awarded by training. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
+         */
+        get: operations["listAdminCertificationPaths"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/certification-paths/{skillCode}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A skill of the market (provider.yaml `getProviderRequirements`, `skills`). */
+                skillCode: components["parameters"]["SkillCode"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change what a skill's certification levels require (staff)
+         * @description Replaces the skill's path, as a new `pathVersion` (file header "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"). Levels must be the skill's configured levels (422 `unknown_certification_level`), each at most once; required modules must be PUBLISHED modules of the market (422 `module_not_published`). Existing awards stay ACTIVE, even those the new path would no longer grant (Q14, ILLUSTRATIVE placeholder: the alternatives are ending them, or ending them after a grace period); providers whose completions now meet a level are awarded it asynchronously. Recorded in the AuditLog (Q1: no maker-checker, placeholder). A skill that is not the market's is answered with 404; `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-certification-paths` and `training.view-records`.
+         */
+        put: operations["replaceAdminCertificationPath"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The market's quiz and attempt settings (staff)
+         * @description Pass mark, retake rules, attempt expiry and whether offline attempts count (Q2, Q3, Q4): seeded configuration, every value ILLUSTRATIVE until the owner decides, read-only here. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
+         */
+        get: operations["getAdminTrainingSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/sign-off-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Providers waiting for a practical sign-off (staff)
+         * @description Who is waiting for a practical sign-off, by the rule of the file header ("PRACTICAL SIGN-OFF"): for each PUBLISHED module that needs one, the providers with an open record and no RECORDED, COMPETENT sign-off of it who have a counted, not VOIDED, PASSED attempt of it, or, for a module without a quiz, have viewed at least one of its lessons. Oldest `waitingSince` first. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
+         */
+        get: operations["listAdminTrainingSignOffQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/providers/{providerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A provider's training and certification record (staff)
+         * @description For each module the provider has started: lessons viewed, quiz attempts in summary, the latest sign-off and the completion; then the provider's sign-offs, their certification awards, and their current level per skill as the provider record holds it. The evidence staff use to record the TRAINING stage (Q8). A provider of another market, or none, is answered with 404. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
+         */
+        get: operations["getAdminProviderTrainingRecord"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/providers/{providerId}/quiz-attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A provider's quiz attempts with their answers (staff)
+         * @description Every attempt of the provider, newest first, with each answer and whether it was correct, the device's claims, and when the server received it, so staff can see attempts issued and never submitted (EXPIRED). Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
+         */
+        get: operations["listAdminProviderQuizAttempts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/providers/{providerId}/quiz-attempts/{attemptId}/voiding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                /** @description The attempt's ID, issued by the server (`issueMyQuizAttempt`), never by the app. */
+                attemptId: components["parameters"]["QuizAttemptId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void a quiz attempt (staff)
+         * @description An ISSUED or SUBMITTED attempt becomes VOIDED, for example one taken by someone else: it no longer counts, as a pass, a failure or a retake, and a completion resting on it is WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke it first), and for an EXPIRED or VOIDED attempt. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certifications` and `training.view-records`.
+         */
+        post: operations["voidAdminProviderQuizAttempt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/providers/{providerId}/practical-sign-offs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a practical sign-off, as the trainer (staff)
+         * @description Records a practical assessment of the provider for a module (Design §7.4), with the signed-in staff user as its trainer (Q1). The module must be PUBLISHED and need a practical sign-off (409 `training-state-conflict` otherwise), and the provider must have an open record (409). `assessedOn` is not in the future, in the market's time zone (422 `in_future`). A COMPETENT sign-off may complete the module, and a completion may make a certification award, in the same transaction. Recorded in the AuditLog. A retry with the same Idempotency-Key returns the same sign-off. Staff, in the market named by `X-Market` (400 without the header): `training.record-sign-offs` and `training.view-records`.
+         */
+        post: operations["recordAdminPracticalSignOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/providers/{providerId}/practical-sign-offs/{signOffId}/voiding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                signOffId: components["parameters"]["SignOffId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void a practical sign-off recorded in error (staff)
+         * @description A RECORDED sign-off becomes VOIDED, and a completion resting on it is WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke it first), and for a VOIDED sign-off. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.record-sign-offs` and `training.view-records`.
+         */
+        post: operations["voidAdminPracticalSignOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/certification-awards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Certification awards (staff)
+         * @description The market's certification awards, newest first. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
+         */
+        get: operations["listAdminCertificationAwards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/certification-awards/{awardId}/revocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                awardId: components["parameters"]["CertificationAwardId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a certification award (staff)
+         * @description An ACTIVE award becomes REVOKED, and the provider's level for the skill is set to the highest level of their remaining ACTIVE awards for it, or to no level (Q7), in the same transaction; the pay book and assignment use the new level from the next assignment. The level is not awarded again on the same completions. Refused with 409 `training-state-conflict` for an award that is not ACTIVE. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certifications` and `training.view-records`.
+         */
+        post: operations["revokeAdminCertificationAward"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10327,6 +10945,792 @@ export interface components {
             platform: components["schemas"]["PushPlatform"];
             appVersion: components["schemas"]["AppVersion"];
         };
+        /**
+         * @description The module's stable code in the market, chosen by staff when it is created; it never changes. Lower case letters and digits in words joined by hyphens.
+         * @example cleaning-standards
+         */
+        TrainingModuleCode: string;
+        MyTrainingDownloadSize: {
+            language: components["schemas"]["LanguageCode"];
+            /** @description The total size of the version's media files in this language. */
+            sizeBytes: number;
+        };
+        /**
+         * @description A provider's progress in a module. NOT_STARTED: no lesson viewed, no attempt. IN_PROGRESS: started, the quiz not passed yet. AWAITING_SIGN_OFF: the quiz passed (or the module has none), a practical sign-off is needed and none is COMPETENT yet. COMPLETED: the provider has a COMPLETED completion of the module.
+         * @enum {string}
+         */
+        TrainingProgressStatus: "NOT_STARTED" | "IN_PROGRESS" | "AWAITING_SIGN_OFF" | "COMPLETED";
+        /**
+         * @description The ID of a lesson, a question or an option, chosen by staff, unique within its module (lessons, questions) or question (options), and kept from one version to the next for the same item. The server grades answers by these IDs. Option IDs reach the provider app, so they must never reveal correctness: neutral IDs such as `a`, `b`, never `correct-a`.
+         * @example q-1
+         */
+        TrainingItemId: string;
+        /**
+         * @description The server's grade of a submitted attempt (file header "Grading").
+         * @enum {string}
+         */
+        QuizOutcome: "PASSED" | "FAILED";
+        MyOpenQuizAttempt: {
+            /** Format: uuid */
+            attemptId: string;
+            version: number;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        /** @description The provider's quiz in a module, for the app's progress screen. */
+        MyQuizProgress: {
+            /** @description Whether a counted, not voided attempt has PASSED. */
+            passed: boolean;
+            /** @description SUBMITTED, not VOIDED attempts, every version (Q3). */
+            attemptsSubmitted: number;
+            latestOutcome?: components["schemas"]["QuizOutcome"];
+            openAttempt?: components["schemas"]["MyOpenQuizAttempt"];
+            /** @description Attempts the retake limit still allows (Q3). Absent while there is no limit. */
+            attemptsRemaining?: number;
+            /**
+             * Format: date-time
+             * @description When a new attempt can be issued, while the retake wait applies (Q3).
+             */
+            nextAttemptAvailableAt?: string;
+        };
+        /**
+         * @description The trainer's assessment.
+         * @enum {string}
+         */
+        SignOffOutcome: "COMPETENT" | "NOT_YET_COMPETENT";
+        MySignOffSummary: {
+            outcome: components["schemas"]["SignOffOutcome"];
+            /** Format: date */
+            assessedOn: string;
+        };
+        MyTrainingProgress: {
+            /** Format: uuid */
+            moduleId: string;
+            status: components["schemas"]["TrainingProgressStatus"];
+            /** @description The lessons the provider has viewed, in any version (Q10). */
+            viewedLessonIds: components["schemas"]["TrainingItemId"][];
+            quiz?: components["schemas"]["MyQuizProgress"];
+            latestSignOff?: components["schemas"]["MySignOffSummary"];
+            /**
+             * Format: date-time
+             * @description When the module was completed. Absent unless COMPLETED.
+             */
+            completedAt?: string;
+        };
+        /** @description A module in the provider app's academy list. */
+        MyTrainingModuleSummary: {
+            /** Format: uuid */
+            moduleId: string;
+            code: components["schemas"]["TrainingModuleCode"];
+            names: components["schemas"]["LocalizedNames"];
+            categoryCodes: components["schemas"]["Code"][];
+            /** @description The version to download; a downloaded copy of an older one is out of date. */
+            currentVersion: number;
+            languages: components["schemas"]["LanguageCode"][];
+            practicalSignOffRequired: boolean;
+            hasQuiz: boolean;
+            lessonCount: number;
+            downloadSizes: components["schemas"]["MyTrainingDownloadSize"][];
+            /** @description Skills of the provider's applied or activated categories whose certification path requires the module (Q11). Empty: not on the provider's path. */
+            relevantSkillCodes: components["schemas"]["Code"][];
+            progress: components["schemas"]["MyTrainingProgress"];
+        };
+        MyTrainingModuleList: {
+            items: components["schemas"]["MyTrainingModuleSummary"][];
+        };
+        /**
+         * @description VIDEO, IMAGE (an illustration) or AUDIO (a voice prompt, Design §7.1), from the file's content type.
+         * @enum {string}
+         */
+        TrainingMediaKind: "VIDEO" | "IMAGE" | "AUDIO";
+        /**
+         * @description The media type of a content file. It is checked against the type detected from the bytes (P0.16): a mismatch is rejected.
+         * @enum {string}
+         */
+        TrainingContentType: "video/mp4" | "image/jpeg" | "image/png" | "image/webp" | "audio/mp4" | "audio/mpeg";
+        /** @description A media file's metadata, without a URL. The app checks a downloaded file's SHA-256. */
+        MyTrainingMediaFile: {
+            /** Format: uuid */
+            fileId: string;
+            kind: components["schemas"]["TrainingMediaKind"];
+            contentType: components["schemas"]["TrainingContentType"];
+            sizeBytes: number;
+            sha256: string;
+        };
+        /** @description A lesson in one language. */
+        MyTrainingLesson: {
+            id: components["schemas"]["TrainingItemId"];
+            title: string;
+            body?: string;
+            media: components["schemas"]["MyTrainingMediaFile"][];
+        };
+        /**
+         * @description SINGLE_CHOICE: exactly one option is correct, and one may be chosen (a true-or-false question is a SINGLE_CHOICE with two options). MULTIPLE_CHOICE: one or more options are correct, and the answer is correct only when exactly those are chosen.
+         * @enum {string}
+         */
+        QuizQuestionType: "SINGLE_CHOICE" | "MULTIPLE_CHOICE";
+        /** @description An option in one language. Never says whether it is correct. */
+        MyQuizOption: {
+            id: components["schemas"]["TrainingItemId"];
+            text: string;
+            media: components["schemas"]["MyTrainingMediaFile"][];
+        };
+        /** @description A question in one language, WITHOUT its answer key. */
+        MyQuizQuestion: {
+            id: components["schemas"]["TrainingItemId"];
+            type: components["schemas"]["QuizQuestionType"];
+            prompt: string;
+            media: components["schemas"]["MyTrainingMediaFile"][];
+            options: components["schemas"]["MyQuizOption"][];
+        };
+        /** @description A version's quiz as the provider app shows it, also offline. No answer keys: the server grades (file header "QUIZZES"). */
+        MyTrainingQuiz: {
+            questionCount: number;
+            /** @description The version's pass mark (Q2), so the app can say what is needed. */
+            passMarkPercent: number;
+            questions: components["schemas"]["MyQuizQuestion"][];
+        };
+        /** @description One version of a module in one language, as the provider app shows it. */
+        MyTrainingModuleContent: {
+            /** Format: uuid */
+            moduleId: string;
+            code: components["schemas"]["TrainingModuleCode"];
+            version: number;
+            language: components["schemas"]["LanguageCode"];
+            title: string;
+            summary?: string;
+            practicalSignOffRequired: boolean;
+            lessons: components["schemas"]["MyTrainingLesson"][];
+            quiz?: components["schemas"]["MyTrainingQuiz"];
+        };
+        MyTrainingModule: {
+            content: components["schemas"]["MyTrainingModuleContent"];
+            /** @description The languages the module is offered in, for a language switch. */
+            languages: components["schemas"]["LanguageCode"][];
+            progress: components["schemas"]["MyTrainingProgress"];
+        };
+        MyTrainingDownloadInput: {
+            version: number;
+            language: components["schemas"]["LanguageCode"];
+        };
+        /** @description A media file to download, with a short-lived signed URL for a single object and for GET only, whose lifetime is P0.16's configuration (ILLUSTRATIVE). The URL is a secret: never log, cache or share it, and never keep `url` or `urlExpiresAt` in the app's offline copy of the package (ask for a new package for fresh URLs). Check the downloaded bytes against `sha256`. */
+        MyTrainingPackageFile: {
+            /** Format: uuid */
+            fileId: string;
+            kind: components["schemas"]["TrainingMediaKind"];
+            contentType: components["schemas"]["TrainingContentType"];
+            sizeBytes: number;
+            sha256: string;
+            /** Format: uri */
+            url: string;
+            /** Format: date-time */
+            urlExpiresAt: string;
+        };
+        /** @description A module's offline package (file header "DOWNLOADS AND OFFLINE USE"). */
+        MyTrainingModulePackage: {
+            content: components["schemas"]["MyTrainingModuleContent"];
+            files: components["schemas"]["MyTrainingPackageFile"][];
+            totalBytes: number;
+            /** Format: date-time */
+            generatedAt: string;
+        };
+        /** @description The problem for a module code already used in the market, naming that module. */
+        TrainingModuleCodeTakenProblem: components["schemas"]["Problem"] & {
+            /** @constant */
+            type: "urn:home-service:problem:training-module-code-taken";
+            /** Format: uuid */
+            moduleId: string;
+        };
+        MyLessonView: {
+            lessonId: components["schemas"]["TrainingItemId"];
+            /**
+             * Format: date-time
+             * @description The device's time of the view, a claim (file header "Personal data").
+             */
+            viewedAt?: string;
+        };
+        MyLessonViewsInput: {
+            version: number;
+            lessons: components["schemas"]["MyLessonView"][];
+        };
+        MyQuizAttemptInput: {
+            /** @description The module's current version, the one the app has downloaded. */
+            version: number;
+        };
+        /**
+         * @description ISSUED: open, to be answered and submitted before `expiresAt`. SUBMITTED: graded by the server. EXPIRED: never submitted in time; not a failure, but staff see it (Q4). VOIDED: cancelled by staff; it does not count.
+         * @enum {string}
+         */
+        QuizAttemptStatus: "ISSUED" | "SUBMITTED" | "EXPIRED" | "VOIDED";
+        /** @description The server's grade, as the provider is told it: the outcome only, never how many answers were correct nor which (Q9). `countsTowardCompletion` is false only for an attempt the market's offline rule does not count (Q4). */
+        MyQuizResult: {
+            /**
+             * Format: date-time
+             * @description When the server received the answers, by its clock.
+             */
+            receivedAt: string;
+            language: components["schemas"]["LanguageCode"];
+            outcome: components["schemas"]["QuizOutcome"];
+            questionCount: number;
+            passMarkPercent: number;
+            countsTowardCompletion: boolean;
+        };
+        /** @description One of the provider's quiz attempts. `result` once SUBMITTED. */
+        MyQuizAttempt: {
+            /** Format: uuid */
+            attemptId: string;
+            /** Format: uuid */
+            moduleId: string;
+            version: number;
+            status: components["schemas"]["QuizAttemptStatus"];
+            /** Format: date-time */
+            issuedAt: string;
+            /**
+             * Format: date-time
+             * @description The server must receive the answers before this time (Q4).
+             */
+            expiresAt: string;
+            result?: components["schemas"]["MyQuizResult"];
+        };
+        /** @description The problem for a second attempt while one is open (shared Problem plus `openAttemptId`). */
+        QuizAttemptOpenProblem: components["schemas"]["Problem"] & {
+            /** @constant */
+            type: "urn:home-service:problem:quiz-attempt-open";
+            /** Format: uuid */
+            openAttemptId: string;
+        };
+        /** @description The problem for an attempt the retake rules refuse (Q3); `availableAt` when waiting helps. */
+        QuizRetakeNotAllowedProblem: components["schemas"]["Problem"] & {
+            /** @constant */
+            type: "urn:home-service:problem:quiz-retake-not-allowed";
+            /** Format: date-time */
+            availableAt?: string;
+        };
+        QuizAnswerInput: {
+            questionId: components["schemas"]["TrainingItemId"];
+            optionIds: components["schemas"]["TrainingItemId"][];
+        };
+        /** @description The chosen options, one answer per question of the attempt's version. No score: the server grades. `startedAt`, `completedAt` and `takenOffline` are the device's claims, stored and shown to staff, never used for a rule. */
+        MyQuizSubmissionInput: {
+            language: components["schemas"]["LanguageCode"];
+            answers: components["schemas"]["QuizAnswerInput"][];
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            takenOffline?: boolean;
+        };
+        /**
+         * @description ACTIVE: counts for the provider's level. REVOKED: revoked by staff. EXPIRED: its `expiresOn` passed (Q6). Only ACTIVE awards set the level.
+         * @enum {string}
+         */
+        CertificationAwardStatus: "ACTIVE" | "REVOKED" | "EXPIRED";
+        MyCertificationAward: {
+            /** Format: uuid */
+            awardId: string;
+            level: components["schemas"]["CertificationLevel"];
+            status: components["schemas"]["CertificationAwardStatus"];
+            /** Format: date-time */
+            awardedAt: string;
+            /**
+             * Format: date
+             * @description The last day the award is valid, in the market's time zone. Absent: no expiry (Q6).
+             */
+            expiresOn?: string;
+        };
+        MyRequiredModule: {
+            /** Format: uuid */
+            moduleId: string;
+            code: components["schemas"]["TrainingModuleCode"];
+            names: components["schemas"]["LocalizedNames"];
+            completed: boolean;
+        };
+        /** @description The next level of the skill that has a path entry, and the modules it still needs. */
+        MyNextLevel: {
+            level: components["schemas"]["CertificationLevel"];
+            /** @description The modules of this level and of every lower level (cumulative, Q5). */
+            requiredModules: components["schemas"]["MyRequiredModule"][];
+        };
+        MyCertification: {
+            skillCode: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            skillNames: components["schemas"]["LocalizedNames"];
+            /** @description The level the provider record holds for the skill. Absent: none. */
+            currentLevel?: components["schemas"]["CertificationLevel"];
+            /** @description Training's awards for the skill, newest first. */
+            awards: components["schemas"]["MyCertificationAward"][];
+            nextLevel?: components["schemas"]["MyNextLevel"];
+        };
+        MyCertificationList: {
+            items: components["schemas"]["MyCertification"][];
+        };
+        /**
+         * @description DRAFT: never published. PUBLISHED: has at least one published version, offered to providers. RETIRED: no longer offered; final (file header "Status domains").
+         * @enum {string}
+         */
+        TrainingModuleStatus: "DRAFT" | "PUBLISHED" | "RETIRED";
+        /** @description A module in the library. `names`, `categoryCodes` and `languages` are the current version's, or the draft's before the first publication. */
+        AdminTrainingModuleSummary: {
+            /** Format: uuid */
+            id: string;
+            code: components["schemas"]["TrainingModuleCode"];
+            status: components["schemas"]["TrainingModuleStatus"];
+            names: components["schemas"]["LocalizedNames"];
+            categoryCodes: components["schemas"]["Code"][];
+            languages: components["schemas"]["LanguageCode"][];
+            practicalSignOffRequired: boolean;
+            hasQuiz: boolean;
+            /** @description The latest published version. Absent for a module never published. */
+            currentVersion?: number;
+            /**
+             * Format: date-time
+             * @description When `currentVersion` was published.
+             */
+            publishedAt?: string;
+            /** @description Whether the draft differs from `currentVersion` (always true before the first publication). */
+            draftChangedSincePublication: boolean;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        AdminTrainingModulePage: {
+            items: components["schemas"]["AdminTrainingModuleSummary"][];
+            /** @description Absent on the last page. */
+            nextCursor?: string;
+        };
+        TrainingModuleCreateInput: {
+            code: components["schemas"]["TrainingModuleCode"];
+            names: components["schemas"]["LocalizedNames"];
+            categoryCodes: components["schemas"]["Code"][];
+            practicalSignOffRequired: boolean;
+        };
+        TrainingText: {
+            language: components["schemas"]["LanguageCode"];
+            text: string;
+        };
+        /** @description A text in each language it has been written in, one entry per language. A published version has one in each of the module's `languages`. Training content, never personal data. */
+        TrainingTexts: components["schemas"]["TrainingText"][];
+        /** @description A content file of the module shown in one language. */
+        TrainingMediaRef: {
+            language: components["schemas"]["LanguageCode"];
+            /** Format: uuid */
+            fileId: string;
+        };
+        /** @description A lesson as staff edit it, with its texts and media in every language. */
+        TrainingLesson: {
+            id: components["schemas"]["TrainingItemId"];
+            titles: components["schemas"]["TrainingTexts"];
+            bodies: components["schemas"]["TrainingTexts"];
+            media: components["schemas"]["TrainingMediaRef"][];
+        };
+        /** @description An option as staff edit it, with its ANSWER KEY (`correct`). Staff only. */
+        QuizOption: {
+            id: components["schemas"]["TrainingItemId"];
+            texts: components["schemas"]["TrainingTexts"];
+            media?: components["schemas"]["TrainingMediaRef"][];
+            /** @description Whether this option is correct. Never sent to the provider app. */
+            correct: boolean;
+        };
+        QuizQuestion: {
+            id: components["schemas"]["TrainingItemId"];
+            type: components["schemas"]["QuizQuestionType"];
+            prompts: components["schemas"]["TrainingTexts"];
+            media?: components["schemas"]["TrainingMediaRef"][];
+            options: components["schemas"]["QuizOption"][];
+        };
+        /** @description The quiz as staff edit it, a fixed list of questions graded by the server (file header "QUIZZES"). */
+        TrainingQuiz: {
+            questions: components["schemas"]["QuizQuestion"][];
+        };
+        /** @description A module's content as staff edit it (the draft) or as it was published (a version): names, categories, languages, lessons, the quiz and its answer keys. Staff only. */
+        TrainingModuleContent: {
+            names: components["schemas"]["LocalizedNames"];
+            summaries?: components["schemas"]["TrainingTexts"];
+            /** @description The service categories the module is for (Design §7.4 "training modules by category"). Empty: a module for every category, for example customer etiquette or safety. */
+            categoryCodes: components["schemas"]["Code"][];
+            /** @description The market's languages the module is offered in (Q12). */
+            languages: components["schemas"]["LanguageCode"][];
+            /** @description Whether completing the module needs a COMPETENT practical sign-off by a trainer. */
+            practicalSignOffRequired: boolean;
+            /** @description Overrides the market's `quizPassMarkPercent` for this module (Q2). Absent: the market's, fixed into the version when it is published. */
+            passMarkPercent?: number;
+            lessons: components["schemas"]["TrainingLesson"][];
+            quiz?: components["schemas"]["TrainingQuiz"];
+        };
+        /** @description Who did something. `staffId` only for STAFF. */
+        TrainingActor: {
+            /** @enum {string} */
+            type: "PROVIDER" | "STAFF" | "SYSTEM";
+            /** Format: uuid */
+            staffId?: string;
+        };
+        /** @description Free text for staff, kept on the record; never logged, and never in the append-only AuditLog or StatusHistory, which only reference it. No health details, ID numbers or anyone's contact details. */
+        TrainingStaffNote: string;
+        TrainingModuleVersionSummary: {
+            version: number;
+            /** Format: date-time */
+            publishedAt: string;
+            publishedBy: components["schemas"]["TrainingActor"];
+            note?: components["schemas"]["TrainingStaffNote"];
+        };
+        /**
+         * @description PENDING: the upload URL was issued, the content not checked yet. AVAILABLE: the content passed the checks. REJECTED: it failed them and was deleted (upload a new file).
+         * @enum {string}
+         */
+        TrainingContentFileStatus: "PENDING" | "AVAILABLE" | "REJECTED";
+        /** @description A content file of a module, without its storage key or a file name. */
+        TrainingContentFile: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["TrainingContentFileStatus"];
+            kind: components["schemas"]["TrainingMediaKind"];
+            contentType: components["schemas"]["TrainingContentType"];
+            sizeBytes: number;
+            sha256: string;
+            /** Format: date-time */
+            uploadedAt?: string;
+        };
+        /** @description A certification level of a skill, one the skill requires a module for. */
+        CertificationLevelRef: {
+            skillCode: components["schemas"]["Code"];
+            levelCode: components["schemas"]["CertificationLevelCode"];
+        };
+        /** @description A module with its draft, its versions and its files, for the library editor. */
+        AdminTrainingModule: {
+            /** Format: uuid */
+            id: string;
+            code: components["schemas"]["TrainingModuleCode"];
+            status: components["schemas"]["TrainingModuleStatus"];
+            lockVersion: components["schemas"]["LockVersion"];
+            draft: components["schemas"]["TrainingModuleContent"];
+            draftChangedSincePublication: boolean;
+            currentVersion?: number;
+            /** @description Published versions, newest first. */
+            versions: components["schemas"]["TrainingModuleVersionSummary"][];
+            /** @description The module's content files, newest first; REJECTED ones are left out. */
+            files: components["schemas"]["TrainingContentFile"][];
+            /** @description The certification path levels that require the module; retiring it is refused while any does. */
+            requiredBy: components["schemas"]["CertificationLevelRef"][];
+            /** Format: date-time */
+            retiredAt?: string;
+            retiredBy?: components["schemas"]["TrainingActor"];
+            retirementReason?: components["schemas"]["TrainingStaffNote"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        TrainingModuleDraftInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            content: components["schemas"]["TrainingModuleContent"];
+        };
+        /** @description What staff state about a content file before uploading it (P0.16). No file name. Size and type limits are the storage configuration's for the training purpose (illustrative); a file beyond them is answered with 422 (`file_too_large`, `content_type_not_allowed`). Videos for low-data phones (Design §16) should be small; P1.T1 sets the purpose's limit. */
+        TrainingContentUploadRequest: {
+            contentType: components["schemas"]["TrainingContentType"];
+            /** @description At most 100 MiB here, so clients fail fast; the purpose's configured limit can be lower. */
+            sizeBytes: number;
+            /** @description The SHA-256 of the file, hexadecimal; the upload URL is bound to it. */
+            sha256: string;
+        };
+        TrainingContentUpload: {
+            file: components["schemas"]["TrainingContentFile"];
+            upload: components["schemas"]["UploadInstruction"];
+        };
+        TrainingModulePublicationInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            note?: components["schemas"]["TrainingStaffNote"];
+        };
+        TrainingModuleRetirementInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            reason: components["schemas"]["TrainingStaffNote"];
+        };
+        /** @description A published version exactly as published, with its answer keys. Staff only. */
+        AdminTrainingModuleVersion: {
+            /** Format: uuid */
+            moduleId: string;
+            code: components["schemas"]["TrainingModuleCode"];
+            version: number;
+            /** Format: date-time */
+            publishedAt: string;
+            publishedBy: components["schemas"]["TrainingActor"];
+            /** @description The pass mark fixed into the version when it was published; absent for a version without a quiz. */
+            passMarkPercent?: number;
+            content: components["schemas"]["TrainingModuleContent"];
+        };
+        TrainingModuleRef: {
+            /** Format: uuid */
+            moduleId: string;
+            code: components["schemas"]["TrainingModuleCode"];
+            names: components["schemas"]["LocalizedNames"];
+            status: components["schemas"]["TrainingModuleStatus"];
+        };
+        CertificationPathLevel: {
+            level: components["schemas"]["CertificationLevel"];
+            /** @description The modules this level adds to those of the lower levels (cumulative, Q5). Empty: training never awards this level. */
+            requiredModules: components["schemas"]["TrainingModuleRef"][];
+            /** @description How long an award of this level is valid (Q6). Absent (the placeholder): no expiry. */
+            validForMonths?: number;
+        };
+        /** @description What each level of one skill requires. `levels` lists every configured level of the skill, lowest first, whether or not it requires modules. `pathVersion` 0: never set. */
+        CertificationPath: {
+            skillCode: components["schemas"]["Code"];
+            categoryCode: components["schemas"]["Code"];
+            skillNames: components["schemas"]["LocalizedNames"];
+            pathVersion: number;
+            lockVersion: components["schemas"]["LockVersion"];
+            levels: components["schemas"]["CertificationPathLevel"][];
+            /** @description True while the path is a placeholder, not confirmed for the market (Q5). */
+            illustrative: boolean;
+            /** Format: date-time */
+            updatedAt?: string;
+            updatedBy?: components["schemas"]["TrainingActor"];
+        };
+        CertificationPathList: {
+            items: components["schemas"]["CertificationPath"][];
+        };
+        CertificationPathLevelInput: {
+            levelCode: components["schemas"]["CertificationLevelCode"];
+            requiredModuleIds: string[];
+            validForMonths?: number;
+        };
+        /** @description The skill's complete path, replacing the current one. A configured level left out requires no modules, so training never awards it. */
+        CertificationPathInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            levels: components["schemas"]["CertificationPathLevelInput"][];
+            note?: components["schemas"]["TrainingStaffNote"];
+        };
+        /** @description The market's quiz settings, seeded by migration (AGENTS.md, seed data). Every value is an ILLUSTRATIVE placeholder until the owner decides (Q2, Q3, Q4). */
+        TrainingSettings: {
+            /** @description The pass mark of a module that sets none (Q2). */
+            quizPassMarkPercent: number;
+            /** @description Retakes allowed after the first submitted attempt of a module (Q3). Absent: no limit. */
+            quizRetakeLimit?: number;
+            /** @description Hours after a FAILED attempt before the next can be issued (Q3). */
+            quizRetakeWaitHours: number;
+            /** @description How long an issued attempt stays open for its answers (Q4). */
+            quizAttemptExpiryHours: number;
+            /** @description Whether attempts submitted any time before they expire count (Q4). */
+            offlineAttemptsCount: boolean;
+            /** @description When `offlineAttemptsCount` is false, an attempt counts only when its answers arrive within this many minutes of being issued (Q4). */
+            onlineSubmissionWindowMinutes: number;
+            illustrative: boolean;
+        };
+        /** @description A provider waiting for a practical sign-off of a module. Staff only. */
+        TrainingSignOffQueueItem: {
+            /** Format: uuid */
+            providerId: string;
+            providerReference: components["schemas"]["Reference"];
+            providerFullName: components["schemas"]["FullName"];
+            providerStatus: components["schemas"]["ProviderStatus"];
+            module: components["schemas"]["TrainingModuleRef"];
+            /**
+             * Format: date-time
+             * @description When the provider started waiting: the `receivedAt` of their earliest counted, not VOIDED, PASSED attempt of the module, or, for a module without a quiz, when their first lesson view of it reached the server.
+             */
+            waitingSince: string;
+        };
+        TrainingSignOffQueuePage: {
+            items: components["schemas"]["TrainingSignOffQueueItem"][];
+            nextCursor?: string;
+        };
+        /** @description The provider, from the provider module's published view. Staff only. */
+        TrainingProviderRef: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["Reference"];
+            fullName: components["schemas"]["FullName"];
+            status: components["schemas"]["ProviderStatus"];
+        };
+        AdminSignOffSummary: {
+            /** Format: uuid */
+            signOffId: string;
+            outcome: components["schemas"]["SignOffOutcome"];
+            /** Format: date */
+            assessedOn: string;
+        };
+        /**
+         * @description COMPLETED, or WITHDRAWN when the attempt or sign-off it rests on was voided.
+         * @enum {string}
+         */
+        TrainingCompletionStatus: "COMPLETED" | "WITHDRAWN";
+        /** @description A provider's completion of a module, and what it rests on. */
+        TrainingCompletion: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            moduleId: string;
+            status: components["schemas"]["TrainingCompletionStatus"];
+            /** Format: date-time */
+            completedAt: string;
+            /**
+             * Format: uuid
+             * @description The PASSED attempt. Absent for a module without a quiz.
+             */
+            attemptId?: string;
+            /**
+             * Format: uuid
+             * @description The COMPETENT sign-off. Absent for a module that needs none.
+             */
+            signOffId?: string;
+            /** Format: date-time */
+            withdrawnAt?: string;
+        };
+        /** @description A provider's progress in one module, as staff see it. */
+        AdminModuleProgress: {
+            module: components["schemas"]["TrainingModuleRef"];
+            status: components["schemas"]["TrainingProgressStatus"];
+            viewedLessonCount: number;
+            attemptsSubmitted: number;
+            /** @description Attempts issued and never submitted in time (Q4). */
+            attemptsExpired: number;
+            /** Format: uuid */
+            openAttemptId?: string;
+            latestOutcome?: components["schemas"]["QuizOutcome"];
+            latestSignOff?: components["schemas"]["AdminSignOffSummary"];
+            completion?: components["schemas"]["TrainingCompletion"];
+        };
+        /**
+         * @description RECORDED, or VOIDED by staff when it was recorded in error.
+         * @enum {string}
+         */
+        PracticalSignOffStatus: "RECORDED" | "VOIDED";
+        /** @description A practical assessment recorded by a trainer (Design §7.4). */
+        PracticalSignOff: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            /** Format: uuid */
+            moduleId: string;
+            moduleCode: components["schemas"]["TrainingModuleCode"];
+            /** @description The module's current version when the sign-off was recorded. */
+            moduleVersion: number;
+            outcome: components["schemas"]["SignOffOutcome"];
+            /** Format: date */
+            assessedOn: string;
+            trainer: components["schemas"]["TrainingActor"];
+            /** Format: date-time */
+            recordedAt: string;
+            note?: components["schemas"]["TrainingStaffNote"];
+            status: components["schemas"]["PracticalSignOffStatus"];
+            voidedBy?: components["schemas"]["TrainingActor"];
+            /** Format: date-time */
+            voidedAt?: string;
+            voidReason?: components["schemas"]["TrainingStaffNote"];
+        };
+        /** @description A certification level earned through training, and what it rests on. Made by the system; revoked by staff or expired (file header). */
+        CertificationAward: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            skillCode: components["schemas"]["Code"];
+            levelCode: components["schemas"]["CertificationLevelCode"];
+            status: components["schemas"]["CertificationAwardStatus"];
+            /** Format: date-time */
+            awardedAt: string;
+            /** @description The certification path version the award was made under. */
+            pathVersion: number;
+            /** @description The completions the award rests on. */
+            completionIds: string[];
+            /** @description Whether the award raised the provider record's level for the skill; false when the record already held this level or a higher one (Q7). */
+            appliedToProviderRecord: boolean;
+            /**
+             * Format: date
+             * @description The last day the award is valid. Absent: no expiry (Q6).
+             */
+            expiresOn?: string;
+            /** Format: date-time */
+            endedAt?: string;
+            endedBy?: components["schemas"]["TrainingActor"];
+            endReason?: components["schemas"]["TrainingStaffNote"];
+        };
+        /** @description A skill the provider record holds and its current level. Absent level: none. */
+        ProviderSkillLevel: {
+            skillCode: components["schemas"]["Code"];
+            certificationLevel?: components["schemas"]["CertificationLevelCode"];
+        };
+        /** @description A provider's training and certification record, for Admin (P1.T3). */
+        ProviderTrainingRecord: {
+            provider: components["schemas"]["TrainingProviderRef"];
+            /** @description Every module the provider has started, by code. */
+            modules: components["schemas"]["AdminModuleProgress"][];
+            /** @description Every practical sign-off of the provider, newest first, VOIDED ones included. */
+            signOffs: components["schemas"]["PracticalSignOff"][];
+            /** @description Every certification award of the provider, newest first. */
+            awards: components["schemas"]["CertificationAward"][];
+            skills: components["schemas"]["ProviderSkillLevel"][];
+        };
+        AdminQuizAnswer: {
+            questionId: components["schemas"]["TrainingItemId"];
+            optionIds: components["schemas"]["TrainingItemId"][];
+            correct: boolean;
+        };
+        AdminQuizSubmission: {
+            /** Format: date-time */
+            receivedAt: string;
+            language: components["schemas"]["LanguageCode"];
+            outcome: components["schemas"]["QuizOutcome"];
+            correctCount: number;
+            questionCount: number;
+            passMarkPercent: number;
+            countsTowardCompletion: boolean;
+            answers: components["schemas"]["AdminQuizAnswer"][];
+            /**
+             * Format: date-time
+             * @description The device's claim (`startedAt`).
+             */
+            deviceStartedAt?: string;
+            /**
+             * Format: date-time
+             * @description The device's claim (`completedAt`).
+             */
+            deviceCompletedAt?: string;
+            /** @description The device's claim. */
+            takenOffline?: boolean;
+        };
+        /** @description A quiz attempt as staff see it, with its answers once SUBMITTED. */
+        AdminQuizAttempt: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            /** Format: uuid */
+            moduleId: string;
+            moduleCode: components["schemas"]["TrainingModuleCode"];
+            version: number;
+            status: components["schemas"]["QuizAttemptStatus"];
+            /** Format: date-time */
+            issuedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            submission?: components["schemas"]["AdminQuizSubmission"];
+            voidedBy?: components["schemas"]["TrainingActor"];
+            /** Format: date-time */
+            voidedAt?: string;
+            voidReason?: components["schemas"]["TrainingStaffNote"];
+        };
+        AdminQuizAttemptPage: {
+            items: components["schemas"]["AdminQuizAttempt"][];
+            nextCursor?: string;
+        };
+        TrainingReasonInput: {
+            reason: components["schemas"]["TrainingStaffNote"];
+        };
+        PracticalSignOffInput: {
+            /** Format: uuid */
+            moduleId: string;
+            outcome: components["schemas"]["SignOffOutcome"];
+            /**
+             * Format: date
+             * @description The day of the assessment, in the market's time zone.
+             */
+            assessedOn: string;
+            note?: components["schemas"]["TrainingStaffNote"];
+        };
+        CertificationAwardPage: {
+            items: components["schemas"]["CertificationAward"][];
+            nextCursor?: string;
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -11128,6 +12532,36 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors` and a stable code per item): for example `unknown_language`, `language_not_offered`, `unknown_category`, `unknown_file`, `translation_missing`, `answer_missing`, `unknown_option`, `unknown_certification_level`, `module_not_published` or `in_future`. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
+        TrainingInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 409, with one of these problem types. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): the `lockVersion` sent is stale, or another request changed the record at the same time; reload and retry. `urn:home-service:problem:training-state-conflict`: the record's state does not allow this, for example a RETIRED module, a version that is not current, a module required by a certification path, or an ACTIVE award resting on the record; retrying does not help. `urn:home-service:problem:training-module-code-taken`: a module of the market has this code; `moduleId` names it. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled; retry shortly. */
+        TrainingConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["TrainingModuleCodeTakenProblem"] | components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409 for the provider app, which shows its own message per type. `urn:home-service:problem:quiz-attempt-open`: another attempt of the module is ISSUED; `openAttemptId` names it: submit it, or wait until it expires. `urn:home-service:problem:quiz-retake-not-allowed`: the retake rules refuse a new attempt (Q3); `availableAt` says when one can be issued, when waiting helps. `urn:home-service:problem:quiz-attempt-closed`: the attempt EXPIRED (its answers arrived after `expiresAt`) or was VOIDED; its answers are not graded. `urn:home-service:problem:quiz-attempt-already-submitted`: the attempt was submitted with other answers; its result stands (`getMyQuizAttempt`). `urn:home-service:problem:training-state-conflict`: the module has no quiz, is RETIRED, the version is not current, or the provider already has a counted, not VOIDED, PASSED attempt of the module. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled; retry shortly. */
+        QuizConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["QuizAttemptOpenProblem"] | components["schemas"]["QuizRetakeNotAllowedProblem"] | components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -11302,6 +12736,19 @@ export interface components {
         InvoiceStatusFilter: ("ISSUED" | "DUE" | "OVERDUE" | "PARTLY_PAID" | "PAID" | "VOID" | "WRITTEN_OFF")[];
         /** @description ID of the receipt. */
         ReceiptId: string;
+        TrainingModuleId: string;
+        /** @description The language to show the module in, one of the module's `languages` (422 `language_not_offered` otherwise). Absent: the first of the provider's languages that the module offers, otherwise the module's first language. */
+        TrainingLanguage: components["schemas"]["LanguageCode"];
+        /** @description The attempt's ID, issued by the server (`issueMyQuizAttempt`), never by the app. */
+        QuizAttemptId: string;
+        /** @description The content file's ID, from the upload (`TrainingContentUpload.file.id`). */
+        TrainingFileId: string;
+        /** @description A published version number of the module, from 1. */
+        TrainingModuleVersion: number;
+        /** @description A skill of the market (provider.yaml `getProviderRequirements`, `skills`). */
+        SkillCode: components["schemas"]["Code"];
+        SignOffId: string;
+        CertificationAwardId: string;
     };
     requestBodies: never;
     headers: {
@@ -22669,6 +24116,1062 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listMyTrainingModules: {
+        parameters: {
+            query?: {
+                /** @description Only modules of this service category. */
+                categoryCode?: components["schemas"]["Code"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The modules. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTrainingModuleList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyTrainingModule: {
+        parameters: {
+            query?: {
+                /** @description The language to show the module in, one of the module's `languages` (422 `language_not_offered` otherwise). Absent: the first of the provider's languages that the module offers, otherwise the module's first language. */
+                language?: components["parameters"]["TrainingLanguage"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The module. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTrainingModule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    createMyTrainingModuleDownload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyTrainingDownloadInput"];
+            };
+        };
+        responses: {
+            /** @description The package. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTrainingModulePackage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    recordMyLessonViews: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyLessonViewsInput"];
+            };
+        };
+        responses: {
+            /** @description The provider's progress in the module. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTrainingProgress"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    issueMyQuizAttempt: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyQuizAttemptInput"];
+            };
+        };
+        responses: {
+            /** @description The attempt, ISSUED. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyQuizAttempt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["QuizConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    getMyQuizAttempt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The attempt's ID, issued by the server (`issueMyQuizAttempt`), never by the app. */
+                attemptId: components["parameters"]["QuizAttemptId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attempt. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyQuizAttempt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    submitMyQuizAttempt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The attempt's ID, issued by the server (`issueMyQuizAttempt`), never by the app. */
+                attemptId: components["parameters"]["QuizAttemptId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyQuizSubmissionInput"];
+            };
+        };
+        responses: {
+            /** @description The graded attempt, SUBMITTED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyQuizAttempt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["QuizConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    listMyCertifications: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The certifications. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyCertificationList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminTrainingModules: {
+        parameters: {
+            query?: {
+                /** @description Only modules in one of these statuses. Absent means every status. */
+                status?: components["schemas"]["TrainingModuleStatus"][];
+                /** @description Only modules of this service category. */
+                categoryCode?: components["schemas"]["Code"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of modules. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTrainingModulePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAdminTrainingModule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingModuleCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The module, DRAFT. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTrainingModule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["TrainingConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    getAdminTrainingModule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The module. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTrainingModule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceAdminTrainingModuleDraft: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingModuleDraftInput"];
+            };
+        };
+        responses: {
+            /** @description The module with the new draft. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTrainingModule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    requestAdminTrainingContentUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingContentUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description The file, PENDING, and where to upload it. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingContentUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    completeAdminTrainingContentUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+                /** @description The content file's ID, from the upload (`TrainingContentUpload.file.id`). */
+                fileId: components["parameters"]["TrainingFileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, AVAILABLE. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingContentFile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    createAdminTrainingContentDownloadUrl: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+                /** @description The content file's ID, from the upload (`TrainingContentUpload.file.id`). */
+                fileId: components["parameters"]["TrainingFileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The URL. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadUrl"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+        };
+    };
+    publishAdminTrainingModule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingModulePublicationInput"];
+            };
+        };
+        responses: {
+            /** @description The module, PUBLISHED with its new version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTrainingModule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    retireAdminTrainingModule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingModuleRetirementInput"];
+            };
+        };
+        responses: {
+            /** @description The module, RETIRED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTrainingModule"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+        };
+    };
+    getAdminTrainingModuleVersion: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                moduleId: components["parameters"]["TrainingModuleId"];
+                /** @description A published version number of the module, from 1. */
+                version: components["parameters"]["TrainingModuleVersion"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTrainingModuleVersion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminCertificationPaths: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The paths. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationPathList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    replaceAdminCertificationPath: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description A skill of the market (provider.yaml `getProviderRequirements`, `skills`). */
+                skillCode: components["parameters"]["SkillCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificationPathInput"];
+            };
+        };
+        responses: {
+            /** @description The path, with its new version. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationPath"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    getAdminTrainingSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listAdminTrainingSignOffQueue: {
+        parameters: {
+            query?: {
+                /** @description Only this module. */
+                moduleId?: string;
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the queue. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingSignOffQueuePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminProviderTrainingRecord: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The record. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderTrainingRecord"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminProviderQuizAttempts: {
+        parameters: {
+            query?: {
+                /** @description Only attempts of this module. */
+                moduleId?: string;
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of attempts. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminQuizAttemptPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    voidAdminProviderQuizAttempt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                /** @description The attempt's ID, issued by the server (`issueMyQuizAttempt`), never by the app. */
+                attemptId: components["parameters"]["QuizAttemptId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingReasonInput"];
+            };
+        };
+        responses: {
+            /** @description The attempt, VOIDED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminQuizAttempt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+        };
+    };
+    recordAdminPracticalSignOff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PracticalSignOffInput"];
+            };
+        };
+        responses: {
+            /** @description The sign-off, RECORDED. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticalSignOff"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    voidAdminPracticalSignOff: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                signOffId: components["parameters"]["SignOffId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingReasonInput"];
+            };
+        };
+        responses: {
+            /** @description The sign-off, VOIDED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticalSignOff"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+        };
+    };
+    listAdminCertificationAwards: {
+        parameters: {
+            query?: {
+                /** @description Only this provider's awards. */
+                providerId?: string;
+                /** @description Only awards for this skill. */
+                skillCode?: components["schemas"]["Code"];
+                /** @description Only awards of this level. */
+                levelCode?: components["schemas"]["CertificationLevelCode"];
+                /** @description Only awards in one of these statuses. Absent means every status. */
+                status?: components["schemas"]["CertificationAwardStatus"][];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of awards. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationAwardPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    revokeAdminCertificationAward: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                awardId: components["parameters"]["CertificationAwardId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingReasonInput"];
+            };
+        };
+        responses: {
+            /** @description The award, REVOKED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationAward"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
         };
     };
 }
