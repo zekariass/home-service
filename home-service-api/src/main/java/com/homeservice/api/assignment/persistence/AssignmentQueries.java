@@ -298,6 +298,22 @@ public class AssignmentQueries {
 			.list();
 	}
 
+	/**
+	 * The assignments in the given statuses of an agreement's occurrences, latest first: those of the
+	 * occurrences that have a staffing record, which every occurrence with an assignment has.
+	 */
+	public List<AssignmentRow> forAgreement(UUID agreementId, Collection<String> statuses) {
+		return this.jdbc.sql("select " + COLUMNS + """
+				 from assignments where market_id = :marketId and status in (:statuses) and occurrence_id in (
+				    select id from assignment_staffing_records where market_id = :marketId and agreement_id = :agreementId)
+				order by created_at desc, id desc""")
+			.param("marketId", MarketScope.require())
+			.param("agreementId", agreementId)
+			.param("statuses", List.copyOf(statuses))
+			.query(AssignmentQueries::row)
+			.list();
+	}
+
 	/** The assignment that replaces this one, if any, latest first. */
 	public Optional<UUID> replacedBy(UUID assignmentId) {
 		return this.jdbc.sql("""
