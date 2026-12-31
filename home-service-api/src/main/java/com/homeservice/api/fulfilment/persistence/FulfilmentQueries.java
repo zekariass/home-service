@@ -29,6 +29,19 @@ public class FulfilmentQueries {
 
 	// Wrong check-in attempts (never the value tried)
 
+	/**
+	 * Step (P) of the lock order: the provider's wrong-code lock, a transaction-scoped advisory lock
+	 * on the provider's ID, taken before the visit row (V) by every code or QR check-in. Two attempts
+	 * of one provider, on any of their visits, then count and record one after the other, so the
+	 * hourly limit across visits holds. Released when the transaction ends.
+	 */
+	public void lockProviderCodeAttempts(UUID providerId) {
+		this.jdbc.sql("select pg_advisory_xact_lock(hashtextextended(:key, 0))")
+			.param("key", "fulfilment.provider-code-attempts:" + providerId)
+			.query((rs, n) -> 1)
+			.single();
+	}
+
 	/** Records one wrong code or QR attempt. */
 	public void recordWrongAttempt(UUID visitId, UUID providerId, String method, Instant at) {
 		this.jdbc.sql("""
@@ -67,6 +80,21 @@ public class FulfilmentQueries {
 			.param("since", at(since))
 			.query((rs, n) -> rs.getObject("attempted_at", OffsetDateTime.class).toInstant())
 			.list();
+	}
+
+	/**
+	 * The GPS fix of the occurrence's check-in, if it has one, read by ID without loading (or locking)
+	 * any row: for step (0), before the visit's lock, which then reads the check-in again.
+	 */
+	public Optional<UUID> checkInGpsFixOf(UUID occurrenceId) {
+		return this.jdbc.sql("""
+				select c.gps_fix_id from fulfilment_check_ins c
+				join fulfilment_visits v on v.id = c.visit_id and v.market_id = :marketId
+				where c.market_id = :marketId and v.occurrence_id = :occurrenceId and c.gps_fix_id is not null""")
+			.param("marketId", MarketScope.require())
+			.param("occurrenceId", occurrenceId)
+			.query(UUID.class)
+			.optional();
 	}
 
 	// Attendance

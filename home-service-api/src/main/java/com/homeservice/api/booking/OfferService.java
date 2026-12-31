@@ -154,6 +154,20 @@ public class OfferService {
 	}
 
 	/**
+	 * Who receives the service of the request an offer answers, without their contact details: a
+	 * plain read (no lock, no customer check) for the modules that hold the agreement made from the
+	 * offer (fulfilment's recipient-only check-in code, fulfilment.yaml Q19). Works in the caller's
+	 * market scope.
+	 * @return empty if the current market has no such offer
+	 */
+	@Transactional(readOnly = true)
+	public Optional<RequestRecipient> recipientOf(UUID offerId) {
+		return this.offers.findById(offerId)
+			.flatMap(offer -> this.requests.findById(offer.getRequestId()))
+			.map(request -> RequestRecipient.of(request.getRecipient()));
+	}
+
+	/**
 	 * Accepts a version: creates the agreement and its first invoice. Repeating it for the version
 	 * accepted returns them again, with {@link OfferAcceptanceView#created()} false.
 	 * @throws OfferNotFoundException if the customer has no such offer or version

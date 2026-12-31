@@ -11,6 +11,7 @@ import java.util.Base64;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -23,7 +24,9 @@ import org.springframework.stereotype.Component;
  * ({@link FulfilmentSecrets#checkInCodeKey}), each with its own label. So the database alone never
  * reveals a code, and every code is uniform over 0000 to 9999 (the bias of reducing 64 bits modulo
  * 10 000 is below 10<sup>-15</sup>). A value a provider sends is compared with the derived one in
- * constant time.
+ * constant time, against the codes of both the current key and the previous one while it is configured
+ * ({@link FulfilmentSecrets#previousCheckInCodeKeyBytes}), so a key can be rotated during a visit day: a
+ * customer is always shown the current key's code, and a code read before the rotation still works.
  * <p>
  * Codes and QR values are secrets: they are never logged, never put in an event, a timeline entry, an
  * audit detail, an idempotency record or an error message, and this class has no method that
@@ -43,10 +46,14 @@ class CheckInCodes {
 
 	private final SecretKeySpec key;
 
+	private final @Nullable SecretKeySpec previousKey;
+
 	private final SecureRandom random = new SecureRandom();
 
 	CheckInCodes(FulfilmentSecrets secrets, Environment environment) {
 		this.key = new SecretKeySpec(secrets.checkInCodeKey(environment), "HmacSHA256");
+		this.previousKey = secrets.previousCheckInCodeKeyBytes().map(bytes -> new SecretKeySpec(bytes, "HmacSHA256"))
+			.orElse(null);
 	}
 
 	/** A new visit's seed. */
@@ -56,33 +63,52 @@ class CheckInCodes {
 		return seed;
 	}
 
-	/** The visit's 4-digit code. */
+	/** The visit's 4-digit code (the current key's). */
 	String code(byte[] seed) {
-		long value = ByteBuffer.wrap(mac(CODE_LABEL, seed), 0, Long.BYTES).getLong();
+		return code(this.key, seed);
+	}
+
+	/** The visit's QR value, base64url without padding (the current key's). */
+	String qrValue(byte[] seed) {
+		return qrValue(this.key, seed);
+	}
+
+	/**
+	 * Whether the code a provider sent is the visit's, under the current or the previous key, compared
+	 * in constant time (both comparisons always run).
+	 */
+	boolean codeMatches(byte[] seed, String candidate) {
+		byte[] sent = candidate.getBytes(StandardCharsets.US_ASCII);
+		boolean current = MessageDigest.isEqual(code(this.key, seed).getBytes(StandardCharsets.US_ASCII), sent);
+		boolean previous = this.previousKey != null
+				&& MessageDigest.isEqual(code(this.previousKey, seed).getBytes(StandardCharsets.US_ASCII), sent);
+		return current | previous;
+	}
+
+	/** Whether the QR value a provider sent is the visit's, as {@link #codeMatches}. */
+	boolean qrValueMatches(byte[] seed, String candidate) {
+		byte[] sent = candidate.getBytes(StandardCharsets.US_ASCII);
+		boolean current = MessageDigest.isEqual(qrValue(this.key, seed).getBytes(StandardCharsets.US_ASCII), sent);
+		boolean previous = this.previousKey != null
+				&& MessageDigest.isEqual(qrValue(this.previousKey, seed).getBytes(StandardCharsets.US_ASCII), sent);
+		return current | previous;
+	}
+
+	private static String code(SecretKeySpec key, byte[] seed) {
+		long value = ByteBuffer.wrap(mac(key, CODE_LABEL, seed), 0, Long.BYTES).getLong();
 		return String.format("%04d", Long.remainderUnsigned(value, 10_000L));
 	}
 
-	/** The visit's QR value, base64url without padding. */
-	String qrValue(byte[] seed) {
-		return Base64.getUrlEncoder().withoutPadding().encodeToString(Arrays.copyOf(mac(QR_LABEL, seed), QR_BYTES));
+	private static String qrValue(SecretKeySpec key, byte[] seed) {
+		return Base64.getUrlEncoder()
+			.withoutPadding()
+			.encodeToString(Arrays.copyOf(mac(key, QR_LABEL, seed), QR_BYTES));
 	}
 
-	/** Whether the code a provider sent is the visit's, compared in constant time. */
-	boolean codeMatches(byte[] seed, String candidate) {
-		return MessageDigest.isEqual(code(seed).getBytes(StandardCharsets.US_ASCII),
-				candidate.getBytes(StandardCharsets.US_ASCII));
-	}
-
-	/** Whether the QR value a provider sent is the visit's, compared in constant time. */
-	boolean qrValueMatches(byte[] seed, String candidate) {
-		return MessageDigest.isEqual(qrValue(seed).getBytes(StandardCharsets.US_ASCII),
-				candidate.getBytes(StandardCharsets.US_ASCII));
-	}
-
-	private byte[] mac(byte[] label, byte[] seed) {
+	private static byte[] mac(SecretKeySpec key, byte[] label, byte[] seed) {
 		try {
 			Mac mac = Mac.getInstance("HmacSHA256");
-			mac.init(this.key);
+			mac.init(key);
 			mac.update(label);
 			return mac.doFinal(seed);
 		}

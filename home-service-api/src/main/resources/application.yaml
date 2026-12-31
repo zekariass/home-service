@@ -423,9 +423,13 @@ home-service:
     # Keys from the secrets manager, Base64, at least 32 bytes each: the HMAC key that derives each
     # visit's check-in code and QR value from its stored seed (the code itself is never stored),
     # and the HMAC key of the Idempotency-Key fingerprints. Local and test runs generate throwaway
-    # ones instead (generate-missing), which is refused in staging and prod.
+    # ones instead (generate-missing), which is refused in staging and prod. To rotate the check-in
+    # code key, move it to FULFILMENT_PREVIOUS_CHECK_IN_CODE_KEY and set a new one: codes of the
+    # previous key are still accepted while it is configured (remove it once the longest check-in
+    # window since the rotation has passed).
     secrets:
       check-in-code-key: ${FULFILMENT_CHECK_IN_CODE_KEY:}
+      previous-check-in-code-key: ${FULFILMENT_PREVIOUS_CHECK_IN_CODE_KEY:}
       idempotency-fingerprint-key: ${FULFILMENT_IDEMPOTENCY_FINGERPRINT_KEY:}
       generate-missing: false
     markets:

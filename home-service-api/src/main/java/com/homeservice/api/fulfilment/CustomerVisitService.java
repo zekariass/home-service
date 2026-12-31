@@ -33,25 +33,25 @@ public class CustomerVisitService {
 
 	private final VisitSettings settings;
 
+	private final VisitRecipients recipients;
+
 	private final Clock clock;
 
 	CustomerVisitService(AgreementService agreements, VisitRepository visits, CheckInRepository checkIns,
-			CheckInCodes codes, VisitSettings settings, Clock clock) {
+			CheckInCodes codes, VisitSettings settings, VisitRecipients recipients, Clock clock) {
 		this.agreements = agreements;
 		this.visits = visits;
 		this.checkIns = checkIns;
 		this.codes = codes;
 		this.settings = settings;
+		this.recipients = recipients;
 		this.clock = clock;
 	}
 
 	/**
-	 * The visit's check-in code and QR value, for the recipient customer only. Nobody else ever
-	 * receives the code. The recipient is the customer account named on the agreement.
-	 * <p>
-	 * OPEN-QUESTION: https://github.com/zekariass/home-service/pull/46 (Q19): a gift's recipient
-	 * without an account receives the code by SMS; booking does not record a recipient contact yet,
-	 * so the recipient is always an account here.
+	 * The visit's check-in code and QR value, for the recipient customer's account only
+	 * ({@link VisitRecipients}). Nobody else ever receives the code, and a visit whose recipient has no
+	 * account has none (Q19).
 	 * <p>
 	 * OPEN-QUESTION: https://github.com/zekariass/home-service/pull/101 (customer.yaml, BUSINESS
 	 * AGREEMENTS AFTER A MEMBER LEAVES, Q22): on a business agreement the code goes to the requester
@@ -61,7 +61,8 @@ public class CustomerVisitService {
 	 * @param customerId the signed-in customer (their identity account ID)
 	 * @throws OccurrenceNotFoundException if the occurrence is not one the customer pays for or
 	 * receives, or belongs to a business agreement
-	 * @throws AccessNotPermittedException for the payer who is not the recipient
+	 * @throws AccessNotPermittedException for the payer who is not the recipient, and for anyone when
+	 * the recipient has no account (Q19)
 	 * @throws FulfilmentStateConflictException before a provider is confirmed, after the visit's
 	 * check-in, or once the occurrence is past EN_ROUTE
 	 */
@@ -69,12 +70,11 @@ public class CustomerVisitService {
 	public CheckInCodeView checkInCode(UUID customerId, UUID occurrenceId) {
 		OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
 		AgreementView agreement = this.agreements.get(occurrence.agreementId());
-		boolean recipient = agreement.recipientCustomerId().equals(customerId);
-		if (agreement.businessAccountId() != null
-				|| (!recipient && !agreement.payerCustomerId().equals(customerId))) {
+		if (agreement.businessAccountId() != null || (!agreement.recipientCustomerId().equals(customerId)
+				&& !agreement.payerCustomerId().equals(customerId))) {
 			throw new OccurrenceNotFoundException(occurrenceId);
 		}
-		if (!recipient) {
+		if (this.recipients.codeRecipient(agreement).filter(customerId::equals).isEmpty()) {
 			throw new AccessNotPermittedException();
 		}
 		if (occurrence.status() != OccurrenceStatus.PROVIDER_CONFIRMED

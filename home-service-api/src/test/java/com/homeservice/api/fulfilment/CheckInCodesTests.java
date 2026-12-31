@@ -67,25 +67,50 @@ class CheckInCodesTests {
 	}
 
 	@Test
+	void aRotatedKeyStillAcceptsThePreviousKeysValuesAndShowsTheNewOnes() {
+		byte[] seed = this.codes.newSeed();
+		String before = this.codes.code(seed);
+		String qrBefore = this.codes.qrValue(seed);
+		CheckInCodes rotated = new CheckInCodes(new FulfilmentSecrets(OTHER_KEY, KEY, null, false),
+				new MockEnvironment());
+		assertThat(rotated.code(seed)).isEqualTo(codes(OTHER_KEY).code(seed));
+		assertThat(rotated.qrValue(seed)).isNotEqualTo(qrBefore);
+		assertThat(rotated.codeMatches(seed, before)).isTrue();
+		assertThat(rotated.qrValueMatches(seed, qrBefore)).isTrue();
+		assertThat(rotated.codeMatches(seed, rotated.code(seed))).isTrue();
+		assertThat(rotated.qrValueMatches(seed, rotated.qrValue(seed))).isTrue();
+		// Once the previous key is removed, its values no longer match.
+		assertThat(codes(OTHER_KEY).qrValueMatches(seed, qrBefore)).isFalse();
+		String third = Base64.getEncoder().encodeToString("a-third-test-check-in-code-key-0123456".getBytes());
+		assertThat(new CheckInCodes(new FulfilmentSecrets(third, OTHER_KEY, null, false), new MockEnvironment())
+			.qrValueMatches(seed, qrBefore)).isFalse();
+		assertThatThrownBy(() -> new CheckInCodes(
+				new FulfilmentSecrets(KEY, Base64.getEncoder().encodeToString(new byte[16]), null, false),
+				new MockEnvironment()))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("previous-check-in-code-key");
+	}
+
+	@Test
 	void aMissingKeyIsRefusedInProductionAndGeneratedOnlyWhereAllowed() {
 		MockEnvironment prod = new MockEnvironment();
 		prod.setActiveProfiles("prod");
-		assertThatThrownBy(() -> new CheckInCodes(new FulfilmentSecrets(null, null, true), prod))
+		assertThatThrownBy(() -> new CheckInCodes(new FulfilmentSecrets(null, null, null, true), prod))
 			.isInstanceOf(IllegalStateException.class)
 			.hasMessageContaining("FULFILMENT_CHECK_IN_CODE_KEY");
-		assertThatThrownBy(() -> new CheckInCodes(new FulfilmentSecrets(null, null, false), new MockEnvironment()))
+		assertThatThrownBy(() -> new CheckInCodes(new FulfilmentSecrets(null, null, null, false), new MockEnvironment()))
 			.isInstanceOf(IllegalStateException.class);
 		assertThatThrownBy(() -> new CheckInCodes(
-				new FulfilmentSecrets(Base64.getEncoder().encodeToString(new byte[16]), null, false),
+				new FulfilmentSecrets(Base64.getEncoder().encodeToString(new byte[16]), null, null, false),
 				new MockEnvironment()))
 			.isInstanceOf(IllegalStateException.class);
-		assertThat(new CheckInCodes(new FulfilmentSecrets(null, null, true), new MockEnvironment()).code(new byte[32]))
+		assertThat(new CheckInCodes(new FulfilmentSecrets(null, null, null, true), new MockEnvironment()).code(new byte[32]))
 			.matches("^[0-9]{4}$");
 	}
 
 	@Test
 	void theSecretsNeverShowInText() {
-		assertThat(new FulfilmentSecrets(KEY, KEY, false).toString()).doesNotContain(KEY);
+		assertThat(new FulfilmentSecrets(KEY, OTHER_KEY, KEY, false).toString()).doesNotContain(KEY).doesNotContain(OTHER_KEY);
 		byte[] seed = this.codes.newSeed();
 		CheckInCodeView view = new CheckInCodeView(this.codes.code(seed), this.codes.qrValue(seed),
 				Instant.EPOCH, Instant.EPOCH, null, false);
@@ -93,7 +118,7 @@ class CheckInCodesTests {
 	}
 
 	private static CheckInCodes codes(String key) {
-		return new CheckInCodes(new FulfilmentSecrets(key, null, false), new MockEnvironment());
+		return new CheckInCodes(new FulfilmentSecrets(key, null, null, false), new MockEnvironment());
 	}
 
 }

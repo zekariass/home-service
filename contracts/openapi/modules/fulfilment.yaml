@@ -6136,8 +6136,9 @@ components:
         shared ConcurrentChange response): a stale `lockVersion`, or another request changed the
         visit or occurrence at the same time; reload and retry.
         `urn:home-service:problem:fulfilment-state-conflict`: the visit's or the occurrence's state
-        does not allow this, for example a second check-in or a rating of a visit already rated;
-        retrying does not help. `urn:home-service:problem:check-in-window`: outside the check-in,
+        does not allow this, for example a second check-in or a rating of a visit already rated,
+        or a lead whose provider record is not ACTIVE (placeholder for assignment's Q7: a suspended
+        or no longer eligible provider is refused every visit-day step); retrying does not help. `urn:home-service:problem:check-in-window`: outside the check-in,
         en-route, no-access or mark-missed window. `urn:home-service:problem:check-in-code-disabled`:
         code and QR check-in are off for this visit (GPS or operations remain).
         `urn:home-service:problem:idempotency-request-in-progress`: a request with the same

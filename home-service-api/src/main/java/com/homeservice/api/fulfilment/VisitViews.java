@@ -41,10 +41,14 @@ class VisitViews {
 
 	private final VisitSettings settings;
 
+	private final VisitRecipients recipients;
+
 	private final Clock clock;
 
 	VisitViews(AgreementService agreements, CheckInRepository checkIns, VisitAlertRepository alerts,
-			GpsFixRepository fixes, FulfilmentQueries queries, VisitSettings settings, Clock clock) {
+			GpsFixRepository fixes, FulfilmentQueries queries, VisitSettings settings, VisitRecipients recipients,
+			Clock clock) {
+		this.recipients = recipients;
 		this.agreements = agreements;
 		this.checkIns = checkIns;
 		this.alerts = alerts;
@@ -54,11 +58,15 @@ class VisitViews {
 		this.clock = clock;
 	}
 
-	/** The provider's view; {@code visit} is null while the occurrence has no visit record yet. */
-	ProviderVisitView provider(OccurrenceView occurrence, @Nullable VisitEntity visit, VisitTeams.Member member) {
+	/**
+	 * The provider's view; {@code visit} is null while the occurrence has no visit record yet. A
+	 * provider who is not {@code active} is offered no action (ProviderVisitService, Q7).
+	 */
+	ProviderVisitView provider(OccurrenceView occurrence, @Nullable VisitEntity visit, VisitTeams.Member member,
+			boolean active) {
 		VisitSettings.Windows windows = this.settings.windows(occurrence);
 		Optional<CheckInEntity> checkIn = (visit != null) ? this.checkIns.findByVisitId(visit.id()) : Optional.empty();
-		Set<VisitAction> actions = (visit != null && member.role() == AssignmentRole.LEAD)
+		Set<VisitAction> actions = (visit != null && active && member.role() == AssignmentRole.LEAD)
 				? actions(occurrence.status(), windows, this.clock.instant()) : Set.of();
 		return new ProviderVisitView(occurrence.id(), occurrence.status(), occurrence.startsAt(), occurrence.endsAt(),
 				occurrence.timeZone(), member.role(), windows.checkInOpensAt(), windows.checkInClosesAt(),
@@ -113,7 +121,8 @@ class VisitViews {
 		Instant now = this.clock.instant();
 		Instant lockedUntil = visit.getCodeLockedUntil();
 		StaffVisitView.Attempts attempts = new StaffVisitView.Attempts(visit.getWrongCodeAttempts(),
-				(lockedUntil != null && lockedUntil.isAfter(now)) ? lockedUntil : null, visit.isCodeDisabled());
+				(lockedUntil != null && lockedUntil.isAfter(now)) ? lockedUntil : null,
+				visit.isCodeDisabled() || this.recipients.codeRecipient(agreement).isEmpty());
 		Instant completedAt = visit.getCompletedAt();
 		StaffVisitView.Completion completion = (completedAt != null)
 				? new StaffVisitView.Completion(completedAt, visit.getCompletedRecordedAt(),

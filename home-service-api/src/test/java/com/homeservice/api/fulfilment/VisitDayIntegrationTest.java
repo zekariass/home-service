@@ -7,12 +7,18 @@ import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
@@ -270,6 +276,42 @@ class VisitDayIntegrationTest {
 			.isInstanceOf(OccurrenceNotFoundException.class);
 	}
 
+	@Test
+	void aRecipientWithoutAnAccountGetsNoCodeAndTheLeadChecksInByGps() {
+		UUID payer = UuidV7.next();
+		UUID gift = visitWithRequestRecipient(payer, FulfilmentTestData.CONTACT_RECIPIENT);
+		at(START.minus(Duration.ofMinutes(10)));
+		// Q19: the payer (the agreement's recipient on main) is answered as the payer of any gift.
+		assertThatThrownBy(() -> inMarket(() -> this.customerVisits.checkInCode(payer, gift)))
+			.isInstanceOf(AccessNotPermittedException.class);
+		// Code and QR check-in are off: refused before any comparison, and nothing is counted.
+		assertThatThrownBy(() -> checkIn(gift, "0000")).isInstanceOf(CheckInCodeDisabledException.class);
+		ProviderCheckIn qr = new ProviderCheckIn(CheckInMethod.QR, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", null, null,
+				Set.of(), null);
+		assertThatThrownBy(() -> inMarket(() -> this.providerVisits.checkIn(this.leadAccount, gift, qr, key(),
+				path(gift))))
+			.isInstanceOf(CheckInCodeDisabledException.class);
+		assertThat(wrongAttempts(gift)).isZero();
+		assertThat(inMarket(() -> this.staffVisits.get(gift)).checkInAttempts().codeCheckInDisabled()).isTrue();
+		assertThat(gpsCheckIn(gift, key()).checkIn().verification()).isEqualTo(CheckInVerification.PENDING_VERIFICATION);
+	}
+
+	@Test
+	void anAccountNamedOnTheRequestButNotOnTheAgreementGetsNoCodeEither() {
+		UUID payer = UuidV7.next();
+		UUID other = UuidV7.next();
+		// Booking's Q14 placeholder: the agreement's recipient is the payer, the request names another account.
+		UUID gift = visitWithRequestRecipient(payer,
+				"{\"type\": \"CUSTOMER\", \"customerId\": \"" + other + "\"}");
+		at(START.minus(Duration.ofMinutes(10)));
+		assertThatThrownBy(() -> inMarket(() -> this.customerVisits.checkInCode(payer, gift)))
+			.isInstanceOf(AccessNotPermittedException.class);
+		assertThatThrownBy(() -> inMarket(() -> this.customerVisits.checkInCode(other, gift)))
+			.isInstanceOf(OccurrenceNotFoundException.class);
+		assertThatThrownBy(() -> checkIn(gift, "0000")).isInstanceOf(CheckInCodeDisabledException.class);
+		assertThat(wrongAttempts(gift)).isZero();
+	}
+
 	// ---- The late check-in alert ----
 
 	@Test
@@ -287,6 +329,15 @@ class VisitDayIntegrationTest {
 		assertThat(alerts(this.occurrence)).containsEntry("LATE_CHECK_IN", "RESOLVED");
 		assertThat(outcome(this.occurrence, "LATE_CHECK_IN")).isEqualTo("CHECKED_IN_LATE");
 		assertThat(inMarket(() -> this.staffVisits.get(this.occurrence)).checkIn().late()).isTrue();
+	}
+
+	@Test
+	void noAlertIsRaisedForAnOccurrenceNoLongerWaitingForItsProvider() {
+		// Released back to SCHEDULED (no provider): the timer stays, and its handler re-checks.
+		this.data.status(this.occurrence, OccurrenceStatus.SCHEDULED);
+		at(START.plus(Duration.ofMinutes(16)));
+		await().atMost(Duration.ofSeconds(30)).until(() -> lateTimer(this.occurrence).status() == TimerStatus.FIRED);
+		assertThat(alerts(this.occurrence)).isEmpty();
 	}
 
 	@Test
@@ -363,7 +414,113 @@ class VisitDayIntegrationTest {
 						.containsExactly("gps_fix_stale"));
 	}
 
+	@Test
+	void aGpsFixFromTheFutureIsRefused() {
+		at(START.minus(Duration.ofMinutes(10)));
+		ProviderCheckIn ahead = new ProviderCheckIn(CheckInMethod.GPS, null,
+				new ProviderCheckIn.GpsFix(8.9951, 38.8008, 10, START.minus(Duration.ofMinutes(7))),
+				GpsFallbackReason.NO_NETWORK, Set.of(), null);
+		assertThatThrownBy(() -> inMarket(() -> this.providerVisits.checkIn(this.leadAccount, this.occurrence, ahead,
+				key(), path(this.occurrence))))
+			.isInstanceOfSatisfying(InvalidFulfilmentInputException.class,
+					invalid -> assertThat(invalid.errors()).extracting(InvalidFulfilmentInputException.InputError::code)
+						.containsExactly("gps_fix_stale"));
+	}
+
+	@Test
+	void aCheckInAfterTheVisitsEndIsRefused() {
+		at(START.minus(Duration.ofMinutes(10)));
+		String code = code(this.occurrence);
+		at(START.plus(LENGTH).plusSeconds(1));
+		assertThatThrownBy(() -> checkIn(this.occurrence, code)).isInstanceOf(CheckInWindowException.class);
+		assertThatThrownBy(() -> gpsCheckIn(this.occurrence, key())).isInstanceOf(CheckInWindowException.class);
+		at(START.plus(LENGTH));
+		assertThat(checkIn(this.occurrence, code).occurrenceStatus()).isEqualTo(OccurrenceStatus.ARRIVED);
+	}
+
+	@Test
+	void concurrentWrongCodesOnSeveralVisitsStayWithinTheProvidersHourlyLimit() throws Exception {
+		UUID lead = this.team.leadProviderId();
+		List<UUID> visits = new ArrayList<>(List.of(this.occurrence));
+		for (int i = 0; i < 3; i++) {
+			UUID another = visit();
+			this.data.team(another, lead);
+			this.data.confirm(another);
+			visits.add(another);
+		}
+		at(START.minus(Duration.ofMinutes(30)));
+		Map<UUID, String> codes = new HashMap<>();
+		visits.forEach(visit -> codes.put(visit, code(visit)));
+		ExecutorService pool = Executors.newFixedThreadPool(20);
+		CountDownLatch go = new CountDownLatch(1);
+		List<Future<String>> answers = new ArrayList<>();
+		try {
+			for (UUID visit : visits) {
+				for (int i = 0; i < 5; i++) {
+					answers.add(pool.submit(() -> {
+						go.await();
+						try {
+							checkIn(visit, wrong(codes.get(visit)));
+							return "accepted";
+						}
+						catch (RuntimeException ex) {
+							return ex.getClass().getSimpleName();
+						}
+					}));
+				}
+			}
+			go.countDown();
+			List<String> outcomes = new ArrayList<>();
+			for (Future<String> answer : answers) {
+				outcomes.add(answer.get(60, TimeUnit.SECONDS));
+			}
+			// 10 an hour (test profile): exactly 10 compared and counted, every other one refused with 429.
+			assertThat(outcomes).filteredOn("CheckInCodeInvalidException"::equals).hasSize(10);
+			assertThat(outcomes).filteredOn("CheckInCodeLockedException"::equals).hasSize(10);
+			assertThat(this.data.jdbc()
+				.sql("SELECT count(*) FROM fulfilment_check_in_attempts WHERE provider_id = :provider")
+				.param("provider", lead)
+				.query(Long.class)
+				.single()).isEqualTo(10L);
+		}
+		finally {
+			pool.shutdownNow();
+		}
+	}
+
+	@Test
+	void aLockedAnswerIsNotKeptForARetry() {
+		at(START.minus(Duration.ofMinutes(50)));
+		String code = code(this.occurrence);
+		for (int attempt = 1; attempt <= 5; attempt++) {
+			assertThatThrownBy(() -> checkIn(this.occurrence, wrong(code))).isInstanceOf(CheckInCodeInvalidException.class);
+		}
+		String retried = key();
+		assertThatThrownBy(() -> checkIn(this.occurrence, code, retried)).isInstanceOf(CheckInCodeLockedException.class);
+		// Once the lock has passed, the same key is handled again instead of answering 429 again.
+		at(START.minus(Duration.ofMinutes(35)));
+		assertThat(checkIn(this.occurrence, code, retried).occurrenceStatus()).isEqualTo(OccurrenceStatus.ARRIVED);
+	}
+
 	// ---- The provider's steps ----
+
+	@Test
+	void aLeadWhoseRecordIsNotActiveIsRefusedEveryStep() {
+		at(START.minus(Duration.ofMinutes(30)));
+		String code = code(this.occurrence);
+		this.data.providerStatus(this.team.leadProviderId(), "SUSPENDED");
+		assertThat(view().allowedActions()).isEmpty();
+		assertThatThrownBy(() -> inMarket(() -> this.providerVisits.depart(this.leadAccount, this.occurrence, null,
+				key(), path(this.occurrence))))
+			.isInstanceOf(FulfilmentStateConflictException.class);
+		assertThatThrownBy(() -> checkIn(this.occurrence, wrong(code))).isInstanceOf(FulfilmentStateConflictException.class);
+		assertThatThrownBy(() -> gpsCheckIn(this.occurrence, key())).isInstanceOf(FulfilmentStateConflictException.class);
+		assertThat(wrongAttempts(this.occurrence)).isZero();
+		assertThat(view().occurrenceStatus()).isEqualTo(OccurrenceStatus.PROVIDER_CONFIRMED);
+
+		this.data.providerStatus(this.team.leadProviderId(), "ACTIVE");
+		assertThat(checkIn(this.occurrence, code).occurrenceStatus()).isEqualTo(OccurrenceStatus.ARRIVED);
+	}
 
 	@Test
 	void theLeadGoesThroughTheVisitDay() {
@@ -485,6 +642,23 @@ class VisitDayIntegrationTest {
 	}
 
 	@Test
+	void staffWritesOnAnOccurrenceWithoutAVisitRecordAreNotFound() {
+		UUID unconfirmed = visitFor(this.customer, this.customer, null);
+		at(START.plus(Duration.ofMinutes(20)));
+		assertThatThrownBy(() -> inMarket(() -> this.staffVisits.markMissed(unconfirmed, 0, "No show", STAFF_USER)))
+			.isInstanceOf(VisitNotFoundException.class);
+		assertThatThrownBy(() -> inMarket(() -> this.staffVisits.recordProgress(unconfirmed, 0, StaffProgressEvent.DEPART,
+				START, "Provider called", STAFF_USER)))
+			.isInstanceOf(VisitNotFoundException.class);
+		assertThatThrownBy(() -> inMarket(() -> this.staffVisits.recordCheckIn(unconfirmed, 0, START,
+				StaffConfirmationChannel.CALL_WITH_CUSTOMER, Set.of(), "Customer confirmed", STAFF_USER)))
+			.isInstanceOf(VisitNotFoundException.class);
+		assertThatThrownBy(() -> inMarket(
+				() -> this.staffVisits.decideCheckIn(unconfirmed, 0, true, "Customer confirmed", STAFF_USER)))
+			.isInstanceOf(VisitNotFoundException.class);
+	}
+
+	@Test
 	void staffAcknowledgeAndResolveAlerts() {
 		at(START.minus(Duration.ofMinutes(30)));
 		for (int attempt = 1; attempt <= 5; attempt++) {
@@ -543,6 +717,17 @@ class VisitDayIntegrationTest {
 
 	private UUID visit() {
 		return visitFor(this.customer, this.customer, null);
+	}
+
+	/** A visit of the common lead whose booking request names this recipient (stored JSON). */
+	private UUID visitWithRequestRecipient(UUID payer, String recipient) {
+		Instant now = this.clock.instant();
+		this.clock.fixAt(START.minus(Duration.ofDays(2)));
+		UUID occurrence = this.data.occurrence(payer, payer, recipient, START, LENGTH);
+		this.data.team(occurrence, this.team.leadProviderId());
+		this.data.confirm(occurrence);
+		this.clock.fixAt(now);
+		return occurrence;
 	}
 
 	private UUID visitFor(UUID payer, UUID recipient, @Nullable UUID lead) {

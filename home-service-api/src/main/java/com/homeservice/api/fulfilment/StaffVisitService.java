@@ -8,8 +8,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -139,9 +141,9 @@ public class StaffVisitService {
 				throw new InvalidFulfilmentInputException("/arrivedAt", "arrived_at_out_of_range");
 			}
 			Actor actor = staff(staffUserId);
-			CheckInEntity checkIn = this.steps.acceptCheckIn(visit, CheckInEntity.byOperations(visit.id(), staffUserId,
-					channel, arrivedAt, windows.late(arrivedAt), note), team, presentHelpers, actor, SOURCE, now);
 			UUID noteId = this.queries.addNote(visit.id(), "check-in-recorded", staffUserId, note, now);
+			CheckInEntity checkIn = this.steps.acceptCheckIn(visit, CheckInEntity.byOperations(visit.id(), staffUserId,
+					channel, arrivedAt, windows.late(arrivedAt), note), team, presentHelpers, null, actor, SOURCE, now);
 			audit(actor, "fulfilment.check-in-recorded", visit, details("checkInId", checkIn.id(), "confirmedThrough",
 					channel.name(), "noteId", noteId));
 		});
@@ -158,37 +160,42 @@ public class StaffVisitService {
 		write(occurrenceId, () -> {
 			Instant now = this.steps.now();
 			FulfilmentProperties.Market market = this.settings.current();
-			// (0) the fix's purge timer, before any row lock: read without locks which one it is.
-			Optional<GpsFixEntity> fix = this.visits.findByOccurrenceId(occurrenceId)
-				.flatMap(found -> this.checkIns.findByVisitId(found.id()))
-				.flatMap(checkIn -> Optional.ofNullable(checkIn.getGpsFixId()))
-				.flatMap(this.fixes::findById);
 			Instant purgeAt = now.plus(market.gpsLocationRetention());
-			fix.ifPresent(found -> bringPurgeForward(found, purgeAt));
-			// (V), (5), then the visit's rows.
+			// (0) the fix's purge timer, before any row lock: which fix it is is read by ID only, without
+			// loading the rows, and checked again under the visit's lock.
+			Optional<UUID> fixId = this.queries.checkInGpsFixOf(occurrenceId);
+			fixId.ifPresent(id -> bringPurgeForward(id, purgeAt));
+			// (V), (5), then the visit's rows, each read under the visit's lock.
 			VisitEntity visit = this.steps.lockVisit(occurrenceId, lockVersion);
 			OccurrenceView occurrence = this.steps.lockOccurrence(occurrenceId);
 			CheckInEntity checkIn = this.checkIns.findByVisitId(visit.id())
 				.orElseThrow(() -> new FulfilmentStateConflictException("no check-in"));
+			if (!Objects.equals(checkIn.getGpsFixId(), fixId.orElse(null))) {
+				throw new OptimisticLockingFailureException("Visit " + occurrenceId + " check-in changed");
+			}
 			Actor actor = staff(staffUserId);
-			this.alerts.resolveBySystem(visit, VisitAlertKind.CHECK_IN_NEEDS_VERIFICATION,
-					verify ? VisitAlertOutcome.CHECK_IN_VERIFIED : VisitAlertOutcome.CHECK_IN_REJECTED, SOURCE, now);
+			Supplier<?> decided;
 			try {
-				this.steps.decide(checkIn,
+				decided = this.steps.decideLater(checkIn,
 						verify ? CheckInVerificationLifecycle.Event.VERIFY : CheckInVerificationLifecycle.Event.REJECT,
 						actor, staffUserId, note, SOURCE, now);
 			}
 			catch (TransitionRejectedException ex) {
 				throw new FulfilmentStateConflictException("verification " + checkIn.getVerification());
 			}
+			fixId.flatMap(this.fixes::findById).ifPresent(fix -> fix.retainUntil(purgeAt));
+			Runnable resolved = this.alerts.resolveBySystemLater(visit, VisitAlertKind.CHECK_IN_NEEDS_VERIFICATION,
+					verify ? VisitAlertOutcome.CHECK_IN_VERIFIED : VisitAlertOutcome.CHECK_IN_REJECTED, SOURCE, now);
 			this.steps.bump(visit);
+			UUID noteId = this.queries.addNote(visit.id(), "check-in-decided", staffUserId, note, now);
 			if (!verify && (occurrence.status() == OccurrenceStatus.ARRIVED
 					|| occurrence.status() == OccurrenceStatus.IN_PROGRESS)) {
 				this.steps.apply(occurrenceId, VisitDayEvent.REJECT_CHECK_IN, actor, VisitDayFacts.NONE, SOURCE,
 						"check-in-rejected");
 			}
-			fix.ifPresent(found -> this.fixes.findById(found.id()).ifPresent(current -> current.retainUntil(purgeAt)));
-			UUID noteId = this.queries.addNote(visit.id(), "check-in-decided", staffUserId, note, now);
+			// StatusHistory and the AuditLog last.
+			resolved.run();
+			decided.get();
 			audit(actor, verify ? "fulfilment.check-in-verified" : "fulfilment.check-in-rejected", visit,
 					details("checkInId", checkIn.id(), "noteId", noteId));
 		});
@@ -251,8 +258,8 @@ public class StaffVisitService {
 				}
 			};
 			this.steps.bump(visit);
-			this.steps.apply(occurrenceId, visitDay, actor, new VisitDayFacts(true, true), SOURCE, null);
 			UUID noteId = this.queries.addNote(visit.id(), "progress-recorded", staffUserId, note, now);
+			this.steps.apply(occurrenceId, visitDay, actor, new VisitDayFacts(true, true), SOURCE, null);
 			audit(actor, "fulfilment.progress-recorded", visit, details("event", event.name(), "noteId", noteId));
 		});
 		return get(occurrenceId);
@@ -277,11 +284,12 @@ public class StaffVisitService {
 			}
 			Actor actor = staff(staffUserId);
 			this.steps.bump(visit);
+			Runnable late = this.alerts.resolveBySystemLater(visit, VisitAlertKind.LATE_CHECK_IN,
+					VisitAlertOutcome.MARKED_MISSED, SOURCE, now);
+			UUID noteId = this.queries.addNote(visit.id(), "marked-missed", staffUserId, note, now);
 			this.steps.apply(occurrenceId, VisitDayEvent.MARK_MISSED, actor, new VisitDayFacts(true, false), SOURCE,
 					"provider-no-show");
-			this.alerts.resolveBySystem(visit, VisitAlertKind.LATE_CHECK_IN, VisitAlertOutcome.MARKED_MISSED, SOURCE,
-					now);
-			UUID noteId = this.queries.addNote(visit.id(), "marked-missed", staffUserId, note, now);
+			late.run();
 			audit(actor, "fulfilment.visit-marked-missed", visit, details("noteId", noteId));
 		});
 		return get(occurrenceId);
@@ -379,13 +387,18 @@ public class StaffVisitService {
 		return alert;
 	}
 
-	/** Step (0): moves the fix's purge timer to {@code purgeAt} when that is earlier (never later). */
-	private void bringPurgeForward(GpsFixEntity fix, Instant purgeAt) {
-		if (!purgeAt.isBefore(fix.getRetainedUntil())) {
-			return;
-		}
-		for (Timer timer : this.timers.findByTarget(TimerTarget.of(FulfilmentRecords.GPS_FIX, fix.id()))) {
-			if (timer.action().equals(VisitRecords.GPS_FIX_PURGE_ACTION) && timer.status() == TimerStatus.SCHEDULED) {
+	/**
+	 * Step (0): moves the fix's purge timer to {@code purgeAt} when that is earlier (never later). The
+	 * timer is cancelled first and only a cancelled (or dead) one is rescheduled: a timer that fired
+	 * meanwhile has erased the coordinates already, and is left alone (rescheduling a fired timer
+	 * would fail the transaction).
+	 */
+	private void bringPurgeForward(UUID fixId, Instant purgeAt) {
+		for (Timer timer : this.timers.findByTarget(TimerTarget.of(FulfilmentRecords.GPS_FIX, fixId))) {
+			if (!timer.action().equals(VisitRecords.GPS_FIX_PURGE_ACTION) || !purgeAt.isBefore(timer.dueAt())) {
+				continue;
+			}
+			if (timer.status() == TimerStatus.DEAD || this.timers.cancel(timer.id())) {
 				this.timers.reschedule(timer.id(), purgeAt);
 			}
 		}

@@ -26,8 +26,10 @@ import com.homeservice.api.fulfilment.persistence.GpsFixRepository;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
 import com.homeservice.api.fulfilment.persistence.VisitRepository;
 import com.homeservice.api.markets.GeoPoint;
+import com.homeservice.api.provider.ProviderDirectory;
 import com.homeservice.api.provider.ProviderNotFoundException;
 import com.homeservice.api.provider.ProviderSelfService;
+import com.homeservice.api.provider.ProviderStatus;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.OccurrenceNotFoundException;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
@@ -57,7 +59,17 @@ import com.homeservice.api.shared.timers.Timers;
  * fails counts as a wrong attempt: it is committed, with the alerts it raises, and the request is
  * then answered with 422 {@code check-in-code-invalid}. A GPS check-in is accepted as
  * PENDING_VERIFICATION and raises CHECK_IN_NEEDS_VERIFICATION: GPS fixes can be faked, so a person
- * verifies every one (Q5).
+ * verifies every one (Q5). A visit whose recipient has no account has no code ({@link VisitRecipients},
+ * Q19): code and QR check-in are 409 {@code check-in-code-disabled}. A code or QR check-in first takes
+ * the provider's wrong-code lock (step P of the lock order), so the hourly limit across the
+ * provider's visits holds under concurrent attempts.
+ * <p>
+ * <b>Only an ACTIVE provider acts.</b> OPEN-QUESTION (P1.C0-C, Q7,
+ * https://github.com/zekariass/home-service/pull/50): assignment flags and escalates the accepted
+ * work of a suspended or no longer eligible provider instead of releasing it, and leaves open
+ * whether fulfilment refuses their check-in. Placeholder, the conservative one: a lead whose record
+ * is not ACTIVE is refused every step (409 {@code fulfilment-state-conflict}) and offered none, and
+ * operations record the visit instead.
  */
 @Service
 public class ProviderVisitService {
@@ -67,6 +79,10 @@ public class ProviderVisitService {
 	private static final Duration HOUR = Duration.ofHours(1);
 
 	private final ProviderSelfService providers;
+
+	private final ProviderDirectory directory;
+
+	private final VisitRecipients recipients;
 
 	private final AgreementService agreements;
 
@@ -98,11 +114,14 @@ public class ProviderVisitService {
 
 	private final TransactionTemplate readOnly;
 
-	ProviderVisitService(ProviderSelfService providers, AgreementService agreements, VisitRepository visits,
-			CheckInRepository checkIns, GpsFixRepository fixes, FulfilmentQueries queries, VisitTeams teams,
-			VisitSteps steps, VisitAlerts alerts, VisitViews views, VisitSettings settings, CheckInCodes codes,
-			FulfilmentIdempotency idempotency, Timers timers, PlatformTransactionManager transactionManager) {
+	ProviderVisitService(ProviderSelfService providers, ProviderDirectory directory, VisitRecipients recipients,
+			AgreementService agreements, VisitRepository visits, CheckInRepository checkIns, GpsFixRepository fixes,
+			FulfilmentQueries queries, VisitTeams teams, VisitSteps steps, VisitAlerts alerts, VisitViews views,
+			VisitSettings settings, CheckInCodes codes, FulfilmentIdempotency idempotency, Timers timers,
+			PlatformTransactionManager transactionManager) {
 		this.providers = providers;
+		this.directory = directory;
+		this.recipients = recipients;
 		this.agreements = agreements;
 		this.visits = visits;
 		this.checkIns = checkIns;
@@ -133,7 +152,8 @@ public class ProviderVisitService {
 				.of(providerId)
 				.orElseThrow(() -> new VisitNotFoundException(occurrenceId));
 			OccurrenceView occurrence = occurrence(occurrenceId);
-			return this.views.provider(occurrence, this.visits.findByOccurrenceId(occurrenceId).orElse(null), member);
+			return this.views.provider(occurrence, this.visits.findByOccurrenceId(occurrenceId).orElse(null), member,
+					active(providerId));
 		}));
 	}
 
@@ -225,6 +245,10 @@ public class ProviderVisitService {
 
 	/** @return null when accepted; a wrong code's refusal, to throw once its attempt is committed */
 	private @Nullable RuntimeException checkInIn(UUID providerId, UUID occurrenceId, ProviderCheckIn input) {
+		if (input.method() != CheckInMethod.GPS) {
+			// (P) before (V): wrong attempts of one provider on all their visits count one at a time.
+			this.queries.lockProviderCodeAttempts(providerId);
+		}
 		Step step = lockForStep(providerId, occurrenceId);
 		FulfilmentProperties.Market market = this.settings.current();
 		Instant now = this.steps.now();
@@ -247,11 +271,12 @@ public class ProviderVisitService {
 			GpsFixEntity stored = storeFix(visit, fix, windows, market, now);
 			this.steps.acceptCheckIn(visit, CheckInEntity.byGps(visit.id(), providerId,
 					stored.id(), Objects.requireNonNull(input.reason()), now, input.recordedAt(), windows.late(now)),
-					step.team(), input.presentHelperAssignmentIds(), actor, SOURCE, now);
-			this.alerts.raise(visit, VisitAlertKind.CHECK_IN_NEEDS_VERIFICATION, SOURCE, now);
+					step.team(), input.presentHelperAssignmentIds(), VisitAlertKind.CHECK_IN_NEEDS_VERIFICATION, actor,
+					SOURCE, now);
 			return null;
 		}
-		if (visit.isCodeDisabled()) {
+		if (visit.isCodeDisabled()
+				|| this.recipients.codeRecipient(this.agreements.get(visit.getAgreementId())).isEmpty()) {
 			throw new CheckInCodeDisabledException();
 		}
 		Instant lockedUntil = visit.getCodeLockedUntil();
@@ -271,12 +296,11 @@ public class ProviderVisitService {
 			wrongAttempt(visit, providerId, input.method(), market, providerAttempts.size() + 1, now);
 			return new CheckInCodeInvalidException();
 		}
+		VisitAlertKind review = (visit.getWrongCodeAttempts() >= market.checkInCodeReviewAfterWrongAttempts())
+				? VisitAlertKind.CHECK_IN_AFTER_WRONG_CODES : null;
 		this.steps.acceptCheckIn(visit, CheckInEntity.byCode(visit.id(), input.method(), providerId, now,
-				input.recordedAt(), windows.late(now)), step.team(), input.presentHelperAssignmentIds(), actor, SOURCE,
-				now);
-		if (visit.getWrongCodeAttempts() >= market.checkInCodeReviewAfterWrongAttempts()) {
-			this.alerts.raise(visit, VisitAlertKind.CHECK_IN_AFTER_WRONG_CODES, SOURCE, now);
-		}
+				input.recordedAt(), windows.late(now)), step.team(), input.presentHelperAssignmentIds(), review, actor,
+				SOURCE, now);
 		return null;
 	}
 
@@ -342,7 +366,15 @@ public class ProviderVisitService {
 		OccurrenceView occurrence = this.steps.lockOccurrence(occurrenceId);
 		VisitTeams.Team team = this.teams.team(occurrenceId);
 		lead(team, providerId, occurrenceId);
+		if (!active(providerId)) {
+			throw new FulfilmentStateConflictException("provider not active");
+		}
 		return new Step(visit, occurrence, team);
+	}
+
+	/** Whether the provider's record is ACTIVE (Q7 placeholder: only an active provider acts). */
+	private boolean active(UUID providerId) {
+		return this.directory.find(providerId).filter(found -> found.status() == ProviderStatus.ACTIVE).isPresent();
 	}
 
 	/**

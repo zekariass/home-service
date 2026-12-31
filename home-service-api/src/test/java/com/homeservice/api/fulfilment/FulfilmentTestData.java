@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -78,6 +79,8 @@ public final class FulfilmentTestData {
 
 	private final List<UUID> providerIds = new ArrayList<>();
 
+	private final List<UUID> offerIds = new ArrayList<>();
+
 	public FulfilmentTestData(ApplicationContext context) {
 		this.agreements = context.getBean(AgreementService.class);
 		this.history = context.getBean(StatusHistory.class);
@@ -93,11 +96,30 @@ public final class FulfilmentTestData {
 
 	}
 
-	/** An ACTIVE one-time order for these customers starting at {@code startsAt}, and its occurrence's ID. */
+	/** A fake contact as the booking request's recipient (no account; Q19). */
+	public static final String CONTACT_RECIPIENT = "{\"type\": \"CONTACT\", \"name\": \"Test Recipient\", "
+			+ "\"phoneNumber\": \"+10000000000\"}";
+
+	/**
+	 * An ACTIVE one-time order for these customers starting at {@code startsAt}, and its occurrence's
+	 * ID, with the booking request and offer it was agreed from: the request names the recipient's
+	 * account when it is not the payer.
+	 */
 	public UUID occurrence(UUID payerCustomerId, UUID recipientCustomerId, Instant startsAt, Duration length) {
+		return occurrence(payerCustomerId, recipientCustomerId,
+				recipientCustomerId.equals(payerCustomerId) ? null
+						: "{\"type\": \"CUSTOMER\", \"customerId\": \"" + recipientCustomerId + "\"}",
+				startsAt, length);
+	}
+
+	/** As above, with the booking request's recipient as stored JSON (null: the payer). */
+	public UUID occurrence(UUID payerCustomerId, UUID recipientCustomerId, @Nullable String requestRecipient,
+			Instant startsAt, Duration length) {
+		UUID offerId = UuidV7.next();
+		bookingRequest(offerId, payerCustomerId, requestRecipient);
 		LocalDate date = startsAt.atZone(ADDIS_ABABA).toLocalDate();
 		LocalTime start = startsAt.atZone(ADDIS_ABABA).toLocalTime();
-		NewAgreement order = new NewAgreement(UuidV7.next(), 1, AgreementKind.ONE_TIME_ORDER, payerCustomerId,
+		NewAgreement order = new NewAgreement(offerId, 1, AgreementKind.ONE_TIME_ORDER, payerCustomerId,
 				recipientCustomerId, null, "test-" + UuidV7.next(), ADDIS_ABABA,
 				new ScheduleRule.OneTime(date, start, length), Money.of("1250.00", "ETB"), null,
 				new NewServiceLocation(fakeAddress(), BOLE), new NewJobDetails("house-cleaning", "deep", null, null));
@@ -197,6 +219,45 @@ public final class FulfilmentTestData {
 	}
 
 	/** Puts an occurrence in another status, continuing its history (test setup only). */
+	/** The ACCEPTED booking request and the offer an agreement is made from (booking's rows, by SQL). */
+	private void bookingRequest(UUID offerId, UUID payerCustomerId, @Nullable String recipient) {
+		UUID requestId = UuidV7.next();
+		int n = SEQUENCE.incrementAndGet() % 10_000_000;
+		Timestamp now = Timestamp.from(this.clock.instant());
+		this.jdbc.sql("""
+				insert into service_requests (id, market_id, reference, customer_id, source, status, service_code,
+				    recipient, version, created_at, updated_at)
+				values (:id, :market, :reference, :customer, 'SELF_SERVICE', 'ACCEPTED', 'house-cleaning', :recipient, 0,
+				    :now, :now)""")
+			.param("id", requestId)
+			.param("market", ETHIOPIA)
+			.param("reference", "RE-" + String.format("%07d", n))
+			.param("customer", payerCustomerId)
+			.param("recipient", recipient)
+			.param("now", now)
+			.update();
+		this.jdbc.sql("""
+				insert into offers (id, market_id, reference, request_id, created_by_staff_id, changed_at, version,
+				    created_at, updated_at)
+				values (:id, :market, :reference, :request, :staff, :now, 0, :now, :now)""")
+			.param("id", offerId)
+			.param("market", ETHIOPIA)
+			.param("reference", "OF-" + String.format("%07d", n))
+			.param("request", requestId)
+			.param("staff", UuidV7.next())
+			.param("now", now)
+			.update();
+		this.offerIds.add(offerId);
+	}
+
+	/** Sets the provider's record status by SQL (for example SUSPENDED, with a fake reason). */
+	public void providerStatus(UUID providerId, String status) {
+		this.jdbc.sql("UPDATE providers SET status = :status, status_reason = 'test' WHERE id = :id")
+			.param("status", status)
+			.param("id", providerId)
+			.update();
+	}
+
 	/** Puts the occurrence's agreement on a (fake) business account, as booking will for business requests. */
 	public void onBusinessAccount(UUID occurrenceId) {
 		this.jdbc
@@ -263,6 +324,16 @@ public final class FulfilmentTestData {
 			this.jdbc.sql("DELETE FROM occurrences WHERE agreement_id = :agreement").params(ids).update();
 			this.jdbc.sql("DELETE FROM schedules WHERE agreement_id = :agreement").params(ids).update();
 			this.jdbc.sql("DELETE FROM agreements WHERE id = :agreement").params(ids).update();
+		}
+		if (!this.offerIds.isEmpty()) {
+			Map<String, Object> ids = Map.of("ids", this.offerIds);
+			String requests = "SELECT request_id FROM offers WHERE id IN (:ids)";
+			List<UUID> requestIds = this.jdbc.sql(requests).params(ids).query(UUID.class).list();
+			this.jdbc.sql("DELETE FROM offers WHERE id IN (:ids)").params(ids).update();
+			if (!requestIds.isEmpty()) {
+				this.jdbc.sql("DELETE FROM service_requests WHERE id IN (:ids)").param("ids", requestIds).update();
+			}
+			this.offerIds.clear();
 		}
 		if (!this.providerIds.isEmpty()) {
 			this.jdbc.sql("DELETE FROM providers WHERE id IN (:ids)").param("ids", this.providerIds).update();

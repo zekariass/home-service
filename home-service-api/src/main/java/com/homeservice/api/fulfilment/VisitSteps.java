@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -76,21 +77,31 @@ class VisitSteps {
 	}
 
 	/**
-	 * Step (V): the occurrence's visit record, locked and read again under the lock.
+	 * Step (V): the occurrence's visit record, locked and read again under the lock (refreshed, in
+	 * case the persistence context read it earlier).
 	 * @throws FulfilmentStateConflictException if the occurrence has no visit record (no provider was
-	 * ever confirmed)
+	 * ever confirmed): the provider's steps, whose assignment was checked first
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	VisitEntity lockVisit(UUID occurrenceId) {
-		return this.visits.lockByOccurrenceId(occurrenceId)
-			.orElseThrow(() -> new FulfilmentStateConflictException("no visit record"));
+		return locked(occurrenceId).orElseThrow(() -> new FulfilmentStateConflictException("no visit record"));
 	}
 
-	/** As {@link #lockVisit}, also checking the staff user's {@code lockVersion} (409 concurrent-change). */
+	/**
+	 * As {@link #lockVisit}, for staff: also checks the staff user's {@code lockVersion} (409
+	 * concurrent-change).
+	 * @throws VisitNotFoundException if the occurrence has no visit record (the contract's 404)
+	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	VisitEntity lockVisit(UUID occurrenceId, long lockVersion) {
-		VisitEntity visit = lockVisit(occurrenceId);
+		VisitEntity visit = locked(occurrenceId).orElseThrow(() -> new VisitNotFoundException(occurrenceId));
 		requireVersion(visit.getVersion(), lockVersion, "Visit " + occurrenceId);
+		return visit;
+	}
+
+	private Optional<VisitEntity> locked(UUID occurrenceId) {
+		Optional<VisitEntity> visit = this.visits.lockByOccurrenceId(occurrenceId);
+		visit.ifPresent(this.entityManager::refresh);
 		return visit;
 	}
 
@@ -126,22 +137,28 @@ class VisitSteps {
 	}
 
 	/**
-	 * Accepts a check-in: stores it, records the lead and the helpers present, moves the occurrence to
-	 * ARRIVED and resolves a LATE_CHECK_IN alert (CHECKED_IN_LATE), then the check-in's first history
-	 * entry. The caller holds the visit's and the occurrence's locks and checked that there is no
-	 * check-in yet.
+	 * Accepts a check-in: stores it, records the lead and the helpers present, resolves a
+	 * LATE_CHECK_IN alert (CHECKED_IN_LATE) and raises {@code raise} if given, moves the occurrence to
+	 * ARRIVED, and only then writes the histories (the alerts', then the check-in's first entry). The
+	 * caller holds the visit's and the occurrence's locks and checked that there is no check-in yet.
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	CheckInEntity acceptCheckIn(VisitEntity visit, CheckInEntity checkIn, VisitTeams.Team team,
-			Set<UUID> presentHelpers, Actor actor, String source, Instant now) {
+			Set<UUID> presentHelpers, @Nullable VisitAlertKind raise, Actor actor, String source, Instant now) {
 		CheckInEntity saved = this.checkIns.saveAndFlush(checkIn);
 		Set<UUID> present = new HashSet<>(presentHelpers);
 		team.lead().ifPresent(lead -> present.add(lead.assignmentId()));
 		this.queries.recordPresent(visit.id(), present, now);
 		bump(visit);
+		Runnable late = this.alerts.resolveBySystemLater(visit, VisitAlertKind.LATE_CHECK_IN,
+				VisitAlertOutcome.CHECKED_IN_LATE, source, now);
+		Runnable raised = (raise != null) ? this.alerts.raiseLater(visit, raise, source, now) : () -> {
+		};
+		// The occurrence's row (locked at step 5) and its history, written by scheduling.
 		apply(visit.getOccurrenceId(), VisitDayEvent.CHECK_IN, actor, new VisitDayFacts(true, true), source,
 				saved.getMethod().name());
-		this.alerts.resolveBySystem(visit, VisitAlertKind.LATE_CHECK_IN, VisitAlertOutcome.CHECKED_IN_LATE, source, now);
+		late.run();
+		raised.run();
 		this.history.recordTransition(StatusChange.created(FulfilmentRecords.CHECK_IN, saved.id(),
 				MarketScope.require(), saved.getVerification(), "CHECK_IN", actor, source, saved.getMethod().name(),
 				now));
@@ -158,13 +175,28 @@ class VisitSteps {
 	TransitionResult<CheckInVerification, CheckInVerificationLifecycle.Event> decide(CheckInEntity checkIn,
 			CheckInVerificationLifecycle.Event event, Actor actor, UUID staffUserId, String note, String source,
 			Instant now) {
+		TransitionResult<CheckInVerification, CheckInVerificationLifecycle.Event> result = decideLater(checkIn, event,
+				actor, staffUserId, note, source, now).get();
+		return result;
+	}
+
+	/**
+	 * As {@link #decide}, keeping the history entry back: the returned supplier writes it (StatusHistory
+	 * last) and returns the result. The table is applied, and its rejection thrown, here.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	Supplier<TransitionResult<CheckInVerification, CheckInVerificationLifecycle.Event>> decideLater(
+			CheckInEntity checkIn, CheckInVerificationLifecycle.Event event, Actor actor, UUID staffUserId, String note,
+			String source, Instant now) {
 		TransitionResult<CheckInVerification, CheckInVerificationLifecycle.Event> result = CheckInVerificationLifecycle.TABLE
 			.apply(checkIn.getVerification(), event, actor, CheckInVerificationLifecycle.Context.NONE);
 		checkIn.decide(result.to(), staffUserId, now, note);
 		this.checkIns.flush();
-		this.history.recordTransition(FulfilmentRecords.CHECK_IN, checkIn.id(), MarketScope.require(), result, source,
-				null, now);
-		return result;
+		return () -> {
+			this.history.recordTransition(FulfilmentRecords.CHECK_IN, checkIn.id(), MarketScope.require(), result,
+					source, null, now);
+			return result;
+		};
 	}
 
 	/**
