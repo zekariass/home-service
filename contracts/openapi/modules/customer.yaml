@@ -347,19 +347,33 @@
 #   fulfilment -> scheduling (exists)  the agreement's family-updates setting and whether it has a
 #                           recipient contact
 #   booking -> billing (exists)  the credit check of a business on monthly terms, at acceptance
-#   scheduling, fulfilment, support -> customer  (new where not already there) whether the caller
-#                           is still an ACTIVE REQUESTER of a business agreement's account, at
-#                           call time (BUSINESS AGREEMENTS AFTER A MEMBER LEAVES, below)
-#   communications -> customer  the same check before a visit message goes to a business
-#                           agreement's payer
-# The customer module still calls NONE of booking, billing, scheduling, fulfilment, support or
-# communications, and scheduling still calls none of booking, billing or communications, so no
-# cycle forms.
+#   fulfilment, support -> customer  (new) whether the caller is still an ACTIVE REQUESTER of a
+#                           business agreement's account, at call time, through
+#                           `customer.BusinessMemberships.requireRole` (BUSINESS AGREEMENTS AFTER A
+#                           MEMBER LEAVES, below)
+#   communications -> customer (exists)  the same check before a visit message goes to a
+#                           business agreement's payer
+#   customer -> scheduling (exists, for provider marks)  customer also IMPLEMENTS scheduling's SPI
+#                           `scheduling.AgreementPartyCheck` (`mayActAsParty(businessAccountId,
+#                           customerId)`), which scheduling publishes in its base package for the
+#                           same check on its own customer paths. Scheduling calls no customer API,
+#                           only its own SPI (assignment's pattern for preferred and blocked
+#                           providers); with no implementation present, it answers 404 for every
+#                           business agreement (fail closed).
+# Customer calls none of booking, billing, fulfilment, support or communications; it calls
+# scheduling and assignment only for provider marks (file header, MODULE DEPENDENCIES) and
+# implements scheduling's SPI. Scheduling and assignment never call customer. Nothing customer
+# reaches (scheduling, assignment, provider, identity, markets, catalogue, ledger,
+# administration, shared) calls booking, billing, fulfilment, support or communications, so none
+# of the edges into customer above closes a cycle; communications -> scheduling does not either
+# (scheduling calls only markets, catalogue, administration and shared).
 # Proposed published types: `customer.BusinessAccounts` (account, status, tax details),
 # `customer.BusinessMemberships` (`requireRole(accountId, customerId, role)`,
 # `spendingLimitOf(...)`, `lockForAcceptance(...)`), `customer.BusinessSites` (`get(accountId,
 # siteId)`); `billing.BusinessCredit` (`reserve(accountId, amount, agreementId)`);
-# `scheduling.AgreementRecipients` (`contactOf(agreementId)`, `familyUpdatesOf(agreementId)`).
+# `scheduling.AgreementRecipients` (`contactOf(agreementId)`, `familyUpdatesOf(agreementId)`);
+# the SPI `scheduling.AgreementPartyCheck` (`mayActAsParty(businessAccountId, customerId)`,
+# implemented by customer). `requireRole` and `mayActAsParty` are plain reads, no lock.
 #
 # WORDS.
 #   PAYER              the customer account who accepted the offer and pays its invoices
@@ -453,24 +467,31 @@
 # applicant]; ACTIVE -remove-> REMOVED [ACCOUNT_ADMINISTRATOR, the member themselves (leaving), or
 # staff; final]. A removed member's pending approvals lapse (booking listens to
 # `BusinessMembershipChanged`); requests and agreements they made stay the account's.
-#
-# BUSINESS AGREEMENTS AFTER A MEMBER LEAVES (Q18, Q22). On a request or an agreement with a
-# `businessAccountId`, the requester's rights as the request's customer, the agreement's payer or
-# its recipient hold only while they are an ACTIVE member with REQUESTER in that account. Every
-# module that answers such a customer path checks it at CALL TIME through
-# `customer.BusinessMemberships.requireRole`: booking (the request and its offers), scheduling
-# (agreement reads, P1.N0-C change requests and quotes, the recipient paths), fulfilment (visit
-# reads, check-in codes, photo consent, completion confirmation, ratings, P1.V0-C extension
-# approvals such as `approveMyVisitExtension`, which add charges to the business, and tips) and
-# support (P1.V0-C guarantee claims). Otherwise the path answers 404, as for anyone else's record.
-# From the removal on, fulfilment issues that member no new check-in code and communications sends
-# them no visit message for the account's agreements (it checks before sending). The agreements
-# continue and are invoiced to the business; who takes them over is Q22.
 # Invitation (`BusinessInvitationStatus`): (start) -> PENDING [ACCOUNT_ADMINISTRATOR, staff];
 # PENDING -accept-> ACCEPTED [the invitee: a signed-in customer whose verified phone number is the
 # invited one; side effect: the membership]; PENDING -decline-> DECLINED [the invitee]; PENDING
 # -revoke-> REVOKED [ACCOUNT_ADMINISTRATOR, staff]; PENDING -expire-> EXPIRED [system timer,
 # `businessInvitationLifetimeHours`]. All but PENDING are final.
+#
+# BUSINESS AGREEMENTS AFTER A MEMBER LEAVES (Q18, Q22). On a request or an agreement with a
+# `businessAccountId`, the requester's rights as the request's customer, the agreement's payer or
+# its recipient hold only while they are an ACTIVE member with REQUESTER in that account. Every
+# module that answers such a customer path checks it at CALL TIME, as a PLAIN READ (no lock: these
+# paths may already hold the agreement, LOCK ORDER step 5, and a FOR SHARE on the membership, step
+# 4, would go back in the order; the acceptance's and the approval's own step-4 locks are
+# unchanged):
+#   booking (the request and its offers), fulfilment (visit reads, check-in codes, photo consent,
+#   completion confirmation, ratings, P1.V0-C extension approvals such as
+#   `approveMyVisitExtension`, which add charges to the business, and tips) and support (P1.V0-C
+#   guarantee claims) call `customer.BusinessMemberships.requireRole` directly;
+#   scheduling (agreement reads, P1.N0-C change requests and quotes, the recipient paths) asks its
+#   OWN SPI, `scheduling.AgreementPartyCheck.mayActAsParty(businessAccountId, customerId)`, which
+#   customer implements (MODULE DEPENDENCIES above). With no implementation present, scheduling
+#   answers 404 for every business agreement (fail closed).
+# Otherwise the path answers 404, as for anyone else's record. From the removal on, fulfilment
+# issues that member no new check-in code and communications sends them no visit message for the
+# account's agreements (it checks before sending). The agreements continue and are invoiced to the
+# business; who takes them over is Q22.
 #
 # TAX REGISTRATION (Design §6.10, §10.5, §13.1; Q3, Q4). The account's legal name and tax
 # registration number are what its invoices show (billing snapshots them when it issues each

@@ -684,7 +684,9 @@
 #      its list of invoice IDs, so receipts and invoice statuses follow as for a gateway payment);
 #   5. it CANCELS the open payment intents of each invoice the transfer pays in full (OPEN -cancel->
 #      CANCELLED), so a late gateway success follows billing's existing late-success path (P1.D0-C
-#      Q7) instead of silently paying twice;
+#      Q7) instead of silently paying twice. The cancellation cancels no timer: on main OPEN
+#      -cancel-> CANCELLED has no side effect (`PaymentIntentLifecycle`), and the intent's expiry
+#      timer later finds it CANCELLED and does nothing;
 #   6. it issues one receipt with the allocations (step 10);
 #   7. it posts PAYMENT-RECEIVED to the ledger for the transfer's amount, with its own source key
 #      `LedgerReference.of("billing.bank-transfer", transferId)` and no gateway fee (step 10a).

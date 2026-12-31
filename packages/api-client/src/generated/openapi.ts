@@ -5900,7 +5900,7 @@ export interface paths {
         get: operations["getMyFamilyUpdatesObjection"];
         /**
          * Stop, or allow again, family updates about the signed-in recipient (recipient only)
-         * @description `objected: true` turns the agreement's family updates off at once and keeps them off: the payer cannot turn them on again (409 `agreement-recipient-state-conflict`, unavailable reason STOPPED_ON_RECIPIENT_REQUEST). `objected: false` only lifts the objection; the payer turns them on again, with a new confirmation. The same setting again answers 200 without a change. Who may call it as `getMyFamilyUpdatesObjection`; on a business agreement only while an ACTIVE REQUESTER (customer.yaml, BUSINESS AGREEMENTS AFTER A MEMBER LEAVES). Sends the recipient record's `lockVersion`. Customers only.
+         * @description `objected: true` turns the agreement's family updates off at once and keeps them off: the payer cannot turn them on again (409 `agreement-recipient-state-conflict`, unavailable reason STOPPED_ON_RECIPIENT_REQUEST). `objected: false` only lifts the objection; the payer turns them on again, with a new confirmation. The same setting again answers 200 without a change. Who may call it as `getMyFamilyUpdatesObjection`. Sends the recipient record's `lockVersion`. Customers only.
          */
         put: operations["setMyFamilyUpdatesObjection"];
         post?: never;

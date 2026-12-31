@@ -345,8 +345,11 @@
 # A CUSTOMER recipient (`role: RECIPIENT`): 403 `payer-only` on the payer's paths, as the change
 # requests; they have their own objection path (STOPPING MESSAGES). Any other customer: 404. On a
 # business agreement, the payer's rights hold only while they are an ACTIVE REQUESTER of the
-# account (customer.yaml, BUSINESS AGREEMENTS AFTER A MEMBER LEAVES; 404 otherwise; the check is
-# a new edge scheduling -> customer). STAFF, in the market of `X-Market`:
+# account (customer.yaml, BUSINESS AGREEMENTS AFTER A MEMBER LEAVES; 404 otherwise). Scheduling
+# checks it with its OWN SPI, `scheduling.AgreementPartyCheck.mayActAsParty(businessAccountId,
+# customerId)`, published in its base package and implemented by customer, as a plain read (no
+# lock); with no implementation present, every business agreement answers 404 (fail closed). So
+# scheduling still calls no customer API. STAFF, in the market of `X-Market`:
 #   scheduling.view-recipient-contacts    an agreement's recipient in full; every read is recorded
 #                                         in the AuditLog (`scheduling.recipient-contact.viewed`,
 #                                         with the agreement ID, never the contact)
@@ -1168,9 +1171,8 @@ paths:
         payer cannot turn them on again (409 `agreement-recipient-state-conflict`, unavailable reason
         STOPPED_ON_RECIPIENT_REQUEST). `objected: false` only lifts the objection; the payer turns them
         on again, with a new confirmation. The same setting again answers 200 without a change. Who
-        may call it as `getMyFamilyUpdatesObjection`; on a business agreement only while an ACTIVE
-        REQUESTER (customer.yaml, BUSINESS AGREEMENTS AFTER A MEMBER LEAVES). Sends the recipient
-        record's `lockVersion`. Customers only.
+        may call it as `getMyFamilyUpdatesObjection`. Sends the recipient record's `lockVersion`.
+        Customers only.
       security:
         - bearerAuth: []
       parameters:

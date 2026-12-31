@@ -962,7 +962,9 @@
 # photo consent, completion confirmation, ratings, extension approvals, tips) answers the
 # requester only while they are an ACTIVE REQUESTER of the account, checked at call time, and 404
 # otherwise; from a removal on, no new check-in code is issued to them (customer.yaml, BUSINESS
-# AGREEMENTS AFTER A MEMBER LEAVES, Q22; a new edge fulfilment -> customer).
+# AGREEMENTS AFTER A MEMBER LEAVES, Q22): a new edge fulfilment -> customer,
+# `customer.BusinessMemberships.requireRole` as a plain read (no lock); customer calls no
+# fulfilment API, so no cycle forms.
 #
 # RETENTION (Q17). Placeholder: a family update is deleted `familyUpdateRetentionDays`
 # (ILLUSTRATIVE 90, market configuration) after it was made, by the timer
