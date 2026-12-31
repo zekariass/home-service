@@ -19,6 +19,7 @@ import com.homeservice.api.fulfilment.persistence.GpsFixEntity;
 import com.homeservice.api.fulfilment.persistence.GpsFixRepository;
 import com.homeservice.api.fulfilment.persistence.NoAccessReportEntity;
 import com.homeservice.api.fulfilment.persistence.NoAccessReportRepository;
+import com.homeservice.api.fulfilment.persistence.PhotoConsentRepository;
 import com.homeservice.api.fulfilment.persistence.RatingRepository;
 import com.homeservice.api.fulfilment.persistence.VisitAlertEntity;
 import com.homeservice.api.fulfilment.persistence.VisitAlertRepository;
@@ -50,11 +51,15 @@ class VisitViews {
 
 	private final RatingRepository ratings;
 
+	private final PhotoConsentRepository consents;
+
 	private final Clock clock;
 
 	VisitViews(AgreementService agreements, CheckInRepository checkIns, VisitAlertRepository alerts,
 			GpsFixRepository fixes, FulfilmentQueries queries, VisitSettings settings, VisitRecipients recipients,
-			NoAccessReportRepository noAccessReports, RatingRepository ratings, Clock clock) {
+			NoAccessReportRepository noAccessReports, RatingRepository ratings, PhotoConsentRepository consents,
+			Clock clock) {
+		this.consents = consents;
 		this.recipients = recipients;
 		this.ratings = ratings;
 		this.noAccessReports = noAccessReports;
@@ -151,7 +156,7 @@ class VisitViews {
 		Instant completedAt = visit.getCompletedAt();
 		StaffVisitView.Completion completion = (completedAt != null)
 				? new StaffVisitView.Completion(completedAt, visit.getCompletedRecordedAt(),
-						visit.getCompletedByStaffId(), visit.getNoteForCustomer(), 0, null)
+						visit.getCompletedByStaffId(), visit.getNoteForCustomer(), 0, visit.getCustomerConfirmedAt())
 				: null;
 		List<StaffVisitView.NoAccess> reports = this.noAccessReports.findByVisitIdOrderByReportedAtDescIdDesc(visit.id())
 			.stream()
@@ -165,7 +170,11 @@ class VisitViews {
 				agreement.recipientCustomerId(), serviceCode, occurrence.status(), occurrence.startsAt(),
 				occurrence.endsAt(), occurrence.timeZone(), members, visit.getDepartedAt(),
 				this.checkIns.findByVisitId(visit.id()).map(this::checkIn).orElse(null), attempts, visit.getStartedAt(),
-				completion, StaffVisitView.PhotoConsent.NONE, reports, alerts,
+				completion,
+				this.consents.findByOccurrenceId(occurrence.id())
+					.map(consent -> new StaffVisitView.PhotoConsent(consent.granted(), consent.decidedAt()))
+					.orElse(StaffVisitView.PhotoConsent.NONE),
+				reports, alerts,
 				this.ratings.findByOccurrenceId(occurrence.id())
 					.map(rating -> new StaffVisitView.Rating(rating.id(), rating.getOverall(), rating.getVisibility()))
 					.orElse(null),

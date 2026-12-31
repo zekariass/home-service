@@ -427,6 +427,8 @@ public class RatingService {
 				view = this.staffing.get(occurrenceId);
 			}
 			catch (OccurrenceNotFoundException | StaffingNotFoundException ex) {
+				// The read marked this transaction for rollback: roll it back quietly.
+				status.setRollbackOnly();
 				return List.<UUID>of();
 			}
 			Set<UUID> present = this.visits.findByOccurrenceId(occurrenceId)

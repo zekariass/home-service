@@ -335,6 +335,16 @@ final class FulfilmentRequests {
 
 	}
 
+	/** Contract schema {@code CompletionPhotoConsentInput}. */
+	record PhotoConsentInput(@NotNull Boolean granted) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+	}
+
 	/** Contract schema {@code AdminNoteInput}. */
 	record AdminNoteInput(@NotNull @Min(0) Long lockVersion, @NotNull @Size(min = 1, max = 500) String note) {
 

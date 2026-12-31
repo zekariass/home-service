@@ -1,6 +1,7 @@
 package com.homeservice.api.fulfilment.web;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -14,21 +15,22 @@ import com.homeservice.api.fulfilment.Attendance;
 import com.homeservice.api.fulfilment.CheckInCodeView;
 import com.homeservice.api.fulfilment.CheckInMethod;
 import com.homeservice.api.fulfilment.CheckInVerification;
+import com.homeservice.api.fulfilment.CustomerRatingView;
+import com.homeservice.api.fulfilment.CustomerVisitCompletionView;
+import com.homeservice.api.fulfilment.CustomerVisitView;
 import com.homeservice.api.fulfilment.GpsFallbackReason;
 import com.homeservice.api.fulfilment.GpsFixSource;
 import com.homeservice.api.fulfilment.GpsFixView;
 import com.homeservice.api.fulfilment.NoAccessReason;
 import com.homeservice.api.fulfilment.NoAccessReportStatus;
-import com.homeservice.api.fulfilment.ProviderVisitView;
-import com.homeservice.api.fulfilment.RatingVisibility;
-import java.time.LocalDate;
-import com.homeservice.api.fulfilment.StaffRatingView;
-import com.homeservice.api.fulfilment.StaffRatingPage;
-import com.homeservice.api.fulfilment.RatingModerationReason;
-import com.homeservice.api.fulfilment.RatingAspect;
 import com.homeservice.api.fulfilment.ProviderRatingSummaryView;
-import com.homeservice.api.fulfilment.CustomerRatingView;
+import com.homeservice.api.fulfilment.ProviderVisitView;
+import com.homeservice.api.fulfilment.RatingAspect;
+import com.homeservice.api.fulfilment.RatingModerationReason;
+import com.homeservice.api.fulfilment.RatingVisibility;
 import com.homeservice.api.fulfilment.StaffConfirmationChannel;
+import com.homeservice.api.fulfilment.StaffRatingPage;
+import com.homeservice.api.fulfilment.StaffRatingView;
 import com.homeservice.api.fulfilment.StaffVisitView;
 import com.homeservice.api.fulfilment.VisitAction;
 import com.homeservice.api.fulfilment.VisitAlertKind;
@@ -392,6 +394,74 @@ final class FulfilmentResponses {
 								.stream()
 								.map(aspect -> new RatingAspectAverageResponse(aspect.code(), aspect.average()))
 								.toList());
+		}
+
+	}
+
+	// The customer's visit and the provider's day (P1.E1b)
+
+	/** Contract schema {@code CustomerVisitProvider}: no photo until the provider module publishes one. */
+	record CustomerVisitProviderResponse(String firstName, AssignmentRole role) {
+	}
+
+	/** Contract schema {@code CustomerCheckIn}. */
+	record CustomerCheckInResponse(Instant checkedInAt, CheckInMethod method) {
+	}
+
+	/** Contract schema {@code CustomerVisitRatingState}. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record CustomerVisitRatingStateResponse(boolean rated, boolean canRate, @Nullable Instant rateBy,
+			List<String> aspects) {
+	}
+
+	/** Contract schema {@code CustomerVisit}. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record CustomerVisitResponse(UUID occurrenceId, UUID agreementId, OccurrenceStatus occurrenceStatus,
+			Instant startsAt, Instant endsAt, String timeZone, List<CustomerVisitProviderResponse> providers,
+			@Nullable CustomerCheckInResponse checkIn, @Nullable Instant startedAt, @Nullable Instant completedAt,
+			@Nullable Instant completionConfirmedAt, CompletionPhotoConsentResponse completionPhotoConsent,
+			CustomerVisitRatingStateResponse rating) {
+
+		static CustomerVisitResponse from(CustomerVisitView view) {
+			CustomerVisitView.CheckIn checkIn = view.checkIn();
+			CustomerVisitView.RatingState rating = view.rating();
+			return new CustomerVisitResponse(view.occurrenceId(), view.agreementId(), view.occurrenceStatus(),
+					view.startsAt(), view.endsAt(), view.timeZone().getId(),
+					view.providers()
+						.stream()
+						.map(provider -> new CustomerVisitProviderResponse(provider.firstName(), provider.role()))
+						.toList(),
+					(checkIn != null) ? new CustomerCheckInResponse(checkIn.checkedInAt(), checkIn.method()) : null,
+					view.startedAt(), view.completedAt(), view.completionConfirmedAt(),
+					CompletionPhotoConsentResponse.from(view.photoConsent()),
+					new CustomerVisitRatingStateResponse(rating.rated(), rating.canRate(), rating.rateBy(),
+							rating.aspects()));
+		}
+
+	}
+
+	/** Contract schema {@code CustomerVisitCompletion}: no photos until completion photo uploads exist. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record CustomerVisitCompletionResponse(UUID occurrenceId, Instant completedAt, @Nullable String noteForCustomer,
+			List<Object> photos, @Nullable Instant confirmedAt) {
+
+		static CustomerVisitCompletionResponse from(CustomerVisitCompletionView view) {
+			return new CustomerVisitCompletionResponse(view.occurrenceId(), view.completedAt(), view.noteForCustomer(),
+					List.of(), view.confirmedAt());
+		}
+
+		@Override
+		public String toString() {
+			return "CustomerVisitCompletionResponse[occurrenceId=" + this.occurrenceId + ", <hidden>]";
+		}
+
+	}
+
+	/** Contract schema {@code MyProviderVisitList}. */
+	record MyProviderVisitListResponse(List<MyProviderVisitResponse> items) {
+
+		static MyProviderVisitListResponse from(List<ProviderVisitView> views) {
+			return new MyProviderVisitListResponse(views.stream().map(MyProviderVisitResponse::from).toList());
 		}
 
 	}

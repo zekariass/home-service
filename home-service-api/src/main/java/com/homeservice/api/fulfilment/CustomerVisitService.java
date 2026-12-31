@@ -2,15 +2,34 @@ package com.homeservice.api.fulfilment;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import com.homeservice.api.assignment.AssignmentEndReason;
+import com.homeservice.api.assignment.AssignmentRole;
+import com.homeservice.api.assignment.AssignmentStatus;
+import com.homeservice.api.assignment.StaffingNotFoundException;
+import com.homeservice.api.assignment.StaffingService;
+import com.homeservice.api.assignment.StaffingView;
 import com.homeservice.api.fulfilment.persistence.CheckInRepository;
+import com.homeservice.api.fulfilment.persistence.PhotoConsentEntity;
+import com.homeservice.api.fulfilment.persistence.PhotoConsentRepository;
+import com.homeservice.api.fulfilment.persistence.RatingRepository;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
 import com.homeservice.api.fulfilment.persistence.VisitRepository;
 import com.homeservice.api.identity.AccessNotPermittedException;
+import com.homeservice.api.scheduling.agreement.AgreedServiceView;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.OccurrenceNotFoundException;
@@ -18,10 +37,23 @@ import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
 
 /**
- * The customer's side of the visit day (fulfilment.yaml, {@code getMyCheckInCode}; Design §6.5).
+ * The customer's side of the visit day (fulfilment.yaml {@code getMyCheckInCode}, {@code getMyVisit},
+ * {@code setMyCompletionPhotoConsent}, {@code confirmMyVisitCompletion}, {@code getMyVisitCompletion};
+ * Design §6.1 steps 14 and 15, §6.5). The methods other than the code's read each published service
+ * in its own transaction, so a refusal from one never marks another's for rollback.
  */
 @Service
 public class CustomerVisitService {
+
+	/** The occurrence statuses after which nothing more happens on the visit day. */
+	private static final Set<OccurrenceStatus> FINAL = Set.of(OccurrenceStatus.COMPLETED, OccurrenceStatus.MISSED,
+			OccurrenceStatus.NO_ACCESS, OccurrenceStatus.SKIPPED, OccurrenceStatus.RESCHEDULED, OccurrenceStatus.CANCELLED);
+
+	/**
+	 * The catalogue's enhanced-safeguarding risk tier (Design §3.2, §12.4): its services never have
+	 * completion photos (fulfilment.yaml COMPLETION AND EVIDENCE; P0.16's open question).
+	 */
+	static final String ENHANCED_SAFEGUARDING_TIER = "enhanced-safeguarding";
 
 	private final AgreementService agreements;
 
@@ -35,17 +67,36 @@ public class CustomerVisitService {
 
 	private final VisitRecipients recipients;
 
+	private final StaffingService staffing;
+
+	private final PhotoConsentRepository consents;
+
+	private final RatingRepository ratings;
+
 	private final Clock clock;
 
+	private final TransactionTemplate transaction;
+
+	private final TransactionTemplate outside;
+
 	CustomerVisitService(AgreementService agreements, VisitRepository visits, CheckInRepository checkIns,
-			CheckInCodes codes, VisitSettings settings, VisitRecipients recipients, Clock clock) {
+			CheckInCodes codes, VisitSettings settings, VisitRecipients recipients, StaffingService staffing,
+			PhotoConsentRepository consents, RatingRepository ratings, Clock clock,
+			PlatformTransactionManager transactionManager) {
 		this.agreements = agreements;
 		this.visits = visits;
 		this.checkIns = checkIns;
 		this.codes = codes;
 		this.settings = settings;
 		this.recipients = recipients;
+		this.staffing = staffing;
+		this.consents = consents;
+		this.ratings = ratings;
 		this.clock = clock;
+		this.transaction = new TransactionTemplate(transactionManager);
+		this.outside = new TransactionTemplate(transactionManager);
+		this.outside.setReadOnly(true);
+		this.outside.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 	}
 
 	/**
@@ -93,6 +144,183 @@ public class CustomerVisitService {
 		return new CheckInCodeView(this.codes.code(seed), this.codes.qrValue(seed), windows.checkInOpensAt(),
 				windows.checkInClosesAt(), (lockedUntil != null && lockedUntil.isAfter(now)) ? lockedUntil : null,
 				visit.isCodeDisabled());
+	}
+
+	/**
+	 * One of the customer's visits ({@code getMyVisit}), for the payer or the recipient, from the
+	 * moment the occurrence is generated.
+	 * @throws OccurrenceNotFoundException if the occurrence is not one the customer pays for or
+	 * receives, or belongs to a business agreement (Q22, failing closed as the code does)
+	 */
+	public CustomerVisitView visit(UUID customerId, UUID occurrenceId) {
+		Party party = party(customerId, occurrenceId);
+		OccurrenceView occurrence = party.occurrence();
+		Optional<VisitEntity> visit = this.visits.findByOccurrenceId(occurrenceId);
+		CustomerVisitView.CheckIn checkIn = visit.flatMap(found -> this.checkIns.findByVisitId(found.id()))
+			.map(found -> new CustomerVisitView.CheckIn(found.getCheckedInAt(), found.getMethod()))
+			.orElse(null);
+		Instant completedAt = visit.map(VisitEntity::getCompletedAt).orElse(null);
+		FulfilmentProperties.Market market = this.settings.current();
+		boolean rated = this.ratings.findByOccurrenceId(occurrenceId).isPresent();
+		Instant rateBy = (occurrence.status() == OccurrenceStatus.COMPLETED && completedAt != null)
+				? completedAt.plus(market.ratingWindow()) : null;
+		boolean canRate = party.recipient() && rateBy != null && !rated && !this.clock.instant().isAfter(rateBy);
+		return new CustomerVisitView(occurrenceId, occurrence.agreementId(), occurrence.status(), occurrence.startsAt(),
+				occurrence.endsAt(), occurrence.timeZone(), providers(occurrenceId), checkIn,
+				visit.map(VisitEntity::getStartedAt).orElse(null), completedAt,
+				visit.map(VisitEntity::getCustomerConfirmedAt).orElse(null), consent(occurrenceId),
+				new CustomerVisitView.RatingState(rated, canRate, rateBy, market.ratingAspects()));
+	}
+
+	/**
+	 * Records whether completion photos may be taken in this visit ({@code setMyCompletionPhotoConsent};
+	 * Q9). Only the recipient with an account grants; the payer of a gift can only refuse, and a
+	 * refusal by either wins. Granting needs a service configured for completion photos
+	 * ({@code completionPhotoServices}, empty by default) that is not of the enhanced-safeguarding
+	 * tier, and an occurrence that is not final. Refusing is always possible. Setting the same value
+	 * again changes nothing.
+	 * <p>
+	 * OPEN-QUESTION (P1.E0-C, Q9; https://github.com/zekariass/home-service/pull/46): where a service
+	 * is configured for photos, per-visit consent, and that safeguarding-tier services never have
+	 * photos are placeholders. Completion photo uploads are not implemented yet (P1.E1b Follow-ups),
+	 * so a withdrawal has no photos to delete.
+	 * @return the effective consent
+	 * @throws OccurrenceNotFoundException as {@link #visit}
+	 * @throws AccessNotPermittedException for a payer of a gift who grants, and anyone who grants when
+	 * the recipient has no account (Q19)
+	 * @throws FulfilmentStateConflictException when granting for a service not configured for photos,
+	 * of the enhanced-safeguarding tier, or for a final occurrence
+	 */
+	public StaffVisitView.PhotoConsent setPhotoConsent(UUID customerId, UUID occurrenceId, boolean granted) {
+		Party party = party(customerId, occurrenceId);
+		if (granted) {
+			if (!party.recipient()) {
+				throw new AccessNotPermittedException();
+			}
+			if (FINAL.contains(party.occurrence().status())) {
+				throw new FulfilmentStateConflictException("no consent in " + party.occurrence().status());
+			}
+			AgreedServiceView service = this.agreements.agreedService(party.occurrence().agreementId())
+				.orElseThrow(() -> new FulfilmentStateConflictException("no agreed service"));
+			if (!this.settings.current().completionPhotoServices().contains(service.serviceCode())
+					|| ENHANCED_SAFEGUARDING_TIER.equals(service.riskTierCode())) {
+				throw new FulfilmentStateConflictException("service not configured for completion photos");
+			}
+		}
+		Instant now = this.clock.instant();
+		PhotoConsentEntity consent = VisitSteps.concurrent(() -> this.transaction.execute(status -> {
+			PhotoConsentEntity row = this.consents.lockByOccurrenceId(occurrenceId)
+				.orElseGet(() -> this.consents.saveAndFlush(new PhotoConsentEntity(occurrenceId)));
+			if (party.recipient()) {
+				row.decideAsRecipient(granted, now);
+			}
+			else {
+				row.refuseAsPayer(now);
+			}
+			return this.consents.saveAndFlush(row);
+		}));
+		return new StaffVisitView.PhotoConsent(consent.granted(), consent.decidedAt());
+	}
+
+	/**
+	 * The recipient's completion confirmation ({@code confirmMyVisitCompletion}; Q10), once; it changes
+	 * no status, and confirming again returns the visit unchanged.
+	 * @throws OccurrenceNotFoundException as {@link #visit}
+	 * @throws AccessNotPermittedException for the payer of a gift, and anyone when the recipient has
+	 * no account (Q19)
+	 * @throws FulfilmentStateConflictException if the occurrence is not COMPLETED
+	 */
+	public CustomerVisitView confirmCompletion(UUID customerId, UUID occurrenceId) {
+		Party party = party(customerId, occurrenceId);
+		if (!party.recipient()) {
+			throw new AccessNotPermittedException();
+		}
+		if (party.occurrence().status() != OccurrenceStatus.COMPLETED) {
+			throw new FulfilmentStateConflictException("no confirmation in " + party.occurrence().status());
+		}
+		Instant now = this.clock.instant();
+		VisitSteps.concurrent(() -> this.transaction.execute(status -> {
+			VisitEntity visit = this.visits.lockByOccurrenceId(occurrenceId)
+				.orElseThrow(() -> new FulfilmentStateConflictException("no visit record"));
+			if (visit.getCompletedAt() == null) {
+				throw new FulfilmentStateConflictException("visit not completed");
+			}
+			visit.confirmByCustomer(now);
+			return this.visits.saveAndFlush(visit);
+		}));
+		return visit(customerId, occurrenceId);
+	}
+
+	/**
+	 * A COMPLETED visit's report ({@code getMyVisitCompletion}), for the payer or the recipient.
+	 * @throws OccurrenceNotFoundException as {@link #visit}
+	 * @throws FulfilmentStateConflictException if the occurrence is not COMPLETED
+	 */
+	public CustomerVisitCompletionView completion(UUID customerId, UUID occurrenceId) {
+		Party party = party(customerId, occurrenceId);
+		if (party.occurrence().status() != OccurrenceStatus.COMPLETED) {
+			throw new FulfilmentStateConflictException("no completion in " + party.occurrence().status());
+		}
+		VisitEntity visit = this.visits.findByOccurrenceId(occurrenceId)
+			.filter(found -> found.getCompletedAt() != null)
+			.orElseThrow(() -> new FulfilmentStateConflictException("visit not completed"));
+		return new CustomerVisitCompletionView(occurrenceId, Objects.requireNonNull(visit.getCompletedAt()),
+				visit.getNoteForCustomer(), visit.getCustomerConfirmedAt());
+	}
+
+	/** The occurrence for its payer or recipient, and whether the customer is its recipient with an account. */
+	private record Party(OccurrenceView occurrence, boolean recipient) {
+	}
+
+	private Party party(UUID customerId, UUID occurrenceId) {
+		return Objects.requireNonNull(this.outside.execute(status -> {
+			OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
+			AgreementView agreement = this.agreements.get(occurrence.agreementId());
+			if (agreement.businessAccountId() != null || (!agreement.recipientCustomerId().equals(customerId)
+					&& !agreement.payerCustomerId().equals(customerId))) {
+				throw new OccurrenceNotFoundException(occurrenceId);
+			}
+			return new Party(occurrence, this.recipients.codeRecipient(agreement).filter(customerId::equals).isPresent());
+		}));
+	}
+
+	private StaffVisitView.PhotoConsent consent(UUID occurrenceId) {
+		return this.consents.findByOccurrenceId(occurrenceId)
+			.map(found -> new StaffVisitView.PhotoConsent(found.granted(), found.decidedAt()))
+			.orElse(StaffVisitView.PhotoConsent.NONE);
+	}
+
+	/**
+	 * The providers who are or were assigned (ACCEPTED, or released because the occurrence ended),
+	 * lead first, through assignment's published staffing read in a transaction of its own.
+	 */
+	private List<CustomerVisitView.Provider> providers(UUID occurrenceId) {
+		return Objects.requireNonNull(this.outside.execute(status -> {
+			StaffingView view;
+			try {
+				view = this.staffing.get(occurrenceId);
+			}
+			catch (OccurrenceNotFoundException | StaffingNotFoundException ex) {
+				status.setRollbackOnly();
+				return List.<CustomerVisitView.Provider>of();
+			}
+			List<CustomerVisitView.Provider> providers = new ArrayList<>();
+			for (StaffingView.Slot slot : view.slots()) {
+				List<StaffingView.Summary> candidates = new ArrayList<>();
+				if (slot.current() != null) {
+					candidates.add(slot.current());
+				}
+				candidates.addAll(slot.past());
+				candidates.stream()
+					.filter(summary -> summary.status() == AssignmentStatus.ACCEPTED
+							|| (summary.status() == AssignmentStatus.RELEASED
+									&& summary.endReason() == AssignmentEndReason.OCCURRENCE_ENDED))
+					.findFirst()
+					.ifPresent(summary -> providers.add(new CustomerVisitView.Provider(summary.displayName(), slot.role())));
+			}
+			providers.sort(Comparator.comparing((CustomerVisitView.Provider provider) -> provider.role() != AssignmentRole.LEAD));
+			return providers;
+		}));
 	}
 
 }

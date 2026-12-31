@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -16,6 +17,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.assignment.AssignmentRole;
+import com.homeservice.api.assignment.MyJobView;
+import com.homeservice.api.assignment.ProviderJobService;
 import com.homeservice.api.fulfilment.FulfilmentIdempotency.Replay;
 import com.homeservice.api.fulfilment.FulfilmentIdempotency.Run;
 import com.homeservice.api.fulfilment.persistence.CheckInEntity;
@@ -26,6 +29,7 @@ import com.homeservice.api.fulfilment.persistence.GpsFixRepository;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
 import com.homeservice.api.fulfilment.persistence.VisitRepository;
 import com.homeservice.api.markets.GeoPoint;
+import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.provider.ProviderDirectory;
 import com.homeservice.api.provider.ProviderNotFoundException;
 import com.homeservice.api.provider.ProviderSelfService;
@@ -117,12 +121,18 @@ public class ProviderVisitService {
 
 	private final TransactionTemplate readOnly;
 
+	private final ProviderJobService jobs;
+
+	private final MarketService markets;
+
 	ProviderVisitService(ProviderSelfService providers, ProviderDirectory directory, VisitRecipients recipients,
 			AgreementService agreements, VisitRepository visits, CheckInRepository checkIns, GpsFixRepository fixes,
 			FulfilmentQueries queries, VisitTeams teams, VisitSteps steps, VisitAlerts alerts, NoAccessReports noAccess,
 			VisitViews views, VisitSettings settings, CheckInCodes codes, FulfilmentIdempotency idempotency,
-			Timers timers, PlatformTransactionManager transactionManager) {
+			Timers timers, ProviderJobService jobs, MarketService markets, PlatformTransactionManager transactionManager) {
 		this.providers = providers;
+		this.jobs = jobs;
+		this.markets = markets;
 		this.directory = directory;
 		this.recipients = recipients;
 		this.agreements = agreements;
@@ -142,6 +152,35 @@ public class ProviderVisitService {
 		this.transaction = new TransactionTemplate(transactionManager);
 		this.readOnly = new TransactionTemplate(transactionManager);
 		this.readOnly.setReadOnly(true);
+	}
+
+	/**
+	 * The signed-in provider's visits of one local day ({@code listMyProviderVisits}), in each
+	 * occurrence's own time zone, earliest first: those of their ACCEPTED assignments, as lead or
+	 * helper, through assignment's published job list (which leaves out skipped, rescheduled and
+	 * cancelled occurrences). A provider account without a provider record has none.
+	 * @param date the local date; null for today in the market's time zone
+	 */
+	public List<ProviderVisitView> list(UUID accountId, @Nullable LocalDate date) {
+		LocalDate day = (date != null) ? date
+				: this.steps.now().atZone(this.markets.currentMarket().timeZone()).toLocalDate();
+		List<MyJobView> accepted;
+		try {
+			accepted = this.jobs.jobs(accountId, day, day);
+		}
+		catch (ProviderNotFoundException ex) {
+			return List.of();
+		}
+		List<ProviderVisitView> visits = new ArrayList<>();
+		for (MyJobView job : accepted) {
+			try {
+				visits.add(get(accountId, job.occurrenceId()));
+			}
+			catch (VisitNotFoundException ex) {
+				// Released between the two reads: no longer the provider's visit.
+			}
+		}
+		return visits;
 	}
 
 	/**

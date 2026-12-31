@@ -1,5 +1,6 @@
 package com.homeservice.api.fulfilment.web;
 
+import java.time.LocalDate;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -8,6 +9,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.homeservice.api.fulfilment.ProviderVisitService;
@@ -40,6 +42,12 @@ class ProviderVisitController {
 	@GetMapping("/api/v1/provider/rating-summary")
 	FulfilmentResponses.MyProviderRatingSummaryResponse getMyProviderRatingSummary() {
 		return FulfilmentResponses.MyProviderRatingSummaryResponse.from(this.ratings.summary(this.callers.provider()));
+	}
+
+	@GetMapping("/api/v1/provider/visits")
+	FulfilmentResponses.MyProviderVisitListResponse listMyProviderVisits(
+			@RequestParam(required = false) @Nullable LocalDate date) {
+		return FulfilmentResponses.MyProviderVisitListResponse.from(this.visits.list(this.callers.provider(), date));
 	}
 
 	@GetMapping("/api/v1/provider/visits/{occurrenceId}")

@@ -27,14 +27,14 @@ import com.homeservice.api.fulfilment.persistence.FulfilmentQueries;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
 import com.homeservice.api.fulfilment.persistence.VisitRepository;
 import com.homeservice.api.scheduling.agreement.AgreementService;
-import com.homeservice.api.scheduling.agreement.OccurrenceVisitDay;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
+import com.homeservice.api.scheduling.agreement.OccurrenceVisitDay;
 import com.homeservice.api.scheduling.agreement.VisitDayEvent;
 import com.homeservice.api.scheduling.agreement.VisitDayFacts;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
-import com.homeservice.api.shared.statemachine.TransitionResult;
 import com.homeservice.api.shared.statemachine.TransitionRejectedException;
+import com.homeservice.api.shared.statemachine.TransitionResult;
 
 /**
  * The steps every visit-day write shares, in the caller's transaction, in the lock order of the
