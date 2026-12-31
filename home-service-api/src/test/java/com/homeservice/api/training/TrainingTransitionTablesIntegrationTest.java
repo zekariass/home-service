@@ -1,0 +1,238 @@
+package com.homeservice.api.training;
+
+import static com.homeservice.api.training.TrainingFixtures.ETHIOPIA;
+import static com.homeservice.api.training.TrainingFixtures.PASSING;
+import static com.homeservice.api.training.TrainingFixtures.inEthiopia;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DynamicNode;
+import org.junit.jupiter.api.TestFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
+
+import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.shared.statemachine.SideEffect;
+import com.homeservice.api.shared.statemachine.Transition;
+import com.homeservice.api.shared.statemachine.TransitionRejectedException;
+import com.homeservice.api.shared.statemachine.TransitionResult;
+import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
+import com.homeservice.api.shared.time.TestClock;
+import com.homeservice.api.shared.timers.TimerStatus;
+import com.homeservice.api.training.TrainingFixtures.Provider;
+import com.homeservice.api.training.persistence.QuizAttemptEntity;
+import com.homeservice.api.training.persistence.QuizAttemptRepository;
+import com.homeservice.api.training.persistence.TrainingModuleEntity;
+import com.homeservice.api.training.persistence.TrainingModuleRepository;
+
+/**
+ * The training module's two transition tables, every row, guard, disallowed actor and missing
+ * (state, event) pair, run against the database through {@link TrainingTransitions}, the code every
+ * service changes a status with. The result is read back from the stored status and its history,
+ * and the side effects from what they did: the expiry timer cancelled and the completion recorded.
+ */
+@IntegrationTest
+class TrainingTransitionTablesIntegrationTest {
+
+	/** Sunday 10 January 2027, 09:00 in Addis Ababa. */
+	static final Instant NOW = Instant.parse("2027-01-10T06:00:00Z");
+
+	static final TransitionTableTestFactory.Fixtures<TrainingModuleStatus, TrainingModuleLifecycle.Event, TrainingModuleLifecycle.Context> MODULE_FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+
+		@Override
+		public TrainingModuleLifecycle.Context passingContext(
+				Transition<TrainingModuleStatus, TrainingModuleLifecycle.Event, TrainingModuleLifecycle.Context> row) {
+			return TrainingModuleLifecycle.Context.READY;
+		}
+
+		@Override
+		public Optional<TrainingModuleLifecycle.Context> failingContext(
+				Transition<TrainingModuleStatus, TrainingModuleLifecycle.Event, TrainingModuleLifecycle.Context> row) {
+			return Optional.of(new TrainingModuleLifecycle.Context(false));
+		}
+
+		@Override
+		public TrainingModuleLifecycle.Context anyContext(TrainingModuleStatus state,
+				TrainingModuleLifecycle.Event event) {
+			return TrainingModuleLifecycle.Context.READY;
+		}
+
+	};
+
+	static final TransitionTableTestFactory.Fixtures<QuizAttemptStatus, QuizAttemptLifecycle.Event, QuizAttemptLifecycle.Context> ATTEMPT_FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+
+		@Override
+		public QuizAttemptLifecycle.Context passingContext(
+				Transition<QuizAttemptStatus, QuizAttemptLifecycle.Event, QuizAttemptLifecycle.Context> row) {
+			// Submitting needs the answers before the expiry; expiring needs the expiry reached.
+			return new QuizAttemptLifecycle.Context(row.event() == QuizAttemptLifecycle.Event.SUBMIT);
+		}
+
+		@Override
+		public Optional<QuizAttemptLifecycle.Context> failingContext(
+				Transition<QuizAttemptStatus, QuizAttemptLifecycle.Event, QuizAttemptLifecycle.Context> row) {
+			return Optional.of(new QuizAttemptLifecycle.Context(row.event() != QuizAttemptLifecycle.Event.SUBMIT));
+		}
+
+		@Override
+		public QuizAttemptLifecycle.Context anyContext(QuizAttemptStatus state, QuizAttemptLifecycle.Event event) {
+			return new QuizAttemptLifecycle.Context(event == QuizAttemptLifecycle.Event.SUBMIT);
+		}
+
+	};
+
+	@Autowired
+	ApplicationContext context;
+
+	@Autowired
+	TestClock clock;
+
+	@Autowired
+	TrainingTransitions transitions;
+
+	@Autowired
+	TrainingModuleRepository modules;
+
+	@Autowired
+	QuizAttemptRepository attempts;
+
+	TrainingFixtures fixtures;
+
+	@BeforeEach
+	void setUp() {
+		this.clock.fixAt(NOW);
+		this.fixtures = new TrainingFixtures(this.context);
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.fixtures.deleteCreated();
+		this.clock.useSystemTime();
+	}
+
+	@TestFactory
+	Stream<DynamicNode> theModuleTable() {
+		return TransitionTableTestFactory.forTable(TrainingModuleLifecycle.TABLE, MODULE_FIXTURES)
+			.executor((from, event, actor, context) -> {
+				UUID id = moduleIn(from);
+				int entries = timeline(TrainingModuleLifecycle.RECORD_TYPE, id).size();
+
+				TransitionResult<TrainingModuleStatus, TrainingModuleLifecycle.Event> applied = unwrapRejection(
+						() -> this.fixtures.inTransaction(() -> {
+							TrainingModuleEntity module = this.modules.findById(id).orElseThrow();
+							// As the services do: the facts of a publication or retirement are stored with the status.
+							if (event == TrainingModuleLifecycle.Event.PUBLISH) {
+								Integer current = module.getCurrentVersion();
+								module.published((current == null) ? 1 : current + 1, NOW);
+							}
+							else {
+								module.retired(NOW, TrainingFixtures.STAFF_ID, "Test reason");
+							}
+							return this.transitions.changeModule(module, event, actor, context);
+						}));
+
+				StatusHistoryEntry entry = lastEntry(TrainingModuleLifecycle.RECORD_TYPE, id, entries, from.name(), event);
+				TrainingModuleStatus to = TrainingModuleStatus.valueOf(entry.newStatus());
+				assertThat(to).isEqualTo(applied.to());
+				assertThat(this.fixtures.statusOf("training_modules", id)).isEqualTo(to.name());
+				return new TransitionResult<>(TrainingModuleLifecycle.TABLE.name(), from, event, to, entry.actor(),
+						List.of());
+			})
+			.tests();
+	}
+
+	@TestFactory
+	Stream<DynamicNode> theQuizAttemptTable() {
+		return TransitionTableTestFactory.forTable(QuizAttemptLifecycle.TABLE, ATTEMPT_FIXTURES)
+			.executor((from, event, actor, context) -> {
+				UUID id = attemptIn(from);
+				int entries = timeline(QuizAttemptLifecycle.RECORD_TYPE, id).size();
+
+				TransitionResult<QuizAttemptStatus, QuizAttemptLifecycle.Event> applied = unwrapRejection(
+						() -> this.fixtures.inTransaction(() -> {
+							QuizAttemptEntity attempt = this.attempts.findById(id).orElseThrow();
+							if (event == QuizAttemptLifecycle.Event.SUBMIT && attempt.getReceivedAt() == null) {
+								// As the service does: the grade is stored first, a counted pass here.
+								attempt.submitted(new QuizAttemptEntity.Submission(NOW, "en", QuizOutcome.PASSED, 2, true,
+										"[]", new byte[32], "test-key", null, null, null));
+							}
+							return this.transitions.changeAttempt(attempt, event, actor, context);
+						}));
+
+				StatusHistoryEntry entry = lastEntry(QuizAttemptLifecycle.RECORD_TYPE, id, entries, from.name(), event);
+				QuizAttemptStatus to = QuizAttemptStatus.valueOf(entry.newStatus());
+				assertThat(to).isEqualTo(applied.to());
+				assertThat(this.fixtures.statusOf("training_quiz_attempts", id)).isEqualTo(to.name());
+				List<SideEffect> observed = new ArrayList<>();
+				if (this.fixtures.timersOf(id).stream().allMatch(timer -> timer.status() == TimerStatus.CANCELLED)) {
+					observed.add(QuizAttemptLifecycle.CANCEL_EXPIRY_TIMER);
+				}
+				if (this.fixtures.count("training_completions", Map.of("attempt_id", id)) > 0) {
+					observed.add(QuizAttemptLifecycle.EVALUATE_COMPLETION);
+				}
+				return new TransitionResult<>(QuizAttemptLifecycle.TABLE.name(), from, event, to, entry.actor(),
+						observed);
+			})
+			.tests();
+	}
+
+	private UUID moduleIn(TrainingModuleStatus status) {
+		return switch (status) {
+			case DRAFT -> this.fixtures.draft(TrainingFixtures.uniqueCode("test-table"), false).id();
+			case PUBLISHED -> this.fixtures.published(true, false).id();
+			case RETIRED -> this.fixtures.retire(this.fixtures.published(true, false).id()).id();
+		};
+	}
+
+	private UUID attemptIn(QuizAttemptStatus status) {
+		TrainingModuleView module = this.fixtures.published(true, false);
+		Provider provider = this.fixtures.provider();
+		UUID id = this.fixtures.issue(provider, module.id(), 1).attemptId();
+		switch (status) {
+			case ISSUED -> {
+			}
+			case SUBMITTED -> this.fixtures.submit(provider, id, PASSING);
+			case EXPIRED, VOIDED -> this.fixtures.force("training_quiz_attempts", QuizAttemptLifecycle.RECORD_TYPE, id,
+					status.name());
+		}
+		return id;
+	}
+
+	private StatusHistoryEntry lastEntry(String recordType, UUID id, int entriesBefore, String from, Enum<?> event) {
+		List<StatusHistoryEntry> timeline = timeline(recordType, id);
+		assertThat(timeline).hasSize(entriesBefore + 1);
+		StatusHistoryEntry entry = timeline.getLast();
+		assertThat(entry.previousStatus()).isEqualTo(from);
+		assertThat(entry.event()).isEqualToIgnoringCase(event.name());
+		return entry;
+	}
+
+	private List<StatusHistoryEntry> timeline(String recordType, UUID recordId) {
+		return inEthiopia(() -> this.fixtures.history.timeline(ETHIOPIA, recordType, recordId));
+	}
+
+	/** Lets the table's rejection through, as the generated tests expect it. */
+	private static <T> T unwrapRejection(Supplier<T> operation) {
+		try {
+			return inEthiopia(operation);
+		}
+		catch (TrainingStateConflictException conflict) {
+			if (conflict.getCause() instanceof TransitionRejectedException rejection) {
+				throw rejection;
+			}
+			throw conflict;
+		}
+	}
+
+}

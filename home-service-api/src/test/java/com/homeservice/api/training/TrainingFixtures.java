@@ -1,0 +1,273 @@
+package com.homeservice.api.training;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationContext;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.homeservice.api.administration.StatusChange;
+import com.homeservice.api.administration.StatusHistory;
+import com.homeservice.api.provider.ApplicationChannel;
+import com.homeservice.api.provider.NewProvider;
+import com.homeservice.api.provider.ProviderAccess;
+import com.homeservice.api.provider.ProviderService;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.timers.Timer;
+import com.homeservice.api.shared.timers.TimerHandler;
+import com.homeservice.api.shared.timers.Timers;
+
+/**
+ * Training modules, providers and quiz submissions for tests, made through the published services
+ * in Ethiopia, with obviously fake names, texts and numbers. {@link #deleteCreated()} removes every
+ * training row and every provider row; status history and audit entries are append-only and stay.
+ * The quiz of {@link #content} has two questions: {@code q-1} (SINGLE_CHOICE, {@code a} correct) and
+ * {@code q-2} (MULTIPLE_CHOICE, {@code a} and {@code c} correct). With the market's illustrative
+ * pass mark of 80, both must be right to pass.
+ */
+final class TrainingFixtures {
+
+	static final UUID ETHIOPIA = UUID.fromString("01a2a257-e900-707e-b680-b0b449442485");
+
+	static final UUID UGANDA = UUID.fromString("01a2a257-e901-71c7-8714-5553c9e209db");
+
+	static final UUID STAFF_ID = UUID.fromString("01a2b4f0-0000-7000-8000-00000000f0a1");
+
+	static final Actor STAFF = Actor.staff(STAFF_ID.toString());
+
+	/** A service category of the Ethiopian seed catalogue. */
+	static final String CATEGORY = "cleaning";
+
+	static final QuizSubmission PASSING = submission("en", answer("q-1", "a"), answer("q-2", "a", "c"));
+
+	static final QuizSubmission FAILING = submission("en", answer("q-1", "b"), answer("q-2", "a", "c"));
+
+	private static final AtomicInteger NUMBERS = new AtomicInteger();
+
+	final TrainingLibraryService library;
+
+	final MyTrainingService my;
+
+	final ProviderService providers;
+
+	final StatusHistory history;
+
+	final Timers timers;
+
+	final JdbcClient jdbc;
+
+	final ApplicationContext context;
+
+	final Clock clock;
+
+	private final TransactionTemplate transactions;
+
+	TrainingFixtures(ApplicationContext context) {
+		this.context = context;
+		this.library = context.getBean(TrainingLibraryService.class);
+		this.my = context.getBean(MyTrainingService.class);
+		this.providers = context.getBean(ProviderService.class);
+		this.history = context.getBean(StatusHistory.class);
+		this.timers = context.getBean(Timers.class);
+		this.jdbc = context.getBean(JdbcClient.class);
+		this.clock = context.getBean(Clock.class);
+		this.transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+	}
+
+	static <T> T inEthiopia(Supplier<T> operation) {
+		return MarketScope.call(ETHIOPIA, operation);
+	}
+
+	<T> T inTransaction(Supplier<T> work) {
+		return inEthiopia(() -> this.transactions.execute(status -> work.get()));
+	}
+
+	static String uniqueCode(String prefix) {
+		return prefix + "-" + NUMBERS.incrementAndGet();
+	}
+
+	static List<TrainingText> texts(String text) {
+		return List.of(new TrainingText("am", text + " (am)"), new TrainingText("en", text + " (en)"));
+	}
+
+	/** Complete content in Amharic and English: two lessons and, when asked, the two-question quiz. */
+	static TrainingModuleContent content(boolean quiz, boolean signOff) {
+		TrainingQuiz questions = new TrainingQuiz(List.of(
+				new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE, texts("Test question one"), null,
+						List.of(option("a", true), option("b", false))),
+				new QuizQuestion("q-2", QuizQuestionType.MULTIPLE_CHOICE, texts("Test question two"), null,
+						List.of(option("a", true), option("b", false), option("c", true)))));
+		return new TrainingModuleContent(texts("Test module"), texts("Test summary"), List.of(CATEGORY),
+				List.of("am", "en"), signOff, null,
+				List.of(new TrainingLesson("lesson-1", texts("Test lesson one"), texts("Test body one"), List.of()),
+						new TrainingLesson("lesson-2", texts("Test lesson two"), List.of(), List.of())),
+				quiz ? questions : null);
+	}
+
+	static QuizOption option(String id, boolean correct) {
+		return new QuizOption(id, texts("Test option " + id), null, correct);
+	}
+
+	static QuizSubmission.Answer answer(String questionId, String... optionIds) {
+		return new QuizSubmission.Answer(questionId, List.of(optionIds));
+	}
+
+	static QuizSubmission submission(String language, QuizSubmission.Answer... answers) {
+		return new QuizSubmission(language, List.of(answers), null, null, null);
+	}
+
+	TrainingModuleView draft(String code, boolean signOff) {
+		return inEthiopia(() -> this.library
+			.create(new NewTrainingModule(code, texts("Test module"), List.of(CATEGORY), signOff), STAFF));
+	}
+
+	/** A PUBLISHED module at version 1. */
+	TrainingModuleView published(boolean quiz, boolean signOff) {
+		return published(uniqueCode("test-module"), content(quiz, signOff));
+	}
+
+	TrainingModuleView published(String code, TrainingModuleContent content) {
+		TrainingModuleView created = draft(code, content.practicalSignOffRequired());
+		TrainingModuleView drafted = inEthiopia(
+				() -> this.library.replaceDraft(created.id(), created.lockVersion(), content, STAFF));
+		return inEthiopia(() -> this.library.publish(drafted.id(), drafted.lockVersion(), null, STAFF));
+	}
+
+	/** Publishes the module's draft again, as its next version. */
+	TrainingModuleView republish(UUID moduleId) {
+		TrainingModuleView module = inEthiopia(() -> this.library.get(moduleId));
+		return inEthiopia(() -> this.library.publish(moduleId, module.lockVersion(), null, STAFF));
+	}
+
+	TrainingModuleView retire(UUID moduleId) {
+		TrainingModuleView module = inEthiopia(() -> this.library.get(moduleId));
+		return inEthiopia(() -> this.library.retire(moduleId, module.lockVersion(), "Test reason", STAFF));
+	}
+
+	/** An APPLICANT provider record, linked to a new account ID. */
+	Provider provider() {
+		UUID providerId = inEthiopia(() -> this.providers.create(new NewProvider(ApplicationChannel.WALK_IN,
+				"Test Provider Echo", "Echo", fakePhoneNumber(), List.of("en"), 2, List.of(CATEGORY), List.of(), null,
+				null), STAFF, ProviderAccess.BACKEND)).id();
+		UUID account = UuidV7.next();
+		link(providerId, account);
+		return new Provider(providerId, account);
+	}
+
+	void link(UUID providerId, UUID account) {
+		this.jdbc.sql("update providers set account_id = :account where id = :id")
+			.param("account", account)
+			.param("id", providerId)
+			.update();
+	}
+
+	static String fakePhoneNumber() {
+		return "+25190088" + String.format("%04d", NUMBERS.incrementAndGet() % 10_000);
+	}
+
+	MyQuizAttemptView issue(Provider provider, UUID moduleId, int version) {
+		return inEthiopia(() -> this.my.issueAttempt(provider.account(), moduleId, version, idempotencyKey()));
+	}
+
+	MyQuizAttemptView submit(Provider provider, UUID attemptId, QuizSubmission submission) {
+		return inEthiopia(() -> this.my.submit(provider.account(), attemptId, submission));
+	}
+
+	static String idempotencyKey() {
+		return UuidV7.next().toString();
+	}
+
+	/** Changes the market's quiz settings; {@link #deleteCreated()} restores the seeded ones. */
+	void settings(@Nullable Integer retakeLimit, int retakeWaitHours, boolean offlineAttemptsCount) {
+		this.jdbc.sql("""
+				update training_settings set quiz_retake_limit = :limit, quiz_retake_wait_hours = :wait,
+				    offline_attempts_count = :offline
+				where market_id = :market
+				""")
+			.param("limit", retakeLimit)
+			.param("wait", retakeWaitHours)
+			.param("offline", offlineAttemptsCount)
+			.param("market", ETHIOPIA)
+			.update();
+	}
+
+	String statusOf(String table, UUID id) {
+		return this.jdbc.sql("select status from " + table + " where id = :id").param("id", id).query(String.class).single();
+	}
+
+	/** Puts a record in a status directly, with the history entry that keeps its history continuous. */
+	void force(String table, String recordType, UUID id, String to) {
+		inTransaction(() -> {
+			String from = statusOf(table, id);
+			if (!from.equals(to)) {
+				this.jdbc.sql("update " + table + " set status = :to where id = :id").param("to", to).param("id", id)
+					.update();
+				this.history.recordTransition(new StatusChange(recordType, id, ETHIOPIA, from, to, "TEST_SET_UP", STAFF,
+						"test-suite", "test set-up", this.clock.instant()));
+			}
+			return null;
+		});
+	}
+
+	List<Timer> timersOf(UUID attemptId) {
+		return inEthiopia(() -> this.timers.findByTarget(QuizAttemptExpiry.target(attemptId)));
+	}
+
+	/** Runs a due timer's handler as the scheduler would: in its market and a transaction. */
+	void fire(Timer timer) {
+		TimerHandler handler = this.context.getBeansOfType(TimerHandler.class)
+			.values()
+			.stream()
+			.filter(candidate -> candidate.action().equals(timer.action()))
+			.findFirst()
+			.orElseThrow();
+		inTransaction(() -> {
+			handler.handle(timer);
+			return null;
+		});
+	}
+
+	long count(String table, Map<String, Object> where) {
+		StringBuilder sql = new StringBuilder("select count(*) from " + table + " where true");
+		where.keySet().forEach(column -> sql.append(" and ").append(column).append(" = :").append(column));
+		JdbcClient.StatementSpec statement = this.jdbc.sql(sql.toString());
+		for (Map.Entry<String, Object> entry : where.entrySet()) {
+			statement = statement.param(entry.getKey(), entry.getValue());
+		}
+		return statement.query(Long.class).single();
+	}
+
+	void deleteCreated() {
+		this.jdbc.sql("delete from shared_timer where target_type = :type")
+			.param("type", QuizAttemptExpiry.TARGET_TYPE)
+			.update();
+		for (String table : List.of("training_completions", "training_quiz_attempts", "training_lesson_views",
+				"training_idempotency_keys", "training_module_versions", "training_modules")) {
+			this.jdbc.sql("delete from " + table).update();
+		}
+		this.jdbc.sql("""
+				update training_settings set quiz_retake_limit = null, quiz_retake_wait_hours = 0,
+				    offline_attempts_count = true
+				""").update();
+		for (String table : List.of("provider_exception_slots", "provider_availability_exceptions",
+				"provider_weekly_slots", "provider_availabilities", "provider_leave_requests", "provider_document_files",
+				"provider_stage_records", "provider_documents", "provider_skills", "provider_category_activations",
+				"provider_zones", "providers")) {
+			this.jdbc.sql("delete from " + table).update();
+		}
+	}
+
+	/** A provider record and the account that signs in as it. */
+	record Provider(UUID id, UUID account) {
+	}
+
+}

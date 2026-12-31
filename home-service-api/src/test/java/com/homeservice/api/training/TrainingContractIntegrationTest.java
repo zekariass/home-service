@@ -1,0 +1,365 @@
+package com.homeservice.api.training;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Stream;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
+import org.springframework.http.HttpMethod;
+
+import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.OpenApiContract;
+import com.homeservice.api.identity.IdentityApi;
+import com.homeservice.api.identity.IdentityTestData;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.time.TestClock;
+import com.homeservice.api.training.TrainingFixtures.Provider;
+
+/**
+ * The training endpoints answer exactly as {@code contracts/openapi/modules/training.yaml} says:
+ * the documented status, media type and headers, and a body that matches the documented schema
+ * (no missing and no undocumented fields), for staff with and without the permissions and for the
+ * provider app. Provider responses never carry an answer key. Every documented example of an
+ * implemented operation matches its schema too. All names and texts are fake.
+ */
+@IntegrationTest
+class TrainingContractIntegrationTest {
+
+	static final String MODULES = "/api/v1/admin/training/modules";
+
+	static final String MODULE = MODULES + "/{moduleId}";
+
+	static final String MY = "/api/v1/provider/training";
+
+	static final String MY_MODULE = MY + "/modules/{moduleId}";
+
+	static final String MY_ATTEMPT = MY + "/quiz-attempts/{attemptId}";
+
+	static final String[] STAFF_PERMISSIONS = { "training.view-modules", "training.manage-modules",
+			"training.publish-modules", "training.view-records" };
+
+	@LocalServerPort
+	int port;
+
+	@Autowired
+	ApplicationContext context;
+
+	@Autowired
+	TestClock clock;
+
+	private final OpenApiContract contract = OpenApiContract.load();
+
+	TrainingFixtures fixtures;
+
+	IdentityTestData identity;
+
+	IdentityApi api;
+
+	String admin;
+
+	String viewer;
+
+	String other;
+
+	@BeforeEach
+	void setUp() {
+		this.clock.useSystemTime();
+		this.fixtures = new TrainingFixtures(this.context);
+		this.identity = IdentityTestData.from(this.context);
+		this.identity.reset();
+		Instant now = this.clock.instant();
+		this.admin = this.identity
+			.staffToken(this.identity.staffUser("training-admin", List.of("ET"), STAFF_PERMISSIONS), now);
+		this.viewer = this.identity
+			.staffToken(this.identity.staffUser("training-viewer", List.of("ET"), "training.view-modules"), now);
+		this.other = this.identity
+			.staffToken(this.identity.staffUser("training-other", List.of("ET"), "billing.view-invoices"), now);
+		this.api = new IdentityApi(this.port);
+	}
+
+	@AfterEach
+	void tearDown() {
+		this.fixtures.deleteCreated();
+		this.identity.reset();
+		this.clock.useSystemTime();
+	}
+
+	@Test
+	void theModuleLibraryMatchesTheContract() {
+		String code = TrainingFixtures.uniqueCode("test-contract");
+		Map<String, Object> input = Map.of("code", code, "names", TrainingFixtures.texts("Test module"),
+				"categoryCodes", List.of(TrainingFixtures.CATEGORY), "practicalSignOffRequired", false);
+
+		call(HttpMethod.GET, MODULES, MODULES, null, this.admin, 200);
+		call(HttpMethod.GET, MODULES, MODULES, null, null, this.admin, 400);
+		call(HttpMethod.GET, MODULES, MODULES, null, this.other, 403);
+		call(HttpMethod.GET, MODULES, MODULES, null, null, 401);
+		call(HttpMethod.POST, MODULES, MODULES, input, this.viewer, 403);
+		Map<String, Object> created = call(HttpMethod.POST, MODULES, MODULES, input, this.admin, 201).json();
+		String id = (String) created.get("id");
+		Map<String, Object> taken = call(HttpMethod.POST, MODULES, MODULES, input, this.admin, 409).json();
+		assertThat(taken.get("type")).isEqualTo("urn:home-service:problem:training-module-code-taken");
+		assertThat(taken.get("moduleId")).isEqualTo(id);
+		Map<String, Object> unknown = new LinkedHashMap<>(input);
+		unknown.put("code", TrainingFixtures.uniqueCode("test-contract"));
+		unknown.put("categoryCodes", List.of("no-such-category"));
+		call(HttpMethod.POST, MODULES, MODULES, unknown, this.admin, 422);
+		Map<String, Object> badCode = new LinkedHashMap<>(input);
+		badCode.put("code", "Not A Code");
+		call(HttpMethod.POST, MODULES, MODULES, badCode, this.admin, 400);
+
+		String module = MODULES + "/" + id;
+		call(HttpMethod.GET, MODULE, module, null, this.viewer, 200);
+		call(HttpMethod.GET, MODULE, MODULES + "/" + UuidV7.next(), null, this.admin, 404);
+		call(HttpMethod.GET, MODULE, module, null, "UG", this.admin, 403);
+		call(HttpMethod.POST, MODULE + "/publication", module + "/publication",
+				Map.of("lockVersion", created.get("lockVersion")), this.admin,
+				422);
+		Map<String, Object> drafted = call(HttpMethod.PUT, MODULE + "/draft", module + "/draft",
+				Map.of("lockVersion", created.get("lockVersion"), "content", TrainingFixtures.content(true, false)),
+				this.admin, 200)
+			.json();
+		call(HttpMethod.PUT, MODULE + "/draft", module + "/draft",
+				Map.of("lockVersion", created.get("lockVersion"), "content", TrainingFixtures.content(true, false)),
+				this.admin, 409);
+		call(HttpMethod.PUT, MODULE + "/draft", module + "/draft",
+				Map.of("lockVersion", drafted.get("lockVersion"), "content", TrainingFixtures.content(true, false)),
+				this.viewer, 403);
+		call(HttpMethod.POST, MODULE + "/publication", module + "/publication",
+				Map.of("lockVersion", drafted.get("lockVersion")), this.viewer, 403);
+		Map<String, Object> published = call(HttpMethod.POST, MODULE + "/publication", module + "/publication",
+				Map.of("lockVersion", drafted.get("lockVersion"), "note", "Test note"), this.admin, 200)
+			.json();
+		assertThat(published.get("status")).isEqualTo("PUBLISHED");
+		assertThat(published.get("currentVersion")).isEqualTo(1);
+
+		String version = MODULE + "/versions/{version}";
+		Map<String, Object> one = call(HttpMethod.GET, version, module + "/versions/1", null, this.viewer, 200).json();
+		assertThat(one.get("passMarkPercent")).isEqualTo(80);
+		assertThat(one.toString()).contains("correct=true");
+		call(HttpMethod.GET, version, module + "/versions/2", null, this.viewer, 404);
+		call(HttpMethod.GET, MODULES, MODULES + "?status=PUBLISHED&status=DRAFT&limit=1", null, this.viewer, 200);
+		call(HttpMethod.GET, MODULES, MODULES + "?limit=0", null, this.viewer, 400);
+		call(HttpMethod.GET, MODULES, MODULES + "?cursor=not-a-cursor", null, this.viewer, 400);
+
+		call(HttpMethod.POST, MODULE + "/retirement", module + "/retirement",
+				Map.of("lockVersion", published.get("lockVersion"), "reason", "Test reason"), this.viewer, 403);
+		Map<String, Object> retired = call(HttpMethod.POST, MODULE + "/retirement", module + "/retirement",
+				Map.of("lockVersion", published.get("lockVersion"), "reason", "Test reason"), this.admin, 200)
+			.json();
+		assertThat(retired.get("status")).isEqualTo("RETIRED");
+		call(HttpMethod.POST, MODULE + "/retirement", module + "/retirement",
+				Map.of("lockVersion", retired.get("lockVersion"), "reason", "Test reason"), this.admin, 409);
+		call(HttpMethod.POST, MODULE + "/retirement", module + "/retirement", Map.of("lockVersion", 0), this.admin,
+				400);
+	}
+
+	@Test
+	void theSettingsMatchTheContract() {
+		String settings = "/api/v1/admin/training/settings";
+
+		Map<String, Object> seeded = call(HttpMethod.GET, settings, settings, null, this.admin, 200).json();
+
+		assertThat(seeded.get("illustrative")).isEqualTo(true);
+		assertThat(seeded).doesNotContainKey("quizRetakeLimit");
+		call(HttpMethod.GET, settings, settings, null, this.viewer, 403);
+		call(HttpMethod.GET, settings, settings, null, null, this.admin, 400);
+	}
+
+	@Test
+	void theProviderAppMatchesTheContract() {
+		TrainingModuleView module = this.fixtures.published(true, false);
+		Provider record = this.fixtures.provider();
+		String provider = accountToken(TrainingFixtures.fakePhoneNumber(), "PROVIDER");
+		String customer = accountToken(TrainingFixtures.fakePhoneNumber(), "CUSTOMER");
+		String path = MY + "/modules/" + module.id();
+
+		// Before the account is linked to a record, there is none.
+		call(HttpMethod.GET, MY + "/modules", MY + "/modules", null, provider, 404);
+		call(HttpMethod.GET, MY + "/modules", MY + "/modules", null, customer, 403);
+		call(HttpMethod.GET, MY + "/modules", MY + "/modules", null, this.admin, 403);
+		call(HttpMethod.GET, MY + "/modules", MY + "/modules", null, null, 401);
+		this.fixtures.link(record.id(), UUID.fromString((String) this.api.me(provider).json().get("id")));
+
+		IdentityApi.Answer list = call(HttpMethod.GET, MY + "/modules", MY + "/modules", null, provider, 200);
+		assertThat(list.body()).contains(module.id().toString()).doesNotContain("\"correct\"");
+		IdentityApi.Answer shown = call(HttpMethod.GET, MY_MODULE, path + "?language=am", null, provider, 200);
+		assertThat(shown.body()).contains("\"q-2\"").doesNotContain("\"correct\"");
+		call(HttpMethod.GET, MY_MODULE, path + "?language=om", null, provider, 422);
+		call(HttpMethod.GET, MY_MODULE, path + "?language=Not", null, provider, 400);
+		call(HttpMethod.GET, MY_MODULE, MY + "/modules/" + UuidV7.next(), null, provider, 404);
+		call(HttpMethod.GET, MY_MODULE, path, null, "UG", provider, 403);
+
+		IdentityApi.Answer pack = call(HttpMethod.POST, MY_MODULE + "/downloads", path + "/downloads",
+				Map.of("version", 1, "language", "en"), provider, 200);
+		assertThat(pack.headers().getCacheControl()).isEqualTo("no-store");
+		assertThat(pack.body()).doesNotContain("\"correct\"");
+		call(HttpMethod.POST, MY_MODULE + "/downloads", path + "/downloads", Map.of("version", 2, "language", "en"),
+				provider, 409);
+		call(HttpMethod.POST, MY_MODULE + "/downloads", path + "/downloads", Map.of("version", 1, "language", "om"),
+				provider, 422);
+
+		call(HttpMethod.POST, MY_MODULE + "/lesson-views", path + "/lesson-views",
+				Map.of("version", 1, "lessons", List.of(Map.of("lessonId", "lesson-1"))), provider, 200);
+		call(HttpMethod.POST, MY_MODULE + "/lesson-views", path + "/lesson-views",
+				Map.of("version", 1, "lessons", List.of(Map.of("lessonId", "lesson-9"))), provider, 422);
+		call(HttpMethod.POST, MY_MODULE + "/lesson-views", path + "/lesson-views",
+				Map.of("version", 1, "lessons", List.of()), provider, 400);
+
+		String attempts = MY_MODULE + "/quiz-attempts";
+		String key = UuidV7.next().toString();
+		call(HttpMethod.POST, attempts, path + "/quiz-attempts", Map.of("version", 1), provider, 400);
+		call(HttpMethod.POST, attempts, path + "/quiz-attempts", Map.of("version", 1), provider,
+				Map.of("Idempotency-Key", "short"), 400);
+		Map<String, Object> issued = call(HttpMethod.POST, attempts, path + "/quiz-attempts", Map.of("version", 1),
+				provider, Map.of("Idempotency-Key", key), 201)
+			.json();
+		assertThat(call(HttpMethod.POST, attempts, path + "/quiz-attempts", Map.of("version", 1), provider,
+				Map.of("Idempotency-Key", key), 201)
+			.json()).isEqualTo(issued);
+		Map<String, Object> open = call(HttpMethod.POST, attempts, path + "/quiz-attempts", Map.of("version", 1),
+				provider, Map.of("Idempotency-Key", UuidV7.next().toString()), 409)
+			.json();
+		assertThat(open.get("type")).isEqualTo("urn:home-service:problem:quiz-attempt-open");
+		assertThat(open.get("openAttemptId")).isEqualTo(issued.get("attemptId"));
+		call(HttpMethod.POST, attempts, path + "/quiz-attempts", Map.of("version", 2), provider,
+				Map.of("Idempotency-Key", key), 422);
+
+		String attempt = MY + "/quiz-attempts/" + issued.get("attemptId");
+		call(HttpMethod.GET, MY_ATTEMPT, attempt, null, provider, 200);
+		call(HttpMethod.GET, MY_ATTEMPT, MY + "/quiz-attempts/" + UuidV7.next(), null, provider, 404);
+		call(HttpMethod.PUT, MY_ATTEMPT + "/submission", attempt + "/submission",
+				Map.of("language", "en", "answers", List.of(Map.of("questionId", "q-1", "optionIds", List.of("a")))),
+				provider, 422);
+		call(HttpMethod.PUT, MY_ATTEMPT + "/submission", attempt + "/submission",
+				Map.of("language", "en", "answers",
+						List.of(Map.of("questionId", "q-1", "optionIds", List.of("a", "a")),
+								Map.of("questionId", "q-2", "optionIds", List.of("a")))),
+				provider, 400);
+		Map<String, Object> answers = Map.of("language", "en", "takenOffline", true, "completedAt",
+				this.clock.instant().toString(), "answers",
+				List.of(Map.of("questionId", "q-1", "optionIds", List.of("a")),
+						Map.of("questionId", "q-2", "optionIds", List.of("c", "a"))));
+		Map<String, Object> graded = call(HttpMethod.PUT, MY_ATTEMPT + "/submission", attempt + "/submission", answers,
+				provider, 200)
+			.json();
+		assertThat(graded.get("status")).isEqualTo("SUBMITTED");
+		assertThat(graded.toString()).contains("outcome=PASSED").doesNotContain("correctCount");
+		assertThat(call(HttpMethod.PUT, MY_ATTEMPT + "/submission", attempt + "/submission", answers, provider, 200)
+			.json()).isEqualTo(graded);
+		Map<String, Object> other = call(HttpMethod.PUT, MY_ATTEMPT + "/submission", attempt + "/submission",
+				Map.of("language", "en", "answers", List.of(Map.of("questionId", "q-1", "optionIds", List.of("b")),
+						Map.of("questionId", "q-2", "optionIds", List.of("a", "c")))),
+				provider, 409)
+			.json();
+		assertThat(other.get("type")).isEqualTo("urn:home-service:problem:quiz-attempt-already-submitted");
+		Map<String, Object> passed = call(HttpMethod.POST, attempts, path + "/quiz-attempts", Map.of("version", 1),
+				provider, Map.of("Idempotency-Key", UuidV7.next().toString()), 409)
+			.json();
+		assertThat(passed.get("type")).isEqualTo(TrainingStateConflictException.TYPE);
+		Map<String, Object> completed = call(HttpMethod.GET, MY_MODULE, path, null, provider, 200).json();
+		assertThat(completed.toString()).contains("status=COMPLETED");
+	}
+
+	@TestFactory
+	Stream<DynamicTest> documentedExamplesMatchTheirSchemas() {
+		List<DynamicTest> tests = new ArrayList<>();
+		this.contract.pathItems().forEach((path, item) -> {
+			if (!path.startsWith("/api/v1/admin/training/") && !path.startsWith(MY + "/")) {
+				return;
+			}
+			for (String method : item.node().keySet()) {
+				if (!Set.of("get", "post", "put", "patch", "delete").contains(method)
+						|| OpenApiContract.isPlanned(item.child(method))) {
+					continue;
+				}
+				for (String status : item.child(method).child("responses").node().keySet()) {
+					OpenApiContract.Response response = this.contract.response(method, path, Integer.parseInt(status));
+					if (!this.contract.resolve(response.node()).node().containsKey("content")) {
+						continue;
+					}
+					for (String mediaType : response.mediaTypes()) {
+						examples(response, mediaType).forEach((name, example) -> tests.add(DynamicTest.dynamicTest(
+								method.toUpperCase(Locale.ROOT) + " " + path + " " + status + " " + name,
+								() -> assertThat(this.contract.violations(example, response.schema(mediaType))).isEmpty())));
+					}
+				}
+			}
+		});
+		assertThat(tests).hasSizeGreaterThan(20);
+		return tests.stream();
+	}
+
+	// --- Helpers ---
+
+	private Map<String, @Nullable Object> examples(OpenApiContract.Response response, String mediaType) {
+		Map<String, @Nullable Object> examples = new LinkedHashMap<>();
+		if (response.example(mediaType) != null) {
+			examples.put("example", response.example(mediaType));
+		}
+		OpenApiContract.Node content = this.contract.resolve(response.node()).child("content").child(mediaType);
+		if (content.node().containsKey("examples")) {
+			OpenApiContract.Node named = content.child("examples");
+			for (String name : named.node().keySet()) {
+				examples.put(name, this.contract.resolve(named.child(name)).node().get("value"));
+			}
+		}
+		return examples;
+	}
+
+	/** Signs a customer or provider in with a phone OTP, as the apps do. */
+	private String accountToken(String phone, String accountType) {
+		IdentityApi.Answer challenge = this.api.requestCode(phone, accountType);
+		String code = this.identity.sms().codeFor(UUID.fromString(challenge.string("challengeId"))).orElseThrow();
+		IdentityApi.Answer signedIn = this.api.verifyCode(challenge.string("challengeId"), code, "test-device-training");
+		assertThat(signedIn.status()).as(signedIn.body()).isEqualTo(200);
+		return signedIn.string("accessToken");
+	}
+
+	private IdentityApi.Answer call(HttpMethod method, String contractPath, String path, @Nullable Object body,
+			@Nullable String token, int status) {
+		return call(method, contractPath, path, body, "ET", token, Map.of(), status);
+	}
+
+	private IdentityApi.Answer call(HttpMethod method, String contractPath, String path, @Nullable Object body,
+			@Nullable String market, @Nullable String token, int status) {
+		return call(method, contractPath, path, body, market, token, Map.of(), status);
+	}
+
+	private IdentityApi.Answer call(HttpMethod method, String contractPath, String path, @Nullable Object body,
+			@Nullable String token, Map<String, String> headers, int status) {
+		return call(method, contractPath, path, body, "ET", token, headers, status);
+	}
+
+	private IdentityApi.Answer call(HttpMethod method, String contractPath, String path, @Nullable Object body,
+			@Nullable String market, @Nullable String token, Map<String, String> headers, int status) {
+		IdentityApi.Answer answer = this.api.exchange(method, path, body, market, token, headers);
+
+		assertThat(answer.status()).as("%s %s: %s", method, path, answer.body()).isEqualTo(status);
+		OpenApiContract.Response documented = this.contract.response(method.name(), contractPath, status);
+		assertThat(documented.mediaTypes()).as("%s %s media type", method, path).containsExactly(answer.contentType());
+		assertThat(documented.headers()).as("%s %s headers", method, path)
+			.allSatisfy(header -> assertThat(answer.headers().getFirst(header)).as(header).isNotNull());
+		assertThat(this.contract.violations(answer.parsed(), documented.schema(answer.contentType())))
+			.as("%s %s %s body", method, path, status)
+			.isEmpty();
+		return answer;
+	}
+
+}
