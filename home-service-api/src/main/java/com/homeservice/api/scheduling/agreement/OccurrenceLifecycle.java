@@ -1,8 +1,10 @@
 package com.homeservice.api.scheduling.agreement;
 
+import static com.homeservice.api.shared.statemachine.ActorType.PROVIDER;
 import static com.homeservice.api.shared.statemachine.ActorType.STAFF;
 import static com.homeservice.api.shared.statemachine.ActorType.SYSTEM;
 
+import com.homeservice.api.shared.statemachine.Guard;
 import com.homeservice.api.shared.statemachine.TransitionTable;
 
 /**
@@ -15,17 +17,47 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * </pre>
  * Every event comes from an applied change request (decided by operations, or by the system once
  * automatic approval exists), a plan change or a cancelled agreement, so the actor is staff or
- * the system. Provider assignment (P1.C1: scheduled to provider confirmed) and fulfilment (P1.E1:
- * en route, arrived, in progress, completed, missed, no access) add their rows to this table.
+ * the system. Provider assignment (P1.C1: scheduled to provider confirmed) adds its rows later.
+ * <p>
+ * The visit-day rows (fulfilment.yaml, VISIT-DAY TRANSITIONS; Plan P1.E1a), which only the
+ * fulfilment module applies, through {@link OccurrenceVisitDay}; their guards re-test the facts
+ * fulfilment passes ({@link VisitDayFacts}):
+ * <pre>
+ * | From                          | Event           | Guard                       | To                 | Actors          |
+ * | PROVIDER_CONFIRMED            | DEPART          | en-route-window-open        | EN_ROUTE           | PROVIDER, STAFF |
+ * | EN_ROUTE                      | UNDO_DEPART     |                             | PROVIDER_CONFIRMED | STAFF           |
+ * | PROVIDER_CONFIRMED, EN_ROUTE  | CHECK_IN        | check-in-accepted-in-window | ARRIVED            | PROVIDER, STAFF |
+ * | ARRIVED                       | START           |                             | IN_PROGRESS        | PROVIDER, STAFF |
+ * | IN_PROGRESS                   | COMPLETE        | completion-evidence-accepted| COMPLETED          | PROVIDER, STAFF |
+ * | PROVIDER_CONFIRMED, EN_ROUTE  | MARK_MISSED     | missed-window-open          | MISSED             | STAFF           |
+ * | ARRIVED, IN_PROGRESS          | REJECT_CHECK_IN |                             | MISSED             | STAFF           |
+ * </pre>
+ * OPEN-QUESTION (P1.E0-C, Q2; https://github.com/zekariass/home-service/pull/46): these rows are the
+ * contract's proposals (a check-in straight from PROVIDER_CONFIRMED, MISSED only by staff, a rejected
+ * GPS check-in turning a visit under way into MISSED), for the owner to confirm. The rows from
+ * EN_ROUTE for skip, reschedule, cancel, release-lead and replace-lead are scheduling's and
+ * assignment's follow-ups; until then staff undo a departure first.
  */
 final class OccurrenceLifecycle {
 
-	/** The guards read nothing yet; the visit-day rows will. */
-	record Context() {
+	/** What the visit-day guards read: the facts fulfilment passes; {@link #NONE} for every other row. */
+	record Context(VisitDayFacts facts) {
 
-		static final Context NONE = new Context();
+		static final Context NONE = new Context(VisitDayFacts.NONE);
 
 	}
+
+	static final Guard<Context> EN_ROUTE_WINDOW_OPEN = Guard.of("en-route-window-open",
+			context -> context.facts().windowOpen());
+
+	static final Guard<Context> CHECK_IN_ACCEPTED_IN_WINDOW = Guard.of("check-in-accepted-in-window",
+			context -> context.facts().windowOpen() && context.facts().evidenceAccepted());
+
+	static final Guard<Context> COMPLETION_EVIDENCE_ACCEPTED = Guard.of("completion-evidence-accepted",
+			context -> context.facts().evidenceAccepted());
+
+	static final Guard<Context> MISSED_WINDOW_OPEN = Guard.of("missed-window-open",
+			context -> context.facts().windowOpen());
 
 	static final TransitionTable<OccurrenceStatus, OccurrenceEvent, Context> TABLE = TransitionTable
 		.builder("scheduling.occurrence", OccurrenceStatus.class, OccurrenceEvent.class, Context.class)
@@ -46,6 +78,43 @@ final class OccurrenceLifecycle {
 		.add()
 		.transition(OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceEvent.CANCEL, OccurrenceStatus.CANCELLED)
 		.allowedActors(STAFF, SYSTEM)
+		.add()
+		// Visit day (fulfilment, through OccurrenceVisitDay).
+		.transition(OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceEvent.DEPART, OccurrenceStatus.EN_ROUTE)
+		.allowedActors(PROVIDER, STAFF)
+		.guard(EN_ROUTE_WINDOW_OPEN)
+		.add()
+		.transition(OccurrenceStatus.EN_ROUTE, OccurrenceEvent.UNDO_DEPART, OccurrenceStatus.PROVIDER_CONFIRMED)
+		.allowedActors(STAFF)
+		.add()
+		.transition(OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceEvent.CHECK_IN, OccurrenceStatus.ARRIVED)
+		.allowedActors(PROVIDER, STAFF)
+		.guard(CHECK_IN_ACCEPTED_IN_WINDOW)
+		.add()
+		.transition(OccurrenceStatus.EN_ROUTE, OccurrenceEvent.CHECK_IN, OccurrenceStatus.ARRIVED)
+		.allowedActors(PROVIDER, STAFF)
+		.guard(CHECK_IN_ACCEPTED_IN_WINDOW)
+		.add()
+		.transition(OccurrenceStatus.ARRIVED, OccurrenceEvent.START, OccurrenceStatus.IN_PROGRESS)
+		.allowedActors(PROVIDER, STAFF)
+		.add()
+		.transition(OccurrenceStatus.IN_PROGRESS, OccurrenceEvent.COMPLETE, OccurrenceStatus.COMPLETED)
+		.allowedActors(PROVIDER, STAFF)
+		.guard(COMPLETION_EVIDENCE_ACCEPTED)
+		.add()
+		.transition(OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceEvent.MARK_MISSED, OccurrenceStatus.MISSED)
+		.allowedActors(STAFF)
+		.guard(MISSED_WINDOW_OPEN)
+		.add()
+		.transition(OccurrenceStatus.EN_ROUTE, OccurrenceEvent.MARK_MISSED, OccurrenceStatus.MISSED)
+		.allowedActors(STAFF)
+		.guard(MISSED_WINDOW_OPEN)
+		.add()
+		.transition(OccurrenceStatus.ARRIVED, OccurrenceEvent.REJECT_CHECK_IN, OccurrenceStatus.MISSED)
+		.allowedActors(STAFF)
+		.add()
+		.transition(OccurrenceStatus.IN_PROGRESS, OccurrenceEvent.REJECT_CHECK_IN, OccurrenceStatus.MISSED)
+		.allowedActors(STAFF)
 		.add()
 		.build();
 

@@ -169,10 +169,24 @@ class SchedulingTransitionTablesIntegrationTest {
 			.forTable(OccurrenceLifecycle.TABLE,
 					new TransitionTableTestFactory.Fixtures<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context>() {
 
+						/** The visit-day guards read the facts fulfilment passes: all of them hold. */
 						@Override
 						public OccurrenceLifecycle.Context passingContext(
 								Transition<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context> row) {
-							return OccurrenceLifecycle.Context.NONE;
+							return new OccurrenceLifecycle.Context(new VisitDayFacts(true, true));
+						}
+
+						/** The guard's own fact fails, the other one holds. */
+						@Override
+						public Optional<OccurrenceLifecycle.Context> failingContext(
+								Transition<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context> row) {
+							return Optional.of(new OccurrenceLifecycle.Context(switch (row.guard().name()) {
+								case "en-route-window-open", "missed-window-open" -> new VisitDayFacts(false, true);
+								case "completion-evidence-accepted" -> new VisitDayFacts(true, false);
+								case "check-in-accepted-in-window" -> (row.from() == OccurrenceStatus.EN_ROUTE)
+										? new VisitDayFacts(false, true) : new VisitDayFacts(true, false);
+								default -> throw new IllegalArgumentException("Unknown guard " + row.guard().name());
+							}));
 						}
 
 						@Override
@@ -187,7 +201,7 @@ class SchedulingTransitionTablesIntegrationTest {
 
 				TransitionResult<OccurrenceStatus, OccurrenceEvent> result = inTransaction(
 						() -> this.occurrenceTransitions.apply(this.agreements.occurrenceEntity(occurrence.id()), event,
-								actor, SOURCE, null, null));
+								context, actor, SOURCE, null, null));
 
 				assertThat(inEthiopia(() -> this.agreements.occurrence(occurrence.id())).status()).isEqualTo(result.to());
 				assertThat(lastEntry(SchedulingRecords.OCCURRENCE, occurrence.id()).newStatus())

@@ -1,0 +1,136 @@
+package com.homeservice.api.fulfilment;
+
+import java.time.Duration;
+import java.util.Map;
+import java.util.Objects;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * Settings of fulfilment, {@code home-service.fulfilment.*} in {@code application.yaml}. No defaults
+ * in code: every value is configuration, and every per-market value is ILLUSTRATIVE until the owner
+ * sets it (fulfilment.yaml, CONFIGURATION; AGENTS.md section 5). Markets are configured by their code,
+ * so a new market is configuration only.
+ * <p>
+ * OPEN-QUESTION (P1.E0-C, Q4, Q5, Q7; https://github.com/zekariass/home-service/pull/46): the
+ * late check-in alert delay (the design's "15 minutes" is its configurable example), the check-in
+ * and en-route windows, every wrong-code limit, the GPS rounding, freshness and retention values are
+ * guard and privacy choices the design does not make. Placeholder: the contract's ILLUSTRATIVE
+ * values, per market. There is deliberately no GPS radius: every GPS check-in is verified by a person
+ * (Q5), so the distance is evidence only.
+ *
+ * @param idempotencyKeyRetention how long the outcome of a request with an Idempotency-Key is kept
+ * for its retries ({@code idempotencyKeyRetentionHours}, an API limit)
+ * @param idempotencyInProgressLease how long a key stays IN_PROGRESS for its first request before a
+ * retry may take it over; ILLUSTRATIVE, an engineering value
+ * @param markets the settings of each market, by market code
+ */
+@ConfigurationProperties("home-service.fulfilment")
+record FulfilmentProperties(Duration idempotencyKeyRetention, Duration idempotencyInProgressLease,
+		Map<String, Market> markets) {
+
+	FulfilmentProperties {
+		Objects.requireNonNull(idempotencyKeyRetention, "home-service.fulfilment.idempotency-key-retention");
+		if (!idempotencyKeyRetention.isPositive()) {
+			throw new IllegalArgumentException("home-service.fulfilment.idempotency-key-retention must be positive");
+		}
+		Objects.requireNonNull(idempotencyInProgressLease, "home-service.fulfilment.idempotency-in-progress-lease");
+		if (!idempotencyInProgressLease.isPositive() || idempotencyInProgressLease.compareTo(idempotencyKeyRetention) >= 0) {
+			throw new IllegalArgumentException(
+					"home-service.fulfilment.idempotency-in-progress-lease must be positive and below the retention");
+		}
+		markets = Map.copyOf(Objects.requireNonNull(markets, "home-service.fulfilment.markets"));
+	}
+
+	/**
+	 * One market's settings (fulfilment.yaml, CONFIGURATION), every one ILLUSTRATIVE.
+	 *
+	 * @param lateCheckInAlert after the occurrence's start, the LATE_CHECK_IN alert is raised when there
+	 * is no check-in, and staff may mark the visit missed ({@code lateCheckInAlertMinutes}, Q7)
+	 * @param checkInOpensBefore the check-in window opens this long before the start and closes at the
+	 * end ({@code checkInOpensBeforeMinutes}, Q4)
+	 * @param enRouteOpensBefore the lead may set off from this long before the start
+	 * ({@code enRouteOpensBeforeMinutes}, Q2)
+	 * @param checkInCodeMaxWrongAttempts wrong code or QR attempts on a visit within
+	 * {@code checkInCodeLock} that lock code and QR check-in (Q4)
+	 * @param checkInCodeLock how long that lock lasts, and the rolling period the attempts are counted
+	 * in ({@code checkInCodeLockMinutes}, Q4)
+	 * @param checkInCodeMaxWrongAttemptsPerVisit wrong attempts on a visit in total after which code and
+	 * QR check-in are disabled for it (Q4)
+	 * @param checkInCodeReviewAfterWrongAttempts an accepted code or QR check-in after at least this many
+	 * wrong attempts raises CHECK_IN_AFTER_WRONG_CODES (Q4)
+	 * @param providerWrongCodeAttemptsPerHour wrong attempts of one provider across all their visits in
+	 * any hour (Q4)
+	 * @param gpsCoordinateDecimalPlaces stored GPS coordinates are rounded to this many decimal places (Q5)
+	 * @param gpsFixDelayedAfter a fix older than this when it arrives is accepted and flagged
+	 * {@code delayed} ({@code gpsFixDelayedAfterMinutes}, Q5, Q6)
+	 * @param gpsFixMaxClockSkew a fix taken more than this after it arrives is refused
+	 * ({@code gpsFixMaxClockSkewMinutes}, Q5)
+	 * @param gpsLocationRetention coordinates are deleted this long after their check-in is decided
+	 * ({@code gpsLocationRetentionDays}, Q5)
+	 * @param gpsLocationMaxRetention and at the latest this long after they were stored
+	 * ({@code gpsLocationMaxRetentionDays}, Q5)
+	 */
+	record Market(Duration lateCheckInAlert, Duration checkInOpensBefore, Duration enRouteOpensBefore,
+			int checkInCodeMaxWrongAttempts, Duration checkInCodeLock, int checkInCodeMaxWrongAttemptsPerVisit,
+			int checkInCodeReviewAfterWrongAttempts, int providerWrongCodeAttemptsPerHour,
+			int gpsCoordinateDecimalPlaces, Duration gpsFixDelayedAfter, Duration gpsFixMaxClockSkew,
+			Duration gpsLocationRetention, Duration gpsLocationMaxRetention) {
+
+		Market {
+			notNegative(lateCheckInAlert, "late-check-in-alert");
+			notNegative(checkInOpensBefore, "check-in-opens-before");
+			notNegative(enRouteOpensBefore, "en-route-opens-before");
+			positive(checkInCodeMaxWrongAttempts, "check-in-code-max-wrong-attempts");
+			positive(checkInCodeLock, "check-in-code-lock");
+			if (checkInCodeMaxWrongAttemptsPerVisit < checkInCodeMaxWrongAttempts) {
+				throw new IllegalArgumentException("home-service.fulfilment.markets.*."
+						+ "check-in-code-max-wrong-attempts-per-visit is at least check-in-code-max-wrong-attempts");
+			}
+			positive(checkInCodeReviewAfterWrongAttempts, "check-in-code-review-after-wrong-attempts");
+			positive(providerWrongCodeAttemptsPerHour, "provider-wrong-code-attempts-per-hour");
+			if (gpsCoordinateDecimalPlaces < 0 || gpsCoordinateDecimalPlaces > 6) {
+				throw new IllegalArgumentException(
+						"home-service.fulfilment.markets.*.gps-coordinate-decimal-places is 0 to 6");
+			}
+			notNegative(gpsFixDelayedAfter, "gps-fix-delayed-after");
+			notNegative(gpsFixMaxClockSkew, "gps-fix-max-clock-skew");
+			positive(gpsLocationRetention, "gps-location-retention");
+			positive(gpsLocationMaxRetention, "gps-location-max-retention");
+		}
+
+		private static void notNegative(@Nullable Duration value, String name) {
+			if (value == null || value.isNegative()) {
+				throw new IllegalArgumentException("home-service.fulfilment.markets.*." + name + " is zero or more");
+			}
+		}
+
+		private static void positive(@Nullable Duration value, String name) {
+			if (value == null || !value.isPositive()) {
+				throw new IllegalArgumentException("home-service.fulfilment.markets.*." + name + " must be positive");
+			}
+		}
+
+		private static void positive(int value, String name) {
+			if (value <= 0) {
+				throw new IllegalArgumentException("home-service.fulfilment.markets.*." + name + " must be positive");
+			}
+		}
+
+	}
+
+	/**
+	 * One market's settings.
+	 * @throws IllegalStateException if the market is not configured: fulfilment refuses to guess
+	 * (fail-closed)
+	 */
+	Market market(String code) {
+		Market market = this.markets.get(code);
+		if (market == null) {
+			throw new IllegalStateException("home-service.fulfilment.markets." + code + " is not configured");
+		}
+		return market;
+	}
+
+}

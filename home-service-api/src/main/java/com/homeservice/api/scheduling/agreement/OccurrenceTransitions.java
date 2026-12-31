@@ -51,8 +51,20 @@ class OccurrenceTransitions {
 	@Transactional(propagation = Propagation.MANDATORY)
 	TransitionResult<OccurrenceStatus, OccurrenceEvent> apply(OccurrenceEntity occurrence, OccurrenceEvent event,
 			Actor actor, String source, @Nullable String reason, @Nullable UUID changeRequestId) {
+		return apply(occurrence, event, OccurrenceLifecycle.Context.NONE, actor, source, reason, changeRequestId);
+	}
+
+	/**
+	 * Applies one event with the context its guards read (the visit-day rows).
+	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the table
+	 * rejects it
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	TransitionResult<OccurrenceStatus, OccurrenceEvent> apply(OccurrenceEntity occurrence, OccurrenceEvent event,
+			OccurrenceLifecycle.Context context, Actor actor, String source, @Nullable String reason,
+			@Nullable UUID changeRequestId) {
 		TransitionResult<OccurrenceStatus, OccurrenceEvent> result = OccurrenceLifecycle.TABLE
-			.apply(occurrence.getStatus(), event, actor, OccurrenceLifecycle.Context.NONE);
+			.apply(occurrence.getStatus(), event, actor, context);
 		occurrence.moveTo(result.to());
 		UUID marketId = MarketScope.require();
 		this.history.recordTransition(SchedulingRecords.OCCURRENCE, occurrence.id(), marketId, result, source, reason,

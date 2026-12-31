@@ -7,6 +7,12 @@
  * {@link com.homeservice.api.scheduling.agreement.AgreementService#createFromAcceptedOffer}, never
  * by writing this module's tables (AGENTS.md section 6). The call is idempotent per offer.
  * <p>
+ * <b>For the fulfilment module</b>: the visit-day steps of an occurrence (en route, check-in, start,
+ * completion, missed, a rejected check-in) go through
+ * {@link com.homeservice.api.scheduling.agreement.OccurrenceVisitDay#apply} inside fulfilment's
+ * transaction, with the facts fulfilment checked ({@link com.homeservice.api.scheduling.agreement.VisitDayFacts});
+ * fulfilment keeps the visit's evidence, scheduling the occurrence's status and its history.
+ * <p>
  * <b>Model.</b>
  * <ul>
  * <li>An <b>agreement</b> holds the accepted offer, the parties, the agreed price (until the
