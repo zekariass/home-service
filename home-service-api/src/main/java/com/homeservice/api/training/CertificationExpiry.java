@@ -23,7 +23,7 @@ import com.homeservice.api.training.persistence.ProviderTrainingLocks;
  * The expiry of an award with an {@code expiresOn} (training.yaml Q6, ILLUSTRATIVE placeholder):
  * the timer {@code training.certification-expiry:<awardId>}, scheduled with the award and due at
  * the start of the day after {@code expiresOn} in the market's time zone, makes it EXPIRED and
- * sets the provider's level from their remaining ACTIVE awards. Its handler runs in the timer's
+ * lowers the provider's level to their remaining ACTIVE awards. Its handler runs in the timer's
  * market and transaction and re-checks the award first: one that is no longer ACTIVE is left
  * alone.
  * <p>

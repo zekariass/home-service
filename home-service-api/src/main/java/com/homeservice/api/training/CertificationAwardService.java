@@ -64,9 +64,10 @@ public class CertificationAwardService {
 	}
 
 	/**
-	 * Revokes an ACTIVE award (Q7): the provider's level for the skill is set to the highest level
-	 * of their remaining ACTIVE awards, or to none, in the same transaction; the level is not
-	 * awarded again on the same completions. The reason stays on the award.
+	 * Revokes an ACTIVE award (Q7): the provider's level for the skill is lowered to the highest
+	 * level of their remaining ACTIVE awards, or to none, never raised, in the same transaction; the
+	 * level is not awarded again unless a completion it would rest on is newer than the revocation.
+	 * The reason stays on the award.
 	 * <p>
 	 * OPEN-QUESTION (P1.T0-C, Q1; https://github.com/zekariass/home-service/pull/94): the grounds for
 	 * a revocation and who may revoke are not settled. Placeholder: any reason, its own permission,

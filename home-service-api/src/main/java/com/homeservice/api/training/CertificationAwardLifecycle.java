@@ -10,7 +10,7 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * system when a provider's completions first meet a level of a certification path; revoked by
  * staff with a reason; expired by the system at the start of the day after its {@code expiresOn}
  * (timer {@code training.certification-expiry:<awardId>}), only when it has one. REVOKED and
- * EXPIRED are final. Either end sets the provider's level from their remaining ACTIVE awards.
+ * EXPIRED are final. Either end lowers the provider's level to their remaining ACTIVE awards.
  */
 public final class CertificationAwardLifecycle {
 
@@ -36,7 +36,7 @@ public final class CertificationAwardLifecycle {
 	/** The award's expiry timer is no longer needed. */
 	public static final SideEffect CANCEL_EXPIRY_TIMER = SideEffect.named("cancel-expiry-timer");
 
-	/** The provider's level for the skill is set from their remaining ACTIVE awards. */
+	/** The provider's level for the skill is lowered to their remaining ACTIVE awards, if above. */
 	public static final SideEffect SET_PROVIDER_LEVEL = SideEffect.named("set-provider-level");
 
 	public static final TransitionTable<CertificationAwardStatus, Event, Context> TABLE = TransitionTable

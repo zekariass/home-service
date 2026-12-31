@@ -302,9 +302,12 @@
 #   awards for it, never lowered by an award; `appliedToProviderRecord` says whether it changed.
 #   Evaluations of one provider are serialised (a lock per provider in training), so two
 #   completions recorded at once make one award. Revoking an award (staff, with a reason) or its
-#   expiry sets the provider's level to the highest level of the skill's remaining ACTIVE awards,
-#   or to no level. A revoked level is not awarded again on the completions it rested on; a new
-#   completion (a retake) can earn it again. Awards, revocations and expiries are in the AuditLog.
+#   expiry lowers the provider's level to the highest level of the skill's remaining ACTIVE awards,
+#   or to no level, and never raises it (Q7 placeholder: a level staff lowered stays lowered). A
+#   revoked or expired level is not awarded again unless one of the completions it would rest on
+#   is newer than the award's end (Q1 and Q14 placeholder, fail closed): a path change that drops
+#   a module, or adds one the provider had already completed, does not give it back, and neither
+#   is any level above it. Awards, revocations and expiries are in the AuditLog.
 #   OPEN-QUESTION (P1.T0-C, Q14): what happens to EXISTING AWARDS when the requirements behind them
 #   change is not settled, and it changes pay rates (Design §7.5, §10.8). Two cases: a
 #   certification path changes so that an awarded level now requires more (for example a new
@@ -1801,10 +1804,11 @@ paths:
       tags: [training]
       summary: Revoke a certification award (staff)
       description: >-
-        An ACTIVE award becomes REVOKED, and the provider's level for the skill is set to the
-        highest level of their remaining ACTIVE awards for it, or to no level (Q7), in the same
-        transaction; the pay book and assignment use the new level from the next assignment.
-        The level is not awarded again on the same completions. Refused with 409
+        An ACTIVE award becomes REVOKED, and the provider's level for the skill is lowered to the
+        highest level of their remaining ACTIVE awards for it, or to no level, never raised (Q7),
+        in the same transaction; the pay book and assignment use the new level from the next
+        assignment. The level is not awarded again unless a completion it would rest on is newer
+        than the revocation (Q1, Q14). Refused with 409
         `training-state-conflict` for an award that is not ACTIVE. Recorded in the AuditLog with
         the reason. Staff, in the market named by `X-Market` (400 without the header):
         `training.manage-certifications` and `training.view-records`.

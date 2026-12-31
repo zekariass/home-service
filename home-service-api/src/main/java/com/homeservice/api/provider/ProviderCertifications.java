@@ -2,7 +2,6 @@ package com.homeservice.api.provider;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -27,7 +26,9 @@ import com.homeservice.api.shared.statemachine.Actor;
  * set it (training.yaml "MODULE OWNERSHIP", provider.yaml Q7). Called in the training module's
  * transaction, so an award, a revocation or an expiry and the level it sets commit together; the
  * record is locked and its version bumped, as every change of the record is, and the change is in
- * the AuditLog with the award it comes from. Works in the caller's market scope.
+ * the AuditLog with the award it comes from. Works in the caller's market scope. The caller locks
+ * the provider record (through either method) before it appends to the AuditLog itself, as the
+ * provider module does: the record's row, then the market's AuditLog chain.
  * <p>
  * The provider module never depends on training: training calls this, and this knows nothing of
  * awards beyond the ID it records. Staff still set levels directly ({@code replaceProviderSkills},
@@ -92,42 +93,47 @@ public class ProviderCertifications {
 	}
 
 	/**
-	 * Sets the provider's level for the skill to exactly {@code levelCode}, or to no level, after a
-	 * revocation or an expiry (Q7 placeholder: from training's ACTIVE awards, even when staff had
-	 * set it directly). Lowering is never refused, whatever the record's status: a level that rests
-	 * on a revoked award must not stay. A skill the record does not hold is added only for a level.
-	 * @param levelCode the level, or null for none
+	 * Lowers the provider's level for the skill to {@code ceiling} when it is above it, after a
+	 * revocation or an expiry; never raises it, and never adds a skill. The level becomes the lower
+	 * of the level the record holds and the ceiling, the highest level of training's remaining ACTIVE
+	 * awards: a level that rests on an ended award does not stay, and one that staff lowered is not
+	 * raised again by an award ending.
+	 * <p>
+	 * OPEN-QUESTION (P1.T0-C, Q7; https://github.com/zekariass/home-service/pull/94): how training's
+	 * awards and the levels staff set directly combine is not settled. Conservative placeholder: an
+	 * award ending only ever lowers. Lowering is never refused, whatever the record's status. A held
+	 * level that is no longer one of the skill's configured levels is replaced by the ceiling, which
+	 * an ACTIVE award backs.
+	 * @param ceiling the highest level the record may keep, or null for none
 	 * @return whether the record's level changed
-	 * @throws IllegalArgumentException for a level that is not one of the skill's
+	 * @throws IllegalArgumentException for a ceiling that is not one of the skill's levels
 	 * @throws ProviderNotFoundException for a provider that is not the market's
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException without a current market
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
-	public boolean setTrainingLevel(UUID providerId, String skillCode, @Nullable String levelCode, UUID awardId) {
+	public boolean lowerTrainingLevel(UUID providerId, String skillCode, @Nullable String ceiling, UUID awardId) {
 		MarketScope.require();
+		@Nullable SkillDefinitionRow definition = null;
+		if (ceiling != null) {
+			definition = definition(skillCode);
+			if (rank(definition, ceiling) < 0) {
+				throw new IllegalArgumentException("Level " + ceiling + " is not a level of skill " + skillCode);
+			}
+		}
 		ProviderEntity provider = lock(providerId);
 		Optional<ProviderSkillEntity> held = held(providerId, skillCode);
-		if (levelCode == null) {
-			if (held.isEmpty() || held.get().getCertificationLevel() == null) {
-				return false;
-			}
-			held.get().changeLevel(null, ProviderActor.SYSTEM, this.records.now());
-			applied(provider, skillCode, null, awardId);
-			return true;
-		}
-		SkillDefinitionRow definition = definition(skillCode);
-		if (rank(definition, levelCode) < 0) {
-			throw new IllegalArgumentException("Level " + levelCode + " is not a level of skill " + skillCode);
-		}
-		if (held.isEmpty()) {
-			add(provider, definition, levelCode);
-		}
-		else if (Objects.equals(held.get().getCertificationLevel(), levelCode)) {
+		String current = held.map(ProviderSkillEntity::getCertificationLevel).orElse(null);
+		if (current == null) {
 			return false;
 		}
-		else {
-			held.get().changeLevel(levelCode, ProviderActor.SYSTEM, this.records.now());
+		if (definition != null && ceiling != null) {
+			int currentRank = rank(definition, current);
+			if (currentRank >= 0 && currentRank <= rank(definition, ceiling)) {
+				return false;
+			}
 		}
-		applied(provider, skillCode, levelCode, awardId);
+		held.orElseThrow().changeLevel(ceiling, ProviderActor.SYSTEM, this.records.now());
+		applied(provider, skillCode, ceiling, awardId);
 		return true;
 	}
 

@@ -30,8 +30,8 @@ import com.homeservice.api.shared.time.TestClock;
 
 /**
  * The level the training module's awards set on a provider record (training.yaml "MODULE
- * OWNERSHIP", Q7): an award raises it and never lowers it, a revocation or an expiry sets it
- * exactly, every change bumps the record's version, is in the AuditLog and is announced as
+ * OWNERSHIP", Q7): an award raises it and never lowers it, a revocation or an expiry lowers it and
+ * never raises it, every change bumps the record's version, is in the AuditLog and is announced as
  * {@link ProviderEligibilityChanged}. The Ethiopian seed skill {@code cleaner} has the illustrative
  * levels level-1 to level-3.
  */
@@ -115,21 +115,33 @@ class ProviderCertificationsIntegrationTest {
 	}
 
 	@Test
-	void aRevocationOrExpirySetsTheLevelExactlyWhateverTheRecordsStatus() {
+	void anEndedAwardLowersTheLevelWhateverTheRecordsStatusAndNeverRaisesItOrAddsASkill() {
 		UUID id = this.fixtures.applicant().id();
-		raise(id, "level-3");
+		raise(id, "level-2");
 
-		assertThat(set(id, "level-1")).isTrue();
+		// Never raised (Q7: a level staff lowered stays lowered).
+		assertThat(lower(id, "level-3")).isFalse();
+		assertThat(lower(id, "level-2")).isFalse();
+		assertThat(levelOf(id)).isEqualTo("level-2");
+		assertThat(lower(id, "level-1")).isTrue();
 		assertThat(levelOf(id)).isEqualTo("level-1");
-		assertThat(set(id, "level-1")).isFalse();
 
 		this.fixtures.forceStatus(id, ProviderStatus.APPLICATION_CLOSED);
-		assertThat(set(id, null)).isTrue();
+		assertThat(lower(id, null)).isTrue();
 		assertThat(levelOf(id)).isNull();
-		assertThat(set(id, null)).isFalse();
+		assertThat(lower(id, null)).isFalse();
+		assertThat(lower(id, "level-1")).isFalse();
+		assertThat(levelOf(id)).isNull();
 
+		// No skill is added, to an open record or a closed one.
 		UUID none = this.fixtures.applicant().id();
-		assertThat(set(none, null)).isFalse();
+		assertThat(lower(none, null)).isFalse();
+		assertThat(lower(none, "level-1")).isFalse();
+		assertThat(inEthiopia(() -> this.fixtures.providers.get(none, ALL, STAFF)).skills()).isEmpty();
+		UUID closed = this.fixtures.applicant().id();
+		this.fixtures.forceStatus(closed, ProviderStatus.APPLICATION_CLOSED);
+		assertThat(lower(closed, "level-2")).isFalse();
+		assertThat(inEthiopia(() -> this.fixtures.providers.get(closed, ALL, STAFF)).skills()).isEmpty();
 	}
 
 	@Test
@@ -137,7 +149,7 @@ class ProviderCertificationsIntegrationTest {
 		UUID id = this.fixtures.applicant().id();
 
 		assertThatThrownBy(() -> raise(id, "level-9")).isInstanceOf(IllegalArgumentException.class);
-		assertThatThrownBy(() -> set(id, "level-9")).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> lower(id, "level-9")).isInstanceOf(IllegalArgumentException.class);
 		assertThatThrownBy(() -> inTransaction(
 				() -> this.certifications.raiseTrainingLevel(id, "no-such-skill", "level-1", UuidV7.next())))
 			.isInstanceOf(IllegalArgumentException.class);
@@ -149,7 +161,7 @@ class ProviderCertificationsIntegrationTest {
 			.execute(status -> this.certifications.raiseTrainingLevel(id, SKILL, "level-1", UuidV7.next())))
 			.isInstanceOf(MarketScopeRequiredException.class);
 		assertThatThrownBy(() -> transactions
-			.execute(status -> this.certifications.setTrainingLevel(id, SKILL, null, UuidV7.next())))
+			.execute(status -> this.certifications.lowerTrainingLevel(id, SKILL, null, UuidV7.next())))
 			.isInstanceOf(MarketScopeRequiredException.class);
 		assertThatThrownBy(() -> inEthiopia(
 				() -> this.certifications.raiseTrainingLevel(id, SKILL, "level-1", UuidV7.next())))
@@ -160,8 +172,8 @@ class ProviderCertificationsIntegrationTest {
 		return inTransaction(() -> this.certifications.raiseTrainingLevel(providerId, SKILL, levelCode, UuidV7.next()));
 	}
 
-	private boolean set(UUID providerId, @Nullable String levelCode) {
-		return inTransaction(() -> this.certifications.setTrainingLevel(providerId, SKILL, levelCode, UuidV7.next()));
+	private boolean lower(UUID providerId, @Nullable String ceiling) {
+		return inTransaction(() -> this.certifications.lowerTrainingLevel(providerId, SKILL, ceiling, UuidV7.next()));
 	}
 
 	private <T> T inTransaction(Supplier<T> work) {

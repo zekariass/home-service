@@ -48,8 +48,9 @@ import com.homeservice.api.training.persistence.ProviderTrainingLocks;
 /**
  * Certification paths and awards (training.yaml "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"):
  * passing a level's modules awards it and raises the provider's level for the skill in the
- * provider record, which assignment and the pay book read; revocations and expiries set the level
- * from the remaining ACTIVE awards; a level taken away is not given back on the same completions.
+ * provider record, which assignment and the pay book read; revocations and expiries
+ * lower the level to the remaining ACTIVE awards, never raise it; a level taken away is not
+ * given back on old evidence.
  * Paths are validated, versioned and audited, and a path change awards providers asynchronously.
  * All names and texts are fake; the paths and validities are ILLUSTRATIVE.
  */
@@ -231,6 +232,105 @@ class CertificationIntegrationTest {
 		assertThat(this.fixtures.awardsOf(provider.id())).hasSize(2)
 			.allSatisfy(award -> assertThat(award.status()).isEqualTo(CertificationAwardStatus.REVOKED));
 		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+	}
+
+	@Test
+	void aRevokedLevelIsNotGivenBackWhenAPathChangeDropsOneOfItsModules() {
+		TrainingModuleView first = this.fixtures.published(true, false);
+		TrainingModuleView second = this.fixtures.published(true, false);
+		this.fixtures.path(SKILL, level("level-1", null, first.id(), second.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, first.id());
+		this.fixtures.pass(provider, second.id());
+		inEthiopia(() -> this.fixtures.awards.revoke(award(provider, "level-1").id(), "Test reason", STAFF));
+
+		// The evidence is now a subset of what the revoked award rested on: still not given back.
+		pathChange(() -> this.fixtures.path(SKILL, level("level-1", null, first.id())));
+
+		assertThat(this.fixtures.awardsOf(provider.id())).singleElement()
+			.satisfies(award -> assertThat(award.status()).isEqualTo(CertificationAwardStatus.REVOKED));
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+		assertThat(evaluate(provider.id())).isEmpty();
+	}
+
+	@Test
+	void aRevokedLevelIsNotGivenBackWhenAPathChangeAddsAModuleCompletedBeforeTheRevocation() {
+		TrainingModuleView earlier = this.fixtures.published(true, false);
+		TrainingModuleView onPath = this.fixtures.published(true, false);
+		this.fixtures.path(SKILL, level("level-2", null, onPath.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, earlier.id());
+		this.fixtures.pass(provider, onPath.id());
+		inEthiopia(() -> this.fixtures.awards.revoke(award(provider, "level-2").id(), "Test reason", STAFF));
+
+		// The evidence is now a superset, with a completion older than the revocation.
+		this.clock.fixAt(NOW.plusSeconds(3600));
+		pathChange(() -> this.fixtures.path(SKILL, level("level-2", null, onPath.id(), earlier.id())));
+
+		assertThat(this.fixtures.awardsOf(provider.id())).singleElement()
+			.satisfies(award -> assertThat(award.status()).isEqualTo(CertificationAwardStatus.REVOKED));
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+	}
+
+	@Test
+	void aRevokedLevelIsGivenBackOnlyOnACompletionNewerThanTheRevocation() {
+		TrainingModuleView first = this.fixtures.published(true, false);
+		TrainingModuleView later = this.fixtures.published(true, false);
+		this.fixtures.path(SKILL, level("level-1", null, first.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, first.id());
+		inEthiopia(() -> this.fixtures.awards.revoke(award(provider, "level-1").id(), "Test reason", STAFF));
+
+		// A module completed after the revocation, then required: new evidence earns the level again.
+		this.clock.fixAt(NOW.plusSeconds(3600));
+		this.fixtures.pass(provider, later.id());
+		pathChange(() -> this.fixtures.path(SKILL, level("level-1", null, first.id(), later.id())));
+
+		assertThat(this.fixtures.awardsOf(provider.id())).extracting(CertificationAwardView::status)
+			.containsExactlyInAnyOrder(CertificationAwardStatus.REVOKED, CertificationAwardStatus.ACTIVE);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+	}
+
+	@Test
+	void anEndedAwardNeverRaisesALevelThatStaffLowered() {
+		TrainingModuleView first = this.fixtures.published(true, false);
+		TrainingModuleView second = this.fixtures.published(true, false);
+		this.fixtures.path(SKILL, level("level-1", null, first.id()), level("level-2", null, second.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, first.id());
+		this.fixtures.pass(provider, second.id());
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-2");
+		long lockVersion = inEthiopia(() -> this.providerService.get(provider.id(), ProviderAccess.BACKEND, STAFF))
+			.lockVersion();
+		inEthiopia(() -> this.pipeline.replaceSkills(provider.id(), lockVersion, List.of(new SkillEntry(SKILL, "level-1")),
+				null, STAFF, ProviderAccess.BACKEND));
+
+		inEthiopia(() -> this.fixtures.awards.revoke(award(provider, "level-1").id(), "Test reason", STAFF));
+
+		// The remaining ACTIVE level-2 award does not raise the level staff lowered to level-1.
+		assertThat(award(provider, "level-2").status()).isEqualTo(CertificationAwardStatus.ACTIVE);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+
+		inEthiopia(() -> this.fixtures.awards.revoke(award(provider, "level-2").id(), "Test reason", STAFF));
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+	}
+
+	@Test
+	void aPathChangeAwardsNoProviderWhoseRecordIsClosed() {
+		TrainingModuleView module = this.fixtures.published(true, false);
+		Provider closed = this.fixtures.provider();
+		this.fixtures.pass(closed, module.id());
+		this.fixtures.jdbc.sql("update providers set status = 'APPLICATION_CLOSED' where id = :id")
+			.param("id", closed.id())
+			.update();
+		Provider open = this.fixtures.provider();
+		this.fixtures.pass(open, module.id());
+
+		pathChange(() -> this.fixtures.path(SKILL, level("level-1", null, module.id())));
+
+		assertThat(this.fixtures.awardsOf(open.id())).singleElement()
+			.satisfies(award -> assertThat(award.status()).isEqualTo(CertificationAwardStatus.ACTIVE));
+		assertThat(this.fixtures.awardsOf(closed.id())).isEmpty();
 	}
 
 	@Test
@@ -519,6 +619,19 @@ class CertificationIntegrationTest {
 			.filter(award -> award.levelCode().equals(levelCode))
 			.findFirst()
 			.orElseThrow();
+	}
+
+	/** Changes a path and waits until its listener has run. */
+	private void pathChange(Runnable change) {
+		long before = this.fixtures.jdbc.sql("select count(*) from shared_processed_event where consumer = :consumer")
+			.param("consumer", CertificationPathListener.CONSUMER)
+			.query(Long.class)
+			.single();
+		change.run();
+		eventually(() -> this.fixtures.jdbc.sql("select count(*) from shared_processed_event where consumer = :consumer")
+			.param("consumer", CertificationPathListener.CONSUMER)
+			.query(Long.class)
+			.single() > before);
 	}
 
 	/** Evaluates every path for the provider, holding their lock, as a new completion does. */

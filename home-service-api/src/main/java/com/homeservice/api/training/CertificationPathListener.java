@@ -5,6 +5,9 @@ import java.util.UUID;
 
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.provider.ProviderCandidateView;
 import com.homeservice.api.provider.ProviderDirectory;
@@ -16,10 +19,17 @@ import com.homeservice.api.training.persistence.TrainingCompletionRepository;
 
 /**
  * After a path changes, awards the providers whose completions now meet one of its levels
- * (training.yaml {@code replaceAdminCertificationPath}: "asynchronously"). Runs in the event's market
- * and its own transaction, once per event; it evaluates the skill's path as it is then, for each
- * provider with an open record and a COMPLETED completion of one of its modules. Providers are
- * locked in ID order, so two such runs never wait for each other in a cycle.
+ * (training.yaml {@code replaceAdminCertificationPath}: "asynchronously"). Runs in the event's market,
+ * once per event; it evaluates the skill's path as it is then, for each provider with an open record
+ * and a COMPLETED completion of one of its modules.
+ * <p>
+ * <b>One short transaction per provider</b>, each committed before the next provider's lock is
+ * taken: an award appends to the market's AuditLog chain, which a transaction holds until it ends,
+ * so one transaction over every provider would hold the chain while it waits for the next
+ * provider's lock (a deadlock against that provider's own submission) and would hold up every
+ * audited action of the market for the whole run. Evaluation is idempotent per provider (no
+ * second award while one is ACTIVE, none again on old evidence), so a run that fails part way is
+ * repeated in full when the event is delivered again. Providers are taken in ID order.
  */
 @Component
 class CertificationPathListener {
@@ -40,9 +50,11 @@ class CertificationPathListener {
 
 	private final CertificationAwards awards;
 
+	private final TransactionTemplate eachProvider;
+
 	CertificationPathListener(ProcessedEvents processed, CertificationPaths paths, CertificationPathRepository stored,
 			TrainingCompletionRepository completions, ProviderDirectory directory, ProviderTrainingLocks locks,
-			CertificationAwards awards) {
+			CertificationAwards awards, PlatformTransactionManager transactionManager) {
 		this.processed = processed;
 		this.paths = paths;
 		this.stored = stored;
@@ -50,6 +62,8 @@ class CertificationPathListener {
 		this.directory = directory;
 		this.locks = locks;
 		this.awards = awards;
+		this.eachProvider = new TransactionTemplate(transactionManager);
+		this.eachProvider.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 	}
 
 	@ApplicationModuleListener
@@ -68,8 +82,10 @@ class CertificationPathListener {
 				.sorted()
 				.toList();
 			for (UUID providerId : open) {
-				this.locks.lock(providerId);
-				this.awards.evaluate(providerId, skill.code());
+				this.eachProvider.executeWithoutResult(status -> {
+					this.locks.lock(providerId);
+					this.awards.evaluate(providerId, skill.code());
+				});
 			}
 		}));
 	}

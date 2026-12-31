@@ -5,7 +5,6 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -43,12 +42,18 @@ import com.homeservice.api.training.persistence.TrainingCompletionRepository;
  * An award is made for each level of a path, lowest first, whose modules and those of every lower
  * level with a path entry are all COMPLETED (Q5, ILLUSTRATIVE placeholder: cumulative, nothing
  * else required). Evaluation stops at the first level that is not met, and it stops too at a level
- * whose ended (REVOKED or EXPIRED) award rests on exactly the completions it would rest on again:
- * a level that was taken away is not given back on the same evidence, and neither is any level
- * above it (fail closed; a new completion, a retake, can earn it again). The provider's level for
- * the skill is then raised to the highest level of their ACTIVE awards through the provider
- * module, never lowered by an award (Q7). Ending an award sets it to the highest remaining ACTIVE
- * level, or none.
+ * with an ended (REVOKED or EXPIRED) award unless one of the completions it would rest on is newer
+ * than that award's end: a level that was taken away is not given back on evidence it already had,
+ * whatever the path now requires, and neither is any level above it (fail closed). The provider's
+ * level for the skill is then raised to the highest level of their ACTIVE awards through the
+ * provider module, never lowered by an award (Q7). Ending an award lowers it to the highest
+ * remaining ACTIVE level, or none, and never raises it.
+ * <p>
+ * <b>Lock order</b>: the provider's training lock (the caller's), the award rows, the provider
+ * record's row, the market's AuditLog chain, the timer rows. The provider module locks the record
+ * before it appends to the AuditLog, so this module takes the record (through
+ * {@link ProviderCertifications}) before any AuditLog entry of its own: the other order deadlocks
+ * against a provider change.
  */
 @Component
 class CertificationAwards {
@@ -107,10 +112,10 @@ class CertificationAwards {
 		if (!path.awardsAnything()) {
 			return List.of();
 		}
-		Map<UUID, UUID> completedModules = this.completions
+		Map<UUID, TrainingCompletionEntity> completedModules = this.completions
 			.findByProviderIdAndStatus(providerId, TrainingCompletionStatus.COMPLETED)
 			.stream()
-			.collect(Collectors.toMap(TrainingCompletionEntity::getModuleId, TrainingCompletionEntity::id));
+			.collect(Collectors.toMap(TrainingCompletionEntity::getModuleId, completion -> completion));
 		String skillCode = path.skill().code();
 		List<CertificationAwardEntity> existing = this.awards
 			.findByProviderIdAndSkillCodeOrderByAwardedAtDescIdDesc(providerId, skillCode);
@@ -127,24 +132,48 @@ class CertificationAwards {
 					&& award.getStatus() == CertificationAwardStatus.ACTIVE)) {
 				continue;
 			}
-			Set<UUID> evidence = level.cumulativeModuleIds()
+			List<TrainingCompletionEntity> evidence = level.cumulativeModuleIds()
 				.stream()
 				.map(completedModules::get)
-				.collect(Collectors.toSet());
-			if (existing.stream().anyMatch(award -> award.getLevelCode().equals(levelCode)
-					&& award.getStatus() != CertificationAwardStatus.ACTIVE
-					&& new HashSet<>(CertificationPaths.readIds(award.getCompletionIds())).equals(evidence))) {
+				.toList();
+			if (!newerThanEveryEnd(existing, levelCode, evidence)) {
 				break;
 			}
-			made.add(award(providerId, path, level, evidence));
+			made.add(insert(providerId, path, level,
+					evidence.stream().map(TrainingCompletionEntity::id).collect(Collectors.toSet())));
 		}
-		if (!made.isEmpty()) {
-			applyHighest(providerId, path.skill(), made);
+		if (made.isEmpty()) {
+			return made;
 		}
+		// The provider record's row before any AuditLog entry (lock order above).
+		applyHighest(providerId, path.skill(), made);
+		made.forEach(this::recordAwarded);
 		return made;
 	}
 
-	private CertificationAwardEntity award(UUID providerId, Path path, Level level, Set<UUID> evidence) {
+	/**
+	 * Whether a level may be awarded on this evidence: it has no ended award, or one of the
+	 * completions is newer than the latest end of its ended awards.
+	 * <p>
+	 * OPEN-QUESTION (P1.T0-C, Q1 and Q14; https://github.com/zekariass/home-service/pull/94): how a
+	 * revocation is lifted, and what a path change does to a level that was taken away, are not
+	 * settled. Fail-closed placeholder: only evidence that is newer than the end earns the level
+	 * again (a retake, once T1b-2 can withdraw a completion); dropping a module from the path or
+	 * adding one the provider had already completed does not.
+	 */
+	private static boolean newerThanEveryEnd(List<CertificationAwardEntity> existing, String levelCode,
+			List<TrainingCompletionEntity> evidence) {
+		Optional<Instant> lastEnd = existing.stream()
+			.filter(award -> award.getLevelCode().equals(levelCode))
+			.filter(award -> award.getStatus() != CertificationAwardStatus.ACTIVE)
+			.map(award -> Objects.requireNonNull(award.getEndedAt(), "endedAt"))
+			.max(Comparator.naturalOrder());
+		return lastEnd.isEmpty()
+				|| evidence.stream().anyMatch(completion -> completion.getCompletedAt().isAfter(lastEnd.get()));
+	}
+
+	/** Stores the award; its history, AuditLog entry, timer and event follow the provider's row. */
+	private CertificationAwardEntity insert(UUID providerId, Path path, Level level, Set<UUID> evidence) {
 		Instant now = this.records.now();
 		ZoneId zone = this.records.timeZone();
 		// OPEN-QUESTION (P1.T0-C, Q6; https://github.com/zekariass/home-service/pull/94): certification
@@ -152,9 +181,14 @@ class CertificationAwards {
 		// expiry); the award is valid to the day before the same day of the month that many months on.
 		LocalDate expiresOn = (level.validForMonths() == null) ? null
 				: LocalDate.ofInstant(now, zone).plusMonths(level.validForMonths()).minusDays(1);
-		CertificationAwardEntity award = this.awards.saveAndFlush(new CertificationAwardEntity(providerId,
-				path.skill().code(), level.level().code(), now, path.pathVersion(), CertificationPaths.writeIds(evidence),
-				expiresOn));
+		return this.awards.saveAndFlush(new CertificationAwardEntity(providerId, path.skill().code(),
+				level.level().code(), now, path.pathVersion(), CertificationPaths.writeIds(evidence), expiresOn));
+	}
+
+	private void recordAwarded(CertificationAwardEntity award) {
+		UUID providerId = award.getProviderId();
+		LocalDate expiresOn = award.getExpiresOn();
+		ZoneId zone = this.records.timeZone();
 		Actor system = TrainingRecords.system();
 		this.records.recordCreated(CertificationAwardLifecycle.RECORD_TYPE, award.id(), CertificationAwardStatus.ACTIVE,
 				CertificationAwardLifecycle.AWARDED_EVENT, system);
@@ -166,7 +200,6 @@ class CertificationAwards {
 		}
 		this.records.publish(new CertificationAwarded(UuidV7.next(), MarketScope.require(), providerId,
 				award.getSkillCode(), award.getLevelCode(), award.id()));
-		return award;
 	}
 
 	/**
@@ -238,13 +271,14 @@ class CertificationAwards {
 			Actor actor, String action) {
 		award.changeStatus(result.to());
 		this.awards.flush();
+		// The provider record's row before any AuditLog entry (lock order above).
+		if (result.sideEffects().contains(CertificationAwardLifecycle.SET_PROVIDER_LEVEL)) {
+			lowerToActive(award);
+		}
 		this.records.recordTransition(CertificationAwardLifecycle.RECORD_TYPE, award.id(), result, actor);
 		this.records.audit(actor, action, CertificationAwardLifecycle.RECORD_TYPE, award.id(),
 				Map.of("providerId", award.getProviderId().toString(), "skillCode", award.getSkillCode(), "levelCode",
 						award.getLevelCode()));
-		if (result.sideEffects().contains(CertificationAwardLifecycle.SET_PROVIDER_LEVEL)) {
-			setFromActive(award);
-		}
 		if (result.sideEffects().contains(CertificationAwardLifecycle.CANCEL_EXPIRY_TIMER)) {
 			CertificationExpiry.cancel(this.timers, award.id());
 		}
@@ -253,17 +287,18 @@ class CertificationAwards {
 	}
 
 	/**
-	 * Sets the provider's level to the highest level of the skill's remaining ACTIVE awards, or to
-	 * none (Q7 placeholder: even when staff had set it directly). Fails closed: a skill no longer
-	 * configured, or awards of levels no longer configured, leave no level.
+	 * Lowers the provider's level to the highest level of the skill's remaining ACTIVE awards, or to
+	 * none, when it is above it; never raises it (Q7 conservative placeholder: a level staff lowered
+	 * stays lowered). Fails closed: a skill no longer configured, or awards of levels no longer
+	 * configured, leave no level.
 	 */
-	private void setFromActive(CertificationAwardEntity ended) {
+	private void lowerToActive(CertificationAwardEntity ended) {
 		UUID providerId = ended.getProviderId();
 		Optional<SkillDefinition> skill = this.paths.skill(ended.getSkillCode());
 		@Nullable String level = skill.flatMap(definition -> highestActive(providerId, definition))
 			.map(CertificationAwardEntity::getLevelCode)
 			.orElse(null);
-		this.certifications.setTrainingLevel(providerId, ended.getSkillCode(), level, ended.id());
+		this.certifications.lowerTrainingLevel(providerId, ended.getSkillCode(), level, ended.id());
 	}
 
 	private Optional<CertificationAwardEntity> highestActive(UUID providerId, SkillDefinition skill) {
