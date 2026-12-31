@@ -3387,6 +3387,297 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/provider/visits/{occurrenceId}/extension-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What extra time the lead can ask for now
+         * @description What the agreement's OVERTIME policy version allows for this visit now (Design §6.6; Q2): the step, the minutes already approved and still allowed, and each choice with the visit's new end, or why nothing can be asked for (`unavailableReason`). Each choice may carry the lead's own added pay (Q5); never the customer's price. Changes nothing. Providers only, the lead (403 `not-visit-lead` for a helper; 403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404.
+         */
+        get: operations["getMyProviderVisitExtensionOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits/{occurrenceId}/extensions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The visit's extension requests (provider)
+         * @description Every extension request of the visit, newest first, with its status, so the provider app can show "waiting for the customer", approved (the new end) or declined. No customer price. Providers on the visit, the lead or a helper (403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404.
+         */
+        get: operations["listMyProviderVisitExtensions"];
+        put?: never;
+        /**
+         * Ask the customer for more time
+         * @description Records an EXTENSION change request for the visit (Design §4.3, §6.6), REQUESTED until the customer approves or declines it, or it expires at `expiresAt` (Q4). The visit must be ARRIVED or IN_PROGRESS, and `extraMinutes` one of the options' choices: a positive multiple of the policy's step within what remains (Q2), not overlapping the next job of the lead or a present helper, priced (Q1), with no other extension REQUESTED; otherwise 409 `extension-unavailable` with the reason. The backend prices the extra time and the customer is told; the provider does not see the price. Providers only, the lead (403 `not-visit-lead` for a helper, Q3; 403 for customer and staff tokens); an occurrence the provider is not assigned to is answered with 404. A retry with the same Idempotency-Key returns the first answer.
+         */
+        post: operations["requestMyVisitExtension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/visits/{occurrenceId}/tip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The provider's share of the visit's tip
+         * @description The signed-in provider's share of the visit's tip, once it is PAID (or after a refund, REFUNDED), in full: the share is exactly what the ledger credits to the provider's TIPS_PAYABLE, with no fee taken from it (Q8, Q9). 404 when the visit has no paid tip, or the provider has no share of it. Nothing about the customer beyond what the visit already shows. Providers who were on the visit, the lead or a helper (403 for customer and staff tokens).
+         */
+        get: operations["getMyProviderVisitTip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/extensions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The visit's extension requests (customer)
+         * @description Every extension request of the visit, newest first, with its price and new end. The one waiting for the customer has `canDecide: true`. A recipient who is not the payer sees them without their price (`withheld: [PRICE]`, Q3). Customers only, the payer or the recipient (403 for staff and provider tokens); another customer's occurrence is answered with 404.
+         */
+        get: operations["listMyVisitExtensions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/extensions/{changeRequestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One extension request, with its cost (customer)
+         * @description The extension request with what it costs, calculated by the backend when it was requested and never changed (`price`, Q1), the visit's current and new end, until when it can be decided, and, once applied and invoiced, the added invoice to pay (`invoiceId`, billing's `getMyInvoiceCheckout`). Same audience rules as `listMyVisitExtensions`; a change request that is not an extension of this visit is answered with 404.
+         */
+        get: operations["getMyVisitExtension"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/extensions/{changeRequestId}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve an extension at the cost shown
+         * @description Approves the REQUESTED extension and applies it in one transaction (Design §6.6): the visit's end moves to `newEndsAt`, and billing then issues exactly one ADDITIONAL invoice for `price` (none when the price is zero), which the customer pays in the app (Q6). No body: the request ID names the price and the time that were shown, which are stored on the request and never evaluated again, so what is approved is what was shown (file header, WHY NOT QUOTE, THEN CONFIRM). Approving a request this customer already approved answers 200 with it, so a retry never approves twice; an expired, declined or otherwise decided request, or a visit that is no longer open, is 409 `extension-state-conflict`. The agreement's payer only (403 `payer-only` for a recipient who is not the payer, Q3; 403 for staff and provider tokens); another customer's occurrence is answered with 404.
+         */
+        post: operations["approveMyVisitExtension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/extensions/{changeRequestId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline an extension
+         * @description Declines the REQUESTED extension: nothing changes and nothing is charged; the provider is told. Declining a request this customer already declined answers 200 with it; any other decided request is 409 `extension-state-conflict`. Same audience rules as `approveMyVisitExtension`.
+         */
+        post: operations["declineMyVisitExtension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/tip-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Whether and how the customer can tip the visit
+         * @description Whether this customer can tip the visit now and, if not, why (`unavailableReason`); the market's preset amounts and limits (Q7); how a gateway fee on the tip is handled (Q8, Design §6.7: "shown clearly"); until when; and who receives it (first names, Q9). Changes nothing. Customers only, the payer or the recipient (the payer of a gift sees `NOT_RECIPIENT`); 403 for staff and provider tokens; another customer's occurrence is answered with 404.
+         */
+        get: operations["getMyVisitTipOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/tip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The customer's tip on a visit
+         * @description The customer's latest tip on the visit, with its status and the invoice to pay. 404 when they have not tipped it. Customers only, the tip's customer (403 for staff and provider tokens).
+         */
+        get: operations["getMyVisitTip"];
+        put?: never;
+        /**
+         * Tip the visit's provider
+         * @description Records a tip of the amount the customer chose (Design §6.7) and raises its TIP invoice (file header, TIPS), AWAITING_PAYMENT until it is paid through billing's checkout (`getMyInvoiceCheckout` with `invoiceId`). The amount must be in the visit's currency with its exact decimals, and one of the presets or, when custom amounts are allowed, within the limits (422 otherwise, Q7). The backend calculates the fee passed on, if the market passes it on (Q8), the total and each provider's share (Q9); the tip itself always goes to the providers in full. The visit must be tippable now (`getMyVisitTipOptions`; 409 `tip-unavailable` with the reason otherwise, for example not rated yet or a tip already made). The customer who may rate the visit only (403 for the payer of a gift who is not the recipient, and for staff and provider tokens); another customer's occurrence is answered with 404. A retry with the same Idempotency-Key returns the first answer.
+         */
+        post: operations["createMyVisitTip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/tip/cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an unpaid tip
+         * @description Cancels the customer's tip while it is AWAITING_PAYMENT; billing credits its invoice in full (VOID), and nothing is charged. A tip already CANCELLED answers 200 with it. A tip that is PAID or REFUNDED, or one with a payment attempt in progress (a mobile-money prompt waiting for approval), is 409 `tip-state-conflict`. The tip's customer only (403 for staff and provider tokens); 404 when the customer has no tip on the visit.
+         */
+        post: operations["cancelMyVisitTip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}/extensions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A visit's extension requests (staff)
+         * @description Every extension request of the visit, newest first, with who asked and through which channel, the policy version, the price, the provider's added pay (Q5) and the added invoice. Staff: `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminVisitExtensions"];
+        put?: never;
+        /**
+         * Record an extension agreed by phone (staff)
+         * @description Records an EXTENSION change request on the customer's behalf, for example after the provider or the customer called operations (Design §6.6: "the charge still needs the customer's confirmation through the platform"). It is REQUESTED like the lead's, with the same checks (409 `extension-unavailable` with the reason) and the same price, and only the customer approves or declines it; staff cannot. `lockVersion` is the visit's (409 `concurrent-change` when stale). The note is kept as an erasable staff note; the AuditLog records `fulfilment.extension.recorded-on-behalf` without it. Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["createAdminVisitExtension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/visits/{occurrenceId}/tips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A visit's tips (staff)
+         * @description Every tip on the visit, newest first, with its status, invoice, fee handling and each provider's share (which add up to the tip exactly, Q9). Refunds go through billing's refund workflow (Q11). Staff: `fulfilment.view-tips` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminVisitTips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/payments/webhooks/{gateway}/{marketCode}": {
         parameters: {
             query?: never;
@@ -5930,6 +6221,157 @@ export interface paths {
         get: operations["listAdminSensitiveDetailsAccessLog"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/visits/{occurrenceId}/guarantee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The visit's service guarantee, if it has one
+         * @description Whether the visit's agreement holds guarantee terms (Q12). Without them the answer is `offered: false` and nothing else, and clients show no guarantee at all (Design §6.7: "not advertised until the business has configured it"). With them: until when a claim can be made, the remedies the terms offer with their amounts (calculated now, ILLUSTRATIVE in the examples), whether this customer can claim now and, if not, why, and the claim already made. Changes nothing. Customers only, the payer or the recipient (403 for staff and provider tokens); another customer's occurrence is answered with 404.
+         */
+        get: operations["getMyVisitGuarantee"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guarantee-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim the service guarantee for a visit
+         * @description Submits a guarantee claim for a COMPLETED visit within the terms' claim window (409 `guarantee-not-offered` otherwise, or when the visit has no guarantee). The terms are evaluated once, now, and the remedies they offer, with their amounts, are stored on the claim (file header, GUARANTEE CLAIMS). A visit already claimed is 409 `guarantee-claim-state-conflict` (Q14). `preferredRemedy` must be one the terms offer (422). No amount is sent. Customers only, the payer or the recipient (403 for staff and provider tokens); an occurrence that is not the customer's is answered with 404. A retry with the same Idempotency-Key returns the first answer.
+         */
+        post: operations["createMyGuaranteeClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guarantee-claims/{claimId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: components["parameters"]["GuaranteeClaimId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One of the customer's guarantee claims
+         * @description The claim with its status and, once decided, the remedy and its amount or the reason it was rejected. The customer who submitted it and the agreement's payer only; any other claim ID is answered with 404. 403 for staff and provider tokens.
+         */
+        get: operations["getMyGuaranteeClaim"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/guarantee-claims/{claimId}/withdrawal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: components["parameters"]["GuaranteeClaimId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a guarantee claim
+         * @description Withdraws a SUBMITTED claim; the provider's earnings hold is released. A claim already WITHDRAWN answers 200 with it; a decided one is 409 `guarantee-claim-state-conflict`. The customer who submitted it only (403 for staff and provider tokens); any other claim ID is answered with 404.
+         */
+        post: operations["withdrawMyGuaranteeClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/guarantee-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guarantee claims (staff)
+         * @description The market's guarantee claims, oldest SUBMITTED first by default, without their description and notes. Staff: `support.view-guarantee-claims` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminGuaranteeClaims"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/guarantee-claims/{claimId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: components["parameters"]["GuaranteeClaimId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * One guarantee claim (staff)
+         * @description The claim with its description, the terms' evaluation (policy version, time, and each remedy with its amount), the decision, the staff notes and its `lockVersion`. Staff: `support.view-guarantee-claims` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminGuaranteeClaim"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/guarantee-claims/{claimId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claimId: components["parameters"]["GuaranteeClaimId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a guarantee claim with a remedy, or reject it (staff)
+         * @description Approves the SUBMITTED claim with ONE of the remedies stored on it (422 for any other), or rejects it with a reason. No amount is sent: an approved REFUND or SERVICE_CREDIT is the stored amount, after support has checked that the visit is still charged at least that much (409 `guarantee-claim-stale` otherwise, and the claim is evaluated again). Then the remedy is carried out through its module (scheduling for REDO, billing for REFUND, with billing's refund approval, promotions for SERVICE_CREDIT), and the claim becomes FULFILLED when it is done. A decided claim is 409 `guarantee-claim-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. The note is kept as an erasable staff note. Recorded in the AuditLog. Staff: `support.decide-guarantee-claims` and `support.view-guarantee-claims` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["decideAdminGuaranteeClaim"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9364,6 +9806,369 @@ export interface components {
             note?: string;
         };
         /**
+         * @description Why no extension can be asked for now. `VISIT_NOT_STARTED_OR_OVER`: the visit is not ARRIVED or IN_PROGRESS. `NO_POLICY`: the agreement holds no OVERTIME policy (Q2). `NOT_PRICED`: the agreement's price book has no overtime rate (Q1). `MAXIMUM_REACHED`: the approved extensions already reach the policy's maximum. `OVERLAPS_NEXT_JOB`: even one step would overlap the next job of the lead or a present helper (Q2). `REQUEST_OPEN`: an extension of this visit is already REQUESTED.
+         * @enum {string}
+         */
+        ExtensionUnavailableReason: "VISIT_NOT_STARTED_OR_OVER" | "NO_POLICY" | "NOT_PRICED" | "MAXIMUM_REACHED" | "OVERLAPS_NEXT_JOB" | "REQUEST_OPEN";
+        /**
+         * @description Extra time in whole minutes, a positive multiple of the OVERTIME policy's step (Q2). The upper bound is an API limit; the policy's maximum is what applies.
+         * @example 60
+         */
+        ExtensionMinutes: number;
+        /** @description One amount of extra time the lead can ask for now. */
+        MyVisitExtensionChoice: {
+            extraMinutes: components["schemas"]["ExtensionMinutes"];
+            /**
+             * Format: date-time
+             * @description The visit's end if this is approved.
+             */
+            newEndsAt: string;
+            /** @description What the lead's pay grows by if this is approved, from the pay book (Q5). Absent when the pay book cannot evaluate it. Never the customer's price. */
+            pay?: components["schemas"]["MoneyAmount"];
+        };
+        MyVisitExtensionOptions: {
+            /** Format: uuid */
+            occurrenceId: string;
+            /** @description Whether an extension can be asked for now; `choices` is empty when false. */
+            available: boolean;
+            /** @description Present exactly when `available` is false. */
+            unavailableReason?: components["schemas"]["ExtensionUnavailableReason"];
+            /**
+             * Format: date-time
+             * @description The visit's end now, with the extensions already approved.
+             */
+            endsAt: string;
+            /**
+             * @description IANA time zone of the service location.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            /** @description The policy's step. Absent without an OVERTIME policy. */
+            stepMinutes?: number;
+            /** @description The extensions of this visit already applied, together. */
+            approvedMinutes: number;
+            /** @description How much more the policy allows. Absent without an OVERTIME policy. */
+            remainingMinutes?: number;
+            /** @description Every multiple of the step that can be asked for now, smallest first. */
+            choices: components["schemas"]["MyVisitExtensionChoice"][];
+            /**
+             * Format: uuid
+             * @description The extension already REQUESTED, with `REQUEST_OPEN`.
+             */
+            openExtensionId?: string;
+            /** @description How long the customer has to decide (`extensionResponseMinutes`, Q4). */
+            responseMinutes?: number;
+        };
+        /**
+         * @description Where the change request is in its own lifecycle (Design §8.5), scheduling's ChangeRequestStatus. APPLIED: the change was made. REQUESTED: waiting for a decision (Q8).
+         * @enum {string}
+         */
+        ChangeRequestStatus: "REQUESTED" | "APPROVED" | "DECLINED" | "EXPIRED" | "APPLIED";
+        /**
+         * @description Who asked. The customer sees only the type: CUSTOMER for themselves, STAFF for operations on their behalf, PROVIDER for an extension.
+         * @enum {string}
+         */
+        ChangeRequestActorType: "CUSTOMER" | "STAFF" | "PROVIDER" | "SYSTEM";
+        /** @description An extension request as the visit's providers see it: no customer price. `pay` is the lead's added pay once APPLIED (Q5), shown to the lead only. */
+        MyVisitExtension: {
+            /**
+             * Format: uuid
+             * @description The change request's ID (scheduling).
+             */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            extraMinutes: components["schemas"]["ExtensionMinutes"];
+            status: components["schemas"]["ChangeRequestStatus"];
+            requestedBy: components["schemas"]["ChangeRequestActorType"];
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * Format: date-time
+             * @description When a REQUESTED extension expires without a decision (Q4).
+             */
+            expiresAt: string;
+            /**
+             * Format: date-time
+             * @description When it was approved, declined or expired.
+             */
+            decidedAt?: string;
+            /** Format: date-time */
+            appliedAt?: string;
+            /**
+             * Format: date-time
+             * @description The visit's end once this is applied.
+             */
+            newEndsAt: string;
+            pay?: components["schemas"]["MoneyAmount"];
+        };
+        MyVisitExtensionList: {
+            items: components["schemas"]["MyVisitExtension"][];
+        };
+        /** @description The extra time asked for. No price; the backend prices it (Q1). */
+        MyVisitExtensionInput: {
+            extraMinutes: components["schemas"]["ExtensionMinutes"];
+            recordedAt?: components["schemas"]["RecordedAt"];
+        };
+        /** @description The signed-in provider's share of a visit's tip, all of it theirs. */
+        MyProviderVisitTip: {
+            /** Format: uuid */
+            tipId: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** @description This provider's share, credited in full to their tips (Q9). */
+            amount: components["schemas"]["MoneyAmount"];
+            /** @enum {string} */
+            status: "PAID" | "REFUNDED";
+            /** Format: date-time */
+            paidAt: string;
+            /** Format: date-time */
+            refundedAt?: string;
+        };
+        /**
+         * @description `FEE`: the extra time costs `price`, invoiced once applied. `FREE`: it costs nothing and no invoice is raised (a price of zero; scheduling's ChargeOutcome).
+         * @enum {string}
+         */
+        ExtensionOutcome: "FREE" | "FEE";
+        /**
+         * @description `PRICE`: `outcome`, `price` and `invoiceId`, which are the payer's (Q3).
+         * @enum {string}
+         */
+        ExtensionWithheldSection: "PRICE";
+        /** @description An extension request as the customer sees it, with what it costs (calculated by the backend when it was requested, stored on the request and never changed; clients only display it). `canDecide` is true exactly for the payer while it is REQUESTED and before `expiresAt`. */
+        CustomerVisitExtension: {
+            /**
+             * Format: uuid
+             * @description The change request's ID (scheduling).
+             */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            extraMinutes: components["schemas"]["ExtensionMinutes"];
+            status: components["schemas"]["ChangeRequestStatus"];
+            requestedBy: components["schemas"]["ChangeRequestActorType"];
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /** Format: date-time */
+            appliedAt?: string;
+            /**
+             * Format: date-time
+             * @description The visit's end now.
+             */
+            currentEndsAt: string;
+            /**
+             * Format: date-time
+             * @description The visit's end with this extension.
+             */
+            newEndsAt: string;
+            /**
+             * @description IANA time zone of the service location.
+             * @example Africa/Addis_Ababa
+             */
+            timeZone: string;
+            outcome?: components["schemas"]["ExtensionOutcome"];
+            /** @description What the extra time costs (Q1). Zero when FREE. */
+            price?: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: uuid
+             * @description The added invoice (billing), once an APPLIED extension with a price has been invoiced; pay it with billing's `getMyInvoiceCheckout`. Absent before, and for FREE.
+             */
+            invoiceId?: string;
+            canDecide: boolean;
+            /** @description Every section left out for the caller. Absent when nothing is withheld. */
+            withheld?: components["schemas"]["ExtensionWithheldSection"][];
+        };
+        CustomerVisitExtensionList: {
+            items: components["schemas"]["CustomerVisitExtension"][];
+        };
+        /**
+         * @description Why the customer cannot tip now. `TIPS_NOT_OFFERED`: the market does not offer tips (Q7). `VISIT_NOT_COMPLETED`. `NOT_RATED`: rate the visit first (Q7). `WINDOW_CLOSED`: past `tipWindowDays`. `ALREADY_TIPPED`: a tip is AWAITING_PAYMENT or PAID. `NOT_RECIPIENT`: only the customer who may rate the visit tips it (a gift's payer, or a recipient without an account, fulfilment Q19).
+         * @enum {string}
+         */
+        TipUnavailableReason: "TIPS_NOT_OFFERED" | "VISIT_NOT_COMPLETED" | "NOT_RATED" | "WINDOW_CLOSED" | "ALREADY_TIPPED" | "NOT_RECIPIENT";
+        /**
+         * @description How a gateway fee on a tip is handled (Q8; Design §6.7, §10.2). `PLATFORM_ABSORBS`: the customer pays exactly the tip and the platform bears the fee. `PASSED_TO_CUSTOMER`: the customer also pays `customerFee`, shown before payment. In neither case is anything taken from the tip: the providers receive all of it.
+         * @enum {string}
+         */
+        TipGatewayFeeHandling: "PLATFORM_ABSORBS" | "PASSED_TO_CUSTOMER";
+        /** @description What the customer can tip now. Amounts are the market's configuration in the visit's currency (Q7); clients show them and never calculate a fee. */
+        CustomerTipOptions: {
+            /** Format: uuid */
+            occurrenceId: string;
+            available: boolean;
+            /** @description Present exactly when `available` is false. */
+            unavailableReason?: components["schemas"]["TipUnavailableReason"];
+            /** @description Suggested amounts, smallest first. Empty when not available. */
+            presets: components["schemas"]["MoneyAmount"][];
+            customAmountAllowed: boolean;
+            /** @description The smallest custom amount. Present when custom amounts are allowed. */
+            minimum?: components["schemas"]["MoneyAmount"];
+            /** @description The largest custom amount. Present when custom amounts are allowed. */
+            maximum?: components["schemas"]["MoneyAmount"];
+            gatewayFeeHandling: components["schemas"]["TipGatewayFeeHandling"];
+            /**
+             * Format: date-time
+             * @description The end of the tip window, once the visit is COMPLETED.
+             */
+            tipBy?: string;
+            /** @description Who receives the tip (Q9). */
+            providers: components["schemas"]["CustomerVisitProvider"][];
+            /**
+             * Format: uuid
+             * @description The customer's tip, with `ALREADY_TIPPED`.
+             */
+            tipId?: string;
+        };
+        /**
+         * @description A tip's own lifecycle (fulfilment, with StatusHistory): `AWAITING_PAYMENT` (made, its invoice not paid yet) then `PAID` (the invoice is paid and the ledger credits the providers), `CANCELLED` (by the customer, or unpaid at `payBy`; its invoice is credited in full), or from PAID `REFUNDED` (staff, through billing's refund workflow, Q11).
+         * @enum {string}
+         */
+        TipStatus: "AWAITING_PAYMENT" | "PAID" | "CANCELLED" | "REFUNDED";
+        /** @description A tip as its customer sees it. `amount` goes to the providers in full; `total` is what the TIP invoice asks for (the tip, plus `customerFee` when the fee is passed on). */
+        CustomerTip: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            amount: components["schemas"]["MoneyAmount"];
+            gatewayFeeHandling: components["schemas"]["TipGatewayFeeHandling"];
+            /** @description Present exactly with PASSED_TO_CUSTOMER (Q8). */
+            customerFee?: components["schemas"]["MoneyAmount"];
+            total: components["schemas"]["MoneyAmount"];
+            status: components["schemas"]["TipStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description An AWAITING_PAYMENT tip is cancelled if it is not paid by then (Q7).
+             */
+            payBy?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            cancelledAt?: string;
+            /** Format: date-time */
+            refundedAt?: string;
+            /**
+             * Format: uuid
+             * @description The TIP invoice (billing); pay it with `getMyInvoiceCheckout`.
+             */
+            invoiceId: string;
+            providers: components["schemas"]["CustomerVisitProvider"][];
+        };
+        /** @description The amount the customer chose: a preset or a custom amount within the limits, in the visit's currency with its exact decimals (Q7). Not a price: the backend calculates the fee, the total and the shares. */
+        CustomerTipInput: {
+            amount: components["schemas"]["MoneyAmount"];
+        };
+        /** @description Who asked, and through which channel. */
+        ChangeRequestRequester: {
+            actorType: components["schemas"]["ChangeRequestActorType"];
+            /**
+             * Format: uuid
+             * @description The customer's account, the staff user or the provider. Absent for SYSTEM.
+             */
+            actorId?: string;
+            /** @description The channel, for example `customer-app`, `website` or `admin`. */
+            source: string;
+        };
+        /** @description An extension request as staff see it, with the price, the provider's pay and the invoice. */
+        AdminVisitExtension: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            extraMinutes: components["schemas"]["ExtensionMinutes"];
+            status: components["schemas"]["ChangeRequestStatus"];
+            requester: components["schemas"]["ChangeRequestRequester"];
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /**
+             * Format: uuid
+             * @description The payer who approved or declined it. Absent while REQUESTED and when it expired.
+             */
+            decidedByCustomerId?: string;
+            /** Format: date-time */
+            appliedAt?: string;
+            /** Format: date-time */
+            newEndsAt: string;
+            outcome: components["schemas"]["ExtensionOutcome"];
+            price: components["schemas"]["MoneyAmount"];
+            /** @description The OVERTIME policy version that allowed it, evaluated once (P0.22). */
+            policy: components["schemas"]["PolicyVersionRef"];
+            /** Format: date-time */
+            evaluatedAt: string;
+            /** @description The lead's added pay once APPLIED (Q5). */
+            providerPay?: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: uuid
+             * @description The one added invoice (billing), once issued.
+             */
+            invoiceId?: string;
+            /**
+             * Format: uuid
+             * @description The staff note of an extension recorded on the customer's behalf.
+             */
+            noteId?: string;
+        };
+        AdminVisitExtensionList: {
+            items: components["schemas"]["AdminVisitExtension"][];
+        };
+        AdminVisitExtensionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            extraMinutes: components["schemas"]["ExtensionMinutes"];
+            note: components["schemas"]["StaffNote"];
+        };
+        AdminTipShare: {
+            /** Format: uuid */
+            providerId: string;
+            /** Format: uuid */
+            assignmentId: string;
+            role: components["schemas"]["AssignmentRole"];
+            amount: components["schemas"]["MoneyAmount"];
+        };
+        /** @description A tip as staff see it. The shares add up to `amount` exactly (Q9). */
+        AdminVisitTip: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            customerId: string;
+            amount: components["schemas"]["MoneyAmount"];
+            gatewayFeeHandling: components["schemas"]["TipGatewayFeeHandling"];
+            customerFee?: components["schemas"]["MoneyAmount"];
+            total: components["schemas"]["MoneyAmount"];
+            status: components["schemas"]["TipStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            payBy?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            cancelledAt?: string;
+            /** Format: date-time */
+            refundedAt?: string;
+            /** Format: uuid */
+            invoiceId: string;
+            shares: components["schemas"]["AdminTipShare"][];
+        };
+        AdminVisitTipList: {
+            items: components["schemas"]["AdminVisitTip"][];
+        };
+        /**
          * home-service fake payment gateway webhook event
          * @description The body of the fake payment gateway's webhook (Plan P0.28, Design §10.2), the only gateway the API has so far; each real gateway's adapter (Chapa, P1.D2, and others) documents its own format beside this one. The API verifies the signature over the exact bytes received and handles the body as opaque bytes, so springdoc cannot derive its shape and the runtime contract check compares only whether it is there (ApiContractIntegrationTest); PaymentWebhookContractIntegrationTest checks the documented example against this schema. Only `id`, the gateway's event ID (the same on every redelivery), is required to store the event. `data.reference` is the payment attempt's ID, and `data.payer` is personal data, masked before the event is stored.
          */
@@ -11652,16 +12457,6 @@ export interface components {
          */
         ChangeRequestKind: "RESCHEDULE" | "SKIP" | "PAUSE" | "RESUME" | "EXTENSION" | "SCOPE_CHANGE" | "REPLACEMENT";
         /**
-         * @description Where the change request is in its own lifecycle (Design §8.5), scheduling's ChangeRequestStatus. APPLIED: the change was made. REQUESTED: waiting for a decision (Q8).
-         * @enum {string}
-         */
-        ChangeRequestStatus: "REQUESTED" | "APPROVED" | "DECLINED" | "EXPIRED" | "APPLIED";
-        /**
-         * @description Who asked. The customer sees only the type: CUSTOMER for themselves, STAFF for operations on their behalf, PROVIDER for an extension.
-         * @enum {string}
-         */
-        ChangeRequestActorType: "CUSTOMER" | "STAFF" | "PROVIDER" | "SYSTEM";
-        /**
          * @description `PRICE`: the outcome, the fee and the credit, left out for a recipient who is not the payer (the outcome too, since FEE would tell that something was charged).
          * @enum {string}
          */
@@ -11724,17 +12519,6 @@ export interface components {
             items: components["schemas"]["CustomerChangeRequest"][];
             /** @description Pass it as `cursor` for the next page. Absent on the last page. */
             nextCursor?: string;
-        };
-        /** @description Who asked, and through which channel. */
-        ChangeRequestRequester: {
-            actorType: components["schemas"]["ChangeRequestActorType"];
-            /**
-             * Format: uuid
-             * @description The customer's account, the staff user or the provider. Absent for SYSTEM.
-             */
-            actorId?: string;
-            /** @description The channel, for example `customer-app`, `website` or `admin`. */
-            source: string;
         };
         /** @description A change request as staff see it: the customer's view (CustomerChangeRequest, never withheld) plus who asked through which channel, whether the provider is owed their late-cancellation share (Q7), the quote it was confirmed from, and whether a staff note was given (its text is not returned; booking Q-A1b-4). */
         AdminChangeRequest: {
@@ -13421,6 +14205,211 @@ export interface components {
             /** @description Pass it as `cursor` for the next page. Absent on the last page. */
             nextCursor?: string;
         };
+        /**
+         * @description Why this customer cannot claim now. `VISIT_NOT_COMPLETED`. `WINDOW_CLOSED`: past `claimBy`. `CLAIM_EXISTS`: the visit already has a claim (`claimId`, Q14).
+         * @enum {string}
+         */
+        GuaranteeUnavailableReason: "VISIT_NOT_COMPLETED" | "WINDOW_CLOSED" | "CLAIM_EXISTS";
+        /**
+         * @description What a guarantee gives (Design §6.7; Q12, Q15). `REDO`: the work is done again at no charge. `REFUND`: a credit note against the visit's invoice, refunded to the original payment method once paid. `SERVICE_CREDIT`: a platform-funded credit for a later booking, with the customer's consent (Design §10.9).
+         * @enum {string}
+         */
+        GuaranteeRemedy: "REDO" | "REFUND" | "SERVICE_CREDIT";
+        /** @description A remedy the terms offer for this visit, with what it is worth, calculated by the backend (clients only display it). */
+        GuaranteeRemedyOption: {
+            remedy: components["schemas"]["GuaranteeRemedy"];
+            /** @description REFUND and SERVICE_CREDIT: the terms' rule applied to what the visit is still charged (file header, REMEDIES AND MONEY). Absent for REDO. */
+            amount?: components["schemas"]["MoneyAmount"];
+            /** @description REDO only. The new visit takes place within this many hours of the decision. */
+            redoWithinHours?: number;
+        };
+        /** @description A visit's guarantee. With `offered: false` nothing else is present, and clients show no guarantee. */
+        CustomerVisitGuarantee: {
+            /** Format: uuid */
+            occurrenceId: string;
+            offered: boolean;
+            /** @description Whether this customer can claim now. Present when offered. */
+            canClaim?: boolean;
+            /** @description Present when offered and `canClaim` is false. */
+            unavailableReason?: components["schemas"]["GuaranteeUnavailableReason"];
+            /**
+             * Format: date-time
+             * @description The end of the claim window, once the visit is COMPLETED.
+             */
+            claimBy?: string;
+            /** @description Present when offered. */
+            remedies?: components["schemas"]["GuaranteeRemedyOption"][];
+            /**
+             * Format: uuid
+             * @description The visit's claim, with CLAIM_EXISTS, when this customer may see it.
+             */
+            claimId?: string;
+        };
+        /**
+         * @description What is wrong with the work (Q12). Damage, missing items, conduct and safety are not guarantee claims; they are reported as an issue (P1.G3).
+         * @enum {string}
+         */
+        GuaranteeClaimReason: "INCOMPLETE_WORK" | "QUALITY_BELOW_STANDARD" | "NOT_AS_AGREED";
+        /** @description What went wrong, in the customer's words. Kept on the claim, where it can be erased; never logged or put in events or the AuditLog. Clients ask the customer not to include contact, health or payment details. */
+        GuaranteeClaimDescription: string;
+        GuaranteeClaimInput: {
+            /** Format: uuid */
+            occurrenceId: string;
+            reason: components["schemas"]["GuaranteeClaimReason"];
+            description: components["schemas"]["GuaranteeClaimDescription"];
+            /** @description One of the remedies the terms offer (Q12, Q15). Staff decide. */
+            preferredRemedy?: components["schemas"]["GuaranteeRemedy"];
+        };
+        /**
+         * @description The claim's own lifecycle (file header, GUARANTEE CLAIMS).
+         * @enum {string}
+         */
+        GuaranteeClaimStatus: "SUBMITTED" | "APPROVED" | "REJECTED" | "WITHDRAWN" | "FULFILLED";
+        /**
+         * @description Why staff rejected a claim.
+         * @enum {string}
+         */
+        GuaranteeRejectionReason: "OUTSIDE_TERMS" | "NOT_SUBSTANTIATED" | "ALREADY_REMEDIED" | "OTHER";
+        /** @description The decision on a claim. */
+        GuaranteeDecision: {
+            /** @enum {string} */
+            outcome: "APPROVED" | "REJECTED";
+            /** @description APPROVED only. */
+            remedy?: components["schemas"]["GuaranteeRemedy"];
+            /** @description APPROVED with REFUND or SERVICE_CREDIT only. */
+            amount?: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: uuid
+             * @description APPROVED with REDO, once scheduling has created the new visit.
+             */
+            redoOccurrenceId?: string;
+            /**
+             * Format: uuid
+             * @description APPROVED with REFUND, once billing has issued the credit note.
+             */
+            creditNoteId?: string;
+            /** @description REJECTED only. */
+            rejectionReason?: components["schemas"]["GuaranteeRejectionReason"];
+            /** Format: date-time */
+            decidedAt: string;
+        };
+        /** @description A guarantee claim as the customer who made it, or the agreement's payer, sees it. The provider is never shown it (Q13). */
+        CustomerGuaranteeClaim: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            status: components["schemas"]["GuaranteeClaimStatus"];
+            reason: components["schemas"]["GuaranteeClaimReason"];
+            /** @description Present for the customer who wrote it. */
+            description?: components["schemas"]["GuaranteeClaimDescription"];
+            preferredRemedy?: components["schemas"]["GuaranteeRemedy"];
+            /** @description The remedies the terms offered when the claim was made, with their amounts. */
+            remedies: components["schemas"]["GuaranteeRemedyOption"][];
+            /** Format: date-time */
+            submittedAt: string;
+            decision?: components["schemas"]["GuaranteeDecision"];
+            /** Format: date-time */
+            withdrawnAt?: string;
+            /** Format: date-time */
+            fulfilledAt?: string;
+        };
+        AdminGuaranteeClaimSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            /**
+             * Format: uuid
+             * @description The customer who made the claim.
+             */
+            customerId: string;
+            serviceCode?: components["schemas"]["Code"];
+            status: components["schemas"]["GuaranteeClaimStatus"];
+            reason: components["schemas"]["GuaranteeClaimReason"];
+            preferredRemedy?: components["schemas"]["GuaranteeRemedy"];
+            /** Format: date-time */
+            submittedAt: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminGuaranteeClaimPage: {
+            items: components["schemas"]["AdminGuaranteeClaimSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description The GUARANTEE policy version the agreement holds (Follow-ups: scheduling's policy kind GUARANTEE), by the key it is configured under and its version. */
+        GuaranteeTermsRef: {
+            key: string;
+            version: number;
+        };
+        GuaranteeStaffNote: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "DECISION";
+            /** Format: date-time */
+            writtenAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user.
+             */
+            writtenBy: string;
+            text: components["schemas"]["StaffNote"];
+        };
+        /** @description A guarantee claim as staff see it, with the evaluation stored when it was made. */
+        AdminGuaranteeClaim: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            occurrenceId: string;
+            /** Format: uuid */
+            agreementId: string;
+            /** Format: uuid */
+            customerId: string;
+            /** @description The providers who were on the visit (their earnings are held while SUBMITTED, Q13). */
+            providerIds: string[];
+            serviceCode?: components["schemas"]["Code"];
+            status: components["schemas"]["GuaranteeClaimStatus"];
+            reason: components["schemas"]["GuaranteeClaimReason"];
+            description: components["schemas"]["GuaranteeClaimDescription"];
+            preferredRemedy?: components["schemas"]["GuaranteeRemedy"];
+            terms: components["schemas"]["GuaranteeTermsRef"];
+            /**
+             * Format: date-time
+             * @description When the terms were evaluated (at submission, or again after a stale decision).
+             */
+            evaluatedAt: string;
+            remedies: components["schemas"]["GuaranteeRemedyOption"][];
+            /** @description What the visit was still charged at the evaluation, the basis of the amounts. */
+            stillCharged?: components["schemas"]["MoneyAmount"];
+            /** Format: date-time */
+            submittedAt: string;
+            decision?: components["schemas"]["GuaranteeDecision"];
+            /**
+             * Format: uuid
+             * @description The staff user who decided.
+             */
+            decidedBy?: string;
+            /** Format: date-time */
+            withdrawnAt?: string;
+            /** Format: date-time */
+            fulfilledAt?: string;
+            notes: components["schemas"]["GuaranteeStaffNote"][];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        /** @description APPROVE with `remedy` (one stored on the claim), or REJECT with `rejectionReason`. No amount. */
+        AdminGuaranteeDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            remedy?: components["schemas"]["GuaranteeRemedy"];
+            rejectionReason?: components["schemas"]["GuaranteeRejectionReason"];
+            note: components["schemas"]["StaffNote"];
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -13764,6 +14753,35 @@ export interface components {
                  *       "title": "Board changes expired",
                  *       "status": 410,
                  *       "detail": "Reload the live board.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409, with one of six problem types. `urn:home-service:problem:extension-unavailable`: the visit cannot take this extension now (the `detail` says why: not ARRIVED or IN_PROGRESS, no OVERTIME policy, not priced, past the maximum or not a multiple of the step, overlapping the next job, or one already REQUESTED). `urn:home-service:problem:extension-state-conflict`: the extension is no longer REQUESTED (expired, declined, approved by someone else) or its visit is no longer open. `urn:home-service:problem:tip-unavailable`: the visit cannot be tipped now (with the reason). `urn:home-service:problem:tip-state-conflict`: the tip's state does not allow this, for example a payment attempt in progress. Retrying does not help any of these. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`, or another request changed the visit at the same time; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`: a request with the same Idempotency-Key is still being handled; retry shortly. */
+        VisitExtrasConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 403: a staff or provider token, an X-Market naming another market, or problem type `urn:home-service:problem:payer-only`: only the agreement's payer decides an extension (Q3). */
+        ExtensionForbidden: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:payer-only",
+                 *       "title": "Only the payer can do this",
+                 *       "status": 403,
+                 *       "detail": "Only the person who pays for this booking can approve or decline extra time.",
                  *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
                  *     }
                  */
@@ -14350,6 +15368,26 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 409, with one of five problem types. `urn:home-service:problem:guarantee-not-offered`: the visit has no guarantee, or none that can be claimed now (not COMPLETED, the window has closed). `urn:home-service:problem:guarantee-claim-state-conflict`: the claim's state does not allow this, or the visit already has a claim. Retrying does not help either. `urn:home-service:problem:guarantee-claim-stale`: what the visit is still charged changed since the claim was evaluated; reload the claim, which was evaluated again, and decide again. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
+        GuaranteeConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): for example `remedy_not_offered` (a preferred or approved remedy the claim's terms do not offer), `remedy_required`, `rejection_reason_required` or `invalid`. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
+        GuaranteeInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -14465,6 +15503,7 @@ export interface components {
         CityIdFilter: string;
         AlertId: string;
         RatingId: string;
+        ChangeRequestId: string;
         AssignmentId: string;
         /**
          * @description The first local date of the range (the operation says its default and its time zone).
@@ -14521,7 +15560,6 @@ export interface components {
         QuoteId: string;
         /** @description Only change requests in one of these statuses. */
         ChangeRequestStatusFilter: components["schemas"]["ChangeRequestStatus"][];
-        ChangeRequestId: string;
         /** @description `UPCOMING` (default): not final yet, earliest first. `PAST`: final, latest first. */
         VisitPeriod: "UPCOMING" | "PAST";
         /** @description Only the visits of this agreement (scheduling's `getMyAgreement`). */
@@ -14577,6 +15615,9 @@ export interface components {
         FromInstant: string;
         /** @description The latest `occurredAt` (exclusive). Default now. */
         ToInstant: string;
+        GuaranteeClaimId: string;
+        /** @description Only claims in one of these statuses (default SUBMITTED). */
+        GuaranteeClaimStatusFilter: components["schemas"]["GuaranteeClaimStatus"][];
     };
     requestBodies: never;
     headers: {
@@ -23077,6 +24118,535 @@ export interface operations {
             422: components["responses"]["FulfilmentInvalidInput"];
         };
     };
+    getMyProviderVisitExtensionOptions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The options. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVisitExtensionOptions"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["VisitForbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMyProviderVisitExtensions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The extension requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVisitExtensionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    requestMyVisitExtension: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyVisitExtensionInput"];
+            };
+        };
+        responses: {
+            /** @description The extension request, REQUESTED. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVisitExtension"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["VisitForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["VisitExtrasConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    getMyProviderVisitTip: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's share. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderVisitTip"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMyVisitExtensions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The extension requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerVisitExtensionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyVisitExtension: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The extension request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerVisitExtension"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveMyVisitExtension: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The extension, APPLIED. `invoiceId` follows shortly, when billing has issued the invoice. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerVisitExtension"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ExtensionForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["VisitExtrasConflict"];
+        };
+    };
+    declineMyVisitExtension: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+                changeRequestId: components["parameters"]["ChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The extension, DECLINED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerVisitExtension"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ExtensionForbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["VisitExtrasConflict"];
+        };
+    };
+    getMyVisitTipOptions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tip options. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerTipOptions"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyVisitTip: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tip. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerTip"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMyVisitTip: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerTipInput"];
+            };
+        };
+        responses: {
+            /** @description The tip, AWAITING_PAYMENT, with the invoice to pay. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerTip"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["VisitExtrasConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    cancelMyVisitTip: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tip, CANCELLED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerTip"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["VisitExtrasConflict"];
+        };
+    };
+    listAdminVisitExtensions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The extension requests. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisitExtensionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createAdminVisitExtension: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminVisitExtensionInput"];
+            };
+        };
+        responses: {
+            /** @description The extension request, REQUESTED. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisitExtension"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["VisitExtrasConflict"];
+            422: components["responses"]["FulfilmentInvalidInput"];
+        };
+    };
+    listAdminVisitTips: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tips. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVisitTipList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     receivePaymentWebhook: {
         parameters: {
             query?: never;
@@ -28238,6 +29808,251 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["SafeguardingInvalidInput"];
+        };
+    };
+    getMyVisitGuarantee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The occurrence's ID (scheduling module); its visit record has the same ID. */
+                occurrenceId: components["parameters"]["OccurrenceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The guarantee. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerVisitGuarantee"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createMyGuaranteeClaim: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuaranteeClaimInput"];
+            };
+        };
+        responses: {
+            /** @description The claim, SUBMITTED. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerGuaranteeClaim"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["GuaranteeConflict"];
+            422: components["responses"]["GuaranteeInvalidInput"];
+        };
+    };
+    getMyGuaranteeClaim: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                claimId: components["parameters"]["GuaranteeClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The claim. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerGuaranteeClaim"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    withdrawMyGuaranteeClaim: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                claimId: components["parameters"]["GuaranteeClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The claim, WITHDRAWN. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerGuaranteeClaim"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["GuaranteeConflict"];
+        };
+    };
+    listAdminGuaranteeClaims: {
+        parameters: {
+            query?: {
+                /** @description Only claims in one of these statuses (default SUBMITTED). */
+                status?: components["parameters"]["GuaranteeClaimStatusFilter"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of claims. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGuaranteeClaimPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminGuaranteeClaim: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                claimId: components["parameters"]["GuaranteeClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The claim. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGuaranteeClaim"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    decideAdminGuaranteeClaim: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                claimId: components["parameters"]["GuaranteeClaimId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminGuaranteeDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The claim, APPROVED or REJECTED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminGuaranteeClaim"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["GuaranteeConflict"];
+            422: components["responses"]["GuaranteeInvalidInput"];
         };
     };
 }
