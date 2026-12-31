@@ -3,11 +3,15 @@
 | | |
 |---|---|
 | **Document purpose** | A design and engineering brief for the UX flows, screen designs, interactive prototype and platform architecture of home-service. |
-| **Version** | 2.4 (December 2026). Replaces v2.3. |
+| **Version** | 2.5 (December 2026). Replaces v2.4. |
 | **Status** | Draft for product review. Section 19 lists the open decisions. |
 | **Product type** | An independent, multi-platform, **managed** home-services platform. It has a customer mobile app, a customer website, a provider app, its own Admin console and its own backend. |
 | **Launch market** | Ethiopia, starting in Addis Ababa. |
 | **Further markets** | Any country, set up and taken live in Admin through its Market Pack (Sections 13.4 and 13.5), with its own currency, languages, payment methods and rules. The product is not built for particular countries. Uganda, starting in Kampala, is the first one planned and serves as the worked example in this document. |
+
+### What changed in v2.5
+
+v2.5 records an owner decision of 2026-12-31: four services that v2.4 listed as candidate later categories ship at the launch. They are event cooking and catering, post-event cleaning, office cleaning for business accounts, and car washing at home (Sections 3.1, 5.5 and 17). They are catalogue configuration on the existing agreement model, so they add no new workflow. Team jobs (Section 4.3) and business accounts (Section 6.10) are already part of the launch. New open decision 20 lists the rules they need before going live (Section 19).
 
 ### What changed in v2.4
 
@@ -182,7 +186,7 @@ home-service is a standalone product. It has its own applications, backend, data
 
 ## 3. Service Catalogue
 
-### 3.1 Initial categories
+### 3.1 Launch categories
 
 The catalogue is data-driven. Administrators can add, edit, deactivate and localise categories and services in each market.
 
@@ -195,8 +199,12 @@ The catalogue is data-driven. Administrators can add, edit, deactivate and local
 | Home organisation | Folding clothes, organising rooms, wardrobe and kitchen organisation, general tidying | Visit | Standard |
 | Childcare | Babysitting, part-time and full-time nanny | Visit, Recurring, Placement | **Enhanced safeguarding** |
 | Elderly assistance | Companionship, non-medical household assistance, accompanying to appointments | Visit, Recurring, Placement | **Enhanced safeguarding** |
+| Event cooking and catering | Cooking for holidays, *mahber* gatherings and family events, with serving staff where wanted; a team job sized by the number of guests | Visit | Standard |
+| Post-event cleaning | Cleaning a home or venue after an event, on its own or linked to an event-catering booking | Visit | Standard |
+| Office cleaning | Regular or one-time cleaning of a business account's sites (Section 6.10), often outside office hours | Visit, Recurring | Standard |
+| Car washing at home | Exterior and interior washing of the customer's vehicles where they are parked at home | Visit, Recurring | Standard |
 
-**Candidate later categories, behind feature flags:** event cooking and catering (for example holidays, *mahber* gatherings and family events), post-event cleaning, office cleaning for business accounts, and car washing at home.
+The last four were candidate later categories until v2.5. The owner decided on 2026-12-31 that they ship at the launch. Office cleaning is offered only to business accounts. The rules that event catering and car washing need before they go live are open decision 20 (Section 19).
 
 **Excluded from the initial scope:** plumbing, electrical work and other trades. home-service does not run an unmanaged directory of tradespeople.
 
@@ -337,6 +345,10 @@ Not every service uses the cleaning form. Examples:
 - **Laundry:** volume or item count, ironing, handwash-only items, collection and delivery if offered.
 - **Childcare:** number and ages of children, hours, days, care requirements, and any allergies or special needs. Collect sensitive information only when needed, show it only to the assigned provider and authorised staff, and minimise retention.
 - **Elderly assistance:** non-medical tasks requested, mobility support needed, schedule, an emergency contact, and the relationship of the booker (for example a family member abroad). The service must never be presented as clinical or medical care.
+- **Event cooking and catering:** the occasion (for example a holiday, a *mahber* gathering or a family event), the date and serving time, the number of guests, the menu (local Ethiopian, international, mixed), fasting or non-fasting, dietary restrictions, who buys the ingredients, the kitchen and equipment at the venue, and whether serving staff and clean-up are wanted. The number of guests is a pricing dimension and sets the size of the team (lead and helpers, Section 4.3).
+- **Post-event cleaning:** the size of the home or venue, the number of guests, how soon after the event, rubbish removal, and an optional link to the event-catering booking.
+- **Office cleaning:** the business account's site, floor area, rooms, desks and washrooms, the time window (often outside office hours), frequency, and the site's access and security procedure. The booking follows the business account's approvals and consolidated invoice (Section 6.10).
+- **Car washing at home:** the number and type of vehicles, exterior or interior or both, where the vehicles are parked, whether water and power are available there, and who supplies materials.
 
 ### 5.6 Versioned configuration
 
@@ -505,7 +517,7 @@ Customer-facing badges show only checks the business has actually carried out an
 
 ### 7.4 Training academy
 
-- Training modules by category (cleaning standards, food hygiene, childcare basics, elderly care basics, safeguarding, customer etiquette, safety).
+- Training modules by category (cleaning standards, food hygiene, event catering and serving, office cleaning, car washing, childcare basics, elderly care basics, safeguarding, customer etiquette, safety).
 - Video and illustration content in local languages, designed to work on low data by allowing downloads in advance.
 - Quizzes and practical sign-off by a trainer, recorded in Admin.
 - Certification levels (for example Level 1, 2 and 3) that can change eligibility for assignments and pay rates.
@@ -1159,7 +1171,7 @@ The order of work, the tasks and the rules for building with parallel AI agents 
 | Stage | Scope |
 |---|---|
 | **0. Foundations** | Monorepo, CI, environments, identity, market configuration (Ethiopia), versioned catalogue and form engine, pricing and pay rules, agreement model, outbox and durable timers, payment layer with the Chapa adapter, Admin skeleton (Section 15.12) |
-| **1. Launch: the complete product (Ethiopia, Addis Ababa)** | Everything in Sections 3 to 16 for the Ethiopia market. **Services:** all seven initial categories (Section 3.1), including childcare and elderly assistance with enhanced safeguarding (Section 12.4). **Models:** one-time visits, recurring plans and placements (shortlist, meet-and-greet, trial, monthly billing, attendance, replacement guarantee). **Prices:** quote, estimate and binding instant price with capacity-checked holds (Section 5.3). **Customers:** website, payment-link checkout and customer app with the same journeys; self-service reschedule, skip and pause within policy; preferred provider; overtime approval; ratings and tips; referrals, promo codes and credits; gifting and diaspora purchases; business accounts. **Providers:** provider app with onboarding, documents, training academy, job offers, visit day, extension requests, SOS and earnings. **Markets:** market set-up and go-live in Admin, so that further countries need configuration and no code change (Section 13.5). **Operations:** the complete Admin console (Section 9), with manual and automatic assignment configurable per market and service (Section 8.2) and supply planning (Section 8.6). **Payments:** Chapa and ArifPay with routing and failover, payouts and reconciliation. **Channels:** SMS, push, WhatsApp and Telegram. **Languages:** Amharic, English and Afaan Oromo. |
+| **1. Launch: the complete product (Ethiopia, Addis Ababa)** | Everything in Sections 3 to 16 for the Ethiopia market. **Services:** all eleven launch categories (Section 3.1), including childcare and elderly assistance with enhanced safeguarding (Section 12.4), and event catering, post-event cleaning, office cleaning and car washing at home (owner decision of 2026-12-31). **Models:** one-time visits, recurring plans and placements (shortlist, meet-and-greet, trial, monthly billing, attendance, replacement guarantee). **Prices:** quote, estimate and binding instant price with capacity-checked holds (Section 5.3). **Customers:** website, payment-link checkout and customer app with the same journeys; self-service reschedule, skip and pause within policy; preferred provider; overtime approval; ratings and tips; referrals, promo codes and credits; gifting and diaspora purchases; business accounts. **Providers:** provider app with onboarding, documents, training academy, job offers, visit day, extension requests, SOS and earnings. **Markets:** market set-up and go-live in Admin, so that further countries need configuration and no code change (Section 13.5). **Operations:** the complete Admin console (Section 9), with manual and automatic assignment configurable per market and service (Section 8.2) and supply planning (Section 8.6). **Payments:** Chapa and ArifPay with routing and failover, payouts and reconciliation. **Channels:** SMS, push, WhatsApp and Telegram. **Languages:** Amharic, English and Afaan Oromo. |
 | **2. Further markets (repeated for each country)** | A new country set up and taken live in Admin through its Market Pack (Sections 13.4 and 13.5), plus adapters for any gateway, payout channel or messaging provider not yet supported. Uganda (Kampala) is the first planned: Uganda Market Pack, UGX, an aggregator adapter for MTN and Airtel Money, English, mobile-money payouts, and local legal and tax configuration (Sections 10.4 and 13.3). |
 | **3. Scale** | More cities in existing markets, binding instant prices for more services, direct telco integrations, Tigrinya, deeper analytics, and a market moved to its own deployment if a data-residency law requires it |
 
@@ -1215,6 +1227,7 @@ These need business, legal or technical decisions. Designs must use configurable
 17. **Early access to earned pay:** whether it can be offered to providers in each market without a lending licence (Section 7.5).
 18. **Automatic assignment for the enhanced-safeguarding tier:** whether childcare and elderly-assistance services may use automatic assignment, and if so with which extra checks (for example a supervisor confirming each automatic acceptance). Until decided, these services are manual only (Section 8.2).
 19. **Market go-live sign-off: decided 2026-12-31.** A super admin requests go-live, and only the owner approves it; the owner cannot approve their own request. The approval belongs to the owner's account alone, so giving it to anyone else needs a new owner decision (Sections 9.2 and 13.5).
+20. **Rules for the services added at launch (Section 3.1):** the food-handling requirements, and any licence or health certificate, for event catering in each market; how ingredients are paid for when a provider shops for them, given the no-cash rule (this also applies to the market-shopping add-on for cooking); and any water-use or waste-water rules for car washing at home. Until decided, these services stay unpublished in the launch catalogue, and their forms and prices are illustrative.
 
 ## 20. Design Deliverables
 
@@ -1223,7 +1236,7 @@ Produce a coherent design system and a complete, navigable prototype ready for e
 1. Product information architecture and navigation map for each app.
 2. Customer journey maps for one-time visits, recurring plans, placements, assisted (call-centre or payment-link) journeys and diaspora gifting.
 3. A customer screen inventory and high-fidelity mobile screens, plus responsive web versions of the key journeys (browse, configure, offer, checkout, order management).
-4. Dynamic configuration examples for all seven initial categories.
+4. Dynamic configuration examples for all eleven launch categories.
 5. Instant-estimate, quote and final-offer screens with configurable price breakdowns.
 6. Payment screens: method selection, the mobile-money prompt, card, bank transfer, pending, success, failed and retry, and expired, all on both mobile and web.
 7. Order tracking, visit-day screens (en route, check-in code, completion), overtime approval, and rating with tip.
