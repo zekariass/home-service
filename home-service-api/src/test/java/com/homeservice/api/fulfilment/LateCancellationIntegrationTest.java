@@ -89,6 +89,15 @@ class LateCancellationIntegrationTest {
 			 "rules": [{"id": "standard-hourly", "type": "HOURLY_RATE", "rate": "60.00"}]}
 			""";
 
+	/** ILLUSTRATIVE: the same pay book with a share of 0% (the provider is owed nothing). */
+	static final String PAY_BOOK_ZERO_SHARE = """
+			{"currency": "ETB", "rounding": {"mode": "HALF_UP", "increment": "0.01"},
+			 "paidTime": {"step": "PT15M", "mode": "UP"},
+			 "rules": [
+			   {"id": "standard-hourly", "type": "HOURLY_RATE", "rate": "60.00"},
+			   {"id": "late-cancellation", "type": "LATE_CANCELLATION_SHARE", "percent": "0", "basis": "BASE_PAY"}]}
+			""";
+
 	static final ConfigAction MAKER = ConfigAction.by(Actor.staff("staff-test-e1b-maker"), "test");
 
 	static final ConfigAction CHECKER = ConfigAction.by(Actor.staff("staff-test-e1b-checker"), "test");
@@ -263,6 +272,20 @@ class LateCancellationIntegrationTest {
 		assertThat(earningsOf(visit.leadProviderId())).isEmpty();
 		assertThat(shares(applied.id())).extracting(LateCancellationQueries.ShareRow::outcome)
 			.containsExactly("NO_SHARE_RULE");
+	}
+
+	@Test
+	void aZeroShareIsRecordedAndNoEarningIsPosted() {
+		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK_ZERO_SHARE);
+		Visit visit = visit(payBook);
+
+		ChangeRequestView applied = lateSkip(visit);
+
+		awaitRecorded(applied.id());
+		assertThat(invoicesOf(visit.agreementId())).hasSize(1);
+		assertThat(earningsOf(visit.leadProviderId())).isEmpty();
+		assertThat(shares(applied.id())).extracting(LateCancellationQueries.ShareRow::outcome)
+			.containsExactly("ZERO_SHARE");
 	}
 
 	@Test

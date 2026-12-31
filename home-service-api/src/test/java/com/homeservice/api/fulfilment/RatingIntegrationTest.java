@@ -337,6 +337,42 @@ class RatingIntegrationTest {
 	}
 
 	@Test
+	void aSummaryThatFallsBelowTheMinimumShowsNoAverage() {
+		List<UUID> rated = new ArrayList<>();
+		for (int i = 0; i < 6; i++) {
+			rated.add(completedVisit(this.customer));
+		}
+		at(COMPLETED.plus(Duration.ofDays(1)));
+		List<CustomerRatingView> ratings = new ArrayList<>();
+		for (UUID occurrence : rated) {
+			ratings.add(rate(occurrence, 4, List.of(), null, key()));
+		}
+		at(SLOT);
+		handle(publicationTimers().getFirst());
+		assertThat(summary().belowMinimumCount()).isFalse();
+
+		// Staff hide five of the six: a complete batch, published at the next slot with one rating left,
+		// which is below the minimum, so no average and no band give it away.
+		for (CustomerRatingView rating : ratings.subList(0, 5)) {
+			StaffRatingView seen = inMarket(() -> this.ratings.get(rating.id()));
+			inMarket(() -> this.ratings.moderate(seen.id(), seen.lockVersion(), RatingModeration.HIDE,
+					RatingModerationReason.OTHER, null, STAFF_USER));
+		}
+		Instant nextSlot = SLOT.plus(Duration.ofDays(7));
+		Timer next = publicationTimers().stream()
+			.filter(timer -> timer.dueAt().equals(nextSlot))
+			.findFirst()
+			.orElseThrow();
+		at(nextSlot);
+		handle(next);
+		ProviderRatingSummaryView published = summary();
+		assertThat(published.publishedOn()).isEqualTo(LocalDate.parse("2033-06-13"));
+		assertThat(published.belowMinimumCount()).isTrue();
+		assertThat(published.overallAverage()).isNull();
+		assertThat(published.ratingCountBand()).isNull();
+	}
+
+	@Test
 	void thePublicationNeverWaitsOnARatingChangeThatHoldsTheProvidersLock() throws Exception {
 		List<UUID> rated = new ArrayList<>();
 		for (int i = 0; i < 5; i++) {
