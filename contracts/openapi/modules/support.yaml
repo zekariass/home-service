@@ -1,0 +1,3073 @@
+# Contract of the support module (reviews, support and safety, Design §15.2), its SAFEGUARDING
+# part: the enhanced-tier safeguarding requirements, a provider's safeguarding clearance for a
+# service and a household, meet-and-greet records, first-visit supervisor reviews, the
+# safeguarding queue, and the access log of sensitive household details (Design §3.2, §4.2 step 3,
+# §7.3, §7.4, §8.1, §8.2, §8.5, §9.1, §9.2, §12.2, §12.4, §15.2, §15.5, §15.8, §16, §19 items 7, 8
+# and 18; Plan P1.S0-C). Owned by the support module. Not implemented yet: every operation is
+# `x-implementation: planned` until P1.S1 implements it and removes the marker. P1.S2 (Admin:
+# safeguarding queue, meet-and-greet and first-visit reviews, access log) builds against the mock
+# server meanwhile. Cases, complaints, incidents, SOS and unsafe-household flags (P1.G3) are the
+# same module's and are added to this file by their own contract work; nothing here defines them.
+#
+# MODULE OWNERSHIP (proposed by P1.S0-C, for the owner to confirm in review)
+# - The support module owns: the market's SAFEGUARDING REQUIREMENTS (seeded configuration, below),
+#   the MEET-AND-GREET records, the FIRST-VISIT REVIEWS, the safeguarding staff notes, the ACCESS
+#   LOG of sensitive household details, and the composed CLEARANCE read that the assignment
+#   module asks before assigning a provider to an enhanced-tier visit.
+# - Not here, and not redefined (each stays its owner's; this contract refers to them by name):
+#   - Provider checks: the police clearance and health check are pipeline stages of the provider
+#     module (provider.yaml PipelineStage POLICE_CLEARANCE and HEALTH_CHECK), with their
+#     documents, expiry timers and withholding rules (its Q4, Q6, Q25, Q26, Q27). The provider
+#     module's requirement sets per risk tier (`getProviderRequirements`, RiskTierRequirement)
+#     and its eligibility (`getProviderEligibility`) stay the source of "is this provider record
+#     eligible for the service"; assignment checks it as PROVIDER_NOT_ELIGIBLE.
+#   - Training: the safeguarding training module is an ordinary training module (training.yaml,
+#     PR #94, P1.T0-C: "the enhanced tier's safeguarding training module is an ordinary module
+#     here"). Training records completions; whether one is required, and which module it is, is
+#     the market setting here (TRAINING_MODULE requirements), as P1.T0-C asks.
+#   - Assignment: the blockers (assignment.yaml MEET_AND_GREET_NOT_RECORDED, PROVIDER_NOT_ELIGIBLE,
+#     HOUSEHOLD_BLOCK), manual-only enhanced-tier services (MANUAL_ENHANCED_TIER, Plan D12) and
+#     the maker-checker of enhanced-tier overrides (identity's ApprovalService, action
+#     `assignment.enhanced-tier-override`, permission `assignment.approve-enhanced-overrides`).
+#   - Booking: answers to form questions marked `child_or_elderly` and the permission
+#     `booking.view-safeguarding-details` (booking.yaml AdminAnsweredForm).
+#   - Category activation of enhanced-tier providers, which needs `provider.manage-vetting`
+#     (provider.yaml, "enhanced-tier approvals", Design §9.2).
+#
+# MODULE DEPENDENCIES (Spring Modulith's `ModularityTests` rejects any cycle).
+# - Support calls, through their published APIs only: provider (eligibility and the status of
+#   each check, with the date it was recorded, Follow-ups), training (`TrainingCompletions`,
+#   Follow-ups), booking (the request a meet-and-greet is arranged for: its customer and
+#   service), scheduling (agreements and their recipient, occurrences), assignment (its published
+#   read service for assignments), catalogue (services, categories, risk tiers), identity, and
+#   administration (StatusHistory, AuditLog). It listens to assignment's `AssignmentStatusChanged`,
+#   scheduling's `OccurrenceStatusChanged`, and training's `TrainingCompletionWithdrawn`.
+# - Assignment never imports support types and listens to no support event (assignment.yaml
+#   MODULE DEPENDENCIES: "assignment listens only to scheduling's and the provider module's
+#   events"). So:
+#   - Assignment publishes an SPI in its base package, which support implements (Follow-ups:
+#     assignment adds it; proposed name `SafeguardingClearanceSource`, like its
+#     `HouseholdBlockSource`). The SPI answers, for a provider, a service and a household, the
+#     unmet requirements of this contract's clearance (CLEARANCE below). Assignment maps an unmet
+#     MEET_AND_GREET to its existing blocker MEET_AND_GREET_NOT_RECORDED, and any other unmet
+#     requirement to a new blocker (Follow-ups: `SAFEGUARDING_REQUIREMENT_NOT_MET`), neither of
+#     them overridable.
+#   - When a clearance may have changed, support calls a published assignment entry point that
+#     re-checks the provider's held and ACCEPTED work (Follow-ups: assignment publishes it,
+#     proposed `ProviderClearanceRecheck.recheck(providerId)`, doing what it does on the provider
+#     module's `ProviderEligibilityChanged`), after its own commit.
+#   FAIL CLOSED: without an implementation, or when the SPI throws or answers late, assignment
+#   treats every service whose risk tier is outside its `automaticAssignmentRiskTierCodes` (the
+#   enhanced tier, a tier added later, an unknown code) as not cleared, which is what its Q5
+#   placeholder already does for the meet-and-greet.
+# - Access logging must be callable from modules support depends on (booking, assignment,
+#   scheduling, provider, customer), so the writer cannot be a support type. Proposed (P1.S1;
+#   Follow-ups): a shared-kernel SPI `SensitiveDetailsAccessRecorder` in `shared`, like P0.16's
+#   `FileAccessRecorder`, which support implements and every module calls. Its default
+#   implementation THROWS, so until support's is present no module can show such details at all
+#   (fail closed). Support may also implement `FileAccessRecorder` for CHILD_OR_ELDERLY files, so
+#   their downloads reach the same log (Q11).
+#
+# One audience: STAFF in Admin, under /api/v1/admin/safeguarding/..., with the Admin* schemas, in
+# the market named by `X-Market` (required: a missing header is answered with 400), with the
+# permissions each operation names (403 without them, with the same generic body for every
+# refusal). Permissions are limited to a market (Design §9.2). Providers and customers have no
+# operation here yet: they hear of a meet-and-greet through the communications module (Follow-ups:
+# the provider app's and the customer's views of their meet-and-greets). Customer and provider
+# tokens are answered with 403. A manage permission never implies a view permission: an operation
+# that returns a record also needs the permission to read it.
+#   OPEN-QUESTION (P1.S0-C, Q1): WHO THE SAFEGUARDING OFFICER IS, and which roles hold these
+#   permissions, is open: identity seeds no roles, Design §9.2 is illustrative ("Safeguarding
+#   officer: safety incidents, safeguarding checks, enhanced-tier approvals"), and the officer is
+#   appointed by the owner (Plan H.14). Placeholder: the officer is whoever holds
+#   `support.approve-safeguarding` in the market; nobody holds it until identity's roles are
+#   seeded, so nothing is approved and no enhanced-tier provider is cleared (fail closed).
+#   Proposed codes:
+#     support.view-safeguarding           the requirements, clearances, meet-and-greets, first-visit
+#                                         reviews and the queue, without staff notes
+#     support.view-safeguarding-notes     the staff notes of those records (each read is logged in
+#                                         the access log, below)
+#     support.manage-meet-and-greets      schedule, reschedule and cancel meet-and-greets, and record
+#                                         their outcome (with view-safeguarding)
+#     support.record-first-visit-reviews  record the finding of a first-visit review: the
+#                                         supervisor's visit or check-in call (with
+#                                         view-safeguarding)
+#     support.approve-safeguarding        the safeguarding officer's decisions: approve or reject a
+#                                         meet-and-greet, approve, return or escalate a first-visit
+#                                         review, revoke an approved meet-and-greet (with
+#                                         view-safeguarding)
+#     support.view-access-log             the access log of sensitive household details
+#   A clearance's PROVIDER_CHECK items also need `provider.view-vetting-details`, as the provider
+#   module's checks do (provider Q25); without it they are withheld (VETTING_DETAILS).
+#
+# SAFEGUARDING REQUIREMENTS (Design §3.2: "the tier drives provider requirements and workflow";
+# §12.4; §13.1 configuration for each market). Seeded configuration per market, by migration in
+# the support module's folder (AGENTS.md, seed data), versioned like the provider module's
+# requirement sets, read-only here (`getSafeguardingRequirements`). A requirement SET is a list of
+# requirement items for a risk tier (catalogue risk tier code), and a service may have its own set,
+# which replaces its tier's set for that service (a service override). Items have a KIND, which is
+# a mechanism this module knows how to check, never a country or a document type:
+#   PROVIDER_CHECK    a provider-module check (a RecordableStage of provider.yaml) that must be
+#                     satisfied, optionally recorded within `reverifyAfterMonths`. It is evaluated
+#                     here IN ADDITION to the provider module's own eligibility: listing a stage
+#                     that the provider tier already requires adds only its `reverifyAfterMonths`.
+#                     It exists for what the provider's per-tier sets cannot express: a check for
+#                     one service only ("a health check where configured", Design §3.2, §7.3 step
+#                     7) and re-verification ("with expiry and re-verification", §12.4).
+#   TRAINING_MODULE   a COMPLETED completion of the named training module (training.yaml
+#                     TrainingModuleCode), optionally completed within `reverifyAfterMonths`. This
+#                     is the market setting that names the safeguarding training module (P1.T0-C).
+#   MEET_AND_GREET    an APPROVED meet-and-greet of the provider with the household, in the
+#                     category of the service, not past its `validUntil` (Design §3.2: "a
+#                     meet-and-greet before the first assignment"; §12.4).
+#   FIRST_VISIT_REVIEW not a condition for assignment: the first `reviewedVisitCount` visits of a
+#                     provider with a household in the category each get a first-visit review
+#                     (Design §12.4: "supervisor review, or a check-in call, during the first
+#                     visits").
+# FAIL CLOSED: a service whose risk tier has no set here, and no override, is never cleared (its
+# clearance has `requirementsConfigured: false`), so a risk tier added later is blocked until it is
+# configured; the `standard` tier is seeded with an empty set, which clears everyone.
+#   OPEN-QUESTION (P1.S0-C, Q2): WHICH CHECKS ARE REQUIRED for the enhanced tier in each market
+#   and service (police clearance "where the market offers one", health check "where configured",
+#   Design §3.2, §7.3 steps 6 and 7, §19 item 8) is market configuration nobody has set; it is the
+#   same question as provider.yaml Q4. Placeholder, seeded ILLUSTRATIVE: the
+#   `enhanced-safeguarding` tier requires PROVIDER_CHECK POLICE_CLEARANCE and HEALTH_CHECK (the
+#   same as provider Q4's placeholder, so nothing is added yet), TRAINING_MODULE (Q4),
+#   MEET_AND_GREET and FIRST_VISIT_REVIEW; `standard` requires nothing here; no service has an
+#   override. Whether per-service sets should rather live in the provider module's requirement
+#   sets is for the owner (Follow-ups).
+#   OPEN-QUESTION (P1.S0-C, Q3): HOW OFTEN A CHECK EXPIRES is not settled (Design §7.3 step 10 and
+#   §12.4 say "expiry and re-verification" without a period). Placeholder: `reverifyAfterMonths`
+#   absent everywhere (ILLUSTRATIVE), so a check lasts as long as the provider module says (its
+#   document's `expiresOn`, provider Q6), a training completion never lapses (training Q6), and
+#   an approved meet-and-greet has no `validUntil`.
+#   OPEN-QUESTION (P1.S0-C, Q4): WHICH TRAINING MODULE is the safeguarding module is not settled,
+#   and no module exists yet. Placeholder: the code `safeguarding-basics` (ILLUSTRATIVE). Until
+#   training publishes a module with that code and a provider completes it, nobody meets the
+#   requirement (fail closed).
+#
+# CLEARANCE (Plan P1.S1: "a provider without the safeguarding module or a recorded meet-and-greet
+# can't be assigned to a childcare visit"). For a provider, a service and, for MEET_AND_GREET, a
+# household, each PROVIDER_CHECK, TRAINING_MODULE and MEET_AND_GREET item of the service's set is
+# MET, NOT_MET (with a reason) or NOT_EVALUATED (no household given), checked now from stored data,
+# never from a cached copy. The clearance is met only when every item is MET. A source that cannot
+# answer (the provider or training service throws) makes its items NOT_MET with
+# SOURCE_UNAVAILABLE, never MET. `getProviderSafeguardingClearance` shows it to staff; the
+# assignment SPI asks the same computation (MODULE DEPENDENCIES).
+#   OPEN-QUESTION (P1.S0-C, Q5): WHAT A HOUSEHOLD IS for a meet-and-greet is not settled (Design
+#   §3.2 and §12.4 say "a meet-and-greet before the first assignment or placement"; assignment.yaml
+#   says "with this household"). Placeholder: the RECIPIENT CUSTOMER of the request or agreement
+#   (booking's Q14 makes the recipient the payer for now), and a meet-and-greet counts only for
+#   the CATEGORY of the service it was arranged for, so one for elderly assistance does not clear
+#   childcare. Options for the owner: per care recipient (one child or elderly person), per
+#   service address, or per customer for every enhanced-tier category.
+#
+# MEET-AND-GREET (Design §4.2 step 3: "in person or by video, and its outcome is recorded"; §12.4).
+# Staff arrange it for a booking REQUEST or a scheduling AGREEMENT of an enhanced-tier service
+# (exactly one of `requestId`, `agreementId`), from which the household (Q5), the service and its
+# category are taken, never typed in. The provider must be cleared for every other requirement
+# of the service (provider eligibility, PROVIDER_CHECK and TRAINING_MODULE items) when it is
+# scheduled and again when its outcome is recorded (422 `provider_not_cleared`), so an unvetted or
+# untrained provider never meets a child or an elderly person. One open meet-and-greet (SCHEDULED or
+# AWAITING_APPROVAL), and one APPROVED one in date, per provider, household and category (409
+# `safeguarding-state-conflict`; P1.S1 backs it with partial unique indexes). After a REVOKED one,
+# only staff with `support.approve-safeguarding` may schedule another for the same provider,
+# household and category (403 otherwise).
+#   OPEN-QUESTION (P1.S0-C, Q6): the design says only that the outcome is recorded. Placeholders:
+#   a SUITABLE outcome needs the safeguarding officer's approval before it counts (maker-checker:
+#   never the staff member who recorded the outcome; fail closed), video and in-person count the
+#   same, the provider's time is not held for it (staff check the provider's work schedule,
+#   assignment `getAdminProviderWorkSchedule`), and the household's own agreement is part of what
+#   staff record as SUITABLE, not a separate consent. Whether placements (P1.P0-C) use this record
+#   for their meet-and-greet step is for that task (Follow-ups); placeholder: an enhanced-tier
+#   placement needs it too.
+#
+# FIRST-VISIT REVIEWS (Design §12.4: "supervisor review, or a check-in call, during the first
+# visits"; Plan P1.S2: "the safeguarding officer approves a first-visit review in Admin"). When an
+# assignment of a provider to an occurrence of a service whose set has FIRST_VISIT_REVIEW becomes
+# ACCEPTED (assignment's `AssignmentStatusChanged`, LEAD or HELPER), support creates a PENDING
+# review if fewer than `reviewedVisitCount` reviews of that provider, household and category exist
+# that are not CANCELLED (so visits are counted in the order their assignments are accepted, and
+# a visit that never happened does not count). It is due `reviewDueHoursAfterVisit` after the
+# occurrence's end. A supervisor records the finding (a supervisor visit or a check-in call, during
+# or after the visit, never before its start), and the safeguarding officer, never the recorder,
+# approves it, returns it to be done again, or escalates it.
+#   OPEN-QUESTION (P1.S0-C, Q7): HOW MANY FIRST VISITS GET A REVIEW, and when, is not settled.
+#   Placeholder: `reviewedVisitCount` 3 and `reviewDueHoursAfterVisit` 24 (both ILLUSTRATIVE);
+#   either method counts; an unreviewed or overdue review does not block the provider's later
+#   visits (it is listed as overdue in the queue and the officer is notified). Blocking later
+#   visits until the first is approved is an option for the owner.
+#   OPEN-QUESTION (P1.S0-C, Q8): what follows CONCERNS or an ESCALATED review is a safety process
+#   the design gives to the safeguarding officer (§12.4 "incident escalation with priority SLAs and
+#   safeguarding-officer ownership") without detail. Placeholder: ESCALATED is final here and has
+#   no automatic effect; the officer acts through other records: revoking the meet-and-greet
+#   (which blocks further assignments of that provider to that household and category), the
+#   provider module's suspension, and, once P1.G3 exists, a safeguarding case (Follow-ups).
+#
+# LAPSE (a check, a training completion or a meet-and-greet stops being met while the provider has
+# work in the future, for example in a recurring plan or a placement).
+#   OPEN-QUESTION (P1.S0-C, Q9): WHAT HAPPENS WHEN A CHECK LAPSES MID-PLAN OR MID-PLACEMENT is a
+#   safety question the design does not settle (provider.yaml Q26 leaves it to assignment).
+#   Placeholder: nothing is cancelled automatically. Support publishes `SafeguardingClearanceChanged`
+#   (below) whenever a clearance may have changed and calls assignment's re-check entry point;
+#   assignment re-checks the provider's held and ACCEPTED work through the SPI and treats a
+#   lapsed clearance like an ineligible provider (assignment Q7: the assignment is flagged in the queue, the provider gets no job details, and
+#   staff replace them), and a new offer is refused. Options for the owner: release the provider
+#   from the affected visits at once, or allow a grace period for a renewal in progress.
+#
+# ACCESS LOG OF SENSITIVE HOUSEHOLD DETAILS (Design §12.2: "childcare and elderly details are
+# visible only to the assigned provider and authorised staff, and every access is logged"; §15.5
+# "personal data is classified ... child or elderly data"; Plan P1.S1: "every read of a child's
+# details writes an access log entry").
+# - What it records, for every response that shows data classified CHILD_OR_ELDERLY (booking's
+#   `child_or_elderly` form answers, job details holding them, CHILD_OR_ELDERLY files, the
+#   safeguarding staff notes here), one entry per record shown:
+#     WHO: the accessor (a staff user or a provider, by ID) and the basis that allowed it (the
+#       staff permission, or the provider's ACCEPTED assignment);
+#     WHEN: the instant the response was built;
+#     WHICH RECORD: the record type and ID (for example `booking.request` and its ID), the
+#       household (the recipient customer's ID), and the sections shown (codes, for example
+#       `form-answers`, `job-details`, `staff-notes`);
+#     WHY: a purpose code, fixed by the operation that shows them (for example `request-review`,
+#       `job-details`, `safeguarding-review`), and the operation's ID;
+#     and the outcome (GRANTED, or DENIED for a refused explicit read of protected details), the
+#       request's correlation ID, and the data classification.
+#   It NEVER contains the details themselves: no answer, note, name, phone number, address, age,
+#   health information or free text, and no query-string or body value. A response that WITHHOLDS
+#   the details (booking's `withheldQuestions`) is not an access and writes nothing.
+# - Written BEFORE the details leave the server, in its own transaction, by the recorder (MODULE
+#   DEPENDENCIES). If it cannot be written, nothing is shown: the operation answers 503
+#   `urn:home-service:problem:access-log-unavailable` (AccessLogUnavailable, below; other modules'
+#   operations reference it, Follow-ups). Fail closed.
+# - Append-only: the database rejects UPDATE; DELETE is allowed only to the retention job (Q10).
+#   Reading it (`listSensitiveDetailsAccessLog`) is itself recorded in the AuditLog
+#   (`support.access-log.viewed`, with the filters, which are IDs and codes only).
+# - Booking's existing AuditLog entries for these reads (`booking.safeguarding-details.viewed`,
+#   booking.yaml AdminAnsweredForm) stay until booking records through the recorder
+#   (Follow-ups); the access log lists only entries written through the recorder.
+#   OPEN-QUESTION (P1.S0-C, Q10): RETENTION OF THE ACCESS LOG is not settled (Design §15.5
+#   "retention periods enforced by scheduled jobs", §19 item 7). Placeholder: kept; nothing deletes
+#   entries (`accessLogRetentionMonths` absent, ILLUSTRATIVE), until the owner sets a period.
+#   OPEN-QUESTION (P1.S0-C, Q11): WHAT COUNTS AS AN ACCESS. Placeholders: every response to staff
+#   or a provider that includes CHILD_OR_ELDERLY data, including Admin list pages that show it
+#   (one entry per record); a customer reading their own household's data is not logged; staff
+#   give no free-text justification for a read (the purpose comes from the operation); DENIED is
+#   logged only for explicit reads of protected details (not for withheld sections); whether
+#   CHILD_OR_ELDERLY file downloads also enter this log (placeholder: yes, through
+#   `FileAccessRecorder`, P1.S1).
+#   OPEN-QUESTION (P1.S0-C, Q12): who may read the access log, and whether a customer may learn
+#   who accessed their household's details (a data-subject request, customer.yaml DATA-PROTECTION
+#   REQUESTS), is not settled. Placeholder: only staff with `support.view-access-log`; a
+#   data-subject copy leaves it out until the owner decides.
+#
+# STAFF NOTES (booking's request_staff_notes pattern, P1.A1b). Free text staff give (when they
+# schedule, record, decide, cancel or revoke) can be personal data and can describe a child or an
+# elderly person, so it is kept as an erasable SAFEGUARDING STAFF NOTE of the record (proposed
+# table `safeguarding_staff_notes`), never in StatusHistory, the AuditLog or the access log: those
+# record only that a note was given, with its ID. Notes are returned only by `getMeetAndGreet` and
+# `getFirstVisitReview`, only to staff with `support.view-safeguarding-notes`, and every such
+# response writes an access-log entry (section `staff-notes`, purpose `safeguarding-review`). Notes
+# are never logged and must not hold health details, ID numbers or contact details; every input
+# description says so. A NUL character (U+0000), or a note of only spaces, is refused with 422
+# `invalid` at its pointer.
+#   OPEN-QUESTION (P1.S0-C, Q13): how long safeguarding notes are kept, and who may erase them, is
+#   not designed (the same question as booking's Q-A1b-4,
+#   https://github.com/zekariass/home-service/issues/72). Placeholder: kept with the record; no
+#   operation erases them yet.
+#
+# Status domains (Design §8.5 lists none for these records). Proposed transitions, the input to
+# P1.S1's transition tables (event and actor in brackets; "system" is the support module reacting
+# to another module's event or a timer). Each (state, event) pair has one row. Every transition is
+# recorded in StatusHistory (record types `support.meet-and-greet` and
+# `support.first-visit-review`) with who, when and a reason code, never free text; every officer
+# decision and revocation is also recorded in the AuditLog.
+#   Meet-and-greet (MeetAndGreetStatus):
+#             (create) -> SCHEDULED [staff, `scheduleMeetAndGreet`];
+#             SCHEDULED -reschedule-> SCHEDULED [staff];
+#             SCHEDULED -record-suitable-> AWAITING_APPROVAL [staff; guards: not before
+#               `scheduledStart`, the provider still cleared for the other requirements];
+#             SCHEDULED -record-not-suitable-> NOT_SUITABLE [staff; guard: not before
+#               `scheduledStart`];
+#             SCHEDULED -cancel-> CANCELLED [staff, with a reason code; system when the request
+#               or agreement ends before it is held];
+#             AWAITING_APPROVAL -approve-> APPROVED [staff with `support.approve-safeguarding`,
+#               never the one who recorded the outcome];
+#             AWAITING_APPROVAL -reject-> REJECTED [the same];
+#             APPROVED -revoke-> REVOKED [staff with `support.approve-safeguarding`, with a reason
+#               code];
+#             APPROVED -expire-> EXPIRED [system, timer `support.meet-and-greet-expiry:<id>` at the
+#               start of the day after `validUntil` in the market's time zone, scheduled at approval
+#               only when MEET_AND_GREET has `reverifyAfterMonths`; the requirement lapses by date
+#               even if the timer runs late].
+#             NOT_SUITABLE, REJECTED, CANCELLED, REVOKED and EXPIRED are final; a new meet-and-greet
+#             is a new record.
+#   First-visit review (FirstVisitReviewStatus):
+#             (create) -> PENDING [system, on an ACCEPTED assignment, as above];
+#             PENDING -record-no-concerns-> AWAITING_APPROVAL [staff; guards: `performedAt` not
+#               before the occurrence's start and not in the future];
+#             PENDING -record-concerns-> AWAITING_APPROVAL [staff; the same guards];
+#             PENDING -cancel-> CANCELLED [system: the occurrence ended without the visit (CANCELLED,
+#               SKIPPED, RESCHEDULED, MISSED, NO_ACCESS), or the assignment was cancelled or
+#               released before the visit started];
+#             AWAITING_APPROVAL -approve-> APPROVED [staff with `support.approve-safeguarding`,
+#               never the one who recorded the finding];
+#             AWAITING_APPROVAL -return-> PENDING [the same; the finding is kept in the history and
+#               the review is done again];
+#             AWAITING_APPROVAL -escalate-> ESCALATED [the same; Q8].
+#             APPROVED, ESCALATED and CANCELLED are final. `overdue` is a fact, not a status: the
+#             timer `support.first-visit-review-overdue:<id>` at `dueBy` notifies the officer
+#             (communications module) and the queue lists the review as overdue.
+#
+# Events (published after commit, MarketEvent, IDs and codes only, no personal data):
+#   `MeetAndGreetStatusChanged` (eventId, marketId, meetAndGreetId, providerId, from, to), for
+#     the communications module (notify the provider and the household);
+#   `FirstVisitReviewStatusChanged` (eventId, marketId, reviewId, occurrenceId, providerId, from,
+#     to), for the communications module (notify the safeguarding officer);
+#   `SafeguardingClearanceChanged` (eventId, marketId, providerId; nothing else), when a
+#     provider's clearance may have changed: a meet-and-greet APPROVED, REVOKED or EXPIRED, or a
+#     training completion withdrawn (training's `TrainingCompletionWithdrawn`). It carries no
+#     cause; a listener asks the clearance again. Support's own listener of it calls assignment's
+#     re-check entry point (MODULE DEPENDENCIES), since assignment hears no support event; the
+#     provider checks reach assignment through the provider module's `ProviderEligibilityChanged`,
+#     which it already hears.
+#   Support's listeners record their work with `ProcessedEvents.processOnce`.
+#
+# Retries. `scheduleMeetAndGreet` creates a record without a natural key, so it carries
+# fulfilment's `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules). Every other
+# change sends the `lockVersion` it read; a stale one is a 409 `concurrent-change`.
+#
+# Conflicts (409). `urn:home-service:problem:concurrent-change` (shared.yaml ConcurrentChange):
+# reload and retry. `urn:home-service:problem:safeguarding-state-conflict`: the record's state does
+# not allow this, or another open or approved meet-and-greet exists for the same provider,
+# household and category; retrying does not help. `urn:home-service:problem:idempotency-request-in-progress`:
+# the same Idempotency-Key is still being handled. 422 lists what is wrong in `errors` (booking's
+# InvalidInputProblem).
+#
+# CONFIGURATION (seeded per market by migration, every value ILLUSTRATIVE until the owner confirms
+# it, labelled `illustrative: true` in responses):
+#   enhanced-safeguarding tier   PROVIDER_CHECK POLICE_CLEARANCE, PROVIDER_CHECK HEALTH_CHECK,
+#                                TRAINING_MODULE `safeguarding-basics`, MEET_AND_GREET,
+#                                FIRST_VISIT_REVIEW (Q2, Q4)
+#   standard tier                no requirements here (Q2)
+#   reverifyAfterMonths          absent on every item (Q3)
+#   reviewedVisitCount           3  (Q7)
+#   reviewDueHoursAfterVisit     24 (Q7)
+#   accessLogRetentionMonths     absent: kept (Q10)
+# API limits (not business rules): an access-log page covers at most 366 days, 31 by default.
+#
+# Every ID in the examples is made up, and the examples hold no personal data: records name people
+# only by ID.
+openapi: 3.1.1
+info:
+  title: home-service support module
+  version: 0.1.0
+paths:
+  /api/v1/admin/safeguarding/requirements:
+    get:
+      operationId: getSafeguardingRequirements
+      x-implementation: planned
+      tags: [support]
+      summary: "The market's safeguarding requirements (staff)"
+      description: >-
+        The requirement sets per risk tier and the service overrides, the first-visit review
+        settings and the access-log retention (SafeguardingRequirements; file header, SAFEGUARDING
+        REQUIREMENTS; Q2, Q3, Q4, Q7, Q10). Seeded configuration, read-only here. Staff, in the
+        market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The requirements.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafeguardingRequirements'
+              examples:
+                illustrative:
+                  $ref: '#/components/examples/SafeguardingRequirements'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/safeguarding/providers/{providerId}/clearance:
+    parameters:
+      - $ref: './provider.yaml#/components/parameters/ProviderId'
+    get:
+      operationId: getProviderSafeguardingClearance
+      x-implementation: planned
+      tags: [support]
+      summary: "Check a provider's safeguarding clearance for a service (staff)"
+      description: >-
+        Whether the provider meets the service's safeguarding requirements now, item by item
+        (SafeguardingClearance; file header, CLEARANCE). The same computation the assignment
+        module asks before an enhanced-tier assignment. It covers this module's items only; the
+        provider record's eligibility is `getProviderEligibility`, and coverage, availability and
+        holds are the candidate search's. Without `customerId`, MEET_AND_GREET items are
+        NOT_EVALUATED and the clearance is not met. A service that is not active in the market is
+        answered with 422 `service_unknown`; a `customerId` that is no customer of the market is
+        answered with 422 `customer_unknown`, the same whether or not it exists elsewhere. A
+        provider of another market is answered with 404. PROVIDER_CHECK items are left out for a
+        caller without `provider.view-vetting-details` (`withheld` VETTING_DETAILS, provider Q25).
+        Writes nothing to the access log: it holds no household details. Staff, in the market
+        named by `X-Market` (400 without the header): `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/ClearanceServiceCode'
+        - $ref: '#/components/parameters/ClearanceCustomerId'
+      responses:
+        '200':
+          description: The clearance.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafeguardingClearance'
+              examples:
+                met:
+                  $ref: '#/components/examples/SafeguardingClearanceMet'
+                noMeetAndGreet:
+                  $ref: '#/components/examples/SafeguardingClearanceNoMeetAndGreet'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/admin/safeguarding/queue:
+    get:
+      operationId: listSafeguardingQueue
+      x-implementation: planned
+      tags: [support]
+      summary: List the safeguarding work waiting for staff (staff)
+      description: >-
+        The safeguarding queue (Plan P1.S2): meet-and-greets SCHEDULED whose `scheduledEnd` has
+        passed without an outcome (MEET_AND_GREET_OUTCOME_DUE), meet-and-greets AWAITING_APPROVAL,
+        first-visit reviews PENDING (FIRST_VISIT_REVIEW_DUE, with `overdue` once `dueBy` has
+        passed) and first-visit reviews AWAITING_APPROVAL. Overdue items first, then by `dueAt`,
+        oldest first. Items carry IDs, codes and times only, never a name, an address or a note.
+        Filters are codes only. The enhanced-tier work decided elsewhere is not repeated here:
+        Admin shows identity's approvals of action `assignment.enhanced-tier-override`
+        (`listApprovals`) and the provider module's category activations beside it. Staff, in the
+        market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/QueueKindFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the queue.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafeguardingQueuePage'
+              examples:
+                today:
+                  $ref: '#/components/examples/SafeguardingQueuePage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/safeguarding/meet-and-greets:
+    get:
+      operationId: listMeetAndGreets
+      x-implementation: planned
+      tags: [support]
+      summary: List meet-and-greets (staff)
+      description: >-
+        Meet-and-greets of the market, newest `scheduledStart` first, filtered by provider,
+        household (the recipient customer's ID) and status. Summaries only, without staff notes.
+        Staff, in the market named by `X-Market` (400 without the header):
+        `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/SafeguardingProviderIdFilter'
+        - $ref: '#/components/parameters/SafeguardingCustomerIdFilter'
+        - $ref: '#/components/parameters/MeetAndGreetStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of meet-and-greets.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMeetAndGreetPage'
+              examples:
+                forProvider:
+                  $ref: '#/components/examples/AdminMeetAndGreetPage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: scheduleMeetAndGreet
+      x-implementation: planned
+      tags: [support]
+      summary: Schedule a meet-and-greet for an enhanced-tier request or agreement (staff)
+      description: >-
+        Arranges a meet-and-greet of a provider with the household of a booking request or a
+        scheduling agreement (exactly one; 400 with both or neither), in person or by video
+        (Design §4.2 step 3, §12.4). The household, service and category come from that record,
+        never from the body (Q5). Refused with 422: `context_unknown` (no such request or
+        agreement in the market, or one that is closed), `meet_and_greet_not_required` (the
+        service's requirement set has no MEET_AND_GREET), `provider_unknown`,
+        `provider_not_cleared` (the provider fails the provider record's eligibility or a
+        PROVIDER_CHECK or TRAINING_MODULE item of the service: an unvetted or untrained provider
+        never meets the household; the reasons are the clearance's, withheld as it withholds
+        them), `in_past`, `ends_before_start`. 409 `safeguarding-state-conflict` when the provider
+        already has an open or an approved, in-date meet-and-greet with this household in this
+        category. After a REVOKED one, needs `support.approve-safeguarding` (403 otherwise). A
+        `note` is kept as an erasable safeguarding staff note (file header, STAFF NOTES).
+        Idempotent with the `Idempotency-Key` header. Recorded in StatusHistory; the provider and
+        the household are notified (communications module). Staff, in the market named by
+        `X-Market` (400 without the header): `support.manage-meet-and-greets` and
+        `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeetAndGreetScheduleInput'
+            examples:
+              forRequest:
+                $ref: '#/components/examples/MeetAndGreetScheduleInput'
+      responses:
+        '201':
+          description: The meet-and-greet, SCHEDULED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Location:
+              description: The meet-and-greet's path.
+              schema:
+                type: string
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMeetAndGreet'
+              examples:
+                scheduled:
+                  $ref: '#/components/examples/AdminMeetAndGreetScheduled'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/SafeguardingConflict'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}:
+    parameters:
+      - $ref: '#/components/parameters/MeetAndGreetId'
+    get:
+      operationId: getMeetAndGreet
+      x-implementation: planned
+      tags: [support]
+      summary: Get a meet-and-greet (staff)
+      description: >-
+        The meet-and-greet with its outcome, decision and history. Its staff notes are included
+        only for a caller who also holds `support.view-safeguarding-notes`, and such a response is
+        recorded in the access log first (section `staff-notes`, purpose `safeguarding-review`;
+        503 `access-log-unavailable`, with nothing shown, if it cannot be); otherwise `withheld`
+        lists SAFEGUARDING_NOTES, whether or not the record has notes. A meet-and-greet of another
+        market is answered with 404. Staff, in the market named by `X-Market` (400 without the
+        header): `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The meet-and-greet.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMeetAndGreet'
+              examples:
+                awaitingApproval:
+                  $ref: '#/components/examples/AdminMeetAndGreetAwaitingApproval'
+                notesWithheld:
+                  $ref: '#/components/examples/AdminMeetAndGreetNotesWithheld'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/AccessLogUnavailable'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/rescheduling:
+    parameters:
+      - $ref: '#/components/parameters/MeetAndGreetId'
+    post:
+      operationId: rescheduleMeetAndGreet
+      x-implementation: planned
+      tags: [support]
+      summary: Move a scheduled meet-and-greet (staff)
+      description: >-
+        Changes the time or mode of a SCHEDULED meet-and-greet (409 `safeguarding-state-conflict`
+        in any other state). The same time rules as scheduling (422 `in_past`,
+        `ends_before_start`). A `note` is kept as an erasable staff note. Recorded in
+        StatusHistory (SCHEDULED to SCHEDULED); the provider and the household are notified.
+        Staff, in the market named by `X-Market` (400 without the header):
+        `support.manage-meet-and-greets` and `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeetAndGreetRescheduleInput'
+            examples:
+              later:
+                $ref: '#/components/examples/MeetAndGreetRescheduleInput'
+      responses:
+        '200':
+          description: The meet-and-greet after the change.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMeetAndGreet'
+              examples:
+                rescheduled:
+                  $ref: '#/components/examples/AdminMeetAndGreetScheduled'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SafeguardingConflict'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/outcome:
+    parameters:
+      - $ref: '#/components/parameters/MeetAndGreetId'
+    post:
+      operationId: recordMeetAndGreetOutcome
+      x-implementation: planned
+      tags: [support]
+      summary: Record how a meet-and-greet went (staff)
+      description: >-
+        Records the outcome of a SCHEDULED meet-and-greet (Design §4.2 step 3: "its outcome is
+        recorded"): SUITABLE (to AWAITING_APPROVAL: it counts only once the safeguarding officer
+        approves it, Q6) or NOT_SUITABLE (to NOT_SUITABLE, final). `heldAt` is when it took place:
+        not before `scheduledStart` (422 `too_early`) and not in the future (422 `in_future`). A
+        SUITABLE outcome re-checks that the provider is still cleared for the other requirements (422 `provider_not_cleared`). Any other state is a 409
+        `safeguarding-state-conflict`. A `note` is kept as an erasable staff note, never in the
+        history. The staff member who records it can never approve it. Staff, in the market named
+        by `X-Market` (400 without the header): `support.manage-meet-and-greets` and
+        `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeetAndGreetOutcomeInput'
+            examples:
+              suitable:
+                $ref: '#/components/examples/MeetAndGreetOutcomeInput'
+      responses:
+        '200':
+          description: The meet-and-greet after the outcome.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMeetAndGreet'
+              examples:
+                awaitingApproval:
+                  $ref: '#/components/examples/AdminMeetAndGreetNotesWithheld'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SafeguardingConflict'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/MeetAndGreetId'
+    post:
+      operationId: decideMeetAndGreet
+      x-implementation: planned
+      tags: [support]
+      summary: Approve or reject a meet-and-greet as the safeguarding officer (staff)
+      description: >-
+        The safeguarding officer's decision on a meet-and-greet AWAITING_APPROVAL (Q6): APPROVE
+        (to APPROVED: from now the provider's MEET_AND_GREET requirement for this household and
+        category is met, and `SafeguardingClearanceChanged` is published) or REJECT (to REJECTED,
+        final). Never the staff member who recorded the outcome (403, with the same generic body
+        as every refusal). With MEET_AND_GREET's `reverifyAfterMonths` set, an approval gets a
+        `validUntil` and its expiry timer. Any other state is a 409 `safeguarding-state-conflict`.
+        Recorded in StatusHistory and the AuditLog (`support.meet-and-greet.decided`, with the
+        decision and whether a note was given, never the note). A `note` is kept as an erasable
+        staff note. Staff, in the market named by `X-Market` (400 without the header):
+        `support.approve-safeguarding` and `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeetAndGreetDecisionInput'
+            examples:
+              approve:
+                $ref: '#/components/examples/MeetAndGreetDecisionInput'
+      responses:
+        '200':
+          description: The meet-and-greet after the decision.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMeetAndGreet'
+              examples:
+                approved:
+                  $ref: '#/components/examples/AdminMeetAndGreetApproved'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SafeguardingConflict'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/cancellation:
+    parameters:
+      - $ref: '#/components/parameters/MeetAndGreetId'
+    post:
+      operationId: cancelMeetAndGreet
+      x-implementation: planned
+      tags: [support]
+      summary: Cancel a scheduled meet-and-greet (staff)
+      description: >-
+        Cancels a SCHEDULED meet-and-greet (to CANCELLED, final), with a reason code; for a
+        no-show, record it here with NO_SHOW_PROVIDER or NO_SHOW_HOUSEHOLD. Any other state is a
+        409 `safeguarding-state-conflict`. A `note` is kept as an erasable staff note. Recorded in
+        StatusHistory; the provider and the household are notified. Staff, in the market named by
+        `X-Market` (400 without the header): `support.manage-meet-and-greets` and
+        `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeetAndGreetCancellationInput'
+            examples:
+              householdUnavailable:
+                $ref: '#/components/examples/MeetAndGreetCancellationInput'
+      responses:
+        '200':
+          description: The meet-and-greet, CANCELLED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMeetAndGreet'
+              examples:
+                cancelled:
+                  $ref: '#/components/examples/AdminMeetAndGreetCancelled'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SafeguardingConflict'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/revocation:
+    parameters:
+      - $ref: '#/components/parameters/MeetAndGreetId'
+    post:
+      operationId: revokeMeetAndGreet
+      x-implementation: planned
+      tags: [support]
+      summary: Revoke an approved meet-and-greet as the safeguarding officer (staff)
+      description: >-
+        Revokes an APPROVED meet-and-greet (to REVOKED, final), with a reason code: from now the
+        provider's MEET_AND_GREET requirement for this household and category is not met;
+        `SafeguardingClearanceChanged` is published and assignment's re-check entry point is
+        called, so the assignment module blocks new assignments and flags the provider's ACCEPTED
+        ones (Q8, Q9). Only staff with
+        `support.approve-safeguarding` may schedule a new one for the same provider, household
+        and category. Any other state is a 409 `safeguarding-state-conflict`. Recorded in
+        StatusHistory and the AuditLog (`support.meet-and-greet.revoked`, with the reason code and
+        whether a note was given). A `note` is kept as an erasable staff note. Staff, in the market
+        named by `X-Market` (400 without the header): `support.approve-safeguarding` and
+        `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeetAndGreetRevocationInput'
+            examples:
+              concern:
+                $ref: '#/components/examples/MeetAndGreetRevocationInput'
+      responses:
+        '200':
+          description: The meet-and-greet, REVOKED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMeetAndGreet'
+              examples:
+                revoked:
+                  $ref: '#/components/examples/AdminMeetAndGreetRevoked'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SafeguardingConflict'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/admin/safeguarding/first-visit-reviews:
+    get:
+      operationId: listFirstVisitReviews
+      x-implementation: planned
+      tags: [support]
+      summary: List first-visit reviews (staff)
+      description: >-
+        First-visit reviews of the market, soonest `dueBy` first, filtered by provider, household
+        and status, and with `overdue=true` only those PENDING past `dueBy`. Summaries only,
+        without staff notes. Staff, in the market named by `X-Market` (400 without the header):
+        `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/SafeguardingProviderIdFilter'
+        - $ref: '#/components/parameters/SafeguardingCustomerIdFilter'
+        - $ref: '#/components/parameters/FirstVisitReviewStatusFilter'
+        - $ref: '#/components/parameters/OverdueFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of first-visit reviews.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminFirstVisitReviewPage'
+              examples:
+                pending:
+                  $ref: '#/components/examples/AdminFirstVisitReviewPage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/safeguarding/first-visit-reviews/{reviewId}:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    get:
+      operationId: getFirstVisitReview
+      x-implementation: planned
+      tags: [support]
+      summary: Get a first-visit review (staff)
+      description: >-
+        The first-visit review with its finding, decision and history. Its staff notes are
+        included only for a caller who also holds `support.view-safeguarding-notes`, and such a
+        response is recorded in the access log first (section `staff-notes`, purpose
+        `safeguarding-review`; 503 `access-log-unavailable`, with nothing shown, if it cannot be);
+        otherwise `withheld` lists SAFEGUARDING_NOTES. A review of another market is answered with
+        404. Staff, in the market named by `X-Market` (400 without the header):
+        `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The review.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminFirstVisitReview'
+              examples:
+                awaitingApproval:
+                  $ref: '#/components/examples/AdminFirstVisitReviewAwaitingApproval'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/AccessLogUnavailable'
+  /api/v1/admin/safeguarding/first-visit-reviews/{reviewId}/finding:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      operationId: recordFirstVisitReviewFinding
+      x-implementation: planned
+      tags: [support]
+      summary: Record the supervisor's review or check-in call of a first visit (staff)
+      description: >-
+        Records the finding of a PENDING review (Design §12.4: "supervisor review, or a check-in
+        call, during the first visits"): the method (SUPERVISOR_VISIT or CHECK_IN_CALL) and the
+        result (NO_CONCERNS or CONCERNS), to AWAITING_APPROVAL. `performedAt` is not before the
+        occurrence's start (422 `before_visit`) and not in the future (422 `in_future`). Any other
+        state is a 409 `safeguarding-state-conflict`. A `note` is kept as an erasable staff note,
+        never in the history; a concern that needs action goes to the safeguarding officer through
+        the decision, and, once P1.G3 exists, to a case (Q8). The staff member who records it can
+        never decide it. Recorded in StatusHistory. Staff, in the market named by `X-Market` (400
+        without the header): `support.record-first-visit-reviews` and `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FirstVisitReviewFindingInput'
+            examples:
+              checkInCall:
+                $ref: '#/components/examples/FirstVisitReviewFindingInput'
+      responses:
+        '200':
+          description: The review after the finding.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminFirstVisitReview'
+              examples:
+                awaitingApproval:
+                  $ref: '#/components/examples/AdminFirstVisitReviewAwaitingApprovalWithheld'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SafeguardingConflict'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/admin/safeguarding/first-visit-reviews/{reviewId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      operationId: decideFirstVisitReview
+      x-implementation: planned
+      tags: [support]
+      summary: Approve, return or escalate a first-visit review as the safeguarding officer (staff)
+      description: >-
+        The safeguarding officer's decision on a review AWAITING_APPROVAL (Plan P1.S2: "the
+        safeguarding officer approves a first-visit review in Admin"): APPROVE (to APPROVED),
+        RETURN (back to PENDING, to be done again; the finding stays in the history) or ESCALATE
+        (to ESCALATED, Q8). Never the staff member who recorded the finding (403, with the same
+        generic body as every refusal). Any other state is a 409 `safeguarding-state-conflict`.
+        Recorded in StatusHistory and the AuditLog (`support.first-visit-review.decided`, with the
+        decision and whether a note was given, never the note). A `note` is kept as an erasable
+        staff note. Staff, in the market named by `X-Market` (400 without the header):
+        `support.approve-safeguarding` and `support.view-safeguarding`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FirstVisitReviewDecisionInput'
+            examples:
+              approve:
+                $ref: '#/components/examples/FirstVisitReviewDecisionInput'
+      responses:
+        '200':
+          description: The review after the decision.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminFirstVisitReview'
+              examples:
+                approved:
+                  $ref: '#/components/examples/AdminFirstVisitReviewApproved'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SafeguardingConflict'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+  /api/v1/admin/safeguarding/access-log:
+    get:
+      operationId: listSensitiveDetailsAccessLog
+      x-implementation: planned
+      tags: [support]
+      summary: List accesses to sensitive household details (staff)
+      description: >-
+        The access log of sensitive household details (file header, ACCESS LOG; Design §12.2:
+        "every access is logged"), newest first: who saw which household's child or elderly
+        details, when, in which record and sections, and why (the purpose of the operation). It
+        never holds the details themselves. Filters are IDs, codes and times only: the household
+        (`customerId`), the accessor (`accessorId`, a staff user or a provider), a record
+        (`recordType`, with `recordId` optional), the purpose and the outcome, between `from` and
+        `to` (instants; default the last 31 days up to now; at most 366 days, 422 `range_too_long`
+        otherwise; `to` before `from` is 422 `ends_before_start`). Each read is recorded in the
+        AuditLog (`support.access-log.viewed`, with the filters). Staff, in the market named by
+        `X-Market` (400 without the header): `support.view-access-log`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/SafeguardingCustomerIdFilter'
+        - $ref: '#/components/parameters/AccessorIdFilter'
+        - $ref: '#/components/parameters/AccessRecordTypeFilter'
+        - $ref: '#/components/parameters/AccessRecordIdFilter'
+        - $ref: '#/components/parameters/AccessPurposeFilter'
+        - $ref: '#/components/parameters/AccessOutcomeFilter'
+        - $ref: '#/components/parameters/FromInstant'
+        - $ref: '#/components/parameters/ToInstant'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the access log.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SensitiveDetailsAccessPage'
+              examples:
+                household:
+                  $ref: '#/components/examples/SensitiveDetailsAccessPage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/SafeguardingInvalidInput'
+components:
+  parameters:
+    MeetAndGreetId:
+      name: meetAndGreetId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ReviewId:
+      name: reviewId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ClearanceServiceCode:
+      name: serviceCode
+      in: query
+      required: true
+      description: The service to check the provider for.
+      schema:
+        $ref: './catalogue.yaml#/components/schemas/Code'
+    ClearanceCustomerId:
+      name: customerId
+      in: query
+      required: false
+      description: >-
+        The household (the recipient customer's ID, Q5), for the MEET_AND_GREET items. An ID, never
+        a name or phone number.
+      schema:
+        type: string
+        format: uuid
+    SafeguardingProviderIdFilter:
+      name: providerId
+      in: query
+      required: false
+      description: Only this provider's records.
+      schema:
+        type: string
+        format: uuid
+    SafeguardingCustomerIdFilter:
+      name: customerId
+      in: query
+      required: false
+      description: Only this household's records (the recipient customer's ID, Q5).
+      schema:
+        type: string
+        format: uuid
+    MeetAndGreetStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only meet-and-greets in one of these statuses.
+      schema:
+        type: array
+        uniqueItems: true
+        items:
+          $ref: '#/components/schemas/MeetAndGreetStatus'
+    FirstVisitReviewStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only reviews in one of these statuses.
+      schema:
+        type: array
+        uniqueItems: true
+        items:
+          $ref: '#/components/schemas/FirstVisitReviewStatus'
+    OverdueFilter:
+      name: overdue
+      in: query
+      required: false
+      description: With `true`, only PENDING reviews whose `dueBy` has passed.
+      schema:
+        type: boolean
+    QueueKindFilter:
+      name: kind
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only items of these kinds (default all).
+      schema:
+        type: array
+        uniqueItems: true
+        items:
+          $ref: '#/components/schemas/SafeguardingQueueItemKind'
+    AccessorIdFilter:
+      name: accessorId
+      in: query
+      required: false
+      description: Only accesses by this staff user or provider.
+      schema:
+        type: string
+        format: uuid
+    AccessRecordTypeFilter:
+      name: recordType
+      in: query
+      required: false
+      description: Only accesses to records of this type.
+      schema:
+        $ref: '#/components/schemas/AccessedRecordType'
+    AccessRecordIdFilter:
+      name: recordId
+      in: query
+      required: false
+      description: Only accesses to this record (with `recordType`; 400 without it).
+      schema:
+        type: string
+        format: uuid
+    AccessPurposeFilter:
+      name: purpose
+      in: query
+      required: false
+      description: Only accesses with this purpose code.
+      schema:
+        $ref: '#/components/schemas/AccessPurposeCode'
+    AccessOutcomeFilter:
+      name: outcome
+      in: query
+      required: false
+      description: Only GRANTED or only DENIED accesses.
+      schema:
+        $ref: '#/components/schemas/SensitiveDetailsAccessOutcome'
+    FromInstant:
+      name: from
+      in: query
+      required: false
+      description: The earliest `occurredAt` (inclusive). Default `to` minus 31 days.
+      schema:
+        type: string
+        format: date-time
+    ToInstant:
+      name: to
+      in: query
+      required: false
+      description: The latest `occurredAt` (exclusive). Default now.
+      schema:
+        type: string
+        format: date-time
+  schemas:
+    SafeguardingRequirements:
+      type: object
+      description: >-
+        The market's safeguarding requirements (file header, SAFEGUARDING REQUIREMENTS): a
+        requirement set per risk tier, the service overrides, and the access-log retention.
+        Seeded configuration (AGENTS.md, seed data), read-only. A service with an override uses
+        the override's set instead of its tier's; a service whose tier has no set and no override
+        is never cleared (fail closed).
+      required: [version, riskTiers, serviceOverrides, accessLogRetentionIllustrative]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: The configuration version, named in every clearance.
+        riskTiers:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiskTierSafeguardingRequirements'
+        serviceOverrides:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceSafeguardingRequirements'
+        accessLogRetentionMonths:
+          type: integer
+          minimum: 1
+          description: >-
+            How long access-log entries are kept (Q10). Absent: kept; nothing deletes them.
+        accessLogRetentionIllustrative:
+          type: boolean
+          description: True while the retention is a placeholder, not confirmed for the market.
+    RiskTierSafeguardingRequirements:
+      type: object
+      description: The safeguarding requirement set of one risk tier in the market (Q2).
+      required: [riskTierCode, requirements, illustrative]
+      additionalProperties: false
+      properties:
+        riskTierCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        requirements:
+          $ref: '#/components/schemas/SafeguardingRequirementList'
+        illustrative:
+          type: boolean
+          description: True while the set is a placeholder, not confirmed for the market.
+    ServiceSafeguardingRequirements:
+      type: object
+      description: >-
+        A service's own safeguarding requirement set, which replaces its risk tier's (for example a
+        health check for one service only, Design §7.3 step 7: "where configured").
+      required: [serviceCode, requirements, illustrative]
+      additionalProperties: false
+      properties:
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        requirements:
+          $ref: '#/components/schemas/SafeguardingRequirementList'
+        illustrative:
+          type: boolean
+    SafeguardingRequirementList:
+      type: array
+      description: The requirement items of a set; each `code` once.
+      items:
+        $ref: '#/components/schemas/SafeguardingRequirement'
+    SafeguardingRequirement:
+      description: >-
+        One requirement item (file header, SAFEGUARDING REQUIREMENTS). The kind is a mechanism the
+        module checks; what it checks (a stage, a training module) is configuration.
+      oneOf:
+        - $ref: '#/components/schemas/ProviderCheckRequirement'
+        - $ref: '#/components/schemas/TrainingModuleRequirement'
+        - $ref: '#/components/schemas/MeetAndGreetRequirement'
+        - $ref: '#/components/schemas/FirstVisitReviewRequirement'
+    SafeguardingRequirementCode:
+      type: string
+      description: >-
+        The item's stable code within its set, chosen in the configuration; clearances name items
+        by it. Lower case letters and digits in words joined by hyphens.
+      pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+      maxLength: 60
+      example: police-clearance
+    SafeguardingRequirementKind:
+      type: string
+      description: >-
+        PROVIDER_CHECK: a provider-module check (`providerStage`) satisfied, optionally recorded
+        within `reverifyAfterMonths`. TRAINING_MODULE: a COMPLETED completion of
+        `trainingModuleCode`, optionally within `reverifyAfterMonths`. MEET_AND_GREET: an APPROVED,
+        in-date meet-and-greet with the household in the service's category. FIRST_VISIT_REVIEW:
+        the first visits get a supervisor review (not a condition for assignment).
+      enum: [PROVIDER_CHECK, TRAINING_MODULE, MEET_AND_GREET, FIRST_VISIT_REVIEW]
+    ReverifyAfterMonths:
+      type: integer
+      minimum: 1
+      description: >-
+        Re-verification interval (Q3): the item is met only when what it rests on was recorded
+        (the check's outcome, the completion, the approval) within this many months. Absent: no
+        interval here (a check still lapses when the provider module says so).
+    ProviderCheckRequirement:
+      type: object
+      required: [code, kind, providerStage, illustrative]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/SafeguardingRequirementCode'
+        kind:
+          type: string
+          const: PROVIDER_CHECK
+        providerStage:
+          $ref: './provider.yaml#/components/schemas/RecordableStage'
+        reverifyAfterMonths:
+          $ref: '#/components/schemas/ReverifyAfterMonths'
+        illustrative:
+          type: boolean
+    TrainingModuleRequirement:
+      type: object
+      required: [code, kind, trainingModuleCode, illustrative]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/SafeguardingRequirementCode'
+        kind:
+          type: string
+          const: TRAINING_MODULE
+        trainingModuleCode:
+          type: string
+          description: >-
+            The training module that must be completed (training.yaml TrainingModuleCode, P1.T0-C;
+            a reference once that contract is merged, Follow-ups). The safeguarding module of Design
+            §3.2 and §12.4 (Q4).
+          pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+          maxLength: 60
+        reverifyAfterMonths:
+          $ref: '#/components/schemas/ReverifyAfterMonths'
+        illustrative:
+          type: boolean
+    MeetAndGreetRequirement:
+      type: object
+      required: [code, kind, illustrative]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/SafeguardingRequirementCode'
+        kind:
+          type: string
+          const: MEET_AND_GREET
+        reverifyAfterMonths:
+          $ref: '#/components/schemas/ReverifyAfterMonths'
+        illustrative:
+          type: boolean
+    FirstVisitReviewRequirement:
+      type: object
+      required: [code, kind, reviewedVisitCount, reviewDueHoursAfterVisit, illustrative]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/SafeguardingRequirementCode'
+        kind:
+          type: string
+          const: FIRST_VISIT_REVIEW
+        reviewedVisitCount:
+          type: integer
+          minimum: 1
+          description: How many first visits of a provider with a household in the category get a review (Q7).
+        reviewDueHoursAfterVisit:
+          type: integer
+          minimum: 1
+          description: Hours after the visit's end by which the review is due (Q7).
+        illustrative:
+          type: boolean
+    SafeguardingClearance:
+      type: object
+      description: >-
+        A provider's safeguarding clearance for a service, and for a household (file header,
+        CLEARANCE). `met` is true only when the service's requirements are configured and every
+        PROVIDER_CHECK, TRAINING_MODULE and MEET_AND_GREET item is MET. FIRST_VISIT_REVIEW items
+        are not conditions and are not listed. Withheld items (PROVIDER_CHECK without
+        `provider.view-vetting-details`) still count towards `met`.
+      required: [providerId, serviceCode, riskTierCode, requirementsVersion, requirementsConfigured, met, items, checkedAt]
+      additionalProperties: false
+      properties:
+        providerId:
+          type: string
+          format: uuid
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        riskTierCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        customerId:
+          type: string
+          format: uuid
+          description: The household checked for MEET_AND_GREET, when given.
+        requirementsVersion:
+          type: integer
+          minimum: 1
+        requirementsConfigured:
+          type: boolean
+          description: >-
+            False when the service's risk tier has no set and the service no override: nobody is
+            cleared (fail closed).
+        met:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SafeguardingClearanceItem'
+        checkedAt:
+          type: string
+          format: date-time
+        withheld:
+          $ref: '#/components/schemas/SafeguardingWithheld'
+    SafeguardingClearanceItem:
+      type: object
+      required: [code, kind, status]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/SafeguardingRequirementCode'
+        kind:
+          $ref: '#/components/schemas/SafeguardingRequirementKind'
+        status:
+          $ref: '#/components/schemas/SafeguardingClearanceItemStatus'
+        reason:
+          $ref: '#/components/schemas/SafeguardingClearanceReason'
+        validUntil:
+          type: string
+          format: date
+          description: >-
+            When MET and it lapses by date: the last day it holds, in the market's time zone (a
+            check's `validUntil`, or `reverifyAfterMonths` from what it rests on, whichever is
+            earlier).
+        meetAndGreetId:
+          type: string
+          format: uuid
+          description: For a MET MEET_AND_GREET item, the approved meet-and-greet it rests on.
+    SafeguardingClearanceItemStatus:
+      type: string
+      description: >-
+        MET; NOT_MET (with `reason`); NOT_EVALUATED: a MEET_AND_GREET item without a household
+        given (HOUSEHOLD_NOT_GIVEN), which never counts as met.
+      enum: [MET, NOT_MET, NOT_EVALUATED]
+    SafeguardingClearanceReason:
+      type: string
+      description: >-
+        Why an item is not met. CHECK_NOT_SATISFIED: the provider module reports the check not
+        satisfied (never why: not done, failed, expired or revoked, provider Q25).
+        REVERIFICATION_DUE: met once, but recorded longer ago than `reverifyAfterMonths`.
+        TRAINING_NOT_COMPLETED: no COMPLETED completion of the module. MEET_AND_GREET_NOT_APPROVED:
+        no APPROVED meet-and-greet with the household in the category (none, open, rejected,
+        revoked or expired, never which). HOUSEHOLD_NOT_GIVEN: no `customerId`. SOURCE_UNAVAILABLE:
+        the provider or training module did not answer, so the item is not met (fail closed).
+      enum: [CHECK_NOT_SATISFIED, REVERIFICATION_DUE, TRAINING_NOT_COMPLETED, MEET_AND_GREET_NOT_APPROVED, HOUSEHOLD_NOT_GIVEN, SOURCE_UNAVAILABLE]
+    SafeguardingWithheld:
+      type: array
+      description: >-
+        Every section this response leaves out for the caller, whatever the record holds. Absent
+        when nothing is withheld.
+      minItems: 1
+      uniqueItems: true
+      items:
+        $ref: '#/components/schemas/SafeguardingWithheldSection'
+    SafeguardingWithheldSection:
+      type: string
+      description: >-
+        VETTING_DETAILS (`provider.view-vetting-details`): the PROVIDER_CHECK items of a clearance
+        (provider Q25). SAFEGUARDING_NOTES (`support.view-safeguarding-notes`): the staff notes of a
+        meet-and-greet or first-visit review.
+      enum: [VETTING_DETAILS, SAFEGUARDING_NOTES]
+    SafeguardingQueueItemKind:
+      type: string
+      description: >-
+        MEET_AND_GREET_OUTCOME_DUE: SCHEDULED, `scheduledEnd` passed, no outcome yet (due at
+        `scheduledEnd`). MEET_AND_GREET_AWAITING_APPROVAL: the officer's decision (due from the
+        outcome). FIRST_VISIT_REVIEW_DUE: PENDING (due at `dueBy`).
+        FIRST_VISIT_REVIEW_AWAITING_APPROVAL: the officer's decision (due from the finding).
+      enum: [MEET_AND_GREET_OUTCOME_DUE, MEET_AND_GREET_AWAITING_APPROVAL, FIRST_VISIT_REVIEW_DUE, FIRST_VISIT_REVIEW_AWAITING_APPROVAL]
+    SafeguardingQueueItem:
+      type: object
+      description: One piece of safeguarding work. IDs, codes and times only.
+      required: [kind, recordId, providerId, customerId, serviceCode, categoryCode, dueAt, overdue, lockVersion]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/SafeguardingQueueItemKind'
+        recordId:
+          type: string
+          format: uuid
+          description: The meet-and-greet's or the review's ID.
+        providerId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+          description: The household (Q5).
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        categoryCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        occurrenceId:
+          type: string
+          format: uuid
+          description: For a first-visit review, the visit.
+        dueAt:
+          type: string
+          format: date-time
+        overdue:
+          type: boolean
+          description: True for a FIRST_VISIT_REVIEW_DUE item past `dueBy` and a MEET_AND_GREET_OUTCOME_DUE item.
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    SafeguardingQueuePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SafeguardingQueueItem'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    MeetAndGreetStatus:
+      type: string
+      description: >-
+        SCHEDULED: arranged, not held yet. AWAITING_APPROVAL: held, recorded SUITABLE, waiting for
+        the safeguarding officer (Q6). APPROVED: counts for the provider's MEET_AND_GREET
+        requirement with the household in the category. NOT_SUITABLE: held, not suitable; final.
+        REJECTED: the officer rejected it; final. CANCELLED: not held; final. REVOKED: an approval
+        withdrawn by the officer; final. EXPIRED: past its `validUntil` (only with
+        `reverifyAfterMonths`, Q3); final.
+      enum: [SCHEDULED, AWAITING_APPROVAL, APPROVED, NOT_SUITABLE, REJECTED, CANCELLED, REVOKED, EXPIRED]
+    MeetAndGreetMode:
+      type: string
+      description: In person or by video (Design §4.2 step 3); both count the same (Q6).
+      enum: [IN_PERSON, VIDEO]
+    MeetAndGreetResult:
+      type: string
+      description: >-
+        SUITABLE: the provider and the household met and staff found nothing against the provider
+        working there, the household included (Q6). NOT_SUITABLE: otherwise.
+      enum: [SUITABLE, NOT_SUITABLE]
+    MeetAndGreetCancellationReason:
+      type: string
+      description: Why it was not held. Proposed codes; SYSTEM_CONTEXT_ENDED is set by the system only.
+      enum: [PROVIDER_UNAVAILABLE, HOUSEHOLD_UNAVAILABLE, NO_SHOW_PROVIDER, NO_SHOW_HOUSEHOLD, NO_LONGER_NEEDED, SYSTEM_CONTEXT_ENDED, OTHER]
+    MeetAndGreetRevocationReason:
+      type: string
+      description: Why an approval was withdrawn. Proposed codes.
+      enum: [SAFEGUARDING_CONCERN, FIRST_VISIT_REVIEW_ESCALATED, RECORDED_IN_ERROR, OTHER]
+    SafeguardingContext:
+      type: object
+      description: >-
+        The record a meet-and-greet is arranged for: a booking request or a scheduling agreement,
+        exactly one (400 otherwise). The household, service and category come from it.
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        agreementId:
+          type: string
+          format: uuid
+      oneOf:
+        - required: [requestId]
+        - required: [agreementId]
+    SafeguardingNoteInput:
+      type: string
+      minLength: 1
+      maxLength: 1000
+      description: >-
+        Internal, never shown to the provider or the household. Kept as an erasable safeguarding
+        staff note of the record, never in its history, the AuditLog or the access log, which
+        record only that a note was given. Never logged. Never health details, ID numbers or
+        contact details; keep it to what the record needs.
+    MeetAndGreetScheduleInput:
+      type: object
+      required: [providerId, context, mode, scheduledStart, scheduledEnd]
+      additionalProperties: false
+      properties:
+        providerId:
+          type: string
+          format: uuid
+        context:
+          $ref: '#/components/schemas/SafeguardingContext'
+        mode:
+          $ref: '#/components/schemas/MeetAndGreetMode'
+        scheduledStart:
+          type: string
+          format: date-time
+        scheduledEnd:
+          type: string
+          format: date-time
+        note:
+          $ref: '#/components/schemas/SafeguardingNoteInput'
+    MeetAndGreetRescheduleInput:
+      type: object
+      required: [lockVersion, mode, scheduledStart, scheduledEnd]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        mode:
+          $ref: '#/components/schemas/MeetAndGreetMode'
+        scheduledStart:
+          type: string
+          format: date-time
+        scheduledEnd:
+          type: string
+          format: date-time
+        note:
+          $ref: '#/components/schemas/SafeguardingNoteInput'
+    MeetAndGreetOutcomeInput:
+      type: object
+      required: [lockVersion, result, heldAt, mode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        result:
+          $ref: '#/components/schemas/MeetAndGreetResult'
+        heldAt:
+          type: string
+          format: date-time
+          description: When it took place; not before `scheduledStart` and not in the future (422).
+        mode:
+          $ref: '#/components/schemas/MeetAndGreetMode'
+        note:
+          $ref: '#/components/schemas/SafeguardingNoteInput'
+    MeetAndGreetDecisionInput:
+      type: object
+      required: [lockVersion, decision]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        note:
+          $ref: '#/components/schemas/SafeguardingNoteInput'
+    MeetAndGreetCancellationInput:
+      type: object
+      required: [lockVersion, reasonCode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reasonCode:
+          description: Any code but SYSTEM_CONTEXT_ENDED (422 `invalid` at `/reasonCode`).
+          allOf:
+            - $ref: '#/components/schemas/MeetAndGreetCancellationReason'
+        note:
+          $ref: '#/components/schemas/SafeguardingNoteInput'
+    MeetAndGreetRevocationInput:
+      type: object
+      required: [lockVersion, reasonCode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reasonCode:
+          $ref: '#/components/schemas/MeetAndGreetRevocationReason'
+        note:
+          $ref: '#/components/schemas/SafeguardingNoteInput'
+    SafeguardingStaffAction:
+      type: object
+      description: Who did something and when (a staff user ID; names come from identity).
+      required: [staffId, at]
+      additionalProperties: false
+      properties:
+        staffId:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        noteId:
+          type: string
+          format: uuid
+          description: The staff note given with it, when one was.
+    SafeguardingStaffNoteKind:
+      type: string
+      description: What the note was given with.
+      enum: [SCHEDULING, RESCHEDULING, OUTCOME, FINDING, DECISION, CANCELLATION, REVOCATION]
+    SafeguardingStaffNote:
+      type: object
+      description: >-
+        A safeguarding staff note (file header, STAFF NOTES). Free text a staff member wrote; never
+        logged; erasable.
+      required: [id, kind, text, staffId, writtenAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/SafeguardingStaffNoteKind'
+        text:
+          type: string
+          maxLength: 1000
+        staffId:
+          type: string
+          format: uuid
+        writtenAt:
+          type: string
+          format: date-time
+    SafeguardingStatusChange:
+      type: object
+      description: One row of the record's StatusHistory, as staff see it (codes only, never free text).
+      required: [to, actorType, at]
+      additionalProperties: false
+      properties:
+        from:
+          type: string
+          description: The previous status; absent for the creation.
+        to:
+          type: string
+        actorType:
+          type: string
+          enum: [STAFF, SYSTEM]
+        staffId:
+          type: string
+          format: uuid
+        reasonCode:
+          type: string
+        noteRecorded:
+          type: boolean
+          description: Whether a staff note was given with it (the note itself is in `notes`).
+        at:
+          type: string
+          format: date-time
+    AdminMeetAndGreetSummary:
+      type: object
+      description: A meet-and-greet in a list. IDs, codes and times only.
+      required: [id, status, providerId, customerId, serviceCode, categoryCode, mode, scheduledStart, scheduledEnd, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/MeetAndGreetStatus'
+        providerId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+          description: The household (Q5).
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        categoryCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        mode:
+          $ref: '#/components/schemas/MeetAndGreetMode'
+        scheduledStart:
+          type: string
+          format: date-time
+        scheduledEnd:
+          type: string
+          format: date-time
+        result:
+          $ref: '#/components/schemas/MeetAndGreetResult'
+        validUntil:
+          type: string
+          format: date
+          description: For an APPROVED one with `reverifyAfterMonths` set, the last day it counts (Q3).
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminMeetAndGreetPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminMeetAndGreetSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminMeetAndGreet:
+      type: object
+      description: >-
+        A meet-and-greet as staff see it. `notes` only from `getMeetAndGreet`, for staff with
+        `support.view-safeguarding-notes` (each such response is in the access log); other
+        responses leave it out, and `getMeetAndGreet` then lists SAFEGUARDING_NOTES in `withheld`.
+      required: [id, status, providerId, customerId, serviceCode, categoryCode, context, mode, scheduledStart, scheduledEnd, scheduled, history, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/MeetAndGreetStatus'
+        providerId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+          description: The household (Q5), from the context.
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        categoryCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        context:
+          $ref: '#/components/schemas/SafeguardingContext'
+        mode:
+          $ref: '#/components/schemas/MeetAndGreetMode'
+        scheduledStart:
+          type: string
+          format: date-time
+        scheduledEnd:
+          type: string
+          format: date-time
+        scheduled:
+          $ref: '#/components/schemas/SafeguardingStaffAction'
+        outcome:
+          $ref: '#/components/schemas/MeetAndGreetOutcome'
+        decision:
+          $ref: '#/components/schemas/SafeguardingDecision'
+        cancellation:
+          $ref: '#/components/schemas/MeetAndGreetCancellation'
+        revocation:
+          $ref: '#/components/schemas/MeetAndGreetRevocation'
+        validUntil:
+          type: string
+          format: date
+          description: For an APPROVED one with `reverifyAfterMonths` set, the last day it counts (Q3).
+        history:
+          type: array
+          description: Every status change, oldest first.
+          items:
+            $ref: '#/components/schemas/SafeguardingStatusChange'
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/SafeguardingStaffNote'
+        withheld:
+          $ref: '#/components/schemas/SafeguardingWithheld'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    MeetAndGreetOutcome:
+      type: object
+      required: [result, heldAt, mode, recorded]
+      additionalProperties: false
+      properties:
+        result:
+          $ref: '#/components/schemas/MeetAndGreetResult'
+        heldAt:
+          type: string
+          format: date-time
+        mode:
+          $ref: '#/components/schemas/MeetAndGreetMode'
+        recorded:
+          $ref: '#/components/schemas/SafeguardingStaffAction'
+    SafeguardingDecision:
+      type: object
+      description: The safeguarding officer's latest decision on the record.
+      required: [decision, decided]
+      additionalProperties: false
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT, RETURN, ESCALATE]
+        decided:
+          $ref: '#/components/schemas/SafeguardingStaffAction'
+    MeetAndGreetCancellation:
+      type: object
+      required: [reasonCode, cancelledAt]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          $ref: '#/components/schemas/MeetAndGreetCancellationReason'
+        cancelledAt:
+          type: string
+          format: date-time
+        staffId:
+          type: string
+          format: uuid
+          description: Absent when the system cancelled it (SYSTEM_CONTEXT_ENDED).
+        noteId:
+          type: string
+          format: uuid
+    MeetAndGreetRevocation:
+      type: object
+      required: [reasonCode, revoked]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          $ref: '#/components/schemas/MeetAndGreetRevocationReason'
+        revoked:
+          $ref: '#/components/schemas/SafeguardingStaffAction'
+    FirstVisitReviewStatus:
+      type: string
+      description: >-
+        PENDING: waiting for the supervisor's visit or check-in call. AWAITING_APPROVAL: finding
+        recorded, waiting for the safeguarding officer. APPROVED: final. ESCALATED: the officer
+        escalated it (Q8); final. CANCELLED: the visit did not happen with this provider; final.
+      enum: [PENDING, AWAITING_APPROVAL, APPROVED, ESCALATED, CANCELLED]
+    FirstVisitReviewMethod:
+      type: string
+      description: A supervisor's visit or a check-in call (Design §12.4).
+      enum: [SUPERVISOR_VISIT, CHECK_IN_CALL]
+    FirstVisitReviewResult:
+      type: string
+      enum: [NO_CONCERNS, CONCERNS]
+    FirstVisitReviewFindingInput:
+      type: object
+      required: [lockVersion, method, result, performedAt]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        method:
+          $ref: '#/components/schemas/FirstVisitReviewMethod'
+        result:
+          $ref: '#/components/schemas/FirstVisitReviewResult'
+        performedAt:
+          type: string
+          format: date-time
+          description: When the visit or call took place; not before the visit's start and not in the future (422).
+        note:
+          $ref: '#/components/schemas/SafeguardingNoteInput'
+    FirstVisitReviewDecisionInput:
+      type: object
+      required: [lockVersion, decision]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        decision:
+          type: string
+          enum: [APPROVE, RETURN, ESCALATE]
+        note:
+          $ref: '#/components/schemas/SafeguardingNoteInput'
+    FirstVisitReviewFinding:
+      type: object
+      required: [method, result, performedAt, recorded]
+      additionalProperties: false
+      properties:
+        method:
+          $ref: '#/components/schemas/FirstVisitReviewMethod'
+        result:
+          $ref: '#/components/schemas/FirstVisitReviewResult'
+        performedAt:
+          type: string
+          format: date-time
+        recorded:
+          $ref: '#/components/schemas/SafeguardingStaffAction'
+    AdminFirstVisitReviewSummary:
+      type: object
+      description: A first-visit review in a list. IDs, codes and times only.
+      required: [id, status, occurrenceId, assignmentId, providerId, customerId, serviceCode, categoryCode, visitNumber, visitStartsAt, visitEndsAt, dueBy, overdue, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/FirstVisitReviewStatus'
+        occurrenceId:
+          type: string
+          format: uuid
+        assignmentId:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+          description: The household (Q5).
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        categoryCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        visitNumber:
+          type: integer
+          minimum: 1
+          description: Which first visit of the provider with the household in the category this is (1 to `reviewedVisitCount`).
+        visitStartsAt:
+          type: string
+          format: date-time
+        visitEndsAt:
+          type: string
+          format: date-time
+        dueBy:
+          type: string
+          format: date-time
+          description: The visit's end plus `reviewDueHoursAfterVisit` (Q7).
+        overdue:
+          type: boolean
+          description: PENDING and past `dueBy`.
+        result:
+          $ref: '#/components/schemas/FirstVisitReviewResult'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminFirstVisitReviewPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminFirstVisitReviewSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminFirstVisitReview:
+      type: object
+      description: >-
+        A first-visit review as staff see it. `notes` only from `getFirstVisitReview`, for staff
+        with `support.view-safeguarding-notes` (each such response is in the access log); other
+        responses leave it out, and `getFirstVisitReview` then lists SAFEGUARDING_NOTES in
+        `withheld`. `finding` is the latest one; a returned review keeps earlier findings in its
+        history.
+      required: [id, status, occurrenceId, assignmentId, providerId, customerId, serviceCode, categoryCode, visitNumber, visitStartsAt, visitEndsAt, dueBy, overdue, history, createdAt, updatedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/FirstVisitReviewStatus'
+        occurrenceId:
+          type: string
+          format: uuid
+        assignmentId:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+          description: The household (Q5).
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        categoryCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        visitNumber:
+          type: integer
+          minimum: 1
+        visitStartsAt:
+          type: string
+          format: date-time
+        visitEndsAt:
+          type: string
+          format: date-time
+        dueBy:
+          type: string
+          format: date-time
+        overdue:
+          type: boolean
+        finding:
+          $ref: '#/components/schemas/FirstVisitReviewFinding'
+        decision:
+          $ref: '#/components/schemas/SafeguardingDecision'
+        history:
+          type: array
+          description: Every status change, oldest first.
+          items:
+            $ref: '#/components/schemas/SafeguardingStatusChange'
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/SafeguardingStaffNote'
+        withheld:
+          $ref: '#/components/schemas/SafeguardingWithheld'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AccessedRecordType:
+      type: string
+      description: >-
+        The type of the record whose details were shown: `<module>.<record>`, for example
+        `booking.request`, `booking.offer`, `assignment.assignment`, `support.meet-and-greet`,
+        `support.first-visit-review` or `storage.file`. Each module that shows such details names
+        its record types (Follow-ups).
+      pattern: '^[a-z]+\.[a-z]+(-[a-z]+)*$'
+      maxLength: 60
+      example: booking.request
+    AccessPurposeCode:
+      type: string
+      description: >-
+        Why the details were shown, fixed by the operation that showed them (Q11), for example
+        `request-review` (staff reviewing or changing a request), `offer-preparation`,
+        `job-details` (the assigned provider's job), `safeguarding-review` (the safeguarding
+        officer's records), `case-handling` (P1.G3), `file-download`.
+      pattern: '^[a-z]+(-[a-z]+)*$'
+      maxLength: 60
+      example: request-review
+    SensitiveDetailsAccessOutcome:
+      type: string
+      description: >-
+        GRANTED: the details were shown. DENIED: an explicit read of protected details was refused
+        (Q11); a response that only withholds them writes nothing.
+      enum: [GRANTED, DENIED]
+    SensitiveDetailsAccessor:
+      type: object
+      description: Who saw the details, by ID only.
+      required: [type, id]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [STAFF, PROVIDER]
+        id:
+          type: string
+          format: uuid
+          description: The staff user's ID, or the provider record's ID.
+    SensitiveDetailsAccessBasis:
+      type: object
+      description: >-
+        What allowed it: STAFF_PERMISSION, with the permission code (for example
+        `booking.view-safeguarding-details`), or ASSIGNED_PROVIDER, with the provider's assignment.
+        For a DENIED entry, what was checked.
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [STAFF_PERMISSION, ASSIGNED_PROVIDER]
+        permission:
+          type: string
+          pattern: '^[a-z]+\.[a-z]+(-[a-z]+)*$'
+          maxLength: 80
+        assignmentId:
+          type: string
+          format: uuid
+    SensitiveDetailsAccessEntry:
+      type: object
+      description: >-
+        One access to sensitive household details (file header, ACCESS LOG): who, when, which
+        record and sections, and why. Never the details, a name, a contact detail or free text.
+      required: [id, occurredAt, accessor, basis, customerId, recordType, recordId, sections, classification, purpose, operationId, outcome, correlationId]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        accessor:
+          $ref: '#/components/schemas/SensitiveDetailsAccessor'
+        basis:
+          $ref: '#/components/schemas/SensitiveDetailsAccessBasis'
+        customerId:
+          type: string
+          format: uuid
+          description: The household whose details they were (the recipient customer's ID, Q5).
+        recordType:
+          $ref: '#/components/schemas/AccessedRecordType'
+        recordId:
+          type: string
+          format: uuid
+        sections:
+          type: array
+          description: >-
+            Which parts were shown, as codes, for example `form-answers`, `job-details`,
+            `staff-notes`, `file`. Never question IDs or field values.
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            pattern: '^[a-z]+(-[a-z]+)*$'
+            maxLength: 60
+        classification:
+          type: string
+          description: The data classification shown (Design §15.5; P0.16's CHILD_OR_ELDERLY).
+          enum: [CHILD_OR_ELDERLY]
+        purpose:
+          $ref: '#/components/schemas/AccessPurposeCode'
+        operationId:
+          type: string
+          description: The API operation, or the internal operation, that showed them.
+          maxLength: 100
+        outcome:
+          $ref: '#/components/schemas/SensitiveDetailsAccessOutcome'
+        correlationId:
+          type: string
+          pattern: '^[A-Za-z0-9-]{1,64}$'
+    SensitiveDetailsAccessPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SensitiveDetailsAccessEntry'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+  responses:
+    SafeguardingConflict:
+      description: >-
+        409, with one of three problem types. `urn:home-service:problem:concurrent-change` (the
+        shared ConcurrentChange response): a stale `lockVersion`, or another request changed the
+        record at the same time; reload and retry. `urn:home-service:problem:safeguarding-state-conflict`:
+        the record's state does not allow this, or another open or approved meet-and-greet exists
+        for the same provider, household and category; retrying does not help.
+        `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still
+        being handled.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/SafeguardingStateConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    SafeguardingInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors`): for example `provider_not_cleared`,
+        `meet_and_greet_not_required`, `context_unknown`, `provider_unknown`, `service_unknown`,
+        `customer_unknown`, `in_past`, `in_future`, `too_early`, `before_visit`,
+        `ends_before_start`, `range_too_long` or `invalid`. Or
+        `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without
+        `errors`).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            notCleared:
+              summary: The provider is not cleared for the other requirements of the service
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The provider does not meet the safeguarding requirements for this service.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /providerId
+                    code: provider_not_cleared
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+    AccessLogUnavailable:
+      description: >-
+        503, problem type `urn:home-service:problem:access-log-unavailable`: the response would
+        show sensitive household details, and the access could not be recorded, so nothing is
+        shown (fail closed; file header, ACCESS LOG). Nothing was changed; retry later. Other
+        modules' operations that show such details reference this response (Follow-ups).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            type: urn:home-service:problem:access-log-unavailable
+            title: Access log unavailable
+            status: 503
+            detail: The access could not be recorded, so the details are not shown. Retry later.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+  examples:
+    SafeguardingStateConflictProblem:
+      summary: The record's state does not allow this; retrying does not help
+      value:
+        type: urn:home-service:problem:safeguarding-state-conflict
+        title: Not allowed in the current state
+        status: 409
+        detail: This meet-and-greet is no longer scheduled.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    SafeguardingRequirements:
+      summary: The ILLUSTRATIVE placeholder sets (Q2, Q3, Q4, Q7, Q10)
+      value:
+        version: 1
+        riskTiers:
+          - riskTierCode: standard
+            requirements: []
+            illustrative: true
+          - riskTierCode: enhanced-safeguarding
+            requirements:
+              - code: police-clearance
+                kind: PROVIDER_CHECK
+                providerStage: POLICE_CLEARANCE
+                illustrative: true
+              - code: health-check
+                kind: PROVIDER_CHECK
+                providerStage: HEALTH_CHECK
+                illustrative: true
+              - code: safeguarding-training
+                kind: TRAINING_MODULE
+                trainingModuleCode: safeguarding-basics
+                illustrative: true
+              - code: meet-and-greet
+                kind: MEET_AND_GREET
+                illustrative: true
+              - code: first-visit-review
+                kind: FIRST_VISIT_REVIEW
+                reviewedVisitCount: 3
+                reviewDueHoursAfterVisit: 24
+                illustrative: true
+            illustrative: true
+        serviceOverrides: []
+        accessLogRetentionIllustrative: true
+    SafeguardingClearanceMet:
+      summary: Every item met, for a caller who may see vetting checks
+      value:
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        serviceCode: example-childcare
+        riskTierCode: enhanced-safeguarding
+        customerId: 01942a00-0000-7000-8000-00000000c001
+        requirementsVersion: 1
+        requirementsConfigured: true
+        met: true
+        items:
+          - code: police-clearance
+            kind: PROVIDER_CHECK
+            status: MET
+            validUntil: '2027-09-30'
+          - code: health-check
+            kind: PROVIDER_CHECK
+            status: MET
+          - code: safeguarding-training
+            kind: TRAINING_MODULE
+            status: MET
+          - code: meet-and-greet
+            kind: MEET_AND_GREET
+            status: MET
+            meetAndGreetId: 01942a00-0000-7000-8000-00000000b001
+        checkedAt: '2027-01-10T08:00:00Z'
+    SafeguardingClearanceNoMeetAndGreet:
+      summary: No approved meet-and-greet with this household; vetting checks withheld from the caller
+      value:
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        serviceCode: example-childcare
+        riskTierCode: enhanced-safeguarding
+        customerId: 01942a00-0000-7000-8000-00000000c002
+        requirementsVersion: 1
+        requirementsConfigured: true
+        met: false
+        items:
+          - code: safeguarding-training
+            kind: TRAINING_MODULE
+            status: MET
+          - code: meet-and-greet
+            kind: MEET_AND_GREET
+            status: NOT_MET
+            reason: MEET_AND_GREET_NOT_APPROVED
+        checkedAt: '2027-01-10T08:00:00Z'
+        withheld: [VETTING_DETAILS]
+    SafeguardingQueuePage:
+      summary: An overdue first-visit review, then a meet-and-greet waiting for the officer
+      value:
+        items:
+          - kind: FIRST_VISIT_REVIEW_DUE
+            recordId: 01942a00-0000-7000-8000-00000000d001
+            providerId: 01942a00-0000-7000-8000-00000000a001
+            customerId: 01942a00-0000-7000-8000-00000000c001
+            serviceCode: example-childcare
+            categoryCode: example-childcare-category
+            occurrenceId: 01942a00-0000-7000-8000-00000000f001
+            dueAt: '2027-01-09T16:00:00Z'
+            overdue: true
+            lockVersion: 0
+          - kind: MEET_AND_GREET_AWAITING_APPROVAL
+            recordId: 01942a00-0000-7000-8000-00000000b002
+            providerId: 01942a00-0000-7000-8000-00000000a002
+            customerId: 01942a00-0000-7000-8000-00000000c002
+            serviceCode: example-elderly-assistance
+            categoryCode: example-elderly-category
+            dueAt: '2027-01-10T07:30:00Z'
+            overdue: false
+            lockVersion: 2
+    AdminMeetAndGreetPage:
+      summary: A provider's meet-and-greets
+      value:
+        items:
+          - id: 01942a00-0000-7000-8000-00000000b003
+            status: SCHEDULED
+            providerId: 01942a00-0000-7000-8000-00000000a001
+            customerId: 01942a00-0000-7000-8000-00000000c002
+            serviceCode: example-childcare
+            categoryCode: example-childcare-category
+            mode: VIDEO
+            scheduledStart: '2027-01-14T07:00:00Z'
+            scheduledEnd: '2027-01-14T07:30:00Z'
+            lockVersion: 0
+          - id: 01942a00-0000-7000-8000-00000000b001
+            status: APPROVED
+            providerId: 01942a00-0000-7000-8000-00000000a001
+            customerId: 01942a00-0000-7000-8000-00000000c001
+            serviceCode: example-childcare
+            categoryCode: example-childcare-category
+            mode: IN_PERSON
+            scheduledStart: '2027-01-05T09:00:00Z'
+            scheduledEnd: '2027-01-05T10:00:00Z'
+            result: SUITABLE
+            lockVersion: 3
+    MeetAndGreetScheduleInput:
+      summary: A video meet-and-greet for a request under review
+      value:
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        context:
+          requestId: 01942a00-0000-7000-8000-00000000e001
+        mode: VIDEO
+        scheduledStart: '2027-01-14T07:00:00Z'
+        scheduledEnd: '2027-01-14T07:30:00Z'
+    MeetAndGreetRescheduleInput:
+      summary: Moved to the next day, same mode
+      value:
+        lockVersion: 0
+        mode: VIDEO
+        scheduledStart: '2027-01-15T07:00:00Z'
+        scheduledEnd: '2027-01-15T07:30:00Z'
+    MeetAndGreetOutcomeInput:
+      summary: Held by video, suitable
+      value:
+        lockVersion: 0
+        result: SUITABLE
+        heldAt: '2027-01-14T07:05:00Z'
+        mode: VIDEO
+        note: Both sides agreed on the routine. Nothing against the provider working there.
+    MeetAndGreetDecisionInput:
+      summary: The officer approves
+      value:
+        lockVersion: 1
+        decision: APPROVE
+    MeetAndGreetCancellationInput:
+      summary: The household could not make it
+      value:
+        lockVersion: 0
+        reasonCode: HOUSEHOLD_UNAVAILABLE
+    MeetAndGreetRevocationInput:
+      summary: Withdrawn after a safeguarding concern
+      value:
+        lockVersion: 3
+        reasonCode: SAFEGUARDING_CONCERN
+    AdminMeetAndGreetScheduled:
+      summary: Scheduled by video
+      value:
+        id: 01942a00-0000-7000-8000-00000000b003
+        status: SCHEDULED
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        customerId: 01942a00-0000-7000-8000-00000000c002
+        serviceCode: example-childcare
+        categoryCode: example-childcare-category
+        context:
+          requestId: 01942a00-0000-7000-8000-00000000e001
+        mode: VIDEO
+        scheduledStart: '2027-01-14T07:00:00Z'
+        scheduledEnd: '2027-01-14T07:30:00Z'
+        scheduled:
+          staffId: 01942a00-0000-7000-8000-000000005001
+          at: '2027-01-10T08:00:00Z'
+        history:
+          - to: SCHEDULED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: false
+            at: '2027-01-10T08:00:00Z'
+        createdAt: '2027-01-10T08:00:00Z'
+        updatedAt: '2027-01-10T08:00:00Z'
+        lockVersion: 0
+    AdminMeetAndGreetAwaitingApproval:
+      summary: Held and recorded suitable, with its notes, for a caller who may see them
+      value:
+        id: 01942a00-0000-7000-8000-00000000b003
+        status: AWAITING_APPROVAL
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        customerId: 01942a00-0000-7000-8000-00000000c002
+        serviceCode: example-childcare
+        categoryCode: example-childcare-category
+        context:
+          requestId: 01942a00-0000-7000-8000-00000000e001
+        mode: VIDEO
+        scheduledStart: '2027-01-14T07:00:00Z'
+        scheduledEnd: '2027-01-14T07:30:00Z'
+        scheduled:
+          staffId: 01942a00-0000-7000-8000-000000005001
+          at: '2027-01-10T08:00:00Z'
+        outcome:
+          result: SUITABLE
+          heldAt: '2027-01-14T07:05:00Z'
+          mode: VIDEO
+          recorded:
+            staffId: 01942a00-0000-7000-8000-000000005001
+            at: '2027-01-14T07:40:00Z'
+            noteId: 01942a00-0000-7000-8000-000000007001
+        history:
+          - to: SCHEDULED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: false
+            at: '2027-01-10T08:00:00Z'
+          - from: SCHEDULED
+            to: AWAITING_APPROVAL
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: true
+            at: '2027-01-14T07:40:00Z'
+        notes:
+          - id: 01942a00-0000-7000-8000-000000007001
+            kind: OUTCOME
+            text: Both sides agreed on the routine. Nothing against the provider working there.
+            staffId: 01942a00-0000-7000-8000-000000005001
+            writtenAt: '2027-01-14T07:40:00Z'
+        createdAt: '2027-01-10T08:00:00Z'
+        updatedAt: '2027-01-14T07:40:00Z'
+        lockVersion: 1
+    AdminMeetAndGreetNotesWithheld:
+      summary: Held and recorded suitable; notes withheld from the caller
+      value:
+        id: 01942a00-0000-7000-8000-00000000b003
+        status: AWAITING_APPROVAL
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        customerId: 01942a00-0000-7000-8000-00000000c002
+        serviceCode: example-childcare
+        categoryCode: example-childcare-category
+        context:
+          requestId: 01942a00-0000-7000-8000-00000000e001
+        mode: VIDEO
+        scheduledStart: '2027-01-14T07:00:00Z'
+        scheduledEnd: '2027-01-14T07:30:00Z'
+        scheduled:
+          staffId: 01942a00-0000-7000-8000-000000005001
+          at: '2027-01-10T08:00:00Z'
+        outcome:
+          result: SUITABLE
+          heldAt: '2027-01-14T07:05:00Z'
+          mode: VIDEO
+          recorded:
+            staffId: 01942a00-0000-7000-8000-000000005001
+            at: '2027-01-14T07:40:00Z'
+            noteId: 01942a00-0000-7000-8000-000000007001
+        history:
+          - to: SCHEDULED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: false
+            at: '2027-01-10T08:00:00Z'
+          - from: SCHEDULED
+            to: AWAITING_APPROVAL
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: true
+            at: '2027-01-14T07:40:00Z'
+        withheld: [SAFEGUARDING_NOTES]
+        createdAt: '2027-01-10T08:00:00Z'
+        updatedAt: '2027-01-14T07:40:00Z'
+        lockVersion: 1
+    AdminMeetAndGreetApproved:
+      summary: Approved by the safeguarding officer
+      value:
+        id: 01942a00-0000-7000-8000-00000000b003
+        status: APPROVED
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        customerId: 01942a00-0000-7000-8000-00000000c002
+        serviceCode: example-childcare
+        categoryCode: example-childcare-category
+        context:
+          requestId: 01942a00-0000-7000-8000-00000000e001
+        mode: VIDEO
+        scheduledStart: '2027-01-14T07:00:00Z'
+        scheduledEnd: '2027-01-14T07:30:00Z'
+        scheduled:
+          staffId: 01942a00-0000-7000-8000-000000005001
+          at: '2027-01-10T08:00:00Z'
+        outcome:
+          result: SUITABLE
+          heldAt: '2027-01-14T07:05:00Z'
+          mode: VIDEO
+          recorded:
+            staffId: 01942a00-0000-7000-8000-000000005001
+            at: '2027-01-14T07:40:00Z'
+            noteId: 01942a00-0000-7000-8000-000000007001
+        decision:
+          decision: APPROVE
+          decided:
+            staffId: 01942a00-0000-7000-8000-000000005002
+            at: '2027-01-14T09:00:00Z'
+        history:
+          - to: SCHEDULED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: false
+            at: '2027-01-10T08:00:00Z'
+          - from: SCHEDULED
+            to: AWAITING_APPROVAL
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: true
+            at: '2027-01-14T07:40:00Z'
+          - from: AWAITING_APPROVAL
+            to: APPROVED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005002
+            noteRecorded: false
+            at: '2027-01-14T09:00:00Z'
+        createdAt: '2027-01-10T08:00:00Z'
+        updatedAt: '2027-01-14T09:00:00Z'
+        lockVersion: 2
+    AdminMeetAndGreetCancelled:
+      summary: Cancelled because the household could not make it
+      value:
+        id: 01942a00-0000-7000-8000-00000000b003
+        status: CANCELLED
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        customerId: 01942a00-0000-7000-8000-00000000c002
+        serviceCode: example-childcare
+        categoryCode: example-childcare-category
+        context:
+          requestId: 01942a00-0000-7000-8000-00000000e001
+        mode: VIDEO
+        scheduledStart: '2027-01-14T07:00:00Z'
+        scheduledEnd: '2027-01-14T07:30:00Z'
+        scheduled:
+          staffId: 01942a00-0000-7000-8000-000000005001
+          at: '2027-01-10T08:00:00Z'
+        cancellation:
+          reasonCode: HOUSEHOLD_UNAVAILABLE
+          cancelledAt: '2027-01-13T12:00:00Z'
+          staffId: 01942a00-0000-7000-8000-000000005001
+        history:
+          - to: SCHEDULED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: false
+            at: '2027-01-10T08:00:00Z'
+          - from: SCHEDULED
+            to: CANCELLED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            reasonCode: HOUSEHOLD_UNAVAILABLE
+            noteRecorded: false
+            at: '2027-01-13T12:00:00Z'
+        createdAt: '2027-01-10T08:00:00Z'
+        updatedAt: '2027-01-13T12:00:00Z'
+        lockVersion: 1
+    AdminMeetAndGreetRevoked:
+      summary: An approval withdrawn by the safeguarding officer
+      value:
+        id: 01942a00-0000-7000-8000-00000000b001
+        status: REVOKED
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        customerId: 01942a00-0000-7000-8000-00000000c001
+        serviceCode: example-childcare
+        categoryCode: example-childcare-category
+        context:
+          agreementId: 01942a00-0000-7000-8000-000000008001
+        mode: IN_PERSON
+        scheduledStart: '2027-01-05T09:00:00Z'
+        scheduledEnd: '2027-01-05T10:00:00Z'
+        scheduled:
+          staffId: 01942a00-0000-7000-8000-000000005001
+          at: '2027-01-03T08:00:00Z'
+        outcome:
+          result: SUITABLE
+          heldAt: '2027-01-05T09:10:00Z'
+          mode: IN_PERSON
+          recorded:
+            staffId: 01942a00-0000-7000-8000-000000005001
+            at: '2027-01-05T11:00:00Z'
+        decision:
+          decision: APPROVE
+          decided:
+            staffId: 01942a00-0000-7000-8000-000000005002
+            at: '2027-01-05T13:00:00Z'
+        revocation:
+          reasonCode: SAFEGUARDING_CONCERN
+          revoked:
+            staffId: 01942a00-0000-7000-8000-000000005002
+            at: '2027-01-20T10:00:00Z'
+        history:
+          - to: SCHEDULED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: false
+            at: '2027-01-03T08:00:00Z'
+          - from: SCHEDULED
+            to: AWAITING_APPROVAL
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005001
+            noteRecorded: false
+            at: '2027-01-05T11:00:00Z'
+          - from: AWAITING_APPROVAL
+            to: APPROVED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005002
+            noteRecorded: false
+            at: '2027-01-05T13:00:00Z'
+          - from: APPROVED
+            to: REVOKED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005002
+            reasonCode: SAFEGUARDING_CONCERN
+            noteRecorded: false
+            at: '2027-01-20T10:00:00Z'
+        createdAt: '2027-01-03T08:00:00Z'
+        updatedAt: '2027-01-20T10:00:00Z'
+        lockVersion: 4
+    AdminFirstVisitReviewPage:
+      summary: A pending review, overdue
+      value:
+        items:
+          - id: 01942a00-0000-7000-8000-00000000d001
+            status: PENDING
+            occurrenceId: 01942a00-0000-7000-8000-00000000f001
+            assignmentId: 01942a00-0000-7000-8000-000000009001
+            providerId: 01942a00-0000-7000-8000-00000000a001
+            customerId: 01942a00-0000-7000-8000-00000000c001
+            serviceCode: example-childcare
+            categoryCode: example-childcare-category
+            visitNumber: 1
+            visitStartsAt: '2027-01-08T12:00:00Z'
+            visitEndsAt: '2027-01-08T16:00:00Z'
+            dueBy: '2027-01-09T16:00:00Z'
+            overdue: true
+            lockVersion: 0
+    FirstVisitReviewFindingInput:
+      summary: A check-in call during the visit, no concerns
+      value:
+        lockVersion: 0
+        method: CHECK_IN_CALL
+        result: NO_CONCERNS
+        performedAt: '2027-01-08T13:30:00Z'
+    FirstVisitReviewDecisionInput:
+      summary: The officer approves
+      value:
+        lockVersion: 1
+        decision: APPROVE
+    AdminFirstVisitReviewAwaitingApproval:
+      summary: Finding recorded, with notes, for a caller who may see them
+      value:
+        id: 01942a00-0000-7000-8000-00000000d001
+        status: AWAITING_APPROVAL
+        occurrenceId: 01942a00-0000-7000-8000-00000000f001
+        assignmentId: 01942a00-0000-7000-8000-000000009001
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        customerId: 01942a00-0000-7000-8000-00000000c001
+        serviceCode: example-childcare
+        categoryCode: example-childcare-category
+        visitNumber: 1
+        visitStartsAt: '2027-01-08T12:00:00Z'
+        visitEndsAt: '2027-01-08T16:00:00Z'
+        dueBy: '2027-01-09T16:00:00Z'
+        overdue: false
+        finding:
+          method: CHECK_IN_CALL
+          result: NO_CONCERNS
+          performedAt: '2027-01-08T13:30:00Z'
+          recorded:
+            staffId: 01942a00-0000-7000-8000-000000005003
+            at: '2027-01-08T13:45:00Z'
+            noteId: 01942a00-0000-7000-8000-000000007002
+        history:
+          - to: PENDING
+            actorType: SYSTEM
+            at: '2027-01-06T10:00:00Z'
+          - from: PENDING
+            to: AWAITING_APPROVAL
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005003
+            noteRecorded: true
+            at: '2027-01-08T13:45:00Z'
+        notes:
+          - id: 01942a00-0000-7000-8000-000000007002
+            kind: FINDING
+            text: Called the provider and the household during the visit. Both content.
+            staffId: 01942a00-0000-7000-8000-000000005003
+            writtenAt: '2027-01-08T13:45:00Z'
+        createdAt: '2027-01-06T10:00:00Z'
+        updatedAt: '2027-01-08T13:45:00Z'
+        lockVersion: 1
+    AdminFirstVisitReviewAwaitingApprovalWithheld:
+      summary: Finding recorded; the response to the recording leaves the notes out
+      value:
+        id: 01942a00-0000-7000-8000-00000000d001
+        status: AWAITING_APPROVAL
+        occurrenceId: 01942a00-0000-7000-8000-00000000f001
+        assignmentId: 01942a00-0000-7000-8000-000000009001
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        customerId: 01942a00-0000-7000-8000-00000000c001
+        serviceCode: example-childcare
+        categoryCode: example-childcare-category
+        visitNumber: 1
+        visitStartsAt: '2027-01-08T12:00:00Z'
+        visitEndsAt: '2027-01-08T16:00:00Z'
+        dueBy: '2027-01-09T16:00:00Z'
+        overdue: false
+        finding:
+          method: CHECK_IN_CALL
+          result: NO_CONCERNS
+          performedAt: '2027-01-08T13:30:00Z'
+          recorded:
+            staffId: 01942a00-0000-7000-8000-000000005003
+            at: '2027-01-08T13:45:00Z'
+        history:
+          - to: PENDING
+            actorType: SYSTEM
+            at: '2027-01-06T10:00:00Z'
+          - from: PENDING
+            to: AWAITING_APPROVAL
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005003
+            noteRecorded: false
+            at: '2027-01-08T13:45:00Z'
+        createdAt: '2027-01-06T10:00:00Z'
+        updatedAt: '2027-01-08T13:45:00Z'
+        lockVersion: 1
+    AdminFirstVisitReviewApproved:
+      summary: Approved by the safeguarding officer
+      value:
+        id: 01942a00-0000-7000-8000-00000000d001
+        status: APPROVED
+        occurrenceId: 01942a00-0000-7000-8000-00000000f001
+        assignmentId: 01942a00-0000-7000-8000-000000009001
+        providerId: 01942a00-0000-7000-8000-00000000a001
+        customerId: 01942a00-0000-7000-8000-00000000c001
+        serviceCode: example-childcare
+        categoryCode: example-childcare-category
+        visitNumber: 1
+        visitStartsAt: '2027-01-08T12:00:00Z'
+        visitEndsAt: '2027-01-08T16:00:00Z'
+        dueBy: '2027-01-09T16:00:00Z'
+        overdue: false
+        finding:
+          method: CHECK_IN_CALL
+          result: NO_CONCERNS
+          performedAt: '2027-01-08T13:30:00Z'
+          recorded:
+            staffId: 01942a00-0000-7000-8000-000000005003
+            at: '2027-01-08T13:45:00Z'
+        decision:
+          decision: APPROVE
+          decided:
+            staffId: 01942a00-0000-7000-8000-000000005002
+            at: '2027-01-09T08:00:00Z'
+        history:
+          - to: PENDING
+            actorType: SYSTEM
+            at: '2027-01-06T10:00:00Z'
+          - from: PENDING
+            to: AWAITING_APPROVAL
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005003
+            noteRecorded: false
+            at: '2027-01-08T13:45:00Z'
+          - from: AWAITING_APPROVAL
+            to: APPROVED
+            actorType: STAFF
+            staffId: 01942a00-0000-7000-8000-000000005002
+            noteRecorded: false
+            at: '2027-01-09T08:00:00Z'
+        createdAt: '2027-01-06T10:00:00Z'
+        updatedAt: '2027-01-09T08:00:00Z'
+        lockVersion: 2
+    SensitiveDetailsAccessPage:
+      summary: Accesses to one household's details, newest first
+      value:
+        items:
+          - id: 01942a00-0000-7000-8000-000000006002
+            occurredAt: '2027-01-14T09:00:00Z'
+            accessor:
+              type: STAFF
+              id: 01942a00-0000-7000-8000-000000005002
+            basis:
+              kind: STAFF_PERMISSION
+              permission: support.view-safeguarding-notes
+            customerId: 01942a00-0000-7000-8000-00000000c002
+            recordType: support.meet-and-greet
+            recordId: 01942a00-0000-7000-8000-00000000b003
+            sections: [staff-notes]
+            classification: CHILD_OR_ELDERLY
+            purpose: safeguarding-review
+            operationId: getMeetAndGreet
+            outcome: GRANTED
+            correlationId: 7d3f9a1e-2b4c-4d5e-8f6a-1b2c3d4e5f60
+          - id: 01942a00-0000-7000-8000-000000006001
+            occurredAt: '2027-01-10T07:55:00Z'
+            accessor:
+              type: STAFF
+              id: 01942a00-0000-7000-8000-000000005001
+            basis:
+              kind: STAFF_PERMISSION
+              permission: booking.view-safeguarding-details
+            customerId: 01942a00-0000-7000-8000-00000000c002
+            recordType: booking.request
+            recordId: 01942a00-0000-7000-8000-00000000e001
+            sections: [form-answers]
+            classification: CHILD_OR_ELDERLY
+            purpose: request-review
+            operationId: getAdminRequest
+            outcome: GRANTED
+            correlationId: 3a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d

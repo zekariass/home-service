@@ -55,6 +55,8 @@ tags:
     description: Notification preferences and push-device registration (notifications and communications module)
   - name: training
     description: Training academy modules, offline downloads, server-graded quizzes, practical sign-offs, certification paths and awards (training module)
+  - name: support
+    description: Safeguarding requirements and clearances, meet-and-greets, first-visit reviews, the safeguarding queue and the access log of sensitive household details (reviews, support and safety module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -512,6 +514,36 @@ paths:
     $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-awards'
   /api/v1/admin/training/certification-awards/{awardId}/revocation:
     $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-awards~1%7BawardId%7D~1revocation'
+  /api/v1/admin/safeguarding/requirements:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1requirements'
+  /api/v1/admin/safeguarding/providers/{providerId}/clearance:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1providers~1%7BproviderId%7D~1clearance'
+  /api/v1/admin/safeguarding/queue:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1queue'
+  /api/v1/admin/safeguarding/meet-and-greets:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1meet-and-greets'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1meet-and-greets~1%7BmeetAndGreetId%7D'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/rescheduling:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1meet-and-greets~1%7BmeetAndGreetId%7D~1rescheduling'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/outcome:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1meet-and-greets~1%7BmeetAndGreetId%7D~1outcome'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/decision:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1meet-and-greets~1%7BmeetAndGreetId%7D~1decision'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/cancellation:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1meet-and-greets~1%7BmeetAndGreetId%7D~1cancellation'
+  /api/v1/admin/safeguarding/meet-and-greets/{meetAndGreetId}/revocation:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1meet-and-greets~1%7BmeetAndGreetId%7D~1revocation'
+  /api/v1/admin/safeguarding/first-visit-reviews:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1first-visit-reviews'
+  /api/v1/admin/safeguarding/first-visit-reviews/{reviewId}:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1first-visit-reviews~1%7BreviewId%7D'
+  /api/v1/admin/safeguarding/first-visit-reviews/{reviewId}/finding:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1first-visit-reviews~1%7BreviewId%7D~1finding'
+  /api/v1/admin/safeguarding/first-visit-reviews/{reviewId}/decision:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1first-visit-reviews~1%7BreviewId%7D~1decision'
+  /api/v1/admin/safeguarding/access-log:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1safeguarding~1access-log'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:
