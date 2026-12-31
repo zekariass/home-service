@@ -576,6 +576,12 @@
 #   billing's published API (fulfilment may depend on billing: billing calls ledger and scheduling
 #   only, never fulfilment); billing tells fulfilment the tip invoice's outcome through its events
 #   (`InvoiceStatusChanged`), which fulfilment listens to.
+# - SUPPORT NOW CALLS FULFILMENT (support.yaml, GUARANTEE CLAIMS: a claim reads the visit's state
+#   and completion), so fulfilment must never call support, or the modules would form a cycle. This
+#   constrains P1.G3: the live board's SOS alerts (P1.E0-C Q18, NOT IN THIS CONTRACT above) reach
+#   fulfilment through an SPI that fulfilment publishes in its base package and support implements
+#   (for example a `LiveBoardAlertSource` that the board reads), never through fulfilment calling
+#   support.
 #
 # EXTENSIONS (Design §6.6: "the provider requests an extension in the app (for example +1 hour).
 # The customer approves or declines in the app, and the added cost is shown before approval").
@@ -615,17 +621,23 @@
 #   overtaken by the visit's completion gets 409 `extension-state-conflict`, never another
 #   request's price.
 # CONCURRENCY AND RETRIES (P1.V1). Approve, decline and the expiry timer each run in one
-# transaction that takes a PESSIMISTIC WRITE LOCK on the change request's row, then on the
-# agreement's row (scheduling.yaml CONCURRENCY: every change of one agreement is serialised; main's
-# staff `approve` moves to the same lock, its Follow-ups), and only then checks the status. So
-# exactly one of them decides. Approving a request this customer already approved answers 200 with
-# it (APPLIED), declining one already declined answers 200 with it, so a retry on a poor connection
-# never approves twice and needs no Idempotency-Key (as `confirmMyChangeQuote`); any other decided
-# state is 409 `extension-state-conflict`. When the visit is COMPLETED, MISSED or NO_ACCESS, or its
-# occurrence ends otherwise, a REQUESTED extension EXPIRES at once (system; Follow-ups: scheduling
-# expires it from `OccurrenceStatusChanged`, and main's `targetChangeable` already refuses an
-# approval once the occurrence is not open), so a request still waiting at completion is never
-# charged.
+# transaction, with ONE LOCK ORDER for the whole scheduling module (Follow-ups, scheduling: every
+# path that locks both follows it): read the change request WITHOUT a lock only to find its
+# agreement; take a PESSIMISTIC WRITE LOCK on the AGREEMENT's row; then lock the CHANGE REQUEST's
+# row and check its status again (it may have been decided while waiting). Agreement before change
+# request is the order the agreement-level paths already need (scheduling.yaml CONCURRENCY: every
+# change of one agreement is serialised; P1.N0-C's RESUME locks the agreement and then writes the
+# PAUSE request, and an agreement's cancellation would expire its open requests the same way), so no
+# two paths lock the two rows in opposite orders and none can deadlock another. Main's staff
+# `approve` moves to the same order (its Follow-ups). Assignment's hold rows (below) come after
+# both. So exactly one of them decides. Approving a request this customer already approved answers
+# 200 with it (APPLIED), declining one already declined answers 200 with it, so a retry on a poor
+# connection never approves twice and needs no Idempotency-Key (as `confirmMyChangeQuote`); any
+# other decided state is 409 `extension-state-conflict`. When the visit is COMPLETED, MISSED or
+# NO_ACCESS, or its occurrence ends otherwise, a REQUESTED extension EXPIRES at once (system;
+# Follow-ups: scheduling expires it from `OccurrenceStatusChanged`, and main's `targetChangeable`
+# already refuses an approval once the occurrence is not open), so a request still waiting at
+# completion is never charged.
 # EXACTLY ONE ADDED INVOICE PER APPROVED EXTENSION (Plan P1.V1's "done when"). Four layers:
 # - one APPLIED transition per request: APPLIED is final in `ChangeRequestLifecycle`, the
 #   transition is taken under the row lock above, and StatusHistory refuses a second transition
@@ -645,11 +657,28 @@
 # `listAdminVisitExtensions` show `invoiceId` once billing has issued it (a read of billing's
 # published `InvoiceService`, Follow-ups: a lookup by source change request); until then it is
 # absent and the client polls the extension or `listMyInvoices` with the agreement.
-# PROVIDER HOLDS. An applied extension makes the visit longer, so the providers' assignment holds
-# (P1.C1a's exclusion constraint) must grow with it: assignment extends the holds of the visit's
-# ACCEPTED assignments in its listener for the APPLIED extension (Follow-ups, assignment), and the
-# request is refused before it is recorded when the longer visit would overlap another ACCEPTED job
-# of the lead or a present helper (Q2).
+# PROVIDER HOLDS, IN THE APPROVAL ITSELF. An applied extension makes the visit longer, so the
+# holds of the visit's ACCEPTED assignments (P1.C1a's exclusion constraint on provider holds) must
+# grow with it, and the providers must still be free when the customer approves, which can be up to
+# `extensionResponseMinutes` after the request (Q4), long enough for the lead or a helper to accept
+# another job. So:
+# - When the request is made, fulfilment refuses it when the longer visit would overlap another
+#   ACCEPTED job of the lead or a present helper (`OVERLAPS_NEXT_JOB`, Q2), through assignment's
+#   published read. This is only a first answer for the provider; it holds nothing.
+# - `approveMyVisitExtension` runs ONE transaction, which fulfilment opens: scheduling's `approve`
+#   (customer approve, then apply: the occurrence's new end), then assignment's published entry
+#   point that extends the holds of the occurrence's ACCEPTED assignments to the new end
+#   (Follow-ups, assignment: for example `AssignmentHolds.extendTo(occurrenceId, newEndsAt)`;
+#   fulfilment may call assignment, and assignment never calls fulfilment), flushed before commit so
+#   the exclusion constraint is checked inside it. A conflict there (another hold of one of those
+#   providers overlaps the new end) is thrown as assignment's published exception, and fulfilment
+#   rolls the WHOLE transaction back and answers 409 `extension-unavailable` (OVERLAPS_NEXT_JOB):
+#   the request stays REQUESTED (it then expires, or the customer declines it), the occurrence keeps
+#   its end, no `ChangeRequestStatusChanged` to APPLIED is published (events are delivered only
+#   after commit), so billing raises no invoice and nothing is charged.
+# - There is no listener that extends holds after the fact: an extension is APPLIED only together
+#   with its holds. (Assignment may keep an idempotent repair on the APPLIED event, which finds the
+#   holds already extended and does nothing.)
 #
 # TIPS (Design §6.7: "Tips go 100% to the provider as a separate ledger entry. How any gateway fee
 # on a tip is handled is shown clearly"; Plan P1.V2: "tip after rating").
@@ -668,26 +697,49 @@
 #    another method without a second charge (billing.yaml CHECKOUT; Design §10.5). The checkout
 #    shows the invoice's lines and total, so a fee passed on is seen before anything is paid.
 # 4. When billing confirms the payment (webhook and verify call, never a redirect, Design §10.1),
-#    the invoice is PAID, and in that same transaction billing posts the ledger's `tip-received`
-#    rule (below). Fulfilment's listener on `InvoiceStatusChanged` marks the tip PAID.
+#    the intent is PAID; after that commits, billing's allocation listener allocates the payment to
+#    the TIP invoice, which becomes PAID, and posts the ledger in THAT allocation transaction (TIP
+#    100% TO THE PROVIDER, below). Fulfilment's listener on `InvoiceStatusChanged` marks the tip
+#    PAID.
 # THE TIP INVOICE. Design §10.11: "a payment intent is always raised against an invoice". A tip
-# invoice is of a new billing InvoiceKind TIP with one line of a new InvoiceItem TIP for the tip,
-# plus, only when the fee is passed on (Q8), one line of a new InvoiceItem PAYMENT_FEE; its payer is
-# the tipping customer. It is not a charge on the agreement: it never counts in the agreement's
+# invoice is of a new billing InvoiceKind TIP with ONE LINE OF A NEW InvoiceItem TIP PER PROVIDER
+# SHARE (Q9; a visit with one provider has one), each naming its provider and the ID of
+# fulfilment's tip share it carries, adding up to the tip exactly, plus, only when the fee is passed
+# on (Q8), one line of a new InvoiceItem PAYMENT_FEE; its payer is the tipping customer. Clients
+# may show the TIP lines as one "tip" total. A TIP invoice is always paid through an intent of its
+# OWN, for that invoice alone: billing's `createIntent` refuses a list that holds a TIP invoice and
+# any other invoice (Follow-ups, billing: main's Java API still accepts multi-invoice intents), and
+# so does every checkout and payment link, so a tip's money is never mixed with revenue in one
+# intent. It is not a charge on the agreement: it never counts in the agreement's
 # balance or its overdue logic, and its TIP line is never revenue. NOT IN THIS PULL REQUEST:
 # billing.yaml's InvoiceKind and InvoiceItem enums are returned by implemented operations
 # (`getAdminInvoice`, `listMyInvoices`, ...), and the API's contract check compares implemented
 # enums with the Java enums, so TIP and PAYMENT_FEE are added to billing.yaml by P1.V1 in the same
 # pull request as the Java values (Follow-ups). Until then the mock server's invoices show no TIP.
 # TIP 100% TO THE PROVIDER (Plan P1.V1's "done when"):
-# - The TIP line is exactly the amount the customer chose. On payment billing posts, for that line,
-#   the ledger's `tip-received` rule only (debit CUSTOMER_RECEIPTS, credit TIPS_PAYABLE of each
-#   provider), once per share, the shares adding up to the line exactly (Q9), with the source key
-#   `tip-received:fulfilment.tip:<tipId>:<providerId>` so a repeated delivery posts nothing twice
-#   (P0.27 idempotent source keys). Never `payment-received` (the tip is not platform revenue),
+# - The TIP lines are exactly the amount the customer chose. WHEN IT IS POSTED: on main,
+#   `PaymentService` posts `payment-received` for an intent's whole amount when the intent is
+#   confirmed, before the after-commit allocation makes its invoices PAID. For an intent of a TIP
+#   invoice billing posts NOTHING at confirmation (Follow-ups, billing). It posts in the ALLOCATION
+#   transaction, when the TIP invoice becomes PAID: for each TIP line, the ledger's `tip-received`
+#   rule (debit CUSTOMER_RECEIPTS, credit that provider's TIPS_PAYABLE) with main's
+#   `LedgerService.recordTip(LedgerReference.of("fulfilment.tip-share", shareId), providerId,
+#   amount, ...)`. One reference per share gives each share its own source key
+#   (`tip-received:fulfilment.tip-share:<shareId>`, main's `<rule>:<reference type>:<reference id>`),
+#   so two shares never collide and a repeated allocation posts nothing twice (P0.27 idempotent
+#   source keys, `requireSameContent`). A payment whose allocation is REFUSED (the TIP invoice was
+#   VOID, below) posts no `tip-received` at all, so TIPS_PAYABLE is never credited with money that
+#   must go back to the customer, and no payout can pay it out; how such a received but unallocated
+#   payment is held in the ledger until it is returned is a ledger follow-up (main's
+#   `refund-issued` debits REFUNDS, a contra-revenue account, which does not fit money that never
+#   was revenue). Never `payment-received` for a TIP line (the tip is not platform revenue),
 #   never an Earning (`EarningsService`): no pay rule, commission, withholding or hold touches it
 #   (Q11), and it is never added to, or netted from, the provider's earning for the visit, which
 #   comes from the pay book as before.
+# - A PAYMENT_FEE line (only with PASSED_TO_CUSTOMER, Q8) is posted in the same allocation
+#   transaction with `payment-received` for that line's amount (platform revenue: the platform bears
+#   the gateway's real fee), under the payment's reference as on main. Its tax treatment is part of
+#   Q10.
 # - The gateway's fee on the payment, reported by the gateway's settlement report, is posted with
 #   `gateway-fee-charged` (debit GATEWAY_FEES, credit CUSTOMER_RECEIPTS), a platform expense. It
 #   is NEVER debited from TIPS_PAYABLE: no fee handling deducts from the tip (Q8).
@@ -702,10 +754,12 @@
 #   `payBy`) cancels it in the same way; while an attempt is in progress the handler retries later
 #   (it throws, and Timers retries) and never cancels. A cancelled tip's invoice is credited in full
 #   by billing (VOID: "credited in full before anything was paid"). A payment that billing confirms
-#   for an invoice that no longer owes anything is never allocated: billing's existing handling
-#   (`DuplicatePaymentCaptured` with INVOICES_ALREADY_SETTLED, or `PaymentAllocationRefused`) marks
-#   it for return to the customer (how it is refunded is P0.28's open question 4), so a late success
-#   is never kept without a tip and never marks a cancelled tip PAID.
+#   after that is a success on main (a VOID invoice is not "settled", `settledAlready`), and its
+#   allocation is then REFUSED (the intent becomes ALLOCATION_REFUSED and billing publishes
+#   `PaymentAllocationRefused`; P0.28's open question 7 says what finance does with it): the money
+#   goes back to the customer, nothing is posted to TIPS_PAYABLE (above), and the cancelled tip is
+#   never marked PAID. A second success on the same intent is `DuplicatePaymentCaptured`
+#   (INTENT_ALREADY_PAID), likewise posted to no tip.
 # - A PAID tip is refunded only by staff, through billing's refund workflow with its maker-checker
 #   approval (Design §9.2, §10.7; no endpoint here); the tip becomes REFUNDED. Q11 covers the rest.
 # WHO (Design §6.7: the customer rates "and optionally tips"). The customer who may rate the visit
@@ -743,7 +797,8 @@
 #   requested (`NO_POLICY`). Also not settled, with placeholders: whether the extended visit may
 #   overlap the lead's or a present helper's next ACCEPTED job (placeholder: no; refused as
 #   `OVERLAPS_NEXT_JOB`, checked through assignment's published read when the request is made, and
-#   again by the hold extension when it is applied); whether it may run past a time of day (no limit
+#   enforced when it is approved by extending the holds in the approval's own transaction, PROVIDER
+#   HOLDS above); whether it may run past a time of day (no limit
 #   here); and whether several extensions of one visit are allowed (yes, one REQUESTED at a time,
 #   up to the maximum together, as on main).
 #   OPEN-QUESTION (P1.V0-C, Q3): WHO REQUESTS AND WHO APPROVES. Design §6.6 settles that the
@@ -2691,8 +2746,12 @@ paths:
       summary: Approve an extension at the cost shown
       description: >-
         Approves the REQUESTED extension and applies it in one transaction (Design §6.6): the
-        visit's end moves to `newEndsAt`, and billing then issues exactly one ADDITIONAL invoice
-        for `price` (none when the price is zero), which the customer pays in the app (Q6). No
+        visit's end moves to `newEndsAt`, the holds of the visit's providers are extended to it in
+        the same transaction, and billing then issues exactly one ADDITIONAL invoice for `price`
+        (none when the price is zero), which the customer pays in the app (Q6). If a provider of
+        the visit has since accepted another job that the longer visit would overlap, nothing is
+        applied or charged and the answer is 409 `extension-unavailable` (OVERLAPS_NEXT_JOB); the
+        request stays REQUESTED until it expires or is declined (file header, PROVIDER HOLDS). No
         body: the request ID names the price and the time that were shown, which are stored on the
         request and never evaluated again, so what is approved is what was shown (file header, WHY
         NOT QUOTE, THEN CONFIRM). Approving a request this customer already approved answers 200
@@ -3002,7 +3061,9 @@ paths:
         customer's confirmation through the platform"). It is REQUESTED like the lead's, with the
         same checks (409 `extension-unavailable` with the reason) and the same price, and only the
         customer approves or declines it; staff cannot. `lockVersion` is the visit's (409
-        `concurrent-change` when stale). The note is kept as an erasable staff note; the AuditLog
+        `concurrent-change` when stale). There is no Idempotency-Key: a retry after a lost answer
+        gets 409 `extension-unavailable` (REQUEST_OPEN, the request is already recorded), and staff
+        reload the visit's extensions, which show it. The note is kept as an erasable staff note; the AuditLog
         records `fulfilment.extension.recorded-on-behalf` without it. Staff:
         `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market`
         (400 without the header).
@@ -4996,9 +5057,15 @@ components:
           format: date-time
     AdminTipShare:
       type: object
-      required: [providerId, assignmentId, role, amount]
+      description: >-
+        One provider's share of a tip: one TIP line of its invoice, and one `tip-received` posting
+        under the reference `fulfilment.tip-share:<id>` once the invoice is PAID.
+      required: [id, providerId, assignmentId, role, amount]
       additionalProperties: false
       properties:
+        id:
+          type: string
+          format: uuid
         providerId:
           type: string
           format: uuid
@@ -6201,19 +6268,22 @@ components:
             paidAt: '2027-01-12T15:02:10Z'
             invoiceId: 0196e0a1-0000-7000-8000-000000000404
             shares:
-              - providerId: 0196e0a1-0000-7000-8000-000000000601
+              - id: 0196e0a1-0000-7000-8000-000000000511
+                providerId: 0196e0a1-0000-7000-8000-000000000601
                 assignmentId: 0196e0a1-0000-7000-8000-000000000701
                 role: LEAD
                 amount:
                   amount: '33.34'
                   currency: ETB
-              - providerId: 0196e0a1-0000-7000-8000-000000000602
+              - id: 0196e0a1-0000-7000-8000-000000000512
+                providerId: 0196e0a1-0000-7000-8000-000000000602
                 assignmentId: 0196e0a1-0000-7000-8000-000000000702
                 role: HELPER
                 amount:
                   amount: '33.33'
                   currency: ETB
-              - providerId: 0196e0a1-0000-7000-8000-000000000603
+              - id: 0196e0a1-0000-7000-8000-000000000513
+                providerId: 0196e0a1-0000-7000-8000-000000000603
                 assignmentId: 0196e0a1-0000-7000-8000-000000000703
                 role: HELPER
                 amount:

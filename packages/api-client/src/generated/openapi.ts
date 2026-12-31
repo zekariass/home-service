@@ -3522,7 +3522,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an extension at the cost shown
-         * @description Approves the REQUESTED extension and applies it in one transaction (Design §6.6): the visit's end moves to `newEndsAt`, and billing then issues exactly one ADDITIONAL invoice for `price` (none when the price is zero), which the customer pays in the app (Q6). No body: the request ID names the price and the time that were shown, which are stored on the request and never evaluated again, so what is approved is what was shown (file header, WHY NOT QUOTE, THEN CONFIRM). Approving a request this customer already approved answers 200 with it, so a retry never approves twice; an expired, declined or otherwise decided request, or a visit that is no longer open, is 409 `extension-state-conflict`. The agreement's payer only (403 `payer-only` for a recipient who is not the payer, Q3; 403 for staff and provider tokens); another customer's occurrence is answered with 404.
+         * @description Approves the REQUESTED extension and applies it in one transaction (Design §6.6): the visit's end moves to `newEndsAt`, the holds of the visit's providers are extended to it in the same transaction, and billing then issues exactly one ADDITIONAL invoice for `price` (none when the price is zero), which the customer pays in the app (Q6). If a provider of the visit has since accepted another job that the longer visit would overlap, nothing is applied or charged and the answer is 409 `extension-unavailable` (OVERLAPS_NEXT_JOB); the request stays REQUESTED until it expires or is declined (file header, PROVIDER HOLDS). No body: the request ID names the price and the time that were shown, which are stored on the request and never evaluated again, so what is approved is what was shown (file header, WHY NOT QUOTE, THEN CONFIRM). Approving a request this customer already approved answers 200 with it, so a retry never approves twice; an expired, declined or otherwise decided request, or a visit that is no longer open, is 409 `extension-state-conflict`. The agreement's payer only (403 `payer-only` for a recipient who is not the payer, Q3; 403 for staff and provider tokens); another customer's occurrence is answered with 404.
          */
         post: operations["approveMyVisitExtension"];
         delete?: never;
@@ -3646,7 +3646,7 @@ export interface paths {
         put?: never;
         /**
          * Record an extension agreed by phone (staff)
-         * @description Records an EXTENSION change request on the customer's behalf, for example after the provider or the customer called operations (Design §6.6: "the charge still needs the customer's confirmation through the platform"). It is REQUESTED like the lead's, with the same checks (409 `extension-unavailable` with the reason) and the same price, and only the customer approves or declines it; staff cannot. `lockVersion` is the visit's (409 `concurrent-change` when stale). The note is kept as an erasable staff note; the AuditLog records `fulfilment.extension.recorded-on-behalf` without it. Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
+         * @description Records an EXTENSION change request on the customer's behalf, for example after the provider or the customer called operations (Design §6.6: "the charge still needs the customer's confirmation through the platform"). It is REQUESTED like the lead's, with the same checks (409 `extension-unavailable` with the reason) and the same price, and only the customer approves or declines it; staff cannot. `lockVersion` is the visit's (409 `concurrent-change` when stale). There is no Idempotency-Key: a retry after a lost answer gets 409 `extension-unavailable` (REQUEST_OPEN, the request is already recorded), and staff reload the visit's extensions, which show it. The note is kept as an erasable staff note; the AuditLog records `fulfilment.extension.recorded-on-behalf` without it. Staff: `fulfilment.manage-visits` and `fulfilment.view-visits` in the market named by `X-Market` (400 without the header).
          */
         post: operations["createAdminVisitExtension"];
         delete?: never;
@@ -10130,7 +10130,10 @@ export interface components {
             extraMinutes: components["schemas"]["ExtensionMinutes"];
             note: components["schemas"]["StaffNote"];
         };
+        /** @description One provider's share of a tip: one TIP line of its invoice, and one `tip-received` posting under the reference `fulfilment.tip-share:<id>` once the invoice is PAID. */
         AdminTipShare: {
+            /** Format: uuid */
+            id: string;
             /** Format: uuid */
             providerId: string;
             /** Format: uuid */

@@ -473,7 +473,11 @@
 # billing's (which carries out a money remedy but does not decide it). Support already calls
 # scheduling and assignment; for claims it also calls fulfilment (the visit's state and completion),
 # billing (the visit's invoice line and its credit notes; a credit note and refund), and promotions
-# (a service credit, once P1.Q1 has it). None of them calls support, so there is no cycle. When
+# (a service credit, once P1.Q1 has it), and ledger's published EarningsService (the earnings
+# hold, below). None of them calls support (ledger never does: support calls billing, and billing
+# calls ledger), so there is no cycle. Because support now calls fulfilment, fulfilment must never
+# call support: the live board's SOS alerts (P1.G3) reach fulfilment through an SPI that fulfilment
+# publishes and support implements (fulfilment.yaml, VISIT EXTRAS, MODULE OWNERSHIP). When
 # P1.G3 adds cases, every claim gets a case of its own (Follow-ups); a claim is not a safety report:
 # damage, missing items, conduct and safety are "report an issue" cases (Design §6.7, P1.G3), and a
 # safety report goes "straight to a priority queue", never through a claim.
@@ -518,16 +522,22 @@
 #   customer's consent (§10.7), from the promotions module (P1.Q1, Follow-ups). FULFILLED when the
 #   credit is granted. Until promotions has service credits, the terms cannot offer it.
 # The amount of REFUND and SERVICE_CREDIT is the terms' rule applied to what the visit is still
-# charged: the amount of the visit's invoice line (by occurrence) less what credit notes already took
-# from it (as scheduling's skip credit, its MONEY section), rounded by the market's customer rounding
-# and aligned to the currency. A visit on no invoice, or fully credited, gets zero, and a remedy of
-# zero is not offered. At the decision support re-reads that basis: if a credit note has since taken
-# from it, so that the stored amount is more than the visit is still charged, the decision is 409
+# charged: the amount of the visit's VISIT line (by occurrence) less what credit notes already took
+# from it (as scheduling's skip credit, its MONEY section). Only the VISIT line: an applied
+# extension's EXTENSION line, on its own ADDITIONAL invoice with the same occurrence, is not part of
+# the basis, and neither is a tip (placeholder, part of Q12: whether a guarantee also covers paid
+# extra time is for D15). The amount is rounded by the market's customer rounding and aligned to the
+# currency. A visit on no invoice, or fully credited, gets zero, and a remedy of zero is not
+# offered. At the decision support re-reads that basis: if a credit note has since taken from it, so
+# that the stored amount is more than the visit is still charged, the decision is 409
 # `guarantee-claim-stale` and the claim is evaluated again (a new evaluation on the claim, shown to
 # staff before they decide again), so a credit never exceeds what was paid.
 # PROVIDER PAY AND RATING (Q13). While a claim is SUBMITTED, the provider's earnings for the visit
-# stay PENDING (Design §10.8: "still in a dispute window"; ledger EarningsService, Follow-ups for
-# P1.F1); the decision releases the hold. Placeholder: no decision reverses or reduces the
+# that are still PENDING stay PENDING (Design §10.8: "still in a dispute window"): support asks
+# ledger's published EarningsService to hold them, and to release the hold when the claim is
+# decided or withdrawn (Follow-ups, ledger and P1.F1: a hold by reference that blocks RELEASE). An
+# earning already released (AVAILABLE, in a payout, or paid) before the claim is made is left as it
+# is: nothing is clawed back. Placeholder: no decision reverses or reduces the
 # provider's earning, a REDO visit is paid by the pay book like any visit, and a claim changes no
 # rating. The provider is not shown the claim or its text (operations talk to them; Design §12.3).
 #
@@ -553,7 +563,8 @@
 #   credit or refund", before milestone M6). Placeholder: no terms are seeded (nothing is offered);
 #   the examples show ILLUSTRATIVE terms only: a claim window of 48 hours after completion
 #   (`claimWindowHours`), REDO within 72 hours of the decision (`redoWithinHours`), and REFUND of 50
-#   per cent of what the visit is still charged (`refundPercent`). Also not settled: which reasons a
+#   per cent of what the visit is still charged (`refundPercent`), on its VISIT line only, never its
+#   extension time or a tip. Also not settled: which reasons a
 #   claim may give (placeholder: INCOMPLETE_WORK, QUALITY_BELOW_STANDARD, NOT_AS_AGREED); what
 #   evidence it needs (placeholder: the description only; photos are a follow-up with their own
 #   storage purpose and privacy rules, and staff may see the visit's completion photos where the
@@ -561,8 +572,9 @@
 #   `support.decide-guarantee-claims`, never automatically); and whether the customer's preferred
 #   remedy binds staff (placeholder: no, staff choose among the terms' remedies).
 #   OPEN-QUESTION (P1.V0-C, Q13): THE EFFECT OF A CLAIM ON THE PROVIDER'S PAY AND RATING.
-#   Placeholder above (PROVIDER PAY AND RATING): earnings held while SUBMITTED, never reversed by a
-#   decision, a REDO paid like any visit, no effect on ratings, and the provider not shown the claim.
+#   Placeholder above (PROVIDER PAY AND RATING): earnings still PENDING held while SUBMITTED, an
+#   earning released before the claim not clawed back, never reversed by a decision, a REDO paid
+#   like any visit, no effect on ratings, and the provider not shown the claim.
 #   Whether an approved claim should reduce or claw back pay, count in the provider's quality record
 #   or ranking (Design §7.5, §8.2), or be shown to the provider, is open.
 #   OPEN-QUESTION (P1.V0-C, Q14): WHO MAY CLAIM, AND HOW OFTEN. Placeholder: the payer or the
