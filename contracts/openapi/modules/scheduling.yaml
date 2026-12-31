@@ -384,6 +384,558 @@
 # retrying does not help. 409 `concurrent-change` (shared): a stale `lockVersion`; reload and retry.
 # 403 `payer-only` (ChangeRequestForbidden). 422 InvalidInputProblem with a pointer and a code.
 # Examples use the unassigned +999 calling code and obviously fake names.
+#
+# ==================================================================================================
+# PLACEMENTS (Plan P1.P0-C; Design §1.4, §3.1, §3.2, §4, §4.2, §4.3, §5.2, §6.1 step 19, §6.3,
+# §6.9, §7.5, §8.3, §8.5, §8.6, §9.1, §9.2, §10.7, §10.8, §10.11, §12.1 to §12.4, §13.1, §15.2,
+# §15.5, §15.7, §15.8, §19 items 1 and 2; Appendix A). P1.P1 implements the backend [critical],
+# P1.P2 (Admin: placement pipeline, shortlist builder, meet-and-greet scheduling, attendance,
+# replacement and settlement) and P1.P3 (website and customer app: choose between shortlisted
+# candidates, meet-and-greet and trial, monthly payments, attendance) build against the mock
+# server. Every operation is `x-implementation: planned`. Decision D1 (the provider employment
+# model, Plan §3) blocks P1.P1, not this contract: every pay, leave and termination value below is
+# a placeholder behind the market's configuration.
+#
+# THIS SECTION IS THE INDEX of P1.P0-C: the module decision, the flow, the lock order, the timers,
+# the money flows and every open question Q1 to Q20. The other parts are in booking.yaml (PLACEMENT
+# REQUESTS: SHORTLIST AND MEET-AND-GREET), assignment.yaml (PLACEMENT STAFFING, COVER AND
+# REPLACEMENT), fulfilment.yaml (PLACEMENT ATTENDANCE) and billing.yaml (PLACEMENT BILLING, GAP
+# CREDITS AND FINAL SETTLEMENT).
+#
+# THE FLOW (Design §4.2, steps 1 to 8; Plan J10), and who owns each step:
+#   1. needs          booking: an ordinary REQUEST for a service variant whose model is PLACEMENT
+#                     (catalogue's ServiceModel). Duties, hours, live-in or live-out, days off,
+#                     languages, experience and the ages of children or details of the elderly
+#                     person are the service form's answers (catalogue form versions; a
+#                     `child_or_elderly` answer stays booking's AdminAnsweredForm). Nothing new.
+#   2. shortlist      booking: staff move the request to SHORTLISTING and build a SHORTLIST of one
+#                     to three CANDIDATES (Design §4.2 step 2), found with assignment's candidate
+#                     search (REQUEST target) and checked through assignment's published API; the
+#                     customer sees anonymised CANDIDATE CARDS and CHOOSES one.
+#   3. meet-and-greet booking: a PLACEMENT MEET-AND-GREET with the chosen candidate, in person or by
+#                     video, its outcome and both sides' decisions recorded. For an enhanced-tier
+#                     service, support's safeguarding meet-and-greet (support.yaml) is needed as
+#                     well, and is enforced by assignment's clearance (fail closed; Q12).
+#   4. offer          booking: the existing offer, PROVISIONALLY_ALLOCATED to the chosen candidate
+#                     (booking's hold), with the monthly fee in its price snapshot and the
+#                     PLACEMENT TERMS (below) in its policy versions; the customer accepts and pays
+#                     the first month (billing's first invoice, as for every agreement).
+#   5. trial          scheduling: the agreement (kind PLACEMENT, main) is TRIAL from its first
+#                     payment (main's START_TRIAL, billing's AgreementActivation) until the trial
+#                     end; a replacement asked for during the trial is free (main's REPLACEMENT
+#                     policy).
+#   6. monthly        billing: one PERIOD invoice per month (main's BillingCadence.MONTH, a
+#      billing,       MONTHLY_FEE line) with reminders (main). Shifts are scheduling's occurrences
+#      attendance     (Design §4.3: "shifts (attendance days) for placements"); attendance is
+#      and leave      fulfilment's (Design §15.2: "attendance for placements"), on the visit record
+#                     of each shift; leave is the provider module's leave requests (main).
+#   7. replacement    assignment: the PLACEMENT ASSIGNMENT (Design §4.3: "for placements to the
+#      guarantee      agreement for a period"), its end, the COVER GAP until a replacement starts,
+#                     and the guarantee deadline. Billing credits the gap pro rata (Design §10.11:
+#                     "placement gap credits ... become credit notes").
+#   8. notice and     scheduling: NOTICE (main's NOTICE_PERIOD) and the end of the agreement;
+#      settlement     billing: the FINAL SETTLEMENT (credit notes, invoices and ledger postings).
+#
+# MODULE DECISION (proposed by P1.P0-C, for the owner to confirm in review), with the reasons:
+# - BOOKING owns the shortlist, its candidates, the customer's choice and the placement
+#   meet-and-greet. They are steps of the REQUEST (Design §8.5 gives the request the statuses
+#   SHORTLISTING and MEET_AND_GREET), they end in booking's offer (the chosen candidate is the
+#   offer's provisionally allocated provider), and a choice must move the request's status in the
+#   same transaction. The candidate SEARCH stays assignment's (Design §8.5: "provider-search
+#   progress comes from the assignment records"), and every eligibility and clearance decision is
+#   assignment's (Design §8.1), asked through its published API.
+# - SCHEDULING owns the placement agreement and its new PLACEMENT record (one per agreement of kind
+#   PLACEMENT: the arrangement, the start, the trial's end, the placement-terms version, the notice
+#   and the end), the agreement's TRIAL and NOTICE_PERIOD statuses (main's AgreementLifecycle),
+#   the placement's shifts (occurrences) and the customer's REPLACEMENT change request (main's
+#   ChangeRequestKind.REPLACEMENT, priced by main's REPLACEMENT policy). AGENTS.md: agreements live
+#   in scheduling.
+# - ASSIGNMENT owns the placement assignments, the placement's staffing record, the COVER GAPS
+#   and the REPLACEMENT GUARANTEE's deadline (Design §15.2: "provider assignment: ... reassignment,
+#   replacement"). Each shift is staffed by a DERIVED occurrence assignment of the placement's
+#   provider, so check-in, job details, the provider's work schedule and the exclusion constraint on
+#   provider time work for shifts unchanged (Design §4.3: visit-day and assignment features "are
+#   built once, on occurrences ... and assignments, and work for every model").
+# - FULFILMENT owns ATTENDANCE: the attendance of each shift (from the check-in, the customer's
+#   confirmation or staff), its corrections and disputes (Design §15.2).
+# - BILLING owns the monthly invoices (main), the GAP CREDITS and the FINAL SETTLEMENT; LEDGER
+#   holds the postings (Design §10.8). Provider pay per attended shift is the pay book's (P0.24) and
+#   is recorded by the task that records visit earnings (P1.F1), from fulfilment's final attendance.
+# - PROVIDER keeps leave requests and the availability calendar (main, Design §8.6 "one
+#   availability source"); nothing about a placement is copied into it.
+# - SUPPORT keeps the enhanced tier's safeguarding records (support.yaml), unchanged.
+#
+# MODULE DEPENDENCIES (Spring Modulith's `ModularityTests` rejects any cycle). Checked against
+# main's imports (scheduling -> administration, catalogue, markets, shared; billing ->
+# administration, identity, ledger, markets, scheduling, shared; assignment -> administration,
+# catalogue, identity, ledger, markets, provider, scheduling, shared; booking -> administration,
+# billing, catalogue, identity, ledger, markets, pricing, scheduling, shared) and the edges earlier
+# contracts planned (booking -> assignment; fulfilment -> scheduling, assignment, billing;
+# support -> booking, scheduling, assignment, fulfilment, billing; customer -> scheduling,
+# assignment). New edges only:
+#   booking -> provider      the customer-safe facts of a candidate card (first name, photo,
+#                            experience, languages, skills, satisfied checks); provider calls none
+#                            of booking, assignment, scheduling or billing
+#   booking -> assignment    (planned, booking Q17) eligibility and clearance of a candidate, now
+#                            also for shortlisting (assignment's `CandidateChecks`, Follow-ups)
+#   billing -> assignment    the cover gaps of a placement and their events; assignment never calls
+#                            billing (it calls ledger and scheduling only)
+#   fulfilment -> billing    (planned, #97) fulfilment also IMPLEMENTS billing's SPI
+#                            `billing.PlacementAttendanceFacts` for the settlement (billing never
+#                            calls fulfilment)
+# Scheduling still calls none of booking, assignment, fulfilment, billing or customer: it learns
+# of cover and payment through events, and its customer paths check business parties with its own
+# SPI `AgreementPartyCheck` (above). Assignment never calls booking, billing, fulfilment, customer or
+# support. Booking never calls support (support -> booking exists).
+#
+# THE PLACEMENT RECORD (scheduling, P1.P1; Follow-ups: a table `placements`, one row per agreement
+# of kind PLACEMENT, created with the agreement in `createFromAcceptedOffer`):
+#   arrangement        LIVE_IN or LIVE_OUT, from the catalogue variant (Follow-ups: catalogue
+#                      gives a PLACEMENT variant its arrangement; Q15)
+#   startsOn           the agreed start, the offer schedule's first date (local, at the service
+#                      location); `startsAt` is its first shift's start
+#   trialEndsAt        `startsAt` plus the REPLACEMENT policy's `trialDays`, as main's
+#                      `ReplacementPolicy` computes it (Q2), stored when the agreement is created
+#   termsVersion       the PLACEMENT_TERMS policy version (below) the offer carried
+#   notice             the current notice, if any: who gave it (CUSTOMER or PLATFORM), when, the
+#                      reason code, `endsOn` (the last day of the placement) and its timer
+#   endedAt            when the agreement completed or was cancelled
+#   version            optimistic lock (`lockVersion` here)
+#
+# PLACEMENT TERMS (Design §4.2 step 4: "an offer covering the monthly fee, the working terms, the
+# trial period and the replacement terms"). The terms are policy versions the offer carries and the
+# agreement keeps (Design §5.6, §15.7), never values typed into an offer:
+#   monthly fee        the offer's price snapshot: the agreed price of one month (main's
+#                      `unitPrice` for BillingCadence.MONTH)
+#   working terms      the offer's weekly schedule (days and hours), the arrangement, and the
+#                      form's answers
+#   trial              main's REPLACEMENT policy: `trialDays`, free replacement during the trial
+#   replacement        main's REPLACEMENT policy: `replacementWithin` (the guarantee) and
+#                      `afterTrial` (what a customer-requested replacement costs after the trial);
+#                      main's REFUND policy, case PLACEMENT_COVER_GAP (rule PRO_RATA): the gap credit
+#   notice, leave,     a NEW policy kind PLACEMENT_TERMS (`scheduling.placement-terms-policy`,
+#   attendance and     Follow-ups: P1.P1 adds it to scheduling's PolicyKind with its validator, and
+#   settlement         booking's copied PolicyKind in the same change, because the implemented offer
+#                      responses list policy kinds; until then the version is shown only through
+#                      PlacementTerms). Its content, schema version 1, every value ILLUSTRATIVE and
+#                      market configuration per service variant (Q2, Q5 to Q9):
+#                        noticeDays        {customer: 30, platform: 30, duringTrial: 0} calendar
+#                                          days (Q5)
+#                        providerNoticeDays 14: what the platform asks of a provider who resigns
+#                                          from a placement, used only to plan the replacement
+#                                          (assignment.yaml; Q5)
+#                        attendance        {mode: CHECK_IN for LIVE_OUT, CUSTOMER_CONFIRMATION for
+#                                          LIVE_IN; confirmationDays 3; disputeDays 7} (Q8)
+#                        leave             absent: no entitlement is configured, so no balance is
+#                                          kept and none is settled (Q7)
+#                        coverGapUnit      SHIFT (Q4)
+#                        maximumCustomerReplacements  absent: no limit (Q3)
+#                        settlement        {unusedPrepaid: PRO_RATA_SHIFTS} (Q6)
+#   Labour-law matters (minimum wage, leave law, termination rules, notice owed to a worker) are
+#   NEVER asserted here: they are the market's configuration and the owner's decisions (D1, Design
+#   §4.2, §19 items 1 and 2; Q20). A market without a PLACEMENT_TERMS version for the variant cannot
+#   send a placement offer (booking 422 `placement_terms_not_configured`; fail closed).
+#
+# STATUS DOMAINS (Design §8.5; each machine one concern). Proposed rows, the input to P1.P1's
+# transition tables (event and actors in brackets):
+#   Request (booking, additions to booking's table): UNDER_REVIEW -start-shortlisting-> SHORTLISTING
+#     [staff; guard: a PLACEMENT request]; SHORTLISTING -candidate-chosen-> MEET_AND_GREET
+#     [customer, staff recording the customer's choice; guard: the shortlist is PRESENTED];
+#     MEET_AND_GREET -candidate-not-proceeding-> SHORTLISTING [customer, staff, system: a declined
+#     or failed meet-and-greet]; MEET_AND_GREET -offer-sent-> OFFERED [system, when a version is
+#     sent; guard: the version's provider is the chosen candidate, whose meet-and-greet was HELD with
+#     both decisions PROCEED]; SHORTLISTING or MEET_AND_GREET -withdraw-> WITHDRAWN [customer,
+#     staff] and -decline-> DECLINED [staff], as from UNDER_REVIEW. A rejected, withdrawn or expired
+#     placement offer returns the request to MEET_AND_GREET (not UNDER_REVIEW: the candidate is
+#     still chosen), from where staff revise the offer or the customer chooses again.
+#   Agreement (scheduling, main's AgreementLifecycle; additions): TRIAL -give-notice->
+#     NOTICE_PERIOD [customer, staff; guard: is-placement; Q2, Q5]; NOTICE_PERIOD -withdraw-notice->
+#     ACTIVE, or TRIAL when the notice was given during a trial that has not ended [customer for
+#     their own notice, staff; guard: before `endsOn`; Q5]. Main's rows stay: AWAITING_PAYMENT
+#     -start-trial-> TRIAL, TRIAL -end-trial-> ACTIVE (by the trial timer), ACTIVE -give-notice->
+#     NOTICE_PERIOD, NOTICE_PERIOD -complete-> COMPLETED (by the notice timer), and -cancel->
+#     CANCELLED (staff). PAUSE does not apply to a placement (placeholder: the customer's PAUSE is
+#     refused with `KIND_NOT_FOR_AGREEMENT`; leave and absences are attendance, not a pause; Q7).
+#   Change request (main's ChangeRequestLifecycle): REPLACEMENT is REQUESTED and then APPROVED and
+#     APPLIED by the system in the same transaction, as N0-C's self-service changes (N0-C Q8's
+#     placeholder; Q14).
+#   Shortlist, candidate and placement meet-and-greet (booking), placement assignment and cover
+#   gap (assignment), attendance and dispute (fulfilment), settlement (billing): each file's
+#   section has its rows.
+#
+# LOCK ORDER (P1.P0-C; it extends, and never reverses, assignment's (#86, assignment.yaml
+# CONCURRENCY), fulfilment's (#97, EXTENSIONS), billing's and promotions' (#98) and P1.X0-C's (#101,
+# customer.yaml LOCK ORDER). A path may skip a step but never go back: once it holds a lock of step
+# n it takes no lock of a step before n. Every changed record is also versioned (optimistic lock).
+#   P0.  TIMER ROWS. A timer handler holds its own timer row for its whole transaction, and
+#        `Timers.cancel` and `Timers.reschedule` wait for it. So a request or listener first reads,
+#        without locks, which timers it will end, and cancels or reschedules them in ascending timer
+#        ID order before any other lock (assignment's step (0)). A timer handler starts from its own
+#        row and never cancels another timer it could wait on; where a handler must take a row a
+#        request also holds while that request cancels the same timer, the handler takes it with
+#        `lockWithoutWaiting` (NOWAIT) and, when it is taken, throws so the timer retries (main's
+#        `OfferService.expire` pattern). Scheduling a new timer is an insert, at any step.
+#   P1.  booking: the request's row, then the offer's row (customer.yaml step 1)
+#   P2.  booking: the request's shortlist row, then its candidate rows in ID order, then placement
+#        meet-and-greet rows in ID order (NEW, between customer.yaml steps 1 and 2)
+#   P3.  booking: the spending-approval row; customer: the business account's row, then membership
+#        rows (customer.yaml steps 2 to 4)
+#   P4.  scheduling: the agreement's row, then its recipient row (customer.yaml step 5;
+#        fulfilment's S1)
+#   P5.  scheduling: the PLACEMENT row (NEW), then change-request rows (fulfilment's S2)
+#   P6.  assignment: the PLACEMENT STAFFING record's row (NEW, keyed by the agreement), then its
+#        cover-gap rows in ID order (NEW), then occurrence staffing records in occurrence ID order
+#        (assignment's step (1))
+#   P7.  assignment: assignments, placement and occurrence ones, in ID order (assignment's (2))
+#   P8.  assignment: provider locks in provider ID order, then time blocks and holds (assignment's
+#        (3) and (4))
+#   P8a. billing: the agreement's billing-schedule row (customer.yaml 5a, main's
+#        `BillingScheduleRepository.lockById`). It comes BEFORE the occurrences because main's
+#        `BillingService.issueDuePeriods` locks the schedule and then writes occurrence locks
+#        (`agreements.lock(occurrenceId, INVOICED)`, for SINGLE and CYCLE schedules) before it
+#        issues the invoice: schedule, then P9, then P13. No assignment path takes it, and no path
+#        holding it takes an assignment lock.
+#   P9.  scheduling: occurrence rows in occurrence ID order (assignment's and fulfilment's (5))
+#   P10. fulfilment: the attendance-week row, then attendance rows in occurrence ID order, then
+#        attendance-dispute rows in ID order (NEW)
+#   P11. billing: billing's steps 6 to 9 and promotions' 9a (customer.yaml: the business billing
+#        account, unbilled-charge rows in ID order, the bank transfer, the checkout and intents,
+#        credit and discounts), unchanged; the billing-schedule row is P8a
+#   P12. billing: the PLACEMENT SETTLEMENT row (NEW)
+#   P13. billing: invoice rows in ID order, then the market's invoice, credit-note and receipt
+#        number series (customer.yaml step 10; promotions' step 6)
+#   P14. ledger: postings and earnings, inserts only (customer.yaml 10a)
+#   P15. StatusHistory and AuditLog appends, last (market chain)
+# Assignment and scheduling: scheduling never takes an assignment lock, and assignment takes
+# scheduling's P4 and P5 only through scheduling's published entry point that locks them FIRST,
+# before any assignment lock (`PlacementAgreements.lockForCoverChange(agreementId)`, Follow-ups),
+# and its P9 rows through the existing occurrence entry points. Paths:
+#   - CHOOSE a candidate (customer or staff): P1 (request), P2 (shortlist, candidates), P15.
+#   - SCHEDULE, CANCEL or RECORD a placement meet-and-greet: P1 (FOR SHARE: the request's status),
+#     P2, P15; a decision that ends the step also takes P1 FOR UPDATE first (request back to
+#     SHORTLISTING), so it is P1, P2, P15.
+#   - SEND a placement offer: booking's sendOffer as on main (offer row, then assignment's hold at
+#     P8 through `ProviderHolds`), with P2 read FOR SHARE between P1 and P8.
+#   - ACCEPTANCE of a placement offer: P1, P2 (the shortlist CLOSED, the candidate PLACED), P3 for a
+#     business, P4 and P5 (the agreement and its placement row, inserted), then billing's first
+#     invoice (P13), P15.
+#   - FIRST PAYMENT (billing's AgreementActivation): main's START_TRIAL at P4, then P5 (the trial
+#     timer scheduled, an insert), P15. Assignment converts the hold in ITS listener of
+#     `AgreementStatusChanged` to TRIAL: P5 through `lockForCoverChange` (P4 then P5), P6, P7, P8, P15.
+#   - TRIAL END (timer `scheduling.placement-trial-end`): P0 (its own row), P4, P5, P15.
+#   - GIVE or WITHDRAW NOTICE: P0 (withdrawal: cancel the notice-end timer first), P4, P5, P15;
+#     giving notice schedules the notice-end timer (an insert).
+#   - NOTICE END (timer `scheduling.placement-notice-end`): P0, P4, P5, then main's COMPLETE side
+#     effects (P9 occurrences cancelled), P15.
+#   - CUSTOMER REPLACEMENT REQUEST: P4, P5 (the change request recorded and applied), P15; billing
+#     invoices an after-trial fee in its listener (P13); assignment opens the replacement in its
+#     listener (P5 through `lockForCoverChange`, P6, P15).
+#   - END A PLACEMENT ASSIGNMENT (staff; the provider leaves or is removed): P0 (cancel or
+#     reschedule its cover-end timer), P4 and P5 (`lockForCoverChange`), P6 (the staffing record and
+#     its gap rows; a new gap is an insert), P7, P8, P9 (derived shift assignments released through
+#     the occurrence entry points), P15.
+#   - CREATE A (REPLACEMENT) PLACEMENT ASSIGNMENT: P4 and P5, P6, P7, P8, P15; its cover-start timer
+#     is scheduled (an insert).
+#   - COVER START (timer `assignment.placement-cover-start`) and COVER END (timer
+#     `assignment.placement-cover-end`): P0 (their own rows), then P4 and P5 through
+#     `lockForCoverChange`, P6 (the staffing row, then its gap rows), P7, P8, P9, P15. By the P0
+#     rule no path holds P4 or P5 while it waits at P0 for these timers (every request and listener
+#     cancels or reschedules its timers before any other lock), so there is no deadlock to break:
+#     the handler takes P4 and P5 with NOWAIT only DEFENSIVELY, so that it never queues behind a
+#     long staff transaction on the agreement (a notice, a replacement), and throws and retries
+#     instead.
+#   - REPLACEMENT DEADLINE (timer `assignment.placement-replacement-due`): P0 (its own row), P6
+#     (the placement staffing row FIRST, because every gap change bumps the staffing record's
+#     `lockVersion`, then the gap row: the guarantee MISSED), P15; it takes no scheduling lock.
+#   - ATTENDANCE (check-in of a shift: fulfilment's visit-day order, then P10; a customer
+#     confirmation, a staff record, a dispute or its resolution: P0 (the week's final timer, when
+#     a confirmation ends the week early), P10, P15; the week-final timer: P0 (its own row), P10,
+#     P15).
+#   - MONTHLY INVOICE RUN (billing's schedule timer, main): P0, P8a (the schedule), P9 (occurrences
+#     locked INVOICED, SINGLE and CYCLE only), P13, P15, as on main. On a business's
+#     MONTHLY_CONSOLIDATED terms the schedule records a charge instead: P0, P8a, P11 (6, 7), P15
+#     (customer.yaml CHARGE CREATION), and the consolidated run is customer.yaml's path.
+#   - GAP CREDIT (billing's listener of `PlacementCoverGapClosed`, or its period-end timer): P0 (the
+#     listener cancels the gap's pending period-end timer; the timer handler is on its own row),
+#     then the month's BILLING ROW locked FIRST, before anything is read for the credit: the PERIOD
+#     invoice's row (P13), or on MONTHLY_CONSOLIDATED terms the business billing account and the
+#     month's MONTHLY_FEE charge row (P11, steps 6 and 7) and, when the run already invoiced it,
+#     the consolidated invoice's row (P13); then, under that lock, the gap credits already on it are
+#     read and the credit computed and issued (the credit-note series, P13), P14, P15. So two gap
+#     writers of the same month (gap A's period-end timer and gap B's close) serialise on that row,
+#     and the second sees the first's credit. Facts from assignment and scheduling are plain reads.
+#   - SETTLEMENT (calculation timer, recalculation, decision): P0, P11 (6, 7: a business's
+#     MONTHLY_FEE charge rows, on MONTHLY_CONSOLIDATED terms only), P12, P13 (each invoice row
+#     before its existing credits are read), P14, P15; attendance facts are a plain read through
+#     billing's SPI (fulfilment implements it, no lock).
+#   A deadlock (40P01) or serialisation failure (40001) that still happens rolls back: a staff or
+#   customer request is answered with 409 `concurrent-change`, a timer handler or listener throws
+#   and is retried.
+#
+# TIMERS (Design §15.8; shared.timers on main; one idempotency key per deadline, the due time taken
+# from stored data, a handler that re-checks the record and does nothing when it has moved on):
+#   scheduling.placement-trial-end:<agreementId>       at the placement's stored `trialEndsAt`:
+#                                                      TRIAL -end-trial-> ACTIVE
+#   scheduling.placement-notice-end:<noticeId>         at the start of the day after the notice's
+#                                                      stored `endsOn` (service location's zone):
+#                                                      NOTICE_PERIOD -complete-> COMPLETED; a
+#                                                      withdrawn notice cancels it, a new notice
+#                                                      has a new ID and so a new key
+#   assignment.placement-cover-start:<assignmentId>    at a placement assignment's stored
+#                                                      `coverStartsAt`
+#   assignment.placement-cover-end:<assignmentId>      at its stored `coverEndsAt`, once set
+#   assignment.placement-replacement-due:<gapId>       at the gap's stored `replacementDueBy`;
+#                                                      never cancelled (a handler must not end
+#                                                      another timer): it re-checks the gap and
+#                                                      does nothing once it is CLOSED
+#   fulfilment.placement-attendance-week-final:<agreementId>:<weekStartsOn>
+#                                                      at the attendance week's stored `finalAt`
+#                                                      (its end plus `confirmationDays` or
+#                                                      `disputeDays`, fulfilment.yaml); a
+#                                                      confirmation cancels it
+#   billing.placement-gap-period-end:<gapId>:<periodNumber>
+#                                                      at the stored end of a billing period an open
+#                                                      gap reaches (billing.yaml)
+#   billing.placement-settlement-calculation:<agreementId>
+#                                                      at the agreement's stored end plus the
+#                                                      attendance dispute window (billing.yaml)
+#
+# MONEY FLOWS (Design §10.6 to §10.11; MoneyAmount, never a float; the backend calculates, clients
+# display; every amount in the examples ILLUSTRATIVE, currency XTS):
+#   - First month: billing's first PERIOD invoice at acceptance (main), paid through the checkout.
+#   - Each month: a PERIOD invoice with one MONTHLY_FEE line, issued `issueLeadTime` before the month
+#     (main's BillingPeriods, anniversary months from `startsOn`; Q9).
+#   - After-trial replacement fee (main's REPLACEMENT policy `afterTrial`): an ADDITIONAL invoice
+#     from billing's listener of `ChangeRequestStatusChanged` (REPLACEMENT, APPLIED), with a partial
+#     UNIQUE index on the source change request (as fulfilment's extensions). Follow-ups: P1.P1 adds
+#     InvoiceItem REPLACEMENT_FEE to billing's Java enum and the implemented contract together.
+#   - GAP CREDIT: a credit note of reason PLACEMENT_GAP (main) against the MONTHLY_FEE line of each
+#     invoiced month the gap overlaps, or on a business's MONTHLY_CONSOLIDATED terms a reduction of
+#     the month's unbilled MONTHLY_FEE charge (a credit note on its consolidated line once the run
+#     invoiced it), as #101's skip credits (billing.yaml, GAP CREDITS; Q4, Q19).
+#   - SETTLEMENT: credit notes (unused prepaid shifts; Follow-ups: CreditNoteReason
+#     PLACEMENT_SETTLEMENT, added with the Java enum in P1.P1), an ADDITIONAL invoice for anything
+#     owed, and ledger earnings for the provider's settlement lines, each with a source key
+#     (billing.yaml, FINAL SETTLEMENT; Q6).
+#   - Refunds: a credit note on a paid invoice is refunded to the original payment method through
+#     billing's refund path, as N0-C's Q2 placeholder (maker-checker above its threshold, or the
+#     manual refund workflow of Design §10.7); service credit is not offered (Q4). Monthly fees are
+#     paid in advance, so most gap and settlement credits land on PAID invoices, which main's
+#     `InvoiceService.issueCreditNote` refuses until the refund flow exists: P1.P1's credits depend
+#     on P1.D4 (manual refund workflow with maker-checker).
+#   - Provider pay: per attended shift, from the pay book (Q10); never shown to the customer.
+#
+# PRIVACY AND SAFETY (Design §4.2 step 2, §12.2, §12.4).
+#   - A customer sees a candidate only as an anonymised CARD (booking.yaml) while the shortlist is
+#     PRESENTED, never contact details, the provider's ID, their address, their rating or another
+#     customer's anything; removed candidates disappear from the customer's view, and after the
+#     request closes only the placed provider remains visible, through the placement's cover
+#     (assignment.yaml). Photos are short-lived signed URLs (`Cache-Control: no-store`).
+#   - Fail closed for safeguarding: a candidate is shortlisted and presented only while assignment
+#     answers that they have no blocker but the meet-and-greet; an offer is sent, a hold placed and a
+#     placement assignment created only while assignment answers that they have none at all,
+#     including support's clearance (MEET_AND_GREET_NOT_RECORDED and SAFEGUARDING_REQUIREMENT_NOT_MET
+#     for the enhanced tier). An answer that does not come is a refusal (support.yaml, MODULE
+#     DEPENDENCIES). A replacement of an enhanced-tier placement needs the same clearance with the
+#     same household (Q12).
+#   - The household's address and the customer's phone number reach the provider only through
+#     assignment's job details once assigned (Design §12.2), never through a shortlist or a
+#     meet-and-greet record.
+#   - Events carry IDs, statuses and dates only, never names, phone numbers, amounts or reasons in
+#     free text. Staff notes are erasable staff notes, never in a history or the AuditLog (booking's
+#     pattern, Q-A1b-4).
+#
+# PERMISSIONS (staff, in the market of `X-Market`, 400 without it; a manage permission never implies
+# a view permission). Proposed codes; OPEN-QUESTION (P1.P0-C, Q1): which roles hold them (identity
+# seeds no roles; Design §9.2 is illustrative):
+#   booking.view-placement-shortlists     shortlists, candidates and placement meet-and-greets
+#   booking.manage-placement-shortlists   start shortlisting, add and remove candidates, present,
+#                                         record the customer's choice, schedule, cancel and record
+#                                         meet-and-greets (with view-placement-shortlists, and
+#                                         assignment.search-candidates to find candidates)
+#   scheduling.view-placements            placements, their terms, notice and replacement requests
+#   scheduling.manage-placements          give or withdraw notice and ask for a replacement on the
+#                                         customer's behalf, and give the platform's notice (with
+#                                         view-placements)
+#   assignment.view-assignments, assignment.manage-assignments (existing): placement staffing
+#   fulfilment.view-attendance, fulfilment.manage-attendance: attendance, corrections, disputes
+#   billing.view-placement-billing, billing.view-placement-settlements,
+#   billing.manage-placement-settlements, billing.approve-placement-settlements,
+#   billing.view-placement-settlement-pay: placement billing and settlements (billing.yaml)
+#
+# AUDIT (Design §15.5, in the same transaction): `booking.placement-shortlist.presented`,
+# `booking.placement-candidate.chosen-on-behalf`; `scheduling.placement-notice.given-by-staff`
+# (with the side, the reason code and `endsOn`), `.withdrawn-by-staff`,
+# `scheduling.placement-replacement.requested-on-behalf`; `assignment.placement-assignment.created`,
+# `.ended` (with the reason code); `fulfilment.placement-attendance.corrected`,
+# `.dispute-resolved`; `billing.placement-settlement.recalculated`, `.approved`, `.rejected`.
+#
+# EVENTS (IDs, the market and dates only): scheduling's `PlacementNoticeChanged` (given, withdrawn)
+# and main's `AgreementStatusChanged` and `ChangeRequestStatusChanged`; booking's
+# `PlacementShortlistChanged` and `PlacementMeetAndGreetChanged` (for messages); assignment's
+# `PlacementAssignmentStatusChanged`, `PlacementCoverGapOpened`, `PlacementCoverGapClosed`,
+# `PlacementReplacementOverdue`; fulfilment's `PlacementAttendanceFinal` (per shift, for P1.F1's
+# earnings) and `PlacementAttendanceDisputed`; billing's `PlacementSettlementStatusChanged` and
+# main's `CreditNoteIssued`. Communications sends from them (Follow-ups: categories).
+#
+# OPEN QUESTIONS (P1.P0-C; each placeholder is ILLUSTRATIVE and listed in the pull request):
+#   Q1  Roles for the permissions above (PERMISSIONS).
+#   Q2  TRIAL LENGTH AND PRICING. Design §4.2 gives "for example 7 to 14 days" and a free
+#       replacement during the trial, nothing about price. Placeholder: `trialDays` is main's
+#       REPLACEMENT policy value (ILLUSTRATIVE 14); the trial has no price of its own, it is part of
+#       the first month paid in advance; ending during the trial needs `noticeDays.duringTrial`
+#       (ILLUSTRATIVE 0: the placement ends at the end of the day notice is given) and the unused
+#       part of the first month is settled like any end (Q6); a replacement does NOT restart the
+#       trial (it runs from the placement's start, as main's `ReplacementPolicy` computes it).
+#       Options: a trial price, a trial per provider, a minimum trial notice.
+#   Q3  REPLACEMENT GUARANTEE. Design §4.2 step 7 says "within a configured time". Placeholder:
+#       `replacementWithin` (main's REPLACEMENT policy, ILLUSTRATIVE P7D) from the end of cover;
+#       no limit on how many replacements the platform owes when a provider leaves or is removed;
+#       `maximumCustomerReplacements` absent (no limit) for replacements the customer asks for,
+#       which cost `afterTrial` once the trial is over (ILLUSTRATIVE 10 per cent of the monthly
+#       fee); operations choose the replacement (the customer is not shown a new shortlist); a
+#       missed guarantee has no automatic effect beyond the gap's credit and an escalation to
+#       operations (`PlacementReplacementOverdue`), and staff may end the placement on the
+#       customer's request. Options: a new shortlist for the customer, a cap, a refund or a right to
+#       end without notice once the guarantee is missed.
+#   Q4  PRO-RATA GAP CREDIT. Design §4.2 step 7: "a pro-rata credit or refund for any gap in cover,
+#       according to policy". Placeholder (billing.yaml, GAP CREDITS): unit SHIFT (a shift of the
+#       schedule whose start falls in the gap, that no temporary provider completed, and that was
+#       not SKIPPED, CANCELLED or RESCHEDULED: those have their own outcome, for example #96's skip
+#       credit, so counting them would credit the shift twice); basis the month's MONTHLY_FEE line
+#       (or charge) less its credit notes (or charge reductions) of every reason other than
+#       PLACEMENT_GAP and PLACEMENT_SETTLEMENT, the same basis as the settlement's; the REFUND policy's
+#       PRO_RATA rule and rounding (main) applied to the month's cumulative uncovered shifts; a
+#       credit note, refunded to the original method on a paid invoice (N0-C Q2); credited at the
+#       end of each month the gap reaches and when it closes; an invoice issued while a gap is open
+#       is issued in full. Options: calendar days or hours as the unit, a credit only after the
+#       guarantee is missed, service credit instead of a refund, a hold on the next invoice.
+#   Q5  NOTICE PERIODS FOR EACH SIDE (Design §4.2 step 8: "the configured notice period").
+#       Placeholder: PLACEMENT_TERMS `noticeDays` {customer 30, platform 30, duringTrial 0} calendar
+#       days, the earliest `endsOn` being today plus the notice in the service location's zone; the
+#       customer may name a later `endsOn`; staff may set an earlier one with a reason (audited), at
+#       no charge; notice may be withdrawn before `endsOn`; a provider who resigns is asked for
+#       `providerNoticeDays` (ILLUSTRATIVE 14), which plans the replacement and is never enforced
+#       on the provider here. No short-notice fee. Options: a fee in lieu of notice, notice measured
+#       in billing periods, no withdrawal. What a worker is owed on termination is labour law (Q20).
+#   Q6  FINAL SETTLEMENT ITEMS. Design §4.2 step 8 names "a final settlement" without its items.
+#       Placeholder (billing.yaml, FINAL SETTLEMENT): CUSTOMER side: the shifts of the last invoiced
+#       month after the end credited pro rata (`settlement.unusedPrepaid` PRO_RATA_SHIFTS, on the
+#       gap's basis), invoices still unpaid listed and left due, no fees; PROVIDER side: earnings
+#       still pending listed, leave owed only when a leave entitlement is configured (none is, Q7),
+#       no deductions (none configured); computed after the dispute window, approved by a second
+#       staff member (maker-checker, Design §9.2) before anything is issued or posted. Options:
+#       short-notice charges, damage recovery, advances, a settlement per provider exit.
+#   Q7  LEAVE ENTITLEMENT AND ACCRUAL. Placeholder: leave is the provider module's leave requests
+#       (main); approved leave makes the shifts it covers LEAVE in attendance; no entitlement or
+#       accrual is configured (`leave` absent), so no balance is kept and nothing is owed at the
+#       end; operations may staff a temporary provider for a leave day (an ordinary occurrence
+#       assignment); an uncovered leave day is not a cover gap and gets no automatic credit. Whether
+#       leave is paid, how it accrues, and whether the customer is credited for uncovered leave are
+#       labour-law and commercial decisions (Q20, D1).
+#   Q8  ATTENDANCE: WHO RECORDS IT, AND DISPUTES (Design §4.2 step 6: "check-in, or confirmation by
+#       the customer"). Placeholder (fulfilment.yaml): LIVE_OUT by the provider's check-in of each
+#       shift, LIVE_IN by the household's weekly confirmation; staff correct with a reason while
+#       the week is not final; weeks of seven days from `startsOn`; the household confirms a week
+#       or disputes its shifts until it is final, `confirmationDays` (ILLUSTRATIVE 3, LIVE_IN) or
+#       `disputeDays` (ILLUSTRATIVE 7, LIVE_OUT) after it ends, when it becomes final as recorded;
+#       a disputed shift is final when staff resolve it; final attendance drives provider pay
+#       (P1.F1) and the settlement; an ABSENT shift gives no automatic credit (staff may issue a
+#       goodwill credit note, billing's existing path); a correction after a week is final is not
+#       offered (Follow-ups). Options: both methods for both arrangements,
+#       daily confirmation, a credit for absences.
+#   Q9  MONTHLY CYCLE AND PRORATION. Placeholder: anniversary months from `startsOn` (main's
+#       BillingPeriods.MONTH), so the first month is never partial; the last month's unused part is
+#       settled (Q6); an overdue month does not pause or end the placement automatically (operations
+#       follow up, Design §8.3; the provider keeps working), unlike a plan's visits (Design §6.3).
+#       Options: calendar months with a prorated first month, a pause or notice for non-payment.
+#   Q10 PROVIDER PAY IN A PLACEMENT (D1). Placeholder: one earning per attended shift (pay book
+#       SHIFT_RATE, main's PayFacts per occurrence) once its attendance is final, paid by the
+#       market's payout schedule (P1.F); LEAVE and ABSENT shifts earn nothing; pay does not depend
+#       on whether the customer has paid. The customer sees one monthly fee; the separation of the
+#       provider wage and the platform fee (Design §5.2, §10.8: "shown separately") is not shown
+#       until D1 decides who sees it and whether the wage is a pass-through. Options: a monthly
+#       wage, paid leave, a guaranteed minimum.
+#   Q11 SHORTLIST CARDS AND CONSENT (Design §4.2 step 2, §12.2). Placeholder (booking.yaml): the
+#       card shows the first name, photo, years of experience, languages, skills, certification
+#       levels and the satisfied checks (badges; never HEALTH_CHECK, which is health data, and
+#       never a check's outcome or validity date), nothing else (no age, rating, free text or staff
+#       remarks); a candidate is added only after staff record that the provider agreed to be
+#       considered for this placement; cards are read live (never copied) and visible only while
+#       the shortlist is PRESENTED and the request open.
+#   Q12 MEET-AND-GREET (Design §4.2 step 3, §12.4). Placeholder (booking.yaml): required for every
+#       placement before the offer; in person or by video, the place of an in-person meeting
+#       arranged by staff and never stored here (not the household's address before an
+#       assignment); the provider's time is not held; for the enhanced tier, support's safeguarding
+#       meet-and-greet is a separate record for the same meeting, approved by the safeguarding
+#       officer, and the offer waits for it through assignment's clearance; a replacement of an
+#       enhanced-tier placement needs its own approved safeguarding meet-and-greet. Options: one
+#       record for both, a meet-and-greet optional for the standard tier, a meet-and-greet with the
+#       replacement for every placement.
+#   Q13 FIRST PAYMENT AFTER THE AGREED START. Placeholder: the agreed start, the trial's end and the
+#       first shifts stay as agreed (main generates the shifts of an agreement awaiting payment,
+#       PR #31 owner question 6); the placement assignment's cover starts at the later of
+#       `startsAt` and the first payment's confirmation, and any earlier shift is uncovered but not
+#       a cover gap (nothing was paid for it yet). Options: move the start, expire the offer before
+#       the start.
+#   Q14 CUSTOMER-REQUESTED REPLACEMENT. Placeholder: recorded and applied at once by the system
+#       (N0-C Q8's placeholder), the fee by main's REPLACEMENT policy; the current provider keeps
+#       working until the replacement's cover starts (no gap); if the customer needs them to stop at
+#       once (for example a safety concern) they contact operations, who end the assignment (a gap
+#       then opens and the guarantee applies). Options: an operator's approval, an immediate stop.
+#   Q15 LIVE-IN OR LIVE-OUT. Placeholder: the catalogue variant names the arrangement (Follow-ups);
+#       live-in specifics (rest rules, accommodation, days off at home) are the schedule and the
+#       form's answers; rest and maximum-shift rules are market configuration (Design §12.3).
+#   Q16 GIFTED PLACEMENTS (Design §6.9). Placeholder: the payer sees the placement, its billing and
+#       its settlement; the RECIPIENT customer (the household) also sees the placement and its
+#       attendance and is the one who confirms and disputes it; under booking's Q14 the recipient is
+#       the payer, so this is not reachable yet.
+#   Q17 SHORTLIST LIMITS. Design §4.2 says one to three candidates. Placeholder:
+#       `shortlistMaximumCandidates` 3 (market configuration, never above 3 without a design
+#       change); no deadline for the customer's choice (the request does not expire while
+#       SHORTLISTING or MEET_AND_GREET); the provider's time is not held while shortlisted.
+#   Q18 PLATFORM-ENDED PLACEMENTS (safety, non-payment, the provider pool). Placeholder: staff give
+#       the PLATFORM's notice (`noticeDays.platform`) or, for a safety reason, cancel at once (main's
+#       NOTICE_PERIOD or ACTIVE -cancel-> CANCELLED, staff only); both are settled like any end.
+#   Q19 BUSINESS PLACEMENTS (Design §6.10). Placeholder: a business may hold a placement like any
+#       agreement (customer.yaml's business rules apply); the shortlist is the requester's to
+#       choose from; on MONTHLY_CONSOLIDATED terms (#101) the month's fee is an unbilled charge until
+#       the run, so a gap credit, and the settlement's UNUSED_PREPAID_CREDIT, follow #101's skip-credit
+#       rule: they reduce the charge while it is unbilled, and become a credit note against its line
+#       on the consolidated invoice once the run invoiced it; the charge keeps its original amount
+#       and each reduction is its own record, so the basis and the credits already given count a
+#       reduction once, before and after the run (billing.yaml, THE CHARGE MODEL).
+#   Q20 LABOUR LAW. Minimum wage, leave law, termination rules, notice owed to a worker, maximum
+#       working hours and who employs the provider (D1, Design §4.2, §19 items 1 and 2) are never
+#       asserted by this contract: every value is the market's configuration or an owner decision,
+#       and a market must configure them before it sells placements (Market Pack, Design §13.1).
+#
+# Follow-ups (P1.P1 unless named): scheduling's PolicyKind PLACEMENT_TERMS and its validator (with
+# booking's copied enum); the `placements` table and `PlacementAgreements.lockForCoverChange`;
+# booking's NewAgreement passing the arrangement and the terms version; TRIAL -give-notice-> and
+# -withdraw-notice-> rows in AgreementLifecycle; refusing PAUSE for placements; catalogue's variant
+# arrangement; InvoiceItem REPLACEMENT_FEE and CreditNoteReason PLACEMENT_SETTLEMENT (implemented
+# enums, with their Java enums); assignment's `CandidateChecks` for request targets; fulfilment's
+# attendance on the visit record of a shift; the provider app's placement views (a provider-app
+# task); communications' categories for the new events. P1.P1's credits on paid invoices depend on
+# P1.D4 (the refund flow; main's `issueCreditNote` refuses a PAID invoice). Acceptance criteria to
+# add to P1.P1, besides its own: two gaps whose segments of one month complete at the same moment
+# (gap A's period-end timer and gap B's close, concurrently) credit that month exactly once, with
+# the combined amount; a business placement on MONTHLY_CONSOLIDATED terms gets its gap credit as a
+# reduction of the unbilled charge, or as a credit note on the consolidated line once invoiced; and
+# when gap A reduces the unbilled charge, the run invoices it and gap B then completes, the month's
+# total gap credit equals basis x (a + b) / period shifts (billing.yaml, THE CHARGE MODEL: 9000.00,
+# 27 shifts, a = 4, b = 3: 1333.33 reduction, then a 1000.00 credit note, 2333.33 in total).
+# Billing follow-up (P1.X3 with P1.P1): a MONTHLY_FEE charge keeps its original amount and every
+# reduction, #101's skip and cancellation reductions included, is its own record with reason,
+# amount and source key.
+#
+# Problems: 409 `urn:home-service:problem:placement-state-conflict` (the agreement is not a
+# placement, or its status or notice does not allow this; retrying does not help);
+# `urn:home-service:problem:placement-replacement-terms-changed` (the replacement's outcome or fee
+# is not the one the customer saw: read the option again); `concurrent-change`;
+# `idempotency-request-in-progress`; 422 InvalidInputProblem (booking's) or
+# `idempotency-key-reused`. Examples use XTS, Etc/UTC, obviously fake IDs and ILLUSTRATIVE values.
 openapi: 3.1.1
 info:
   title: home-service scheduling module
@@ -1282,6 +1834,552 @@ paths:
           $ref: '#/components/responses/AgreementRecipientConflict'
         '422':
           $ref: '#/components/responses/AgreementRecipientInvalidInput'
+  /api/v1/agreements/{agreementId}/placement:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: getMyPlacement
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Get the placement of one of the signed-in customer's agreements
+      description: >-
+        The placement record of an agreement of kind PLACEMENT (file section PLACEMENTS): the
+        arrangement, the start, the trial and its end, the notice if one was given, the end, and the
+        placement terms the agreement keeps (PlacementTerms: the trial, the replacement guarantee,
+        notice, attendance and settlement, resolved from its policy versions). Who works there and
+        whether cover is interrupted is assignment's `getMyPlacementCover`; invoices are billing's
+        `listMyInvoices` with `agreementId`, and attendance fulfilment's `listMyPlacementAttendance`.
+        The payer and the recipient customer see it (Q16; any other customer, and an agreement that
+        is not a placement, 404); `terms.replacement.afterTrialFee` is the payer's only (`withheld:
+        [PRICE]` for a recipient who is not the payer). Customers only (403 for staff and provider
+        tokens). Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The placement.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacement'
+              examples:
+                inTrial:
+                  $ref: '#/components/examples/CustomerPlacementInTrial'
+                noticeGiven:
+                  $ref: '#/components/examples/CustomerPlacementNoticeGiven'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/agreements/{agreementId}/placement/notice:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    post:
+      operationId: giveMyPlacementNotice
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Give notice to end a placement
+      description: >-
+        Ends the placement on `endsOn`, its last day (Design §4.2 step 8: "the configured notice
+        period"): ACTIVE or TRIAL -give-notice-> NOTICE_PERIOD (file section PLACEMENTS, STATUS
+        DOMAINS). `endsOn` is at least today plus the terms' `noticeDays.customer`
+        (`noticeDays.duringTrial` while TRIAL) in the service location's time zone; without it, it
+        is that earliest day. Refused with 422 `notice_too_short` (earlier than that, with the
+        earliest day in `detail`), `in_past`. 409 `placement-state-conflict` when the agreement is
+        not ACTIVE or TRIAL, or already has a notice. In one transaction (LOCK ORDER P4, P5, P15) it
+        records the notice, schedules its timer `scheduling.placement-notice-end:<noticeId>` and
+        publishes `PlacementNoticeChanged`; billing plans the final settlement and assignment the
+        end of cover from the agreement's end (`AgreementStatusChanged` to COMPLETED). Every value
+        is ILLUSTRATIVE (Q5); no fee is charged. The payer only (403 `payer-only`,
+        ChangeRequestForbidden, for a recipient who is not the payer; another customer 404). A
+        second notice with the same `Idempotency-Key` answers the first.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyPlacementNoticeInput'
+            examples:
+              earliest:
+                $ref: '#/components/examples/MyPlacementNoticeInputExample'
+      responses:
+        '200':
+          description: The placement, in its notice period.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacement'
+              examples:
+                noticeGiven:
+                  $ref: '#/components/examples/CustomerPlacementNoticeGiven'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlacementConflict'
+        '422':
+          $ref: '#/components/responses/PlacementInvalidInput'
+  /api/v1/agreements/{agreementId}/placement/notice/withdrawal:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    post:
+      operationId: withdrawMyPlacementNotice
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Withdraw the notice the customer gave
+      description: >-
+        Withdraws the customer's own notice before its `endsOn` (ILLUSTRATIVE placeholder, Q5):
+        NOTICE_PERIOD -withdraw-notice-> ACTIVE, or TRIAL when the notice was given during a trial
+        that has not ended. In one transaction (LOCK ORDER P0, P4, P5, P15) it cancels the notice's
+        timer FIRST, then records the withdrawal. A notice the platform gave is withdrawn only by
+        staff (409 `placement-state-conflict`, as for a placement without a notice or on its last
+        day or later). The notice's `lockVersion` is the placement's. Withdrawing a notice already
+        withdrawn by this customer answers 200 with the placement. The payer only (403 `payer-only`;
+        another customer 404).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlacementNoticeWithdrawalInput'
+            examples:
+              withdraw:
+                $ref: '#/components/examples/PlacementNoticeWithdrawalInputExample'
+      responses:
+        '200':
+          description: The placement, without a notice.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerPlacement'
+              examples:
+                inTrial:
+                  $ref: '#/components/examples/CustomerPlacementInTrial'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlacementConflict'
+  /api/v1/agreements/{agreementId}/placement/replacement-option:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: getMyPlacementReplacementOption
+      x-implementation: planned
+      tags: [scheduling]
+      summary: What asking for a replacement provider would cost now
+      description: >-
+        Evaluates main's REPLACEMENT policy version of the agreement now (`PolicyService
+        .customerReplacement`): FREE within the trial, otherwise the `afterTrial` charge as a fee,
+        or NOT_ALLOWED; with the trial's end and `resultChangesAt`, the instant the answer would
+        change (the trial's end while in the trial). Nothing is stored and nothing changes (a GET).
+        The customer shows it before `requestMyPlacementReplacement`, which sends back the
+        `outcome` and `fee` seen. `available` is false with a reason when no replacement can be
+        asked for now (the agreement is not TRIAL, ACTIVE or NOTICE_PERIOD, a replacement request is
+        already being applied, the limit of Q3 is reached, or the agreement has no REPLACEMENT
+        policy). The payer only (403 `payer-only`; another customer 404). Sent with
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The replacement option now.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlacementReplacementOption'
+              examples:
+                withinTrial:
+                  $ref: '#/components/examples/PlacementReplacementOptionWithinTrial'
+                afterTrial:
+                  $ref: '#/components/examples/PlacementReplacementOptionAfterTrial'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/agreements/{agreementId}/placement/replacement-requests:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    post:
+      operationId: requestMyPlacementReplacement
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Ask for a replacement provider
+      description: >-
+        Records a REPLACEMENT change request (main's ChangeRequestKind) with a reason code, after
+        evaluating the REPLACEMENT policy again: when its `outcome` or `fee` is not the
+        `expectedOutcome` and `expectedFee` the customer saw (`getMyPlacementReplacementOption`),
+        nothing is recorded and the answer is 409 `placement-replacement-terms-changed`, so a
+        request never applies a result the customer did not see. NOT_ALLOWED is 409
+        `placement-state-conflict`. Otherwise, in one transaction (LOCK ORDER P4, P5, P15), it is
+        approved by the system and APPLIED (N0-C Q8's placeholder; Q14), answering status APPLIED
+        with `charge`. Then, after commit: billing invoices a FEE as an ADDITIONAL invoice (file
+        section PLACEMENTS, MONEY FLOWS), and assignment marks the placement as needing a
+        replacement (assignment.yaml): the current provider keeps working until the replacement's
+        cover starts (Q14). At most one REPLACEMENT request is open or being staffed per placement
+        (409 `placement-state-conflict`). The payer only (403 `payer-only`; another customer 404).
+        Idempotent with the `Idempotency-Key` header.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyPlacementReplacementInput'
+            examples:
+              withinTrial:
+                $ref: '#/components/examples/MyPlacementReplacementInputExample'
+      responses:
+        '201':
+          description: The replacement request, APPLIED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Location:
+              description: The change request's path (`getMyChangeRequest`).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerChangeRequest'
+              examples:
+                applied:
+                  $ref: '#/components/examples/CustomerChangeRequestReplacementApplied'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlacementConflict'
+        '422':
+          $ref: '#/components/responses/PlacementInvalidInput'
+  /api/v1/admin/placements:
+    get:
+      operationId: listAdminPlacements
+      x-implementation: planned
+      tags: [scheduling]
+      summary: List placements (staff)
+      description: >-
+        The market's placements, newest first, optionally only those in some agreement statuses,
+        or those whose notice ends by a date (the pipeline of Plan P1.P2 from acceptance to the end;
+        the requests before acceptance are booking's `listAdminRequests` with SHORTLISTING and
+        MEET_AND_GREET). Scheduling's facts only: cover and gaps are assignment's
+        (`listAdminPlacementCoverGaps`), billing and settlement billing's; Admin puts them together.
+        Staff, in the market named by `X-Market` (400 without the header):
+        `scheduling.view-placements`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/AgreementStatusFilter'
+        - $ref: '#/components/parameters/NoticeEndsByFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of placements.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacementPage'
+              examples:
+                page:
+                  $ref: '#/components/examples/AdminPlacementPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/agreements/{agreementId}/placement:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: getAdminPlacement
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Get a placement (staff)
+      description: >-
+        The placement as staff see it: the customer's view plus the payer and recipient customer
+        IDs, who gave the notice (side, actor type and channel), whether a staff note was given with
+        it (its text is not returned), and the replacement requests' IDs. An agreement that is not a
+        placement, or of another market, is 404. Staff, in the market named by `X-Market` (400
+        without the header): `scheduling.view-placements`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The placement.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacement'
+              examples:
+                noticeByPlatform:
+                  $ref: '#/components/examples/AdminPlacementNoticeByPlatform'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/agreements/{agreementId}/placement/notice:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    post:
+      operationId: giveAdminPlacementNotice
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Give notice on the customer's behalf or the platform's (staff)
+      description: >-
+        As `giveMyPlacementNotice`, with a `side`: CUSTOMER (recorded on the customer's behalf, for
+        example by phone) or PLATFORM (home-service ends the placement, Q18), each with its own
+        `noticeDays`. Staff may set an `endsOn` earlier than the notice allows only with
+        `shortenedNoticeReason` (ILLUSTRATIVE placeholder, Q5), and never before today. A `note` is
+        kept as an erasable staff note. Recorded in the AuditLog
+        (`scheduling.placement-notice.given-by-staff`, with the side, the reason code, `endsOn` and
+        whether it was shortened, never the note). An immediate end for safety is main's cancel,
+        not a notice (Q18). Staff, in the market named by `X-Market` (400 without the header):
+        `scheduling.manage-placements` and `scheduling.view-placements`. Idempotent with the
+        `Idempotency-Key` header.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPlacementNoticeInput'
+            examples:
+              platform:
+                $ref: '#/components/examples/AdminPlacementNoticeInputExample'
+      responses:
+        '200':
+          description: The placement, in its notice period.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacement'
+              examples:
+                noticeByPlatform:
+                  $ref: '#/components/examples/AdminPlacementNoticeByPlatform'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlacementConflict'
+        '422':
+          $ref: '#/components/responses/PlacementInvalidInput'
+  /api/v1/admin/agreements/{agreementId}/placement/notice/withdrawal:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    post:
+      operationId: withdrawAdminPlacementNotice
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Withdraw a placement's notice (staff)
+      description: >-
+        As `withdrawMyPlacementNotice`, for a notice of either side (the customer's on their
+        request). A `note` is kept as an erasable staff note. Recorded in the AuditLog
+        (`scheduling.placement-notice.withdrawn-by-staff`). Staff, in the market named by
+        `X-Market` (400 without the header): `scheduling.manage-placements` and
+        `scheduling.view-placements`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPlacementNoticeWithdrawalInput'
+            examples:
+              withdraw:
+                $ref: '#/components/examples/AdminPlacementNoticeWithdrawalInputExample'
+      responses:
+        '200':
+          description: The placement, without a notice.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlacement'
+              examples:
+                noticeByPlatform:
+                  $ref: '#/components/examples/AdminPlacementNoticeByPlatform'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlacementConflict'
+  /api/v1/admin/agreements/{agreementId}/placement/replacement-requests:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    post:
+      operationId: requestPlacementReplacementOnBehalf
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Ask for a replacement provider on the customer's behalf (staff)
+      description: >-
+        As `requestMyPlacementReplacement`, recorded for the customer (for example by phone), with
+        the same expected outcome and fee check and a required `note` (why: what the customer said),
+        kept as an erasable staff note of the change request. Answers the staff view of the change
+        request. A provider leaving or removed is NOT a change request: staff end the placement
+        assignment (assignment.yaml, `endAdminPlacementAssignment`), and the platform's guarantee
+        applies. Recorded in the AuditLog (`scheduling.placement-replacement.requested-on-behalf`,
+        with the request ID, the reason code and the outcome). Staff, in the market named by
+        `X-Market` (400 without the header): `scheduling.manage-placements` and
+        `scheduling.view-placements`. Idempotent with the `Idempotency-Key` header.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPlacementReplacementInput'
+            examples:
+              onBehalf:
+                $ref: '#/components/examples/AdminPlacementReplacementInputExample'
+      responses:
+        '201':
+          description: The replacement request, APPLIED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Location:
+              description: The change request's path (`getAdminChangeRequest`).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminChangeRequest'
+              examples:
+                applied:
+                  $ref: '#/components/examples/AdminChangeRequestReplacementOnBehalf'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlacementConflict'
+        '422':
+          $ref: '#/components/responses/PlacementInvalidInput'
 components:
   parameters:
     AgreementId:
@@ -1331,6 +2429,14 @@ components:
         uniqueItems: true
         items:
           $ref: '#/components/schemas/ChangeRequestStatus'
+    NoticeEndsByFilter:
+      name: noticeEndsBy
+      in: query
+      required: false
+      description: Only placements whose notice ends on or before this local date.
+      schema:
+        type: string
+        format: date
   schemas:
     SchedulingAgreementKind:
       type: string
@@ -1934,6 +3040,8 @@ components:
           $ref: '#/components/schemas/ChangeCredit'
         effects:
           $ref: '#/components/schemas/ChangeEffects'
+        placementReplacement:
+          $ref: '#/components/schemas/PlacementReplacementDetails'
         withheld:
           type: array
           description: Every section left out for the caller. Absent when nothing is withheld.
@@ -2053,6 +3161,8 @@ components:
           $ref: '#/components/schemas/ChangeCredit'
         effects:
           $ref: '#/components/schemas/ChangeEffects'
+        placementReplacement:
+          $ref: '#/components/schemas/PlacementReplacementDetails'
         providerCompensated:
           type: boolean
           description: >-
@@ -2423,6 +3533,570 @@ components:
           type: string
           minLength: 1
           maxLength: 500
+    # --- Placements (P1.P0-C) ---
+    PlacementArrangement:
+      type: string
+      description: >-
+        Whether the provider lives in the household (LIVE_IN) or comes for each shift (LIVE_OUT),
+        from the catalogue variant (Q15).
+      enum: [LIVE_IN, LIVE_OUT]
+    PlacementNoticeSide:
+      type: string
+      description: >-
+        Who ends the placement: the CUSTOMER (themselves, or staff on their behalf) or the PLATFORM
+        (home-service, Q18). A provider who resigns ends their placement assignment, not the
+        placement (assignment.yaml).
+      enum: [CUSTOMER, PLATFORM]
+    PlacementNoticeReasonCode:
+      type: string
+      description: >-
+        Why notice was given. NON_PAYMENT, NO_SUITABLE_PROVIDER and SAFEGUARDING_CONCERN are the
+        PLATFORM's only (422 `reason_not_for_side` otherwise). FOUND_OTHER_ARRANGEMENT is one of the
+        leakage signals Operations follow up (Design §1.4), never used against anyone automatically.
+      enum: [NO_LONGER_NEEDED, MOVING_AWAY, NOT_SATISFIED, COST, FOUND_OTHER_ARRANGEMENT, NON_PAYMENT, NO_SUITABLE_PROVIDER, SAFEGUARDING_CONCERN, OTHER]
+    PlacementTermsVersionRef:
+      type: object
+      description: >-
+        The PLACEMENT_TERMS policy version (file section PLACEMENTS, PLACEMENT TERMS): the key it is
+        configured under (the variant's policy key) and its version. Its own schema until booking's
+        copied PolicyKind lists PLACEMENT_TERMS (Follow-ups).
+      required: [key, version]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
+        version:
+          type: integer
+          minimum: 1
+    PlacementNoticeDays:
+      type: object
+      description: >-
+        The minimum notice of each side, in whole calendar days at the service location
+        (ILLUSTRATIVE, Q5). `duringTrial` applies while the agreement is TRIAL, to either side.
+      required: [customer, platform, duringTrial]
+      additionalProperties: false
+      properties:
+        customer:
+          type: integer
+          minimum: 0
+          maximum: 366
+        platform:
+          type: integer
+          minimum: 0
+          maximum: 366
+        duringTrial:
+          type: integer
+          minimum: 0
+          maximum: 366
+    PlacementAttendanceMode:
+      type: string
+      description: >-
+        How a shift's attendance is recorded first (Q8): CHECK_IN, the provider's check-in at the
+        shift (fulfilment's visit day); CUSTOMER_CONFIRMATION, the household confirms the week.
+        Staff can record or correct either.
+      enum: [CHECK_IN, CUSTOMER_CONFIRMATION]
+    PlacementAttendanceTerms:
+      type: object
+      description: How attendance is recorded and disputed (ILLUSTRATIVE, Q8).
+      required: [mode, confirmationDays, disputeDays]
+      additionalProperties: false
+      properties:
+        mode:
+          $ref: '#/components/schemas/PlacementAttendanceMode'
+        confirmationDays:
+          type: integer
+          minimum: 0
+          maximum: 31
+          description: >-
+            CUSTOMER_CONFIRMATION: days after an attendance week ends (weeks of seven days from
+            the placement's `startsOn`, local) within which the household confirms it or disputes
+            its shifts; afterwards the week is final as recorded.
+        disputeDays:
+          type: integer
+          minimum: 0
+          maximum: 31
+          description: >-
+            CHECK_IN: days after an attendance week ends within which the household may dispute its
+            shifts (or confirm it early); afterwards the week is final as recorded.
+    PlacementLeaveTerms:
+      type: object
+      description: >-
+        A leave entitlement, when the market configures one (Q7). Absent on every placeholder
+        version: no balance is kept and nothing is settled.
+      required: [accrualDaysPerMonth]
+      additionalProperties: false
+      properties:
+        accrualDaysPerMonth:
+          type: string
+          pattern: '^[0-9]{1,2}(\.[0-9]{1,2})?$'
+          description: Leave days accrued per month of the placement assignment, a decimal string.
+    PlacementCoverGapUnit:
+      type: string
+      description: >-
+        What a gap's credit counts (Q4): SHIFT, the schedule's shifts whose start falls in the gap
+        and that no temporary provider completed, against the month's shifts.
+      enum: [SHIFT]
+    PlacementGapCreditRule:
+      type: string
+      description: The REFUND policy's rule for PLACEMENT_COVER_GAP (main allows PRO_RATA only).
+      enum: [PRO_RATA]
+    PlacementUnusedPrepaid:
+      type: string
+      description: >-
+        What the settlement does with the shifts of the last invoiced month after the end (Q6):
+        PRO_RATA_SHIFTS credits them on the gap's basis; NONE credits nothing.
+      enum: [PRO_RATA_SHIFTS, NONE]
+    PlacementTrialTerms:
+      type: object
+      required: [trialDays]
+      additionalProperties: false
+      properties:
+        trialDays:
+          type: integer
+          minimum: 0
+          description: Main's REPLACEMENT policy `trialDays` (ILLUSTRATIVE, Q2).
+        endsAt:
+          type: string
+          format: date-time
+          description: When the trial ends (exclusive), once the start is known.
+    PlacementReplacementTerms:
+      type: object
+      description: >-
+        The replacement guarantee and what a customer-requested replacement costs (main's
+        REPLACEMENT policy), and how a gap in cover is credited (main's REFUND policy, case
+        PLACEMENT_COVER_GAP). ILLUSTRATIVE values (Q3, Q4).
+      required: [guaranteeWithin, afterTrialOutcome, gapCreditRule, gapCreditUnit]
+      additionalProperties: false
+      properties:
+        guaranteeWithin:
+          type: string
+          description: >-
+            `replacementWithin`: how long Operations have to start a replacement after cover ends,
+            an ISO-8601 duration.
+          example: P7D
+        afterTrialOutcome:
+          $ref: '#/components/schemas/ChangeQuoteOutcome'
+        afterTrialFee:
+          description: >-
+            The fee of a replacement the customer asks for after the trial, when the outcome is FEE
+            (a percentage of the monthly fee is resolved to an amount). The payer only.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        maximumCustomerReplacements:
+          type: integer
+          minimum: 0
+          description: How many replacements the customer may ask for; absent when there is no limit (Q3).
+        gapCreditRule:
+          $ref: '#/components/schemas/PlacementGapCreditRule'
+        gapCreditUnit:
+          $ref: '#/components/schemas/PlacementCoverGapUnit'
+    PlacementSettlementTerms:
+      type: object
+      required: [unusedPrepaid]
+      additionalProperties: false
+      properties:
+        unusedPrepaid:
+          $ref: '#/components/schemas/PlacementUnusedPrepaid'
+    PlacementTermPolicies:
+      type: object
+      description: The policy versions the terms come from, kept by the agreement (Design §15.7).
+      required: [replacement, refund, placementTerms]
+      additionalProperties: false
+      properties:
+        replacement:
+          $ref: './booking.yaml#/components/schemas/PolicyVersionRef'
+        refund:
+          $ref: './booking.yaml#/components/schemas/PolicyVersionRef'
+        placementTerms:
+          $ref: '#/components/schemas/PlacementTermsVersionRef'
+    PlacementTerms:
+      type: object
+      description: >-
+        What the customer accepts with a placement offer and the agreement keeps (Design §4.2 step
+        4; file section PLACEMENTS, PLACEMENT TERMS): the monthly fee, the working terms (the
+        arrangement here; days and hours are the offer's or agreement's schedule), the trial, the
+        replacement guarantee, the notice, attendance, leave and settlement. Resolved by the
+        backend from the policy versions; clients display it and never calculate from it.
+        `monthlyFee` and `replacement.afterTrialFee` are the payer's only.
+      required: [arrangement, trial, replacement, notice, attendance, settlement, policies]
+      additionalProperties: false
+      properties:
+        arrangement:
+          $ref: '#/components/schemas/PlacementArrangement'
+        monthlyFee:
+          description: The agreed price of one month, from the price snapshot (Q10).
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        trial:
+          $ref: '#/components/schemas/PlacementTrialTerms'
+        replacement:
+          $ref: '#/components/schemas/PlacementReplacementTerms'
+        notice:
+          $ref: '#/components/schemas/PlacementNoticeDays'
+        providerNoticeDays:
+          type: integer
+          minimum: 0
+          description: >-
+            What home-service asks of a provider who resigns from the placement, to plan the
+            replacement (Q5); never enforced on the provider here.
+        attendance:
+          $ref: '#/components/schemas/PlacementAttendanceTerms'
+        leave:
+          $ref: '#/components/schemas/PlacementLeaveTerms'
+        settlement:
+          $ref: '#/components/schemas/PlacementSettlementTerms'
+        policies:
+          $ref: '#/components/schemas/PlacementTermPolicies'
+    PlacementNotice:
+      type: object
+      description: >-
+        A notice given to end the placement. `endsOn` is its last day; the agreement completes at
+        `endsAt`, the start of the next day at the service location.
+      required: [id, side, reasonCode, givenAt, givenBy, endsOn, endsAt, shortened]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        side:
+          $ref: '#/components/schemas/PlacementNoticeSide'
+        reasonCode:
+          $ref: '#/components/schemas/PlacementNoticeReasonCode'
+        givenAt:
+          type: string
+          format: date-time
+        givenBy:
+          $ref: '#/components/schemas/ChangeRequestActorType'
+        endsOn:
+          type: string
+          format: date
+        endsAt:
+          type: string
+          format: date-time
+        shortened:
+          type: boolean
+          description: Staff set an `endsOn` earlier than the notice allows, with a reason (Q5).
+    PlacementWithheldSection:
+      type: string
+      description: '`PRICE`: the monthly fee and the replacement fee, for a recipient who is not the payer (Q16).'
+      enum: [PRICE]
+    CustomerPlacement:
+      type: object
+      description: >-
+        A placement as its payer or recipient customer sees it (file section PLACEMENTS). `status`
+        is the agreement's. Dates are local to `timeZone`, the service location's.
+      required: [agreementId, reference, status, role, arrangement, startsOn, startsAt, trialEndsAt, timeZone, terms, lockVersion]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/SchedulingAgreementStatus'
+        role:
+          $ref: '#/components/schemas/AgreementPartyRole'
+        arrangement:
+          $ref: '#/components/schemas/PlacementArrangement'
+        startsOn:
+          type: string
+          format: date
+        startsAt:
+          type: string
+          format: date-time
+          description: The first shift's start.
+        trialEndsAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+          description: IANA time zone of the service location.
+          example: Etc/UTC
+        terms:
+          $ref: '#/components/schemas/PlacementTerms'
+        notice:
+          $ref: '#/components/schemas/PlacementNotice'
+        endedAt:
+          type: string
+          format: date-time
+          description: When the agreement completed or was cancelled.
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+          description: The placement record's optimistic-lock version, sent with a notice or its withdrawal.
+        withheld:
+          type: array
+          description: Every section left out for the caller. Absent when nothing is withheld.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/PlacementWithheldSection'
+    AdminPlacementNotice:
+      type: object
+      description: The notice as staff see it, with who gave it through which channel.
+      required: [notice, requestedBy, staffNoteRecorded]
+      additionalProperties: false
+      properties:
+        notice:
+          $ref: '#/components/schemas/PlacementNotice'
+        requestedBy:
+          $ref: '#/components/schemas/ChangeRequestRequester'
+        shortenedNoticeReason:
+          type: string
+          maxLength: 500
+          description: Why staff shortened it (internal; no personal details).
+        staffNoteRecorded:
+          type: boolean
+    AdminPlacement:
+      type: object
+      description: >-
+        A placement as staff see it: the customer's view (never withheld), the parties, the
+        notice's requester, and the REPLACEMENT change requests (`getAdminChangeRequest`).
+      required: [agreementId, reference, status, serviceCode, payerCustomerId, recipientCustomerId, arrangement, startsOn, startsAt, trialEndsAt, timeZone, terms, replacementRequestIds, createdAt, lockVersion]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/SchedulingAgreementStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        payerCustomerId:
+          type: string
+          format: uuid
+        recipientCustomerId:
+          type: string
+          format: uuid
+        businessAccountId:
+          type: string
+          format: uuid
+        arrangement:
+          $ref: '#/components/schemas/PlacementArrangement'
+        startsOn:
+          type: string
+          format: date
+        startsAt:
+          type: string
+          format: date-time
+        trialEndsAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+          example: Etc/UTC
+        terms:
+          $ref: '#/components/schemas/PlacementTerms'
+        notice:
+          $ref: '#/components/schemas/AdminPlacementNotice'
+        replacementRequestIds:
+          type: array
+          description: The placement's REPLACEMENT change requests, newest first.
+          items:
+            type: string
+            format: uuid
+        endedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminPlacementSummary:
+      type: object
+      required: [agreementId, reference, status, serviceCode, payerCustomerId, arrangement, startsOn, trialEndsAt]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        status:
+          $ref: '#/components/schemas/SchedulingAgreementStatus'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        variantCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        payerCustomerId:
+          type: string
+          format: uuid
+        arrangement:
+          $ref: '#/components/schemas/PlacementArrangement'
+        startsOn:
+          type: string
+          format: date
+        trialEndsAt:
+          type: string
+          format: date-time
+        noticeEndsOn:
+          type: string
+          format: date
+        noticeSide:
+          $ref: '#/components/schemas/PlacementNoticeSide'
+    AdminPlacementPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPlacementSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    MyPlacementNoticeInput:
+      type: object
+      required: [lockVersion, reasonCode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        endsOn:
+          type: string
+          format: date
+          description: The placement's last day; at least today plus the notice. Absent for the earliest day.
+        reasonCode:
+          $ref: '#/components/schemas/PlacementNoticeReasonCode'
+    AdminPlacementNoticeInput:
+      type: object
+      required: [lockVersion, side, reasonCode]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        side:
+          $ref: '#/components/schemas/PlacementNoticeSide'
+        endsOn:
+          type: string
+          format: date
+        reasonCode:
+          $ref: '#/components/schemas/PlacementNoticeReasonCode'
+        shortenedNoticeReason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Required when `endsOn` is earlier than the side's notice allows (422 `reason_required`).
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Internal, kept as an erasable staff note; no contact or health details.
+    PlacementNoticeWithdrawalInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminPlacementNoticeWithdrawalInput:
+      type: object
+      required: [lockVersion, note]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, for example what the customer said. Internal, an erasable staff note.
+    PlacementReplacementReasonCode:
+      type: string
+      description: >-
+        Why the customer asks for another provider. SAFETY_CONCERN is recorded like any other
+        reason, and the client also shows the way to reach Operations at once (Q14).
+      enum: [NOT_A_GOOD_FIT, SKILLS, RELIABILITY, COMMUNICATION, SAFETY_CONCERN, OTHER]
+    PlacementReplacementUnavailableReason:
+      type: string
+      description: >-
+        AGREEMENT_NOT_OPEN: not TRIAL, ACTIVE or NOTICE_PERIOD. REPLACEMENT_IN_PROGRESS: a
+        replacement is already being staffed (assignment.yaml). LIMIT_REACHED: Q3's limit.
+        POLICY_NOT_CONFIGURED: the agreement holds no REPLACEMENT policy.
+      enum: [AGREEMENT_NOT_OPEN, REPLACEMENT_IN_PROGRESS, LIMIT_REACHED, POLICY_NOT_CONFIGURED]
+    PlacementReplacementOption:
+      type: object
+      description: >-
+        What a replacement the customer asks for costs now (main's REPLACEMENT policy). `outcome`,
+        `fee` and `policy` are present exactly when `available` is true; `fee` is zero when FREE.
+      required: [agreementId, available, evaluatedAt, withinTrial, trialEndsAt]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        available:
+          type: boolean
+        unavailableReason:
+          $ref: '#/components/schemas/PlacementReplacementUnavailableReason'
+        evaluatedAt:
+          type: string
+          format: date-time
+        withinTrial:
+          type: boolean
+        trialEndsAt:
+          type: string
+          format: date-time
+        outcome:
+          $ref: '#/components/schemas/ChangeQuoteOutcome'
+        fee:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        policy:
+          $ref: './booking.yaml#/components/schemas/PolicyVersionRef'
+        resultChangesAt:
+          type: string
+          format: date-time
+          description: When the answer would change (the trial's end, while in the trial).
+        guaranteeWithin:
+          type: string
+          description: How long Operations have to start the replacement, an ISO-8601 duration.
+          example: P7D
+    MyPlacementReplacementInput:
+      type: object
+      required: [reasonCode, expectedOutcome, expectedFee]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          $ref: '#/components/schemas/PlacementReplacementReasonCode'
+        expectedOutcome:
+          $ref: '#/components/schemas/ChangeQuoteOutcome'
+        expectedFee:
+          description: The `fee` the customer was shown (zero when FREE).
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    AdminPlacementReplacementInput:
+      type: object
+      required: [reasonCode, expectedOutcome, expectedFee, note]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          $ref: '#/components/schemas/PlacementReplacementReasonCode'
+        expectedOutcome:
+          $ref: '#/components/schemas/ChangeQuoteOutcome'
+        expectedFee:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: What the customer said. Internal, an erasable staff note of the change request.
+    PlacementReplacementDetails:
+      type: object
+      description: A REPLACEMENT change request's own facts (placements, P1.P0-C).
+      required: [reasonCode, withinTrial, trialEndsAt]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          $ref: '#/components/schemas/PlacementReplacementReasonCode'
+        withinTrial:
+          type: boolean
+        trialEndsAt:
+          type: string
+          format: date-time
   responses:
     ChangeRequestConflict:
       description: >-
@@ -2658,6 +4332,60 @@ components:
                 errors:
                   - pointer: /consentConfirmed
                     code: consent_required
+    PlacementConflict:
+      description: >-
+        409, with one of four problem types. `urn:home-service:problem:placement-state-conflict`:
+        the agreement's status or notice does not allow this, or a replacement is already in
+        progress; retrying does not help. `urn:home-service:problem:placement-replacement-terms-changed`:
+        the replacement's outcome or fee is not the one sent; read the option again and show it.
+        `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange response): a stale
+        `lockVersion`, or another request changed the placement at the same time; reload and retry.
+        `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still
+        being handled.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/PlacementStateConflictProblem'
+            termsChanged:
+              $ref: '#/components/examples/PlacementReplacementTermsChangedProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    PlacementInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with a pointer and a code per
+        problem (booking's InvalidInputProblem): `notice_too_short`, `in_past`,
+        `reason_not_for_side`, `reason_required` or `invalid`. Or
+        `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            noticeTooShort:
+              summary: The last day is earlier than the notice allows
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The earliest last day with this notice is 2027-04-03.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /endsOn
+                    code: notice_too_short
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
   examples:
     CustomerAgreementPageExample:
       summary: An active weekly plan and a completed deep clean (illustrative)
@@ -3265,3 +4993,397 @@ components:
         language: en
         consentConfirmed: true
         lockVersion: 2
+    # --- Placements (P1.P0-C): ILLUSTRATIVE values, XTS, Etc/UTC, fake IDs ---
+    PlacementTermsExample:
+      summary: A live-out placement's terms (ILLUSTRATIVE values only)
+      value:
+        arrangement: LIVE_OUT
+        monthlyFee:
+          amount: '9000.00'
+          currency: XTS
+        trial:
+          trialDays: 14
+          endsAt: '2027-02-15T08:00:00Z'
+        replacement:
+          guaranteeWithin: P7D
+          afterTrialOutcome: FEE
+          afterTrialFee:
+            amount: '900.00'
+            currency: XTS
+          gapCreditRule: PRO_RATA
+          gapCreditUnit: SHIFT
+        notice:
+          customer: 30
+          platform: 30
+          duringTrial: 0
+        providerNoticeDays: 14
+        attendance:
+          mode: CHECK_IN
+          confirmationDays: 3
+          disputeDays: 7
+        settlement:
+          unusedPrepaid: PRO_RATA_SHIFTS
+        policies:
+          replacement:
+            kind: REPLACEMENT
+            key: example-housekeeping-live-out
+            version: 1
+          refund:
+            kind: REFUND
+            key: example-housekeeping-live-out
+            version: 1
+          placementTerms:
+            key: example-housekeeping-live-out
+            version: 1
+    CustomerPlacementInTrial:
+      summary: A live-out placement in its trial
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        reference: PM-7Q2W-4E6R
+        status: TRIAL
+        role: PAYER_AND_RECIPIENT
+        arrangement: LIVE_OUT
+        startsOn: '2027-02-01'
+        startsAt: '2027-02-01T08:00:00Z'
+        trialEndsAt: '2027-02-15T08:00:00Z'
+        timeZone: Etc/UTC
+        terms:
+          arrangement: LIVE_OUT
+          monthlyFee:
+            amount: '9000.00'
+            currency: XTS
+          trial:
+            trialDays: 14
+            endsAt: '2027-02-15T08:00:00Z'
+          replacement:
+            guaranteeWithin: P7D
+            afterTrialOutcome: FEE
+            afterTrialFee:
+              amount: '900.00'
+              currency: XTS
+            gapCreditRule: PRO_RATA
+            gapCreditUnit: SHIFT
+          notice:
+            customer: 30
+            platform: 30
+            duringTrial: 0
+          providerNoticeDays: 14
+          attendance:
+            mode: CHECK_IN
+            confirmationDays: 3
+            disputeDays: 7
+          settlement:
+            unusedPrepaid: PRO_RATA_SHIFTS
+          policies:
+            replacement:
+              kind: REPLACEMENT
+              key: example-housekeeping-live-out
+              version: 1
+            refund:
+              kind: REFUND
+              key: example-housekeeping-live-out
+              version: 1
+            placementTerms:
+              key: example-housekeeping-live-out
+              version: 1
+        lockVersion: 1
+    CustomerPlacementNoticeGiven:
+      summary: The customer gave 30 days' notice (ILLUSTRATIVE)
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        reference: PM-7Q2W-4E6R
+        status: NOTICE_PERIOD
+        role: PAYER_AND_RECIPIENT
+        arrangement: LIVE_OUT
+        startsOn: '2027-02-01'
+        startsAt: '2027-02-01T08:00:00Z'
+        trialEndsAt: '2027-02-15T08:00:00Z'
+        timeZone: Etc/UTC
+        terms:
+          arrangement: LIVE_OUT
+          monthlyFee:
+            amount: '9000.00'
+            currency: XTS
+          trial:
+            trialDays: 14
+            endsAt: '2027-02-15T08:00:00Z'
+          replacement:
+            guaranteeWithin: P7D
+            afterTrialOutcome: FEE
+            afterTrialFee:
+              amount: '900.00'
+              currency: XTS
+            gapCreditRule: PRO_RATA
+            gapCreditUnit: SHIFT
+          notice:
+            customer: 30
+            platform: 30
+            duringTrial: 0
+          attendance:
+            mode: CHECK_IN
+            confirmationDays: 3
+            disputeDays: 7
+          settlement:
+            unusedPrepaid: PRO_RATA_SHIFTS
+          policies:
+            replacement:
+              kind: REPLACEMENT
+              key: example-housekeeping-live-out
+              version: 1
+            refund:
+              kind: REFUND
+              key: example-housekeeping-live-out
+              version: 1
+            placementTerms:
+              key: example-housekeeping-live-out
+              version: 1
+        notice:
+          id: 01950c00-0000-7000-8000-00000000a131
+          side: CUSTOMER
+          reasonCode: MOVING_AWAY
+          givenAt: '2027-03-04T09:12:00Z'
+          givenBy: CUSTOMER
+          endsOn: '2027-04-03'
+          endsAt: '2027-04-04T00:00:00Z'
+          shortened: false
+        lockVersion: 3
+    MyPlacementNoticeInputExample:
+      summary: The earliest last day the notice allows
+      value:
+        lockVersion: 2
+        reasonCode: MOVING_AWAY
+    PlacementNoticeWithdrawalInputExample:
+      summary: Withdraw the notice
+      value:
+        lockVersion: 3
+    PlacementReplacementOptionWithinTrial:
+      summary: Free during the trial
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        available: true
+        evaluatedAt: '2027-02-08T10:00:00Z'
+        withinTrial: true
+        trialEndsAt: '2027-02-15T08:00:00Z'
+        outcome: FREE
+        fee:
+          amount: '0.00'
+          currency: XTS
+        policy:
+          kind: REPLACEMENT
+          key: example-housekeeping-live-out
+          version: 1
+        resultChangesAt: '2027-02-15T08:00:00Z'
+        guaranteeWithin: P7D
+    PlacementReplacementOptionAfterTrial:
+      summary: After the trial, a fee of 10 per cent of the monthly fee (ILLUSTRATIVE)
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        available: true
+        evaluatedAt: '2027-02-20T10:00:00Z'
+        withinTrial: false
+        trialEndsAt: '2027-02-15T08:00:00Z'
+        outcome: FEE
+        fee:
+          amount: '900.00'
+          currency: XTS
+        policy:
+          kind: REPLACEMENT
+          key: example-housekeeping-live-out
+          version: 1
+        guaranteeWithin: P7D
+    MyPlacementReplacementInputExample:
+      summary: Another provider, asked for during the trial
+      value:
+        reasonCode: NOT_A_GOOD_FIT
+        expectedOutcome: FREE
+        expectedFee:
+          amount: '0.00'
+          currency: XTS
+    CustomerChangeRequestReplacementApplied:
+      summary: A free replacement during the trial, applied
+      value:
+        id: 01950c00-0000-7000-8000-00000000a141
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        kind: REPLACEMENT
+        status: APPLIED
+        requestedBy: CUSTOMER
+        requestedAt: '2027-02-08T10:01:00Z'
+        decidedAt: '2027-02-08T10:01:00Z'
+        appliedAt: '2027-02-08T10:01:00Z'
+        timeZone: Etc/UTC
+        outcome: FREE
+        charge:
+          fee:
+            amount: '0.00'
+            currency: XTS
+          policy:
+            kind: REPLACEMENT
+            key: example-housekeeping-live-out
+            version: 1
+        placementReplacement:
+          reasonCode: NOT_A_GOOD_FIT
+          withinTrial: true
+          trialEndsAt: '2027-02-15T08:00:00Z'
+    AdminChangeRequestReplacementOnBehalf:
+      summary: A replacement after the trial, asked for by phone
+      value:
+        id: 01950c00-0000-7000-8000-00000000a142
+        agreementId: 01950c00-0000-7000-8000-00000000a101
+        kind: REPLACEMENT
+        status: APPLIED
+        requestedBy:
+          actorType: STAFF
+          actorId: 01950c00-0000-7000-8000-00000000f001
+          source: admin
+        requestedAt: '2027-02-20T10:05:00Z'
+        decidedAt: '2027-02-20T10:05:00Z'
+        appliedAt: '2027-02-20T10:05:00Z'
+        timeZone: Etc/UTC
+        outcome: FEE
+        charge:
+          fee:
+            amount: '900.00'
+            currency: XTS
+          policy:
+            kind: REPLACEMENT
+            key: example-housekeeping-live-out
+            version: 1
+          feeSettlement: INVOICED
+        placementReplacement:
+          reasonCode: RELIABILITY
+          withinTrial: false
+          trialEndsAt: '2027-02-15T08:00:00Z'
+        staffNoteRecorded: true
+    AdminPlacementPageExample:
+      summary: Placements in their trial or notice period
+      value:
+        items:
+          - agreementId: 01950c00-0000-7000-8000-00000000a101
+            reference: PM-7Q2W-4E6R
+            status: NOTICE_PERIOD
+            serviceCode: example-housekeeping
+            variantCode: example-housekeeping-live-out
+            payerCustomerId: 01950c00-0000-7000-8000-00000000c001
+            arrangement: LIVE_OUT
+            startsOn: '2027-02-01'
+            trialEndsAt: '2027-02-15T08:00:00Z'
+            noticeEndsOn: '2027-04-03'
+            noticeSide: CUSTOMER
+          - agreementId: 01950c00-0000-7000-8000-00000000a102
+            reference: PM-3T5Y-8U1I
+            status: TRIAL
+            serviceCode: example-childcare
+            variantCode: example-childcare-live-in
+            payerCustomerId: 01950c00-0000-7000-8000-00000000c002
+            arrangement: LIVE_IN
+            startsOn: '2027-03-01'
+            trialEndsAt: '2027-03-15T07:00:00Z'
+    AdminPlacementNoticeByPlatform:
+      summary: Operations gave the platform's notice
+      value:
+        agreementId: 01950c00-0000-7000-8000-00000000a102
+        reference: PM-3T5Y-8U1I
+        status: NOTICE_PERIOD
+        serviceCode: example-childcare
+        variantCode: example-childcare-live-in
+        payerCustomerId: 01950c00-0000-7000-8000-00000000c002
+        recipientCustomerId: 01950c00-0000-7000-8000-00000000c002
+        arrangement: LIVE_IN
+        startsOn: '2027-03-01'
+        startsAt: '2027-03-01T07:00:00Z'
+        trialEndsAt: '2027-03-15T07:00:00Z'
+        timeZone: Etc/UTC
+        terms:
+          arrangement: LIVE_IN
+          monthlyFee:
+            amount: '12000.00'
+            currency: XTS
+          trial:
+            trialDays: 14
+            endsAt: '2027-03-15T07:00:00Z'
+          replacement:
+            guaranteeWithin: P7D
+            afterTrialOutcome: FEE
+            afterTrialFee:
+              amount: '1200.00'
+              currency: XTS
+            gapCreditRule: PRO_RATA
+            gapCreditUnit: SHIFT
+          notice:
+            customer: 30
+            platform: 30
+            duringTrial: 0
+          providerNoticeDays: 14
+          attendance:
+            mode: CUSTOMER_CONFIRMATION
+            confirmationDays: 3
+            disputeDays: 7
+          settlement:
+            unusedPrepaid: PRO_RATA_SHIFTS
+          policies:
+            replacement:
+              kind: REPLACEMENT
+              key: example-childcare-live-in
+              version: 1
+            refund:
+              kind: REFUND
+              key: example-childcare-live-in
+              version: 1
+            placementTerms:
+              key: example-childcare-live-in
+              version: 1
+        notice:
+          notice:
+            id: 01950c00-0000-7000-8000-00000000a132
+            side: PLATFORM
+            reasonCode: NO_SUITABLE_PROVIDER
+            givenAt: '2027-04-02T11:00:00Z'
+            givenBy: STAFF
+            endsOn: '2027-05-02'
+            endsAt: '2027-05-03T00:00:00Z'
+            shortened: false
+          requestedBy:
+            actorType: STAFF
+            actorId: 01950c00-0000-7000-8000-00000000f001
+            source: admin
+          staffNoteRecorded: true
+        replacementRequestIds: []
+        createdAt: '2027-02-20T12:00:00Z'
+        lockVersion: 4
+    AdminPlacementNoticeInputExample:
+      summary: The platform's notice, no replacement could be found
+      value:
+        lockVersion: 3
+        side: PLATFORM
+        reasonCode: NO_SUITABLE_PROVIDER
+        note: Two replacement candidates declined; customer informed by phone.
+    AdminPlacementNoticeWithdrawalInputExample:
+      summary: Withdrawn on the customer's request
+      value:
+        lockVersion: 4
+        note: Customer called to say they are staying after all.
+    AdminPlacementReplacementInputExample:
+      summary: After the trial, recorded by phone
+      value:
+        reasonCode: RELIABILITY
+        expectedOutcome: FEE
+        expectedFee:
+          amount: '900.00'
+          currency: XTS
+        note: Customer asked by phone for another provider; fee explained and accepted.
+    PlacementStateConflictProblem:
+      summary: The placement cannot take this now; retrying does not help
+      value:
+        type: urn:home-service:problem:placement-state-conflict
+        title: Placement change not possible
+        status: 409
+        detail: This placement already has a notice.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    PlacementReplacementTermsChangedProblem:
+      summary: The replacement's cost changed since it was shown
+      value:
+        type: urn:home-service:problem:placement-replacement-terms-changed
+        title: Replacement terms changed
+        status: 409
+        detail: The cost of a replacement has changed. Check it again.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
